@@ -39,11 +39,11 @@ spec:
               # No API key required, unlike the twelve_data default
               EXCHANGE_RATE_PROVIDER: yahoo_finance
               SECURITIES_PROVIDER: yahoo_finance
-              # Active Storage on S3 (MinIO) instead of a local volume --
-              # the server and worker controllers are separate pods, and
-              # ceph-block (RWO) can't be mounted by both at once.
+              # Active Storage on S3 (Garage on the NAS) instead of a local
+              # volume -- the server and worker controllers are separate
+              # pods, and ceph-block (RWO) can't be mounted by both at once.
+              # Endpoint, region and keys come from sure-s3-secret.
               ACTIVE_STORAGE_SERVICE: generic_s3
-              GENERIC_S3_REGION: us-east-1
               GENERIC_S3_FORCE_PATH_STYLE: "true"
               # pocket-id OIDC -- adds a login option alongside the local
               # password, same as grafana/qui/autobrr. Not enforced
@@ -55,7 +55,7 @@ spec:
               - secretRef:
                   name: sure-secret
               - secretRef:
-                  name: sure-minio-secret
+                  name: sure-s3-secret
               - secretRef:
                   name: sure-oidc-secret
             probes:
