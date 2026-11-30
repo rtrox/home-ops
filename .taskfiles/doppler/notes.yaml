@@ -166,11 +166,11 @@ k8s-at-home:
   THANOS_LOCAL_BUCKET:
     what: "Garage bucket and key for Thanos (replaces the MinIO one)"
     written_by: "clusters/mini"
-    read_by: "nothing yet; observability/kube-prometheus-stack after its cutover"
+    read_by: "observability/kube-prometheus-stack (Thanos's object store: sidecar, store gateway, compactor, ruler)"
   THANOS_MINIO_BUCKET:
-    what: "MinIO bucket and key for Thanos"
+    what: "MinIO bucket and key for Thanos, before its Garage cutover"
     written_by: "terraform-record minio"
-    read_by: "observability/kube-prometheus-stack"
+    read_by: "nothing since the Garage cutover; the copy is kept until a compaction cycle succeeds, then removed with MinIO"
   TOFU_STATE_HISTORY_BACKBLAZE_BUCKET:
     what: "B2 bucket and key for the OpenTofu state copy"
     written_by: "foundation"
