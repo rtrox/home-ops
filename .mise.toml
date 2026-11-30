@@ -7,7 +7,7 @@ _.python.venv = { path = "{{config_root}}/.venv", create = true }
 "aqua:kubernetes-sigs/kustomize" = ["latest"]
 "aqua:fluxcd/flux2" = ["latest"]
 "github:postfinance/topf" = ["0.6.2"]
-"github:home-operations/flate" = ["0.8.0"]
+"github:home-operations/flate" = ["0.8.1"]
 "pipx:ansible-core" = ["latest"]
 "pipx:pre-commit" = ["latest"]
 # Terraform (migration phase 1). Pinned: Renovate's mise manager bumps them.
