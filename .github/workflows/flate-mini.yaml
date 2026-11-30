@@ -64,7 +64,8 @@ jobs:
         uses: home-operations/flate/action@da0b09e42e36df3e4b1f5ac5c611df444a7690b4 # v0.8.1
         with:
           cache: true
-          # Pinned: a SHA-pinned action otherwise installs the latest flate.
+          # Pinned: without it the action installs the flate matching its own
+          # ref (0.8.1 for this SHA), or the latest.
           # 0.8.1's changed-only diff drops HelmRelease dependsOn targets two
           # levels down ("rook-ceph/rook-ceph not found" on both sides, e.g.
           # for any kube-prometheus-stack values change; flate#1736). Unpin
@@ -96,7 +97,8 @@ jobs:
         uses: home-operations/flate/action@da0b09e42e36df3e4b1f5ac5c611df444a7690b4 # v0.8.1
         with:
           cache: true
-          # Pinned: a SHA-pinned action otherwise installs the latest flate.
+          # Pinned: without it the action installs the flate matching its own
+          # ref (0.8.1 for this SHA), or the latest.
           # 0.8.1's changed-only diff drops HelmRelease dependsOn targets two
           # levels down ("rook-ceph/rook-ceph not found" on both sides, e.g.
           # for any kube-prometheus-stack values change; flate#1736). Unpin
