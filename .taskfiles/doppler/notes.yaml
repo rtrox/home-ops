@@ -158,11 +158,11 @@ k8s-at-home:
   SURE_LOCAL_BUCKET:
     what: "Garage bucket and key for Sure's uploads (replaces the MinIO one)"
     written_by: "clusters/mini"
-    read_by: "nothing yet; default/sure after its cutover"
-  SURE_MINIO_BUCKET:
-    what: "MinIO bucket and key for Sure's uploads"
-    written_by: "terraform-record minio"
     read_by: "default/sure"
+  SURE_MINIO_BUCKET:
+    what: "MinIO bucket and key for Sure's uploads, before its Garage cutover"
+    written_by: "terraform-record minio"
+    read_by: "nothing since the Garage cutover; the copy is kept until Sure is verified, then removed with MinIO"
   THANOS_LOCAL_BUCKET:
     what: "Garage bucket and key for Thanos (replaces the MinIO one)"
     written_by: "clusters/mini"
