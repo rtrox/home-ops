@@ -18,19 +18,23 @@ spec:
       namespace: rook-ceph
   valuesFrom:
     - kind: Secret
-      name: prometheus-minio-bucket
+      name: thanos-objstore-bucket
       valuesKey: BUCKET
       targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.bucket
     - kind: Secret
-      name: prometheus-minio-bucket
+      name: thanos-objstore-bucket
       valuesKey: ENDPOINT
       targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.endpoint
     - kind: Secret
-      name: prometheus-minio-bucket
+      name: thanos-objstore-bucket
+      valuesKey: REGION
+      targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.region
+    - kind: Secret
+      name: thanos-objstore-bucket
       valuesKey: AWS_ACCESS_KEY_ID
       targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.access_key
     - kind: Secret
-      name: prometheus-minio-bucket
+      name: thanos-objstore-bucket
       valuesKey: AWS_SECRET_ACCESS_KEY
       targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.secret_key
   values:
@@ -185,6 +189,8 @@ spec:
               type: s3
               config:
                 insecure: true
+                # Garage only serves path-style requests.
+                bucket_lookup_type: path
 
       thanosService:
         enabled: true
