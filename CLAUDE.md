@@ -274,7 +274,7 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
 
 - Taskfiles in `.taskfiles/` directory
 - No scattered shell scripts
-- `task garage:copy|check|size SRC=<MINIO_KEY> DST=<GARAGE_KEY>` copies a MinIO bucket to Garage (never deleting); temporary, removed with MinIO
+- `task garage:copy|check|size SRC=<MINIO_KEY> DST=<GARAGE_KEY>` copies a MinIO bucket to Garage (never deleting; extra rclone args after `--`, e.g. excludes, for copy and check); temporary, removed with MinIO
 
 **Storage Classes:**
 

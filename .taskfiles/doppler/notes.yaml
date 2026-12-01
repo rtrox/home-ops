@@ -136,7 +136,7 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "downloads/radarr"
   RESTIC_PASSWORD:
-    what: "Encrypts every volsync repository (Garage and B2); changing it makes them unreadable"
+    what: "Encrypts every volsync repository in Garage (and the old MinIO copies); B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
     written_by: "by hand"
     read_by: "the volsync component"
   SABNZBD:
