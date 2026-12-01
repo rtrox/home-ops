@@ -53,7 +53,7 @@ spec:
               - |
                 set -eu
                 cd /tmp
-                wget -q -O age.tgz https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+                wget -q -O age.tgz https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
                 echo "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10  age.tgz" | sha256sum -c - >/dev/null
                 tar xzf age.tgz age/age
                 cp age/age /tools/age
