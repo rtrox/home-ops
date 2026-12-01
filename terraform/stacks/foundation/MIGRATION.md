@@ -253,7 +253,7 @@ Don't apply. A plan with imports changes nothing, so the fix is in code.
 | a project, environment or config **updated** (`description`, `name`, or an environment's `personal_configs`) | the Doppler setting differs from the code (all 7 environments had personal configs off on 2026-11-22; the provider defaults it to `false`) | Match `doppler.tf` to the live value (for `personal_configs`, add `personal_configs = true` to that environment); re-plan |
 | a `doppler_secret` update showing `visibility` or `value_type` too | the hand-made secret isn't `masked`/`string` | Set `visibility`/`value_type` on that resource to the live value; re-plan. Only `value` may change |
 | an error **reading** an imported `doppler_secret` | the secret is `restricted`: provider 1.23.2 can't read a restricted secret's value with a personal token, so the import fails | In the dashboard, set that secret's visibility to `masked` (the value is unchanged), then re-plan. Don't add `visibility = "restricted"` in code: the next refresh would fail the same way |
-| `Cannot import non-existent remote object` | a project, config or secret name changed or is missing | Check it with `doppler configs` / `doppler secrets names`; fix `imports.tf` |
+| `Cannot import non-existent remote object` | a project, config or secret name changed or is missing | Check it with `doppler configs` / `doppler secrets names`; the import blocks are gone (`git show f590a2a7^:terraform/stacks/foundation/imports.tf`) |
 | precondition `CLOUDFLARE_USER_ID is missing` | step 0's secret isn't set, or isn't a 32-character hex ID | Redo that step; re-plan |
 | 403 creating a Cloudflare token | the Terraform token lost API Tokens Write | The same token terraform-record uses: check it hasn't changed |
 | `cloudflare_api_token.r2_state` **must be replaced** (`prevent_destroy` error) | a change that forces a new token | Not part of this move: fix the code. Rotating these is its own procedure (below) |
@@ -587,7 +587,7 @@ Plan: 4 to import, 6 to add, 0 to change, 0 to destroy.
   `reviewers`.
 - A 404 or `Cannot import non-existent remote object` on an Environment or
   policy: the token can't see `home-ops`, or a name or policy ID changed
-  (the policy IDs were in `imports.tf`, now deleted; see git history).
+  (the policy IDs were in `imports.tf`, now deleted: `git show f590a2a7^:terraform/stacks/foundation/imports.tf`).
 - 403 reading Environments or secrets: the token lacks a permission from
   step 0.
 - **Anything destroyed**: stop.
