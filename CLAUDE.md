@@ -508,7 +508,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Retention**: 14 days (`retentionPolicy` on the ObjectStore, not the Cluster)
 - **Compression**: bzip2 for data and WAL
 - **Schedule**: Daily (@daily) + immediate on creation
-- **Off-site copy**: nightly rclone copy (`database/cnpg-offsite`, 02:00 UTC) of the Garage bucket to B2 `k8s-mini-rtrox-io-cnpg-offsite` (Object Lock 45d, no delete key), monitored by a healthchecks.io cron check. It was a `sync` before the Garage cutover; it copies since, so the MinIO-era backups stay in B2 (going back to sync is an open decision, see the job's comment)
+- **Off-site copy**: nightly rclone copy (`database/cnpg-offsite`, 02:00 UTC) of the Garage bucket to B2 `k8s-mini-rtrox-io-cnpg-offsite` (Object Lock 45d, no delete key), monitored by a healthchecks.io cron check. It copies and never deletes (a `sync` from MinIO until the Garage cutover); the bucket's lifecycle rule hides each file 30 days after upload and deletes it 30 days later, so B2 keeps about a 30-day window
 
 ### OpenTofu state history
 

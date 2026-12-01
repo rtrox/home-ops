@@ -1,17 +1,22 @@
-# Off-site copy of mini's CNPG backups (source: MinIO), written by the nightly
-# database/cnpg-offsite job: an `rclone sync` (with a --max-delete guard,
-# without --b2-hard-delete) makes the bucket follow Barman's own retention, so
-# it always keeps the newest base backup and the WAL it needs. Files pruned at
-# the source are hidden, then removed by the lifecycle rule 30 days later.
+# Off-site copy of mini's CNPG backups (source: the Garage bucket), written by
+# the nightly database/cnpg-offsite job with `rclone copy`: the job never hides
+# or deletes anything. The lifecycle rule ages files out instead: each is
+# hidden 30 days after upload and deleted 30 days after that. Barman keeps 14
+# days at the source with a daily base backup, so B2 holds about a 30-day
+# window, every base backup in it with the WAL it needs. (Until 2026-11-30 the
+# job ran `rclone sync` from MinIO; copy since the Garage cutover, so the
+# MinIO-era backups leave by this rule, by ~2026-12-30.)
+#
+# If backups stop, this rule keeps going: the last good backup is hidden 30
+# days after its upload and deleted at 60. CNPGBackupTooOld fires long before.
 #
 # Object Lock (governance, 45 days): neither key nor the lifecycle rule can
 # remove a version within 45 days of upload. The writer key (no deleteFiles)
 # can still hide files, so a stolen key still causes loss: each hidden version
 # goes at the later of 30 days after hiding and 45 days after upload.
-# Everything survives at least 30 days after a compromise; the newest backups
-# up to 45. In steady state Barman prunes at about 15 days and hidden files go
-# 30 days later, so 45 days costs no extra storage. Watch for a falling object
-# count; that alert lives with the CronJob.
+# Everything survives at least 30 days after a compromise. Hidden files go at
+# 60 days, past the lock, so the lock costs no extra storage. Watch for a
+# falling object count; that alert lives with the CronJob.
 module "cnpg_offsite_store" {
   source = "../../../modules/object-store"
 
@@ -28,6 +33,7 @@ module "cnpg_offsite_store" {
   lifecycle_rules = [
     {
       file_name_prefix                                       = ""
+      days_from_uploading_to_hiding                          = 30
       days_from_hiding_to_deleting                           = 30
       days_from_starting_to_canceling_unfinished_large_files = 7
     },

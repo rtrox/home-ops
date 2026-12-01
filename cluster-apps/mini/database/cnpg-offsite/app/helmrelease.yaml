@@ -77,14 +77,10 @@ spec:
                 echo "source objects: $src"
                 [ "$src" -gt 0 ] || die "source bucket is empty"
 
-                # COPY, not sync, since the Garage cutover (2026-11-30): Garage
-                # started empty, so a sync would hide the MinIO-era backups
-                # still inside the 14-day window in B2. copy never deletes;
-                # the bucket's Object Lock and lifecycle rule are unchanged.
-                # Back to `sync` (with --max-delete and the source-size guard,
-                # see git history) is a later decision: the first sync then
-                # hides every MinIO-era object at once, far beyond
-                # --max-delete 300.
+                # COPY, not sync, since the Garage cutover (2026-11-30):
+                # this job never hides or deletes. The bucket's lifecycle rule
+                # ages files out instead (hidden 30 days after upload, deleted
+                # 30 days later; terraform/stacks/clusters/mini/cnpg_offsite.tf).
                 rclone copy "SRC:$SRC_BUCKET" "OFFSITE:$DST_BUCKET" \
                   --fast-list --transfers 8 --checkers 16 \
                   --stats-one-line --stats 60s -v \
