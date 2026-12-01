@@ -7,16 +7,22 @@
 # job ran `rclone sync` from MinIO; copy since the Garage cutover, so the
 # MinIO-era backups leave by this rule, by ~2026-12-30.)
 #
-# If backups stop, this rule keeps going: the last good backup is hidden 30
-# days after its upload and deleted at 60. CNPGBackupTooOld fires long before.
+# B2 lists only visible files, so anything still in Garage after 30 days
+# (timeline .history files, which Barman never prunes, or the last backup if
+# base backups stop) is hidden, then re-uploaded by the next 02:00 UTC run;
+# for up to a day B2 lacks it. If Garage or the job is lost instead, every
+# file here counts down: hidden at 30 days, deleted at 60. Restoring from B2
+# after losing the source: first remove days_from_uploading_to_hiding (laptop
+# apply), or restore hidden files from their versions.
 #
 # Object Lock (governance, 45 days): neither key nor the lifecycle rule can
 # remove a version within 45 days of upload. The writer key (no deleteFiles)
 # can still hide files, so a stolen key still causes loss: each hidden version
 # goes at the later of 30 days after hiding and 45 days after upload.
 # Everything survives at least 30 days after a compromise. Hidden files go at
-# 60 days, past the lock, so the lock costs no extra storage. Watch for a
-# falling object count; that alert lives with the CronJob.
+# 60 days, past the lock, so the lock costs no extra storage. The job's guard
+# fails a run whose own count drops by over 20%; the count also falls between
+# runs, by design, as this rule hides files.
 module "cnpg_offsite_store" {
   source = "../../../modules/object-store"
 

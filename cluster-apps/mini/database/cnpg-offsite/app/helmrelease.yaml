@@ -90,8 +90,11 @@ spec:
                 [ -n "$after" ] || die "empty destination count after copy"
                 echo "destination objects after: $after"
 
-                # A copy never deletes, so the destination can't shrink; this
-                # catches anything else that removed objects.
+                # A copy never deletes, so this run shouldn't shrink the
+                # destination; this catches bulk loss within a run. The B2
+                # lifecycle rule's daily hide pass can land inside one: around
+                # 2026-12-21 it hides the MinIO-era batch from 2026-11-21 at
+                # once, so one failure that night is expected, not loss.
                 if [ "$before" -gt 0 ] && [ $((after * 100)) -lt $((before * 80)) ]; then
                   die "destination shrank from $before to $after objects"
                 fi
