@@ -32,11 +32,16 @@ locals {
   # managed (and on) for it, and optionally short_links (default false): curt's
   # short domains, which let bots through (link previews) and get a rate limit
   # and an HTTPS redirect (rate_limits.tf, zone_settings.tf).
+  # dnssec_paused (default false) sets that zone's DNSSEC to disabled, keeping
+  # the resource: used to restart a signing that stuck at "pending" (no DS at
+  # the registry, e.g. enabled before a registrar transfer finished). Only
+  # pause a zone with no DS record (`dig +short DS <zone>` is empty), or
+  # resolution breaks; drop the flag a couple of hours later to re-enable.
   zones = {
-    "missprissquilts.com" = { waf_rules = [], dnssec = true }
+    "missprissquilts.com" = { waf_rules = [], dnssec = true, dnssec_paused = true }
     "qol.ink"             = { waf_rules = [], dnssec = true }
-    "rmt.dev"             = { waf_rules = [], dnssec = true, short_links = true }
-    "rtrox.co"            = { waf_rules = [], dnssec = true }
+    "rmt.dev"             = { waf_rules = [], dnssec = true, dnssec_paused = true, short_links = true }
+    "rtrox.co"            = { waf_rules = [], dnssec = true, dnssec_paused = true }
     "rtrox.com"           = { waf_rules = [], dnssec = true }
     "rtrox.dev"           = { waf_rules = [], dnssec = true }
     "rtrox.io" = {
@@ -55,9 +60,9 @@ locals {
     "sxl.ink"   = { waf_rules = [], dnssec = true }
     "troxel.io" = { waf_rules = [], dnssec = true }
     "trx.fm"    = { waf_rules = [], dnssec = true, short_links = true }
-    "trxl.ink"  = { waf_rules = [], dnssec = true, short_links = true }
-    "trxl.io"   = { waf_rules = [], dnssec = true }
-    "trxl.tech" = { waf_rules = [], dnssec = true }
+    "trxl.ink"  = { waf_rules = [], dnssec = true, dnssec_paused = true, short_links = true }
+    "trxl.io"   = { waf_rules = [], dnssec = true, dnssec_paused = true }
+    "trxl.tech" = { waf_rules = [], dnssec = true, dnssec_paused = true }
   }
 }
 
@@ -91,7 +96,7 @@ resource "cloudflare_zone_dnssec" "this" {
   for_each = { for name, z in local.zones : name => z if z.dnssec }
 
   zone_id = module.zone[each.key].zone_id
-  status  = "active"
+  status  = try(each.value.dnssec_paused, false) ? "disabled" : "active"
 
   lifecycle {
     prevent_destroy = true
