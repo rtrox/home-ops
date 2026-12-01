@@ -77,14 +77,10 @@ spec:
                 echo "source objects: $src"
                 [ "$src" -gt 0 ] || die "source bucket is empty"
 
-                # COPY, not sync, since the Garage cutover (2026-11-30): Garage
-                # started empty, so a sync would hide the MinIO-era backups
-                # still inside the 14-day window in B2. copy never deletes;
-                # the bucket's Object Lock and lifecycle rule are unchanged.
-                # Back to `sync` (with --max-delete and the source-size guard,
-                # see git history) is a later decision: the first sync then
-                # hides every MinIO-era object at once, far beyond
-                # --max-delete 300.
+                # COPY, not sync, since the Garage cutover (2026-11-30):
+                # this job never hides or deletes. The bucket's lifecycle rule
+                # ages files out instead (hidden 30 days after upload, deleted
+                # 30 days later; terraform/stacks/clusters/mini/cnpg_offsite.tf).
                 rclone copy "SRC:$SRC_BUCKET" "OFFSITE:$DST_BUCKET" \
                   --fast-list --transfers 8 --checkers 16 \
                   --stats-one-line --stats 60s -v \
@@ -94,8 +90,11 @@ spec:
                 [ -n "$after" ] || die "empty destination count after copy"
                 echo "destination objects after: $after"
 
-                # A copy never deletes, so the destination can't shrink; this
-                # catches anything else that removed objects.
+                # A copy never deletes, so this run shouldn't shrink the
+                # destination; this catches bulk loss within a run. The B2
+                # lifecycle rule's daily hide pass can land inside one: around
+                # 2026-12-21 it hides the MinIO-era batch from 2026-11-21 at
+                # once, so one failure that night is expected, not loss.
                 if [ "$before" -gt 0 ] && [ $((after * 100)) -lt $((before * 80)) ]; then
                   die "destination shrank from $before to $after objects"
                 fi
