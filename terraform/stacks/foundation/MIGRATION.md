@@ -587,7 +587,7 @@ Plan: 4 to import, 6 to add, 0 to change, 0 to destroy.
   `reviewers`.
 - A 404 or `Cannot import non-existent remote object` on an Environment or
   policy: the token can't see `home-ops`, or a name or policy ID changed
-  (`imports.tf` holds the policy IDs).
+  (the policy IDs were in `imports.tf`, now deleted; see git history).
 - 403 reading Environments or secrets: the token lacks a permission from
   step 0.
 - **Anything destroyed**: stop.
