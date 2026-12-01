@@ -31,14 +31,14 @@ spec:
       - { sourceLabels: [cluster], targetLabel: cnpg_cluster, action: replace }
       - { regex: cluster, action: labeldrop }
   # WAL archiving and base backups go through the Barman Cloud plugin, using
-  # the ObjectStore in ./objectstore.yaml (bucket, compression, retention).
+  # the ObjectStore in ./objectstore-garage.yaml (bucket, compression, retention).
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
       parameters:
-        barmanObjectName: minio
-        # Same server name the in-tree backups used, so the existing archive
-        # stays readable and the bucket paths don't change.
+        barmanObjectName: garage
+        # Same server name the in-tree and MinIO backups used, so restores
+        # and the B2 copy keep one path layout.
         serverName: postgres17
   # Per-app roles are added here as new apps need Postgres; each also gets
   # a Database resource (see ./database-<app>.yaml) pointing at this cluster.

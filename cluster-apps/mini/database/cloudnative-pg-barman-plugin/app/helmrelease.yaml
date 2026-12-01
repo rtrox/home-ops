@@ -27,7 +27,7 @@ spec:
     # The chart sets no resources by default. This only covers the plugin
     # Deployment; the per-instance sidecar it injects into the postgres17 pods
     # gets its resources from the ObjectStore's instanceSidecarConfiguration
-    # (see ../cloudnative-pg/cluster/objectstore.yaml).
+    # (see ../cloudnative-pg/cluster/objectstore-garage.yaml).
     resources:
       requests:
         cpu: 10m

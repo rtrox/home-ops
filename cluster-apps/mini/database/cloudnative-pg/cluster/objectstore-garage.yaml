@@ -1,8 +1,9 @@
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/barmancloud.cnpg.io/objectstore_v1.json
-# Barman Cloud plugin object store: a 1:1 translation of postgres17's in-tree
-# spec.backup.barmanObjectStore (same bucket, endpoint, credentials and
-# compression), with the retention policy moved here from the Cluster.
+# Barman Cloud plugin object store on Garage (the NAS), bucket and key from
+# Doppler CNPG_LOCAL_BUCKET via cloudnative-pg-garage-secret. It replaced the MinIO
+# store `minio` in phase 4; the Garage bucket started empty, so the archive
+# there begins with the cutover's first WAL and base backup.
 #
 # serverName is deliberately absent: the plugin's CRD rejects it here. It is
 # set as the `serverName` plugin parameter on the Cluster instead (keep it
@@ -10,7 +11,7 @@
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
-  name: minio
+  name: garage
 spec:
   retentionPolicy: 14d
   configuration:
@@ -20,14 +21,19 @@ spec:
       compression: bzip2
       maxParallel: 8
     destinationPath: s3://${BUCKET}/
-    endpointURL: http://${ENDPOINT}
+    # Garage's endpoint is a full URL (http://s3.nas.rtrox.io:3900).
+    endpointURL: ${ENDPOINT}
     s3Credentials:
       accessKeyId:
-        name: cloudnative-pg-secret
+        name: cloudnative-pg-garage-secret
         key: AWS_ACCESS_KEY_ID
       secretAccessKey:
-        name: cloudnative-pg-secret
+        name: cloudnative-pg-garage-secret
         key: AWS_SECRET_ACCESS_KEY
+      # Garage checks the signature's region (`garage`).
+      region:
+        name: cloudnative-pg-garage-secret
+        key: REGION
   # Resources for the plugin-barman-cloud sidecar the plugin injects into each
   # instance pod of every Cluster using this store (WAL archiving and base
   # backups run there instead of in the postgres container). The limit leaves
