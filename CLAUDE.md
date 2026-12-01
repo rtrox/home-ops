@@ -606,6 +606,17 @@ has no bypass actors, so a red check blocks everyone: fix it or re-run it. When
 renaming or splitting those aggregate jobs, update the ruleset in the same
 change or every merge will block on a check name that no longer exists.
 
+**flate is pinned to 0.8.0** (since 2026-11-30): 0.8.1's changed-only diff
+fails on both sides for any kube-prometheus-stack values change
+(`HelmRelease rook-ceph/rook-ceph not found`, upstream flate#1736), which
+blocks `Flate successful`. The pin is the `version:` input on the flate action
+in `.github/workflows/flate-mini.yaml` (a SHA-pinned action otherwise installs
+the flate matching its tag) plus `.mise.toml`, and
+`.github/renovate/allowedVersions.json5` skips 0.8.1. When reviewing a Renovate
+bump to a newer flate: it only touches `.mise.toml`, so also bump the workflow's
+`version:` input, check `flate diff` passes on a kube-prometheus-stack values
+change, and drop the Renovate rule.
+
 ### Local Validation
 
 **Quick validation** (recommended for iterative development):
