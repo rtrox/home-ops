@@ -54,8 +54,8 @@ spec:
                   eval "val=\${$v:-}"
                   case "$val" in ""|*[!a-z0-9-]*) bad "$v" ;; esac
                 done
-                for v in RCLONE_CONFIG_MINIO_ENDPOINT RCLONE_CONFIG_MINIO_ACCESS_KEY_ID \
-                  RCLONE_CONFIG_MINIO_SECRET_ACCESS_KEY RCLONE_CONFIG_OFFSITE_ACCOUNT \
+                for v in RCLONE_CONFIG_SRC_ENDPOINT RCLONE_CONFIG_SRC_ACCESS_KEY_ID \
+                  RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY RCLONE_CONFIG_OFFSITE_ACCOUNT \
                   RCLONE_CONFIG_OFFSITE_KEY; do
                   eval "val=\${$v:-}"
                   case "$val" in ""|"{"*|"http://{"*) bad "$v" ;; esac
@@ -67,36 +67,35 @@ spec:
 
                 ping /start
 
-                before=$(count "OFFSITE:$DST_BUCKET") || die "could not count destination objects before sync"
-                [ -n "$before" ] || die "empty destination count before sync"
+                before=$(count "OFFSITE:$DST_BUCKET") || die "could not count destination objects before copy"
+                [ -n "$before" ] || die "empty destination count before copy"
                 echo "destination objects before: $before"
 
-                # Pre-sync guard: refuse to sync from an empty or wrong source
-                # (e.g. the job was not paused at the Garage cutover).
-                src=$(count "MINIO:$SRC_BUCKET") || die "could not count source objects"
+                # Guard: refuse to copy from an empty or unreadable source.
+                src=$(count "SRC:$SRC_BUCKET") || die "could not count source objects"
                 [ -n "$src" ] || die "empty source count"
                 echo "source objects: $src"
                 [ "$src" -gt 0 ] || die "source bucket is empty"
-                if [ "$before" -gt 0 ] && [ $((src * 100)) -lt $((before * 50)) ]; then
-                  die "source has $src objects, under 50% of destination's $before"
-                fi
 
-                # Sync follows Barman's retention. --max-delete is ~3x the
-                # average and ~2x the peak daily prune (about one day of WAL
-                # plus one base backup); rclone aborts (exit 8) beyond it.
-                # No --b2-hard-delete: a deletion only hides the file version,
-                # and the bucket's Object Lock keeps it recoverable.
-                rclone sync "MINIO:$SRC_BUCKET" "OFFSITE:$DST_BUCKET" \
-                  --fast-list --transfers 8 --checkers 16 --max-delete 300 \
+                # COPY, not sync, since the Garage cutover (2026-11-30): Garage
+                # started empty, so a sync would hide the MinIO-era backups
+                # still inside the 14-day window in B2. copy never deletes;
+                # the bucket's Object Lock and lifecycle rule are unchanged.
+                # Back to `sync` (with --max-delete and the source-size guard,
+                # see git history) is a later decision: the first sync then
+                # hides every MinIO-era object at once, far beyond
+                # --max-delete 300.
+                rclone copy "SRC:$SRC_BUCKET" "OFFSITE:$DST_BUCKET" \
+                  --fast-list --transfers 8 --checkers 16 \
                   --stats-one-line --stats 60s -v \
-                  || die "rclone sync failed"
+                  || die "rclone copy failed"
 
-                after=$(count "OFFSITE:$DST_BUCKET") || die "could not count destination objects after sync"
-                [ -n "$after" ] || die "empty destination count after sync"
+                after=$(count "OFFSITE:$DST_BUCKET") || die "could not count destination objects after copy"
+                [ -n "$after" ] || die "empty destination count after copy"
                 echo "destination objects after: $after"
 
-                # Detect-after-the-fact control: --max-delete 300 normally trips
-                # first, so this only catches shrinkage that slipped past it.
+                # A copy never deletes, so the destination can't shrink; this
+                # catches anything else that removed objects.
                 if [ "$before" -gt 0 ] && [ $((after * 100)) -lt $((before * 80)) ]; then
                   die "destination shrank from $before to $after objects"
                 fi

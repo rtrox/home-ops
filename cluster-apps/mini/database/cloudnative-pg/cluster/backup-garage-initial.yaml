@@ -1,0 +1,16 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/postgresql.cnpg.io/backup_v1.json
+# One-off base backup taken right after the Garage cutover, so the new archive
+# is restorable on its own without waiting for the @daily ScheduledBackup.
+# Delete this file in the PR that removes MinIO (it's done once it completes;
+# Barman's retention prunes it like any other backup).
+apiVersion: postgresql.cnpg.io/v1
+kind: Backup
+metadata:
+  name: postgres17-garage-initial
+spec:
+  cluster:
+    name: postgres17
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

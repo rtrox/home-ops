@@ -54,11 +54,11 @@ k8s-at-home:
   CNPG_LOCAL_BUCKET:
     what: "Garage bucket and key for Postgres WAL and base backups (replaces the MinIO one)"
     written_by: "clusters/mini"
-    read_by: "nothing yet; database/cloudnative-pg and database/cnpg-offsite after the cutover"
+    read_by: "database/cloudnative-pg (ObjectStore garage), database/cnpg-offsite (copy source)"
   CNPG_MINIO_BUCKET:
-    what: "MinIO bucket and key for Postgres WAL and base backups"
+    what: "MinIO bucket and key for Postgres WAL and base backups, before the Garage cutover"
     written_by: "terraform-record minio"
-    read_by: "database/cloudnative-pg, database/cnpg-offsite"
+    read_by: "nothing since the Garage cutover; kept until a restore from Garage passes, then removed with MinIO"
   CNPG_OFFSITE_BACKBLAZE_BUCKET:
     what: "B2 bucket and key for the off-site Postgres copy (no delete)"
     written_by: "clusters/mini"
