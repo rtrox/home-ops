@@ -56,4 +56,4 @@ spec:
   postBuild:
     substituteFrom:
       - kind: Secret
-        name: cloudnative-pg-secret
+        name: cloudnative-pg-garage-secret

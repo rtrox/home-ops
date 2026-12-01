@@ -6,7 +6,6 @@ resources:
   - ./objectstore-garage.yaml
   - ./cluster.yaml
   - ./scheduledbackup.yaml
-  - ./backup-garage-initial.yaml
   - ./prometheusrule.yaml
   - ./database-sure.yaml
   - ./database-n8n.yaml

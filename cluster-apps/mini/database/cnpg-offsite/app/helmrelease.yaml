@@ -54,7 +54,7 @@ spec:
                   eval "val=\${$v:-}"
                   case "$val" in ""|*[!a-z0-9-]*) bad "$v" ;; esac
                 done
-                for v in RCLONE_CONFIG_SRC_ENDPOINT RCLONE_CONFIG_SRC_ACCESS_KEY_ID \
+                for v in RCLONE_CONFIG_SRC_ENDPOINT RCLONE_CONFIG_SRC_REGION RCLONE_CONFIG_SRC_ACCESS_KEY_ID \
                   RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY RCLONE_CONFIG_OFFSITE_ACCOUNT \
                   RCLONE_CONFIG_OFFSITE_KEY; do
                   eval "val=\${$v:-}"
