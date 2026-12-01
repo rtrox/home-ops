@@ -20,6 +20,7 @@ includes:
   ansible: .taskfiles/ansible/Taskfile.yaml
   doppler: .taskfiles/doppler/Taskfile.yaml
   flux: .taskfiles/flux/Taskfile.yaml
+  garage: .taskfiles/garage/Taskfile.yaml
   inventory: .taskfiles/inventory/Taskfile.yaml
   # k8s: .taskfiles/k8s/Taskfile.yaml
   k8s-bootstrap: .taskfiles/k8s-bootstrap/Taskfile.yaml

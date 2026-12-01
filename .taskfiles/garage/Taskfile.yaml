@@ -1,0 +1,81 @@
+---
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+# TEMPORARY: migration phase 4 moves bucket data from MinIO to Garage on the NAS.
+# Delete this taskfile (and its include in the root Taskfile.yaml) once MinIO is
+# gone, after the volsync and Duplicacy cutovers.
+
+tasks:
+  rclone:
+    internal: true
+    requires:
+      vars:
+        - MODE
+        - SRC
+        - DST
+    preconditions:
+      - which doppler jq rclone
+      - sh: test -n "$(doppler configure get token --plain)"
+        msg: "doppler isn't logged in (run: doppler login)"
+    silent: true
+    cmds:
+      # Both JSON secrets ({application_key_id, application_key, endpoint, bucket,
+      # region}) come from Doppler k8s-at-home/min into this process's environment
+      # only: nothing is written to disk or printed. `copy` never deletes.
+      - cmd: |
+          set -eu -o pipefail
+          src=$(doppler secrets get "{{.SRC}}" -p k8s-at-home -c min --plain)
+          dst=$(doppler secrets get "{{.DST}}" -p k8s-at-home -c min --plain)
+          j() { jq -er ".$2" <<<"$1"; }
+
+          # MinIO's endpoint is host:port, Garage's a full URL.
+          export RCLONE_CONFIG_SRC_TYPE=s3 RCLONE_CONFIG_SRC_PROVIDER=Minio
+          export RCLONE_CONFIG_SRC_ENDPOINT="http://$(j "$src" endpoint)"
+          export RCLONE_CONFIG_SRC_ACCESS_KEY_ID="$(j "$src" application_key_id)"
+          export RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY="$(j "$src" application_key)"
+
+          export RCLONE_CONFIG_DST_TYPE=s3 RCLONE_CONFIG_DST_PROVIDER=Other
+          export RCLONE_CONFIG_DST_ENDPOINT="$(j "$dst" endpoint)"
+          export RCLONE_CONFIG_DST_REGION="$(j "$dst" region)"
+          export RCLONE_CONFIG_DST_FORCE_PATH_STYLE=true
+          export RCLONE_CONFIG_DST_NO_CHECK_BUCKET=true # the key can't create buckets
+          export RCLONE_CONFIG_DST_ACCESS_KEY_ID="$(j "$dst" application_key_id)"
+          export RCLONE_CONFIG_DST_SECRET_ACCESS_KEY="$(j "$dst" application_key)"
+
+          from="src:$(j "$src" bucket)" to="dst:$(j "$dst" bucket)"
+          case "{{.MODE}}" in
+            copy)  rclone copy --stats-one-line -P "$from" "$to" ;;
+            check) rclone check --one-way "$from" "$to" ;;
+            size)  rclone size "$from"; rclone size "$to" ;;
+          esac
+
+  copy:
+    desc: "Temporary: copy a MinIO bucket to its Garage bucket, never deleting (SRC=<MINIO_KEY> DST=<GARAGE_KEY>)"
+    requires:
+      vars:
+        - SRC
+        - DST
+    cmds:
+      - task: rclone
+        vars: {MODE: copy, SRC: "{{.SRC}}", DST: "{{.DST}}"}
+
+  check:
+    desc: "Temporary: check every MinIO object exists in the Garage bucket (SRC=<MINIO_KEY> DST=<GARAGE_KEY>)"
+    requires:
+      vars:
+        - SRC
+        - DST
+    cmds:
+      - task: rclone
+        vars: {MODE: check, SRC: "{{.SRC}}", DST: "{{.DST}}"}
+
+  size:
+    desc: "Temporary: show object count and size of the MinIO and Garage buckets (SRC=<MINIO_KEY> DST=<GARAGE_KEY>)"
+    requires:
+      vars:
+        - SRC
+        - DST
+    cmds:
+      - task: rclone
+        vars: {MODE: size, SRC: "{{.SRC}}", DST: "{{.DST}}"}
