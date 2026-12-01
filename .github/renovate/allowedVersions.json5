@@ -14,5 +14,10 @@
       versioning: "regex:^distroless-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
       allowedVersions: "/^distroless-v1\\.39\\.\\d+$/",
     },
+    {
+      description: "flate 0.8.1's changed-only diff fails on both sides for a kube-prometheus-stack values change (HelmRelease rook-ceph/rook-ceph not found; flate#1736), so it is skipped. CI pins 0.8.0 with the action's version input in .github/workflows/flate-mini.yaml, which Renovate doesn't track: when a later release is proposed here, check its diff on such a change, then bump that input too and drop this rule.",
+      matchPackageNames: ["home-operations/flate", "github:home-operations/flate"],
+      allowedVersions: "!/^v?0\\.8\\.1$/",
+    },
   ],
 }
