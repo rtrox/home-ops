@@ -221,8 +221,8 @@ jobs:
                 printf '\n> [!IMPORTANT]\n> **Waiting for approval** in `tofu-apply-gated`: %s.\n' "$reason" >> "$summary"
               else
                 is_gated=false
-                tf_comment_line "$stack" "applying now" "in tofu-apply (no destroys, replaces or forgets)" tofu-apply >> "$lines"
-                printf '\nNo destroys, replaces or forgets: applies straight away in `tofu-apply`.\n' >> "$summary"
+                tf_comment_line "$stack" "applying now" "in tofu-apply (nothing that needs approval)" tofu-apply >> "$lines"
+                printf '\nNothing that needs approval (no destroys, replaces, forgets or creates of a type in TF_GATE_ON_CREATE): applies straight away in `tofu-apply`.\n' >> "$summary"
               fi
               matrix=$(jq -c --arg stack "$stack" --argjson gated "$is_gated" --arg hash "$(tf_summary_hash "$out/plan.log")" \
                 '. + [{stack: $stack, gated: $gated, hash: $hash}]' <<<"$matrix")
