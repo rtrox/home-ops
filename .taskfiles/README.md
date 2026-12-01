@@ -242,7 +242,7 @@ Tasks for interacting with Volsync backups using restic.
 Open a shell with the restic credentials in its environment (nothing is printed).
 
 ```bash
-# MinIO backend (default)
+# Garage backend (default)
 task volsync:restic-shell APP=qbittorrent NAMESPACE=downloads
 
 # B2 backend
@@ -257,7 +257,7 @@ restic ls latest
 |----------|---------|-------------|
 | `APP` | (required) | Application name |
 | `NAMESPACE` | (required) | Kubernetes namespace |
-| `BACKEND` | `minio` | Backup backend: `minio` or `b2` |
+| `BACKEND` | `garage` | Backup backend: `garage` or `b2` |
 
 ### `volsync:snapshots`
 

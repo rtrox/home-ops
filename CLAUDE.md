@@ -414,7 +414,7 @@ postBuild:
 **Backup Backends:**
 
 - **B2 (Backblaze)**: Daily backups, 7-day retention
-- **MinIO**: Hourly backups, 24h/7d/5w retention
+- **Garage** (on the NAS): Hourly backups, 24h/7d/5w retention. Secret `${APP}-volsync-garage-secret` from Doppler `VOLSYNC_LOCAL_BUCKET`; the mover gets `AWS_DEFAULT_REGION=garage` from it
 - Both use Restic with S3 protocol
 
 ### Gateway API Pattern
@@ -492,7 +492,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 
 ### Volsync Strategy (PRIMARY MECHANISM)
 
-- **Dual-backend**: B2 (daily) + MinIO (hourly)
+- **Dual-backend**: B2 (daily) + Garage (hourly)
 - **Cache storage**: openebs-hostpath (4Gi per app)
 - **Source storage**: ceph-block with snapshots
 - **Restoration**: Manual trigger via `restore-once` annotation

@@ -14,12 +14,12 @@ tasks:
     desc: Open a shell with restic credentials for a Volsync backup in its environment
     requires: *default-requires
     vars:
-      BACKEND: '{{.BACKEND | default "minio"}}'
+      BACKEND: '{{.BACKEND | default "garage"}}'
     interactive: true
     preconditions:
       - which kubectl
-      - sh: test "{{.BACKEND}}" = "minio" -o "{{.BACKEND}}" = "b2"
-        msg: "BACKEND must be 'minio' or 'b2'"
+      - sh: test "{{.BACKEND}}" = "garage" -o "{{.BACKEND}}" = "b2"
+        msg: "BACKEND must be 'garage' or 'b2'"
       - sh: kubectl get secret "{{.APP}}-volsync-{{.BACKEND}}-secret" -n "{{.NAMESPACE}}" >/dev/null 2>&1
         msg: "Secret '{{.APP}}-volsync-{{.BACKEND}}-secret' not found in namespace '{{.NAMESPACE}}'"
     silent: true
@@ -33,6 +33,9 @@ tasks:
         AWS_ACCESS_KEY_ID="$(get AWS_ACCESS_KEY_ID)"
         AWS_SECRET_ACCESS_KEY="$(get AWS_SECRET_ACCESS_KEY)"
         export RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+        # Garage needs its region; the b2 secrets have none
+        AWS_DEFAULT_REGION="$(kubectl get secret "${SECRET_NAME}" -n "{{.NAMESPACE}}" -o 'jsonpath={.data.AWS_DEFAULT_REGION}' | base64 -d)"
+        if [ -n "${AWS_DEFAULT_REGION}" ]; then export AWS_DEFAULT_REGION; else unset AWS_DEFAULT_REGION; fi
         # Print only the host part of the repository, never a credential
         REPO_HOST="$(printf '%s' "${RESTIC_REPOSITORY}" | sed -E 's#^[a-z0-9]+:##; s#^[a-z0-9]+://##; s#^[^@/]*@##; s#/.*##')"
         echo "restic credentials loaded for repository host ${REPO_HOST}; type exit to leave"
@@ -42,13 +45,13 @@ tasks:
     desc: List restic snapshots for a Volsync backup
     requires: *default-requires
     vars:
-      BACKEND: '{{.BACKEND | default "minio"}}'
+      BACKEND: '{{.BACKEND | default "garage"}}'
     preconditions:
       - which kubectl
       - sh: mise exec -- restic version >/dev/null 2>&1
         msg: "restic not found: run mise install"
-      - sh: test "{{.BACKEND}}" = "minio" -o "{{.BACKEND}}" = "b2"
-        msg: "BACKEND must be 'minio' or 'b2'"
+      - sh: test "{{.BACKEND}}" = "garage" -o "{{.BACKEND}}" = "b2"
+        msg: "BACKEND must be 'garage' or 'b2'"
     cmds:
       - task: _with-restic-env
         vars:
@@ -61,7 +64,7 @@ tasks:
     desc: List files in the latest snapshot
     requires: *default-requires
     vars:
-      BACKEND: '{{.BACKEND | default "minio"}}'
+      BACKEND: '{{.BACKEND | default "garage"}}'
       SNAPSHOT: '{{.SNAPSHOT | default "latest"}}'
     preconditions:
       - which kubectl
@@ -79,7 +82,7 @@ tasks:
     desc: Show repository statistics
     requires: *default-requires
     vars:
-      BACKEND: '{{.BACKEND | default "minio"}}'
+      BACKEND: '{{.BACKEND | default "garage"}}'
     preconditions:
       - which kubectl
       - sh: mise exec -- restic version >/dev/null 2>&1
@@ -96,7 +99,7 @@ tasks:
     desc: Remove stale locks from the repository
     requires: *default-requires
     vars:
-      BACKEND: '{{.BACKEND | default "minio"}}'
+      BACKEND: '{{.BACKEND | default "garage"}}'
     preconditions:
       - which kubectl
       - sh: mise exec -- restic version >/dev/null 2>&1
@@ -128,4 +131,7 @@ tasks:
         AWS_ACCESS_KEY_ID="$(get AWS_ACCESS_KEY_ID)"
         AWS_SECRET_ACCESS_KEY="$(get AWS_SECRET_ACCESS_KEY)"
         export RESTIC_REPOSITORY RESTIC_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+        # Garage needs its region; the b2 secrets have none
+        AWS_DEFAULT_REGION="$(kubectl get secret "${SECRET_NAME}" -n "{{.NAMESPACE}}" -o 'jsonpath={.data.AWS_DEFAULT_REGION}' | base64 -d)"
+        if [ -n "${AWS_DEFAULT_REGION}" ]; then export AWS_DEFAULT_REGION; else unset AWS_DEFAULT_REGION; fi
         mise exec -- {{.RESTIC_CMD}}
