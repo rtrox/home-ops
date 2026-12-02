@@ -214,8 +214,8 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
      export AWS_ACCESS_KEY_ID="$(printf %s "$KOPIA_LOCAL_BUCKET" | jq -r .application_key_id)"
      export AWS_SECRET_ACCESS_KEY="$(printf %s "$KOPIA_LOCAL_BUCKET" | jq -r .application_key)"
      dir="$(mktemp -d)"
-     kopia --config-file="$dir/repository.config" --persist-credentials=false \
-       repository create s3 --bucket=kopia \
+     kopia --config-file="$dir/repository.config" \
+       repository create s3 --no-persist-credentials --bucket=kopia \
        --endpoint=s3.nas.rtrox.io:3900 --disable-tls --region=garage \
        --override-username=kopia --override-hostname=nas
      rm -rf "$dir"
@@ -225,7 +225,14 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
    Then let the container connect on its next restart (or restart the app),
    and check the result with
    `docker exec ix-kopia-kopia-1 kopia maintenance info`. The owner should be
-   `kopia@nas`.
+   `kopia@nas`. Before the first backup, turn on compression (new
+   repositories have none) and check Garage behaves as Kopia expects (it
+   writes and deletes its own test objects):
+
+   ```sh
+   docker exec ix-kopia-kopia-1 kopia policy set --global --compression=zstd
+   docker exec ix-kopia-kopia-1 kopia repository validate-provider
+   ```
 7. **Add users**, one per `user@host` that backs up. Each command prompts
    for that user's password:
 
