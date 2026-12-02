@@ -296,11 +296,36 @@ Kopia Repository Server, with the same URL, port included. The web UI
    `kopia snapshot list --all`. This is the recovery path if the server is
    gone.
 
+### Off-site copy
+
+`kopia_offsite.tf` and the cluster job `terraform/kopia-offsite`
+(`cluster-apps/mini/terraform/kopia-offsite`) copy the repository's raw objects
+(Garage bucket `kopia`) to the B2 bucket `nas-rtrox-io-kopia-offsite` nightly at
+11:00 UTC (3 AM PST, 4 AM PDT), with
+`rclone sync`, so no repository password is involved. The first run is the full
+seed. The job reads Garage with its own read-only key (`kopia-offsite`; the
+server's key stays the only writer) and refuses to run if the source is empty
+or under half the size of the copy, and bounds how many files one run may hide
+(about 10% of the copy, at least 100). Doppler `KOPIA_OFFSITE`
+(`k8s-at-home/min`) holds both sides; a healthchecks.io check watches it.
+
+It is a sync, because Kopia maintenance deletes unused pack files and the copy
+follows. The bucket has no age-based rule (pack files stay live for years), and
+the job's B2 key has no `deleteFiles`, so a deletion is a hide. Retention is
+the bucket's versioning: a hidden or overwritten version is deleted 30 days
+later (no Object Lock). A bad sync is recoverable for 30 days.
+
+**Gap:** a stolen job key can hide every file in the copy. They stay
+recoverable from their versions for 30 days.
+
+**Restore:** the read-only key is `KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET`
+(`hosts-at-home/prd`). Point Kopia at it with `kopia repository connect b2`
+(bucket, key ID, key, and the repository password), or copy the bucket back to
+Garage with `rclone copy` first. If a sync hid files, restore the hidden
+versions within 30 days.
+
 ### Left out of the trial
 
-- **Off-site copy:** the repository lives only on the NAS's Garage. There is
-  no B2 copy (Kopia's `repository sync-to`, or an rclone copy like
-  `cnpg-offsite`).
 - **Per-device freshness:** nothing alerts when a device stops backing up.
   Clients only snapshot while powered on, and a per-device check (an
   after-snapshot action pinging healthchecks.io) would need setting up on
