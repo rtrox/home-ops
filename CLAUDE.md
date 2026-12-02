@@ -452,7 +452,7 @@ components:
 
 ### CloudNativePG & Valkey (`database` namespace)
 
-Shared, cluster-wide database infra for apps that need Postgres or a Redis-compatible cache, in `cluster-apps/mini/database/`. Rebuilt from Chongus's git history (see the note in Overview), adjusted for Mini's Doppler/MinIO conventions.
+Shared, cluster-wide database infra for apps that need Postgres or a Redis-compatible cache, in `cluster-apps/mini/database/`. Rebuilt from Chongus's git history (see the note in Overview), adjusted for Mini's Doppler and Garage conventions.
 
 - **CloudNativePG operator** (`cloudnative-pg/app/`): installed via its own OCI Helm chart (`oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg`), `crds.create: true`. Its ExternalSecrets make `cloudnative-pg-secret` (the Postgres superuser, `CNPG_ROOT_CREDENTIALS` -- `username`/`password`) and `cloudnative-pg-garage-secret` (the WAL/base-backup Garage bucket, `CNPG_LOCAL_BUCKET`: `endpoint` (a full URL)/`bucket`/`region`/`application_key_id`/`application_key`, written by the `clusters/mini` stack). The bucket has its own Secret so the cluster Kustomization's `substituteFrom` fails and retries until it exists, instead of rendering stale values.
 - **Barman Cloud plugin** (`cloudnative-pg-barman-plugin/`, HelmRelease `plugin-barman-cloud`): backups and WAL archiving go through the CNPG-I Barman Cloud plugin, not CNPG's in-tree `spec.backup.barmanObjectStore` (deprecated, removed in CNPG 1.32.0). It must run in the operator's namespace (`database`), and its chart creates a self-signed cert-manager `Issuer` + client/server `Certificate`s for the operator<->plugin mTLS, so it depends on both `cloudnative-pg` and `cert-manager`. It injects a `plugin-barman-cloud` sidecar into every instance pod; that sidecar's resources come from the ObjectStore's `instanceSidecarConfiguration`, not the HelmRelease.
@@ -553,7 +553,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Retention**: 14 days local, long-term via Thanos
 - **Storage**: 55Gi ceph-block
 - **Scrape interval**: 1m
-- **Thanos**: S3 backend (MinIO) with compression
+- **Thanos**: S3 backend (Garage on the NAS) with compression
 - **Resources**: 100m CPU request, 2Gi memory limit
 
 ### Components
