@@ -39,7 +39,10 @@ tasks:
         # Print only the host part of the repository, never a credential
         REPO_HOST="$(printf '%s' "${RESTIC_REPOSITORY}" | sed -E 's#^[a-z0-9]+:##; s#^[a-z0-9]+://##; s#^[^@/]*@##; s#/.*##')"
         echo "restic credentials loaded for repository host ${REPO_HOST}; type exit to leave"
-        exec mise exec -- "${SHELL:-sh}"
+        # Read the terminal directly and force -i: task may not hand the shell a
+        # TTY on stdin, and a shell without one reads EOF and exits at once.
+        if ! { : </dev/tty; } 2>/dev/null; then echo "volsync: restic-shell needs a terminal; run it from one" >&2; exit 1; fi
+        exec mise exec -- "${SHELL:-sh}" -i </dev/tty
 
   snapshots:
     desc: List restic snapshots for a Volsync backup
@@ -111,6 +114,49 @@ tasks:
           NAMESPACE: "{{.NAMESPACE}}"
           BACKEND: "{{.BACKEND}}"
           RESTIC_CMD: "restic unlock"
+
+  check:
+    desc: "Check a repository's structure with restic check (READ_DATA=5% also reads that share of the data)"
+    requires: *default-requires
+    vars:
+      BACKEND: '{{.BACKEND | default "garage"}}'
+      READ_DATA: '{{.READ_DATA | default ""}}'
+    preconditions:
+      - which kubectl
+      - sh: mise exec -- restic version >/dev/null 2>&1
+        msg: "restic not found: run mise install"
+      - sh: test "{{.BACKEND}}" = "garage" -o "{{.BACKEND}}" = "b2"
+        msg: "BACKEND must be 'garage' or 'b2'"
+    cmds:
+      - task: _with-restic-env
+        vars:
+          APP: "{{.APP}}"
+          NAMESPACE: "{{.NAMESPACE}}"
+          BACKEND: "{{.BACKEND}}"
+          RESTIC_CMD: "restic check{{if .READ_DATA}} --read-data-subset={{.READ_DATA}}{{end}}"
+
+  check-all:
+    desc: "Run restic check on every app's repository for one backend (from its ReplicationSources), then list any that failed"
+    vars:
+      BACKEND: '{{.BACKEND | default "garage"}}'
+    preconditions:
+      - which kubectl jq
+      - sh: test "{{.BACKEND}}" = "garage" -o "{{.BACKEND}}" = "b2"
+        msg: "BACKEND must be 'garage' or 'b2'"
+    silent: true
+    cmds:
+      - |
+        set -u -o pipefail
+        failed=""
+        apps=$(kubectl get replicationsource -A -o json | jq -r --arg s "-{{.BACKEND}}" \
+          '.items[] | select(.metadata.name | endswith($s)) | "\(.metadata.namespace) \(.metadata.name | rtrimstr($s))"')
+        while read -r ns app; do
+          [ -n "$app" ] || continue
+          echo "== ${ns}/${app}"
+          task volsync:check APP="$app" NAMESPACE="$ns" BACKEND="{{.BACKEND}}" </dev/null || failed="$failed ${ns}/${app}"
+        done <<<"$apps"
+        if [ -n "$failed" ]; then echo "restic check failed for:$failed" >&2; exit 1; fi
+        echo "restic check passed for every {{.BACKEND}} repository"
 
   _with-restic-env:
     internal: true
