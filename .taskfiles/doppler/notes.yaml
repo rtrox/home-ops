@@ -228,6 +228,10 @@ tf-at-home:
     what: "The truenas stack's Cloudflare token: the real token in prd and ci-apply; the shared read-only CI token in ci"
     written_by: "foundation"
     read_by: "truenas"
+  CLOUDFLARE_KOPIA_ACME_TOKEN:
+    what: "Cloudflare token for Kopia's Traefik DNS-01 (kopia.nas.rtrox.io): the real token in prd, ci and ci-apply, since it's part of the app's compose"
+    written_by: "foundation"
+    read_by: "truenas (into the Kopia app)"
   CLOUDFLARE_USER_ID:
     what: "The owner's Cloudflare user ID"
     written_by: "by hand (Cloudflare)"
@@ -325,6 +329,14 @@ hosts-at-home:
     what: "GitHub App that registers the runner"
     written_by: "by hand (GitHub)"
     read_by: "the github-runner role"
+  KOPIA:
+    what: "Kopia server: repository password (losing it loses every backup; Bitwarden copy), web UI and control API passwords"
+    written_by: "truenas"
+    read_by: "the Kopia app (via its compose); the owner, to create the repository and connect clients"
+  KOPIA_LOCAL_BUCKET:
+    what: "Garage bucket and key for the Kopia repository"
+    written_by: "truenas"
+    read_by: "the Kopia app (via its compose); the owner, to create or open the repository directly"
   PVE_ACME_EMAIL:
     what: "Proxmox's ACME account email"
     written_by: "by hand"
