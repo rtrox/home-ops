@@ -41,3 +41,19 @@ spec:
         - 172.30.99.2:53 # ns2
         - 172.30.99.10:53 # VIP
         - 172.21.99.1:53 # dns-a1 (apartment, Proxmox VM)
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
+# HTTPS endpoints behind a login: up if TLS works and the server answers,
+# including 401. Also feeds BlackboxCertExpiringSoon (helmrelease.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: https-endpoints
+spec:
+  module: https_auth
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - https://kopia.nas.rtrox.io # Kopia repository server (Traefik on the NAS)
