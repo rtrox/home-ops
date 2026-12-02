@@ -63,6 +63,10 @@ locals {
   # The UI's basic-auth user (KOPIA_SERVER_USERNAME). Not a secret.
   kopia_ui_username = "admin"
 
+  # Kopia's Prometheus metrics (see kopia_start); the cluster scrapes
+  # kopia.nas.rtrox.io on this port.
+  kopia_metrics_port = 51516
+
   # Connect if not connected, then serve. `repository status` fails when
   # there's no config yet (or it can't open the repository); `connect` then
   # opens the existing repository or fails, and the container restarts. Never
@@ -84,6 +88,10 @@ locals {
     join(" ", [
       "exec kopia server start",
       "--address=0.0.0.0:51515",
+      # Prometheus metrics (server internals: uploads, cache, errors, Go
+      # runtime), plain HTTP and unauthenticated, published on app_address
+      # for the cluster's Prometheus (ScrapeConfig `kopia`). Nothing secret.
+      "--metrics-listen-addr=0.0.0.0:${local.kopia_metrics_port}",
       # Kopia's gRPC needs TLS (`--insecure` doesn't work for clients): a
       # self-signed certificate generated in memory at each start. Only
       # Traefik sees it, over the compose network (see the serversTransport).
@@ -147,6 +155,9 @@ locals {
           KOPIA_SERVER_PASSWORD         = sensitive(random_password.kopia_server.result)
           KOPIA_SERVER_CONTROL_PASSWORD = sensitive(random_password.kopia_server_control.result)
         }
+        ports = [
+          "${local.kopia_app_address}:${local.kopia_metrics_port}:${local.kopia_metrics_port}",
+        ]
         volumes = [
           "${truenas_dataset.kopia.mount_point}:/data",
         ]

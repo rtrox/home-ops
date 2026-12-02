@@ -261,6 +261,19 @@ Kopia Repository Server, with the same URL, port included. The web UI
 (`https://kopia.nas.rtrox.io`) logs in as `KOPIA.server_username` /
 `server_password`.
 
+### Monitoring
+
+- **Metrics:** `kopia server start --metrics-listen-addr`, published on
+  `172.21.1.13:51516` (plain HTTP, no auth; server internals only), scraped
+  by the cluster (ScrapeConfig `kopia` in
+  `cluster-apps/mini/observability/scrape-configs`). `KopiaServerDown` fires
+  when the scrape fails for 15 minutes.
+- **Endpoint and certificate:** a blackbox probe of
+  `https://kopia.nas.rtrox.io` (module `https_auth`: a 401 from the web UI's
+  login counts as up, but it must be TLS). `BlackboxProbeFailed` fires when
+  it's down; `BlackboxCertExpiringSoon` when the certificate has less than
+  14 days left, which catches a failed Traefik renewal.
+
 ### Trial checklist
 
 1. **gRPC through Traefik works.** This is the first thing to prove: Kopia's
@@ -287,9 +300,10 @@ Kopia Repository Server, with the same URL, port included. The web UI
 - **Off-site copy:** the repository lives only on the NAS's Garage. There is
   no B2 copy (Kopia's `repository sync-to`, or an rclone copy like
   `cnpg-offsite`).
-- **Monitoring:** no metrics scrape, no blackbox probe of
-  `kopia.nas.rtrox.io`, no alert on stale snapshots or a failed certificate
-  renewal.
+- **Per-device freshness:** nothing alerts when a device stops backing up.
+  Clients only snapshot while powered on, and a per-device check (an
+  after-snapshot action pinging healthchecks.io) would need setting up on
+  every machine, so it was left out.
 - **Users as code:** users are added by hand.
 
 ## Rotating a credential

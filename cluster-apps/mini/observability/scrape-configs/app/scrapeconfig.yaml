@@ -24,3 +24,17 @@ spec:
     - targets:
         - ns1.rtrox.io:80
         - ns2.rtrox.io:80
+---
+# Kopia repository server on the NAS (terraform/stacks/truenas/kopia.tf):
+# server internals only (uploads, cache, errors, Go runtime), plain HTTP on
+# the NAS's app address. Not per-device backup freshness.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: kopia
+spec:
+  scheme: HTTP
+  metricsPath: /metrics
+  staticConfigs:
+    - targets:
+        - kopia.nas.rtrox.io:51516

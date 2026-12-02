@@ -1,0 +1,20 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kopia
+spec:
+  groups:
+    - name: kopia
+      rules:
+        - alert: KopiaServerDown
+          expr: |-
+            up{job="scrapeConfig/observability/kopia"} == 0
+            or absent(up{job="scrapeConfig/observability/kopia"})
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              The Kopia repository server on the NAS isn't answering its metrics scrape; desktop backups can't run
