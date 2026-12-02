@@ -3,9 +3,9 @@
 # blocks and Sure's uploads. Same names as their MinIO buckets, one key each
 # (named after its bucket) with read and write on that bucket only.
 #
-# Each bucket's Doppler secret is a backend-neutral key (*_LOCAL_BUCKET). The
-# consumers still read the *_MINIO_BUCKET keys until their cutovers; nothing
-# reads these yet. Garage's layout (nodes, capacity) is not in Terraform.
+# Each bucket's Doppler secret is a backend-neutral key (*_LOCAL_BUCKET), read
+# by its consumer since the phase 4 cutovers: volsync, CNPG, Thanos and Sure.
+# Garage's layout (nodes, capacity) is not in Terraform.
 #
 # Applied from the laptop (the stack is ci-skip). The garage provider reaches
 # the admin API on the NAS, which CI's runner can't yet.

@@ -1,0 +1,25 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Container images pinned in Terraform stacks, e.g. TrueNAS custom apps (tag and digest bumped together)",
+      managerFilePatterns: ["/^terraform/stacks/.+\\.tf$/"],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>\\S+)\\n\\s*\\w+\\s*=\\s*"(?<depName>[^:"\\s]+):(?<currentValue>[^@"\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"',
+      ],
+      datasourceTemplate: "docker",
+    },
+  ],
+  packageRules: [
+    {
+      // Merging under terraform/ applies every ci-apply stack, and truenas is
+      // one: an automerged image bump would restart that app (Garage holds
+      // every bucket) with no one watching. Review and merge these by hand.
+      description: "Never automerge container images pinned in Terraform",
+      matchDatasources: ["docker"],
+      matchFileNames: ["terraform/**"],
+      automerge: false,
+    },
+  ],
+}
