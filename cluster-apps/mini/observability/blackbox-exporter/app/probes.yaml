@@ -23,7 +23,8 @@ spec:
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # Ansible-managed DNS servers (ansible/README.md, inventory/hosts.yaml),
-# probed by IP so the check doesn't depend on DNS. 172.30.99.10 is the keepalived VIP clients use.
+# probed by IP so the check doesn't depend on DNS. 172.30.99.10 is the
+# keepalived VIP clients use.
 # Failures alert through BlackboxProbeFailed (helmrelease.yaml).
 apiVersion: monitoring.coreos.com/v1
 kind: Probe
