@@ -249,10 +249,9 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
                 err(f"{ml}: {a} is outside VLAN {m['vlan']} ({x[0]})")
             if a:
                 moves.append((a, hname))
-            # The alias moves with the host, or the move silently drops it. A
-            # warning, not an error, while a destination is still undecided.
+            # The alias moves with the host, or the move silently drops it.
             if ("app_address" in h) != ("app_address" in m):
-                warnings.append(f"{ml}: app_address is set on only one of the host and its moves_to")
+                err(f"{ml}: app_address must be set on both the host and its moves_to, or neither")
             if "app_address" in m:
                 a = addr(m["app_address"], f"{ml}.app_address")
                 if a and x and a not in x[0]:

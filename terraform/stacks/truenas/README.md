@@ -144,11 +144,20 @@ never share an address or port.
   server_username, server_password, server_control_password}`, generated
   here and passed to the container as environment.
   **Losing `repository_password` loses every backup.** The owner keeps a
-  Bitwarden copy; update it if the password ever changes.
+  Bitwarden copy (first-time setup, step 5).
   `random_password.kopia_repository` is `prevent_destroy`, so a `-replace`
-  is refused (a new value would not open the existing repository). To change
-  it, run `kopia repository change-password` first, then bring Terraform's
-  value in line (a deliberate, laptop-only job).
+  is refused (a new value would not open the existing repository).
+  **Changing the repository password isn't supported.** `kopia repository
+  change-password` would leave the server's `KOPIA_PASSWORD` on the old
+  value. Importing a chosen value back into the `random_password` comes in
+  with the provider's import defaults (`special = true`), which differ from
+  this config and force a replace that `prevent_destroy` refuses. If it ever
+  must change, plan it as its own task (a new repository, or reworking this
+  resource).
+- **The Garage key is on disk in plaintext:** Kopia's `connect` stores the
+  S3 access key and secret in `repository.config` on `zippy/kopia`, unlike
+  the repository password, which it doesn't persist
+  (`KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=false`).
 - **Identity:** the server connects as `kopia@nas`
   (`--override-username`/`--override-hostname`). That is the repository's
   maintenance owner: only one `user@host` runs maintenance, and it should be
@@ -188,8 +197,14 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
    This stack's plans fail until it exists.
 4. **Apply this stack** (merge the PR; CI applies it). That creates the
    bucket, key, datasets, app, record and Doppler secrets. The kopia
-   container restarts in a loop until step 5.
-5. **Create the repository, once,** from the laptop, as the server's identity
+   container restarts in a loop until step 6.
+   Check Traefik's first-start log (`docker logs ix-kopia-traefik-1`) for an
+   `acme.json` permissions error (it must be writable by 568 and mode 600)
+   and for the certificate being obtained.
+5. **Copy the repository password to Bitwarden:** `repository_password` from
+   Doppler `hosts-at-home/prd` `KOPIA`. Do this before any backup exists:
+   it's the only other copy.
+6. **Create the repository, once,** from the laptop, as the server's identity
    (so `kopia@nas` is the maintenance owner), with a throwaway config so the
    laptop's own Kopia config is untouched:
 
@@ -211,7 +226,7 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
    and check the result with
    `docker exec ix-kopia-kopia-1 kopia maintenance info`. The owner should be
    `kopia@nas`.
-6. **Add users**, one per `user@host` that backs up. Each command prompts
+7. **Add users**, one per `user@host` that backs up. Each command prompts
    for that user's password:
 
    ```sh
@@ -253,7 +268,7 @@ Kopia Repository Server, with the same URL. The web UI
    Mount in KopiaUI) and copying files out.
 5. **Open the repository directly from Garage, without the server:** the
    same `repository connect s3` flags as the server, with a throwaway config
-   (step 5's command, with `connect` instead of `create`). Then
+   (step 6's command, with `connect` instead of `create`). Then
    `kopia snapshot list --all`. This is the recovery path if the server is
    gone.
 

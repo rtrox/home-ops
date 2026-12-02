@@ -3,7 +3,7 @@
 Source of truth for addressing, replacing the "Home Network VLANs & Addresses" spreadsheet.
 
 - [`sites.yaml`](sites.yaml): sites (house, apartment, and the two free blocks), their VLANs, subnets, DHCP ranges, IPv6 prefixes, cluster pod ranges, LoadBalancer pools and firewall rules.
-- [`hosts.yaml`](hosts.yaml): hosts in Ansible's YAML inventory format. Every host has `site` and `vlan` (keys into `sites.yaml`), and where known `address`, `subnet` and `dns_name`. `app_address` is a second address on the same interface (an alias, e.g. the NAS's address for its apps), checked like `address` and set in `moves_to` too. Hosts in the `unmanaged` group need DNS but don't run Ansible plays; plays targeting `all` exclude it.
+- [`hosts.yaml`](hosts.yaml): hosts in Ansible's YAML inventory format. Every host has `site` and `vlan` (keys into `sites.yaml`), and where known `address`, `subnet` and `dns_name`. `app_address` is a second address on the same interface (an alias, e.g. the NAS's address for its apps), checked like `address`. A host with both `app_address` and `moves_to` must set `app_address` in `moves_to` too (an error otherwise). Hosts in the `unmanaged` group need DNS but don't run Ansible plays; plays targeting `all` exclude it.
 - [`schema/`](schema): JSON Schemas for both files.
 - [`check.py`](check.py): the validator. Beyond the schemas it enforces that each address is inside its VLAN's CIDR and its subnet, that subnets sit inside their VLAN and don't overlap, that every site block lies inside the `supernet`, that each reserved LoadBalancer address (and its `moves_to`) is inside its pool, and that addresses, `moves_to` destinations and DNS names are unique.
 

@@ -236,8 +236,8 @@ module "garage_kopia" {
 
 # The repository password encrypts every backup. **Losing it loses every
 # backup**; the owner keeps a Bitwarden copy. prevent_destroy refuses a
-# `-replace`: a new value wouldn't open the existing repository (changing it
-# is `kopia repository change-password`, README.md). No symbols in any of
+# `-replace`: a new value wouldn't open the existing repository. Changing it
+# isn't supported (README.md, "Kopia (trial)"). No symbols in any of
 # these: Compose would treat a `$` as interpolation.
 resource "random_password" "kopia_repository" {
   length  = 48
@@ -271,6 +271,13 @@ resource "truenas_app" "kopia" {
         !strcontains(coalesce(local.kopia_app_address, ":"), ":")
       )
       error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
+    }
+    # A precondition, not a validation: the variable is generated
+    # (_providers.tf). An empty token would start Traefik without DNS-01.
+    precondition {
+      # nonsensitive on the boolean only, never the token.
+      condition     = nonsensitive(length(trimspace(var.kopia_acme_cloudflare_token)) > 0)
+      error_message = "kopia_acme_cloudflare_token is empty: apply foundation first (CLOUDFLARE_KOPIA_ACME_TOKEN in tf-at-home)."
     }
   }
 
