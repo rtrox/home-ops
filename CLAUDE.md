@@ -513,7 +513,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 
 ### Kopia off-site
 
-- **Off-site copy**: nightly rclone `sync` (`terraform/kopia-offsite`, 11:00 UTC) of the Kopia repository's Garage bucket `kopia` (raw objects, no repository password) to B2 `nas-rtrox-io-kopia-offsite`, monitored by a healthchecks.io cron check. Sync, because Kopia maintenance deletes unused packs; no age-based rule (packs stay live for years). The job's B2 key has no `deleteFiles`, so deletions are hides, and the lifecycle rule deletes hidden or overwritten versions 30 days later. Source key is read-only. Guards: refuses an empty source or one under 50% of the copy, and `--max-delete` is ~10% of the copy. Stack: `terraform/stacks/truenas/kopia_offsite.tf`
+- **Off-site copy**: nightly rclone `sync` (`terraform/kopia-offsite`, 11:00 UTC) of the Kopia repository's Garage bucket `kopia` (raw objects, no repository password) to B2 `nas-rtrox-io-kopia-offsite`, monitored by a healthchecks.io cron check; its credentials are Doppler `KOPIA_OFFSITE` in `k8s-at-home/min-ci` (read via `doppler-ci`). Sync, because Kopia maintenance deletes unused packs; no age-based rule (packs stay live for years). The job's B2 key has no `deleteFiles`, so deletions are hides, and the lifecycle rule deletes hidden or overwritten versions 30 days later. Source key is read-only. Guards: refuses an empty source or one under 50% of the copy, and `--max-delete` is ~10% of the copy. Stack: `terraform/stacks/truenas/kopia_offsite.tf`
 
 ### OpenTofu state history
 

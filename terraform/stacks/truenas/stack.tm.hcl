@@ -20,7 +20,7 @@ stack {
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
   providers      = ["backblaze", "cloudflare", "garage", "truenas"]
-  doppler_writes = ["hosts-at-home/prd", "k8s-at-home/min"]
+  doppler_writes = ["hosts-at-home/prd", "k8s-at-home/min-ci"]
 
   # Its own Cloudflare token (foundation's truenas_token.tf): Zone Read and DNS
   # Write on rtrox.io, nothing else. The TrueNAS ACME tokens are foundation's

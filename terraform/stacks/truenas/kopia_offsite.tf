@@ -50,13 +50,14 @@ resource "garage_bucket_key" "kopia_offsite" {
 }
 
 # Read by cluster-apps/mini/terraform/kopia-offsite (ExternalSecret
-# kopia-offsite): the Garage source and the B2 destination, in one key since
-# the ESO Doppler provider ignores remoteRef.property.
+# kopia-offsite, through the doppler-ci store): the Garage source and the B2 destination, in one key since
+# the ESO Doppler provider ignores remoteRef.property. In min-ci, not min: CI
+# plans and applies this stack and holds no write token for min.
 resource "doppler_secret" "kopia_offsite" {
-  provider = doppler.k8s_at_home_min
+  provider = doppler.k8s_at_home_min_ci
 
   project = "k8s-at-home"
-  config  = "min"
+  config  = "min-ci"
   name    = "KOPIA_OFFSITE"
   value = jsonencode({
     src = {

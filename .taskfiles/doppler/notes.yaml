@@ -95,6 +95,10 @@ k8s-at-home:
     what: "healthchecks.io ping URLs, one field per check"
     written_by: "by hand (healthchecks.io)"
     read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, tofu-state-copy"
+  KOPIA_OFFSITE:
+    what: "Kopia off-site copy: read-only Garage source key and the B2 destination key (no delete) (min-ci)"
+    written_by: "truenas"
+    read_by: "terraform/kopia-offsite"
   MINECRAFT_RCON_PASSWORD:
     what: "Minecraft RCON password"
     written_by: "by hand (any random string)"
@@ -337,10 +341,6 @@ hosts-at-home:
     what: "Garage bucket and key for the Kopia repository"
     written_by: "truenas"
     read_by: "the Kopia app (via its compose); the owner, to create or open the repository directly"
-  KOPIA_OFFSITE:
-    what: "Kopia off-site copy: read-only Garage source key and the B2 destination key (no delete)"
-    written_by: "truenas"
-    read_by: "terraform/kopia-offsite"
   KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET:
     what: "Read-only B2 key for restoring the Kopia off-site copy"
     written_by: "truenas"

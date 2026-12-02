@@ -6,7 +6,7 @@ variable "doppler_write_token_hosts_at_home_prd" {
   sensitive = true
   type      = string
 }
-variable "doppler_write_token_k8s_at_home_min" {
+variable "doppler_write_token_k8s_at_home_min_ci" {
   sensitive = true
   type      = string
 }
@@ -15,8 +15,8 @@ provider "doppler" {
   doppler_token = var.doppler_write_token_hosts_at_home_prd
 }
 provider "doppler" {
-  alias         = "k8s_at_home_min"
-  doppler_token = var.doppler_write_token_k8s_at_home_min
+  alias         = "k8s_at_home_min_ci"
+  doppler_token = var.doppler_write_token_k8s_at_home_min_ci
 }
 variable "kopia_acme_cloudflare_token" {
   sensitive = true

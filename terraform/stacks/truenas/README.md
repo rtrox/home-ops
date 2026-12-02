@@ -307,7 +307,9 @@ seed. The job reads Garage with its own read-only key (`kopia-offsite`; the
 server's key stays the only writer) and refuses to run if the source is empty
 or under half the size of the copy, and bounds how many files one run may hide
 (about 10% of the copy, at least 100). Doppler `KOPIA_OFFSITE`
-(`k8s-at-home/min`) holds both sides; a healthchecks.io check watches it.
+(`k8s-at-home/min-ci`, read through the `doppler-ci` store, since CI applies
+this stack and holds no write token for `min`) holds both sides; a
+healthchecks.io check watches it.
 
 It is a sync, because Kopia maintenance deletes unused pack files and the copy
 follows. The bucket has no age-based rule (pack files stay live for years), and
