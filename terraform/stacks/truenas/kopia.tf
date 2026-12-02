@@ -1,11 +1,12 @@
 # Kopia repository server (trial), a TrueNAS custom app on the main NAS next
 # to Garage: the central server desktop backups connect to, replacing
-# Duplicacy. The trial is the server only: no off-site copy, no monitoring
-# (README.md, "Kopia").
+# Duplicacy. No off-site copy yet; monitoring is a metrics scrape and a
+# blackbox probe (README.md, "Monitoring").
 #
 # Two containers on the app's own compose network:
-#   kopia    `kopia server start` on :51515 (HTTPS and gRPC). Not published on
-#            the host: only Traefik reaches it.
+#   kopia    `kopia server start` on :51515 (HTTPS and gRPC), not published on
+#            the host: only Traefik reaches it. Its Prometheus metrics
+#            (:51516, plain HTTP) are published on the apps address.
 #   traefik  HTTPS on the NAS's apps address (inventory `app_address`, an
 #            interface alias; the TrueNAS UI is bound to `address` only, so
 #            the two never share an address), port 443, with a Let's Encrypt

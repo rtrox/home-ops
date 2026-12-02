@@ -122,7 +122,8 @@ backups (four Linux and Windows machines, moving from Duplicacy). A TrueNAS
 custom app on the main NAS with two containers:
 
 - **kopia** runs `kopia server start` on `:51515` (HTTPS and gRPC, with a
-  self-signed certificate generated at each start). Not published on the host.
+  self-signed certificate generated at each start). Not published on the host,
+  except its metrics port (see Monitoring).
 - **traefik** serves `https://kopia.nas.rtrox.io` on the NAS's apps address
   (inventory `app_address`, 172.21.1.13, port 443) with a Let's Encrypt
   certificate (DNS-01 through Cloudflare, token `CLOUDFLARE_KOPIA_ACME_TOKEN`
@@ -264,7 +265,7 @@ Kopia Repository Server, with the same URL, port included. The web UI
 ### Monitoring
 
 - **Metrics:** `kopia server start --metrics-listen-addr`, published on
-  `172.21.1.13:51516` (plain HTTP, no auth; server internals only), scraped
+  the apps address, port 51516 (`kopia.nas.rtrox.io:51516`; plain HTTP, no auth; server internals only), scraped
   by the cluster (ScrapeConfig `kopia` in
   `cluster-apps/mini/observability/scrape-configs`). `KopiaServerDown` fires
   when the scrape fails for 15 minutes.
