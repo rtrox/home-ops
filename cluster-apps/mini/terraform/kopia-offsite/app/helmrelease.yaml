@@ -28,7 +28,8 @@ spec:
           timeZone: Etc/UTC
           concurrencyPolicy: Forbid
           startingDeadlineSeconds: 3600
-          backoffLimit: 1
+          # No retry: --max-delete below then bounds a whole night, not one pod.
+          backoffLimit: 0
           # The first run seeds the whole repository (two desktops' first full
           # backups); a normal night takes minutes.
           activeDeadlineSeconds: 21600
@@ -92,7 +93,11 @@ spec:
                 # 30 days later (terraform/stacks/truenas/kopia_offsite.tf).
                 # --max-delete bounds one run to about 10% of the copy
                 # (minimum 100), so a bad run can't hide most of it; rclone
-                # aborts (exit 8) beyond it. The source key is read-only.
+                # fails the run once it would delete more. A legitimately large
+                # Kopia cleanup therefore fails (and pings /fail) for a few
+                # nights while the copy catches up 10% at a time; to clear it,
+                # check the source, then run once by hand with a higher limit.
+                # The source key is read-only.
                 maxdel=$((before / 10))
                 [ "$maxdel" -ge 100 ] || maxdel=100
                 rclone sync "SRC:$SRC_BUCKET" "OFFSITE:$DST_BUCKET" \

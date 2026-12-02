@@ -56,6 +56,20 @@ resource "garage_bucket_key" "kopia_offsite" {
 resource "doppler_secret" "kopia_offsite" {
   provider = doppler.k8s_at_home_min_ci
 
+  lifecycle {
+    # The provider only knows a key's secret from its create (or an import
+    # with the secret): never write an empty key over a live secret.
+    precondition {
+      condition = (
+        try(length(garage_key.kopia_offsite.access_key_id), 0) > 0 &&
+        try(length(garage_key.kopia_offsite.secret_access_key), 0) > 0 &&
+        try(length(module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite"].application_key_id), 0) > 0 &&
+        try(length(module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite"].application_key), 0) > 0
+      )
+      error_message = "The Garage or B2 key for KOPIA_OFFSITE has no ID or secret in state; don't write it to Doppler."
+    }
+  }
+
   project = "k8s-at-home"
   config  = "min-ci"
   name    = "KOPIA_OFFSITE"

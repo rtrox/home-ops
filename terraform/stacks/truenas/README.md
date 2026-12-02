@@ -318,13 +318,31 @@ the bucket's versioning: a hidden or overwritten version is deleted 30 days
 later (no Object Lock). A bad sync is recoverable for 30 days.
 
 **Gap:** a stolen job key can hide every file in the copy. They stay
-recoverable from their versions for 30 days.
+recoverable from their versions for 30 days. The job's B2 key is in `min-ci`,
+so CI plan jobs can read it; that is no new exposure, since CI can already
+decrypt this stack's state.
+
+**Large cleanups and the deadline:** the job doesn't retry (`backoffLimit: 0`),
+so `--max-delete` (about 10% of the copy, at least 100) bounds a whole night. A
+legitimately large Kopia cleanup makes the job fail, pinging `/fail`, for a few
+nights while it catches up 10% at a time. To clear it, check the source, then
+run the job once by hand with a higher limit. A first seed that runs past the
+6-hour deadline is killed without a `/fail` ping; the next night resumes, and
+the missed success ping alerts.
 
 **Restore:** the read-only key is `KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET`
-(`hosts-at-home/prd`). Point Kopia at it with `kopia repository connect b2`
-(bucket, key ID, key, and the repository password), or copy the bucket back to
-Garage with `rclone copy` first. If a sync hid files, restore the hidden
-versions within 30 days.
+(`hosts-at-home/prd`). Use `rclone copy` with rclone's native b2 backend (the
+key ID as `account`, the key as `key`) from the B2 bucket back into the Garage
+`kopia` bucket (or a new bucket), then point Kopia at Garage as usual
+(`repository connect s3`, step 5 above).
+
+To recover from a bad sync, copy the state from before it, which the read-only
+key can do: `rclone copy --b2-version-at "<time before the bad sync>"`. This
+works for 30 days after the sync hid or overwrote the files.
+
+Untested: connecting Kopia read-only straight to B2's S3-compatible endpoint
+(`kopia repository connect s3 --readonly`). Don't use `connect b2`; it's
+deprecated in Kopia 0.23.1.
 
 ### Left out of the trial
 
