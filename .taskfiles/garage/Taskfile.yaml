@@ -45,13 +45,13 @@ tasks:
 
           from="src:$(j "$src" bucket)" to="dst:$(j "$dst" bucket)"
           case "{{.MODE}}" in
-            copy)  rclone copy --stats-one-line -P "$from" "$to" ;;
-            check) rclone check --one-way "$from" "$to" ;;
+            copy)  rclone copy --stats-one-line -P {{.CLI_ARGS}} "$from" "$to" ;;
+            check) rclone check --one-way {{.CLI_ARGS}} "$from" "$to" ;;
             size)  rclone size "$from"; rclone size "$to" ;;
           esac
 
   copy:
-    desc: "Temporary: copy a MinIO bucket to its Garage bucket, never deleting (SRC=<MINIO_KEY> DST=<GARAGE_KEY>)"
+    desc: "Temporary: copy a MinIO bucket to its Garage bucket, never deleting (SRC=<MINIO_KEY> DST=<GARAGE_KEY>); extra rclone args after --, e.g. -- --exclude 'actual/**'"
     requires:
       vars:
         - SRC
@@ -61,7 +61,7 @@ tasks:
         vars: {MODE: copy, SRC: "{{.SRC}}", DST: "{{.DST}}"}
 
   check:
-    desc: "Temporary: check every MinIO object exists in the Garage bucket (SRC=<MINIO_KEY> DST=<GARAGE_KEY>)"
+    desc: "Temporary: check every MinIO object exists in the Garage bucket (SRC=<MINIO_KEY> DST=<GARAGE_KEY>); extra rclone args after --, same excludes as copy"
     requires:
       vars:
         - SRC

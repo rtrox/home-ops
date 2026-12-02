@@ -4,4 +4,4 @@ kind: Component
 resources:
   - ./claim.yaml
   - ./b2.yaml
-  - ./minio.yaml
+  - ./garage.yaml

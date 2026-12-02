@@ -274,7 +274,7 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
 
 - Taskfiles in `.taskfiles/` directory
 - No scattered shell scripts
-- `task garage:copy|check|size SRC=<MINIO_KEY> DST=<GARAGE_KEY>` copies a MinIO bucket to Garage (never deleting); temporary, removed with MinIO
+- `task garage:copy|check|size SRC=<MINIO_KEY> DST=<GARAGE_KEY>` copies a MinIO bucket to Garage (never deleting; extra rclone args after `--`, e.g. excludes, for copy and check); temporary, removed with MinIO
 
 **Storage Classes:**
 
@@ -414,7 +414,7 @@ postBuild:
 **Backup Backends:**
 
 - **B2 (Backblaze)**: Daily backups, 7-day retention
-- **MinIO**: Hourly backups, 24h/7d/5w retention
+- **Garage** (on the NAS): Hourly backups, 24h/7d/5w retention. Secret `${APP}-volsync-garage-secret` from Doppler `VOLSYNC_LOCAL_BUCKET`; the mover gets `AWS_DEFAULT_REGION=garage` from it
 - Both use Restic with S3 protocol
 
 ### Gateway API Pattern
@@ -492,7 +492,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 
 ### Volsync Strategy (PRIMARY MECHANISM)
 
-- **Dual-backend**: B2 (daily) + MinIO (hourly)
+- **Dual-backend**: B2 (daily) + Garage (hourly)
 - **Cache storage**: openebs-hostpath (4Gi per app)
 - **Source storage**: ceph-block with snapshots
 - **Restoration**: Manual trigger via `restore-once` annotation

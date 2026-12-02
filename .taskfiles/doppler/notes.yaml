@@ -136,7 +136,7 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "downloads/radarr"
   RESTIC_PASSWORD:
-    what: "Encrypts every volsync repository in MinIO; changing it makes them unreadable"
+    what: "Encrypts every volsync repository in Garage (and the old MinIO copies); B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
     written_by: "by hand"
     read_by: "the volsync component"
   SABNZBD:
@@ -190,11 +190,11 @@ k8s-at-home:
   VOLSYNC_LOCAL_BUCKET:
     what: "Garage bucket and key for volsync (replaces the MinIO one)"
     written_by: "clusters/mini"
-    read_by: "nothing yet; the volsync component after its cutover"
-  VOLSYNC_MINIO_BUCKET:
-    what: "MinIO bucket and key for volsync"
-    written_by: "terraform-record minio"
     read_by: "the volsync component"
+  VOLSYNC_MINIO_BUCKET:
+    what: "MinIO bucket and key for volsync, before its Garage cutover"
+    written_by: "terraform-record minio"
+    read_by: "nothing since the Garage cutover; delete with MinIO"
 tf-at-home:
   BACKBLAZE_APPLICATION_KEY:
     what: "B2 key for Terraform: the terraform-backblaze account key in prd (ci-apply references it); the read-only home-ops-ci-plan-readonly key in ci"

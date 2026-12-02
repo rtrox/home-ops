@@ -42,7 +42,7 @@ The previous secondary cluster, Bitty, was decommissioned. Its config is archive
 - [external-secrets](https://external-secrets.io/) - Kubernetes External Secrets Operator integrated with Doppler
 - [envoy-gateway](https://gateway.envoyproxy.io/) - Gateway API implementation for HTTP routing
 - [rook-ceph](https://rook.io/) - Distributed storage with Ceph
-- [volsync](https://volsync.readthedocs.io/) - PVC backup and restore to B2 and MinIO
+- [volsync](https://volsync.readthedocs.io/) - PVC backup and restore to B2 and Garage
 - [cloudnative-pg](https://cloudnative-pg.io/) - PostgreSQL operator with HA and backup
 
 ### GitOps

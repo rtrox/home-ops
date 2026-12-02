@@ -31,7 +31,7 @@ task k8s-bootstrap:apps
 2. Bootstrap core infrastructure (CRDs + apps)
 3. Restore Doppler token
 4. Flux will reconcile applications
-5. Volsync will restore PVCs from B2/MinIO
+5. Volsync will restore PVCs from B2/Garage
 6. CloudNative-PG will restore databases from WAL
 
 ## Troubleshooting Bootstrap
