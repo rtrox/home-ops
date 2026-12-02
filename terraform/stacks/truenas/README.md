@@ -9,7 +9,8 @@ The hosts' ACME DNS-01 tokens (`TRUENAS_CLOUDFLARE_TOKEN`,
 `TRUENAS_BACKUP_CLOUDFLARE_TOKEN`) live in `foundation`
 (`truenas_acme_tokens.tf`), so this stack can't mint tokens. It also runs
 Garage (S3, replacing MinIO) as a TrueNAS custom app, with its datasets and the
-`s3.nas.rtrox.io` record (see "Garage (S3)").
+`s3.nas.rtrox.io` record (see "Garage (S3)"), and a Kopia repository
+server trial for desktop backups (`kopia.nas.rtrox.io`, see "Kopia (trial)").
 
 Tagged `ci-apply`: CI plans it on PRs, applies it on merge and checks it for
 drift nightly, with the shared state passphrase (see "In CI" below).
@@ -114,6 +115,158 @@ app on the main NAS: one node, replication factor 1, `garage server
   runner's firewall change is its own PR (#2352) and must be applied first,
   or the plan and apply jobs fail on the Garage resources.
 
+## Kopia (trial)
+
+`kopia.tf`: a Kopia repository server, the central server for desktop
+backups (four Linux and Windows machines, moving from Duplicacy). A TrueNAS
+custom app on the main NAS with two containers:
+
+- **kopia** runs `kopia server start` on `:51515` (HTTPS and gRPC, with a
+  self-signed certificate generated at each start). Not published on the host.
+- **traefik** serves `https://kopia.nas.rtrox.io` on the NAS's apps address
+  (inventory `app_address`, 172.21.1.13, port 443) with a Let's Encrypt
+  certificate (DNS-01 through Cloudflare, token `CLOUDFLARE_KOPIA_ACME_TOKEN`
+  from foundation's `kopia_acme_token.tf`), and proxies to
+  `https://kopia:51515` over HTTP/2 without verifying Kopia's certificate.
+  That hop never leaves the app's compose network.
+
+The TrueNAS UI stays on the NAS's own address (172.21.1.12) only, so the two
+never share an address or port.
+
+- **Repository:** Garage bucket `kopia`, with one key that can read and write
+  that bucket only (`garage-store`, as Duplicacy's). The key is in
+  `hosts-at-home/prd` as `KOPIA_LOCAL_BUCKET`. Kopia's S3 flags:
+  `--endpoint s3.nas.rtrox.io:3900 --disable-tls --region garage`.
+- **Storage:** `zippy/kopia` (config, cache, logs) and `zippy/kopia-traefik`
+  (`acme.json`), both `prevent_destroy`, as bind mounts. The backups
+  themselves are in Garage.
+- **Secrets:** `hosts-at-home/prd` `KOPIA` = `{repository_password,
+  server_username, server_password, server_control_password}`, generated
+  here and passed to the container as environment.
+  **Losing `repository_password` loses every backup.** The owner keeps a
+  Bitwarden copy; update it if the password ever changes.
+  `random_password.kopia_repository` is `prevent_destroy`, so a `-replace`
+  is refused (a new value would not open the existing repository). To change
+  it, run `kopia repository change-password` first, then bring Terraform's
+  value in line (a deliberate, laptop-only job).
+- **Identity:** the server connects as `kopia@nas`
+  (`--override-username`/`--override-hostname`). That is the repository's
+  maintenance owner: only one `user@host` runs maintenance, and it should be
+  the always-on server.
+- **Startup only connects.** The container runs `kopia repository status`,
+  then `kopia repository connect s3 ...` if that fails, then the server. It
+  never creates a repository. Creating one after a failed connect (a Garage
+  hiccup, say) could start a second, empty repository. Until the repository
+  exists, the container restarts in a loop; that's expected.
+
+### First-time setup
+
+Steps 1 and 2 are networking changes the owner makes by hand in the TrueNAS
+UI, not Terraform. The provider has `truenas_network_interface`, but this
+stack leaves the NAS's own interface alone, and the UI bind address has no
+resource. **Do them in this order:** a wrong UI bind can lock you out.
+
+1. **Static interface with an alias** (Network). The interface is DHCP today;
+   the router's static lease for .12 stays as it is.
+   - Note the current default gateway and DNS servers (Network → Global
+     Configuration).
+   - Edit the interface: turn DHCP off, set the address `172.21.1.12/16`, and
+     add the alias `172.21.1.13/16`. The prefix is /16, the trusted VLAN's
+     (172.21.0.0/16); servers is only a logical /24 inside it.
+   - In Global Configuration, set the default gateway to `172.21.254.1` and
+     the same DNS servers as before.
+   - **Test Changes** (it rolls back on its own unless confirmed). Check that
+     `https://nas.rtrox.io` still answers and that 172.21.1.13 answers a
+     ping. Then confirm.
+2. **Bind the UI to .12 only** (System → General → GUI): set the web UI's
+   IPv4 address to `172.21.1.12` (not `0.0.0.0`). Keep the current session
+   open until `https://nas.rtrox.io` answers on .12 again. Check that
+   nothing answers on `https://172.21.1.13`.
+3. **Apply foundation** from the laptop (`task tf:plan STACK=foundation`,
+   then `task tf:apply STACK=foundation`). This creates the DNS-01 token and
+   `CLOUDFLARE_KOPIA_ACME_TOKEN` in `tf-at-home` `prd`, `ci` and `ci-apply`.
+   This stack's plans fail until it exists.
+4. **Apply this stack** (merge the PR; CI applies it). That creates the
+   bucket, key, datasets, app, record and Doppler secrets. The kopia
+   container restarts in a loop until step 5.
+5. **Create the repository, once,** from the laptop, as the server's identity
+   (so `kopia@nas` is the maintenance owner), with a throwaway config so the
+   laptop's own Kopia config is untouched:
+
+   ```sh
+   doppler run -p hosts-at-home -c prd -- sh -c '
+     export KOPIA_PASSWORD="$(printf %s "$KOPIA" | jq -r .repository_password)"
+     export AWS_ACCESS_KEY_ID="$(printf %s "$KOPIA_LOCAL_BUCKET" | jq -r .application_key_id)"
+     export AWS_SECRET_ACCESS_KEY="$(printf %s "$KOPIA_LOCAL_BUCKET" | jq -r .application_key)"
+     dir="$(mktemp -d)"
+     kopia --config-file="$dir/repository.config" --persist-credentials=false \
+       repository create s3 --bucket=kopia \
+       --endpoint=s3.nas.rtrox.io:3900 --disable-tls --region=garage \
+       --override-username=kopia --override-hostname=nas
+     rm -rf "$dir"
+   '
+   ```
+
+   Then let the container connect on its next restart (or restart the app),
+   and check the result with
+   `docker exec ix-kopia-kopia-1 kopia maintenance info`. The owner should be
+   `kopia@nas`.
+6. **Add users**, one per `user@host` that backs up. Each command prompts
+   for that user's password:
+
+   ```sh
+   docker exec -it ix-kopia-kopia-1 kopia server user add alice@desktop
+   docker exec ix-kopia-kopia-1 kopia server user list
+   ```
+
+   The server reloads its user list on its periodic refresh. If a new user
+   can't log in, restart the app. Default ACLs only: each user sees and writes
+   its own snapshots.
+
+### Connecting a client
+
+```sh
+kopia repository connect server --url https://kopia.nas.rtrox.io \
+  --override-username=alice --override-hostname=desktop
+```
+
+The `user@host` must match a user added above. No `--server-cert-fingerprint`
+is needed, because the certificate is public. In KopiaUI: Repository →
+Kopia Repository Server, with the same URL. The web UI
+(`https://kopia.nas.rtrox.io`) logs in as `KOPIA.server_username` /
+`server_password`.
+
+### Trial checklist
+
+1. **gRPC through Traefik works.** This is the first thing to prove: Kopia's
+   docs only show nginx (`grpc_pass grpcs://`), and Traefik to Kopia is
+   untested. Connect a client, run `kopia snapshot create` on a small
+   directory, then run a larger one to check that long streams aren't cut
+   (the entrypoint's read and write timeouts are off for that reason).
+2. **Scheduled snapshots:** set a policy schedule
+   (`kopia policy set --global --snapshot-interval=...`) and confirm that it
+   runs from KopiaUI on each machine.
+3. **Windows VSS:** `kopia policy set <path> --enable-volume-shadow-copy=when-available`.
+   This may need KopiaUI or the CLI running as administrator. Check that an
+   open file (an Outlook PST, say) backs up.
+4. **Restore** by mounting a snapshot (`kopia mount <snapshot-id> <dir>`, or
+   Mount in KopiaUI) and copying files out.
+5. **Open the repository directly from Garage, without the server:** the
+   same `repository connect s3` flags as the server, with a throwaway config
+   (step 5's command, with `connect` instead of `create`). Then
+   `kopia snapshot list --all`. This is the recovery path if the server is
+   gone.
+
+### Left out of the trial
+
+- **Off-site copy:** the repository lives only on the NAS's Garage. There is
+  no B2 copy (Kopia's `repository sync-to`, or an rclone copy like
+  `cnpg-offsite`).
+- **Monitoring:** no metrics scrape, no blackbox probe of
+  `kopia.nas.rtrox.io`, no alert on stale snapshots or a failed certificate
+  renewal.
+- **Users as code:** users are added by hand.
+
 ## Rotating a credential
 
 The Cloud Sync B2 key is written to TrueNAS by this stack (`cloud_sync.tf`):
@@ -158,6 +311,11 @@ blocks can carry them into it.
 | TrueNAS | `TRUENAS_API_KEY` | the full API key (user terraform, Local Administrator) |
 | Garage | `GARAGE_ADMIN_TOKEN` (`tf-at-home/prd`, made by hand) | the `terraform-apply` admin token, scope `*`: every bucket and key |
 
+Not a provider credential: `CLOUDFLARE_KOPIA_ACME_TOKEN` (foundation's
+`kopia_acme_token.tf`, the sensitive variable `kopia_acme_cloudflare_token`),
+the DNS-01 token that goes into the Kopia app's compose for Traefik. It has
+Zone Read and DNS Write on rtrox.io.
+
 ## Known follow-ups
 
 - The NAS moves back to the house at 172.30.1.12 (its `moves_to`): an
@@ -178,6 +336,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 | Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` = the read-only CI token (foundation's `truenas_ci.tf`) | the real token |
 | Garage | `GARAGE_ADMIN_TOKEN` = `ci-plan-readonly` (`GetBucketInfo`, `GetKeyInfo` only), made by hand | `GARAGE_ADMIN_TOKEN` = a same-project reference to `prd`'s `terraform-apply` token (full scope, made by hand) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN`, read on `hosts-at-home/prd` | read/write |
+| Kopia DNS-01 | `CLOUDFLARE_KOPIA_ACME_TOKEN`: the real token (it's in the compose, so plans must see the applied value) | the real token |
 
 - **Gate:** `tf-ci.sh`'s `TF_GATE_ON_CREATE` sends a plan that creates
   `truenas_cloud_sync` to `tofu-apply-gated` (a create would be unencrypted;
@@ -206,9 +365,17 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
   Those secrets are in this stack's and clusters/mini's state anyway (both
   CI-decryptable), and in Doppler. The admin
   API is also plain HTTP on the LAN.
+- **Known gap, accepted:** the Kopia secrets (repository password, UI and
+  control passwords, its Garage key, the DNS-01 token) are in the app's
+  compose, so in this stack's state, which PR plan jobs decrypt, and in
+  `hosts-at-home/prd` or `tf-at-home/ci`, which they read. The DNS-01 token
+  matches `TRUENAS_CLOUDFLARE_TOKEN`'s permissions, which plan jobs already
+  read. The repository password opens every backup, so the encryption only
+  protects against someone who has Garage's data and not this state.
 - Test what CI's keys see from the laptop with `task tf:plan STACK=truenas
   CI_KEYS="BACKBLAZE_APPLICATION_KEY_ID BACKBLAZE_APPLICATION_KEY
-  TRUENAS_API_KEY GARAGE_ADMIN_TOKEN CLOUDFLARE_TRUENAS_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN"`.
+  TRUENAS_API_KEY GARAGE_ADMIN_TOKEN CLOUDFLARE_TRUENAS_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN
+  CLOUDFLARE_KOPIA_ACME_TOKEN"`.
 
 **The state's re-encryption** (once, before the merge that tagged it
 `ci-apply`), from that branch, where `task tf:*` already picks the shared

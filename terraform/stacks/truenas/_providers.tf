@@ -10,6 +10,10 @@ provider "doppler" {
   alias         = "hosts_at_home_prd"
   doppler_token = var.doppler_write_token_hosts_at_home_prd
 }
+variable "kopia_acme_cloudflare_token" {
+  sensitive = true
+  type      = string
+}
 provider "cloudflare" {
 }
 provider "b2" {

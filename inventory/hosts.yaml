@@ -124,10 +124,16 @@ all:
           vlan: trusted
           subnet: servers
           address: 172.21.1.12
+          # TrueNAS apps' address, an interface alias; the UI is bound to
+          # `address` only, so apps can publish 443 here (Kopia's Traefik,
+          # terraform/stacks/truenas/kopia.tf).
+          app_address: 172.21.1.13
           dns_name: nas.rtrox.io
           purpose: Primary NAS (HL15)
           # At the move the NAS goes back to the house: 172.30.1.12 (Trusted,
           # servers). The sheet's TrueNAS 1 row has that address.
+          # TODO: pick the house app_address before the move (172.30.1.13 is
+          # backup.rtrox.io); until then check.py warns.
           moves_to: { site: house, vlan: trusted, address: 172.30.1.12 }
         node01.mini.rtrox.io:
           site: apartment

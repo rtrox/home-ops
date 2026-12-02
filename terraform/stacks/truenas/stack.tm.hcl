@@ -1,6 +1,6 @@
 stack {
   name        = "truenas"
-  description = "The two TrueNAS hosts' A records, the main TrueNAS's cloud-sync B2 bucket and key, and Garage (S3) on the main TrueNAS"
+  description = "The two TrueNAS hosts' A records, the main TrueNAS's cloud-sync B2 bucket and key, Garage (S3) and the Kopia repository server trial on the main TrueNAS"
   id          = "b971bcc6-8fdc-431f-9266-ca7eb58d9ffb"
 
   # Applied by CI on merge (terraform-apply.yaml), like dns. A plan with a
@@ -26,4 +26,12 @@ globals {
   # Write on rtrox.io, nothing else. The TrueNAS ACME tokens are foundation's
   # (truenas_acme_tokens.tf), so this stack can't mint tokens.
   provider_keys = { cloudflare = "CLOUDFLARE_TRUENAS_TOKEN" }
+
+  # Kopia's Traefik DNS-01 token (kopia.tf), made by foundation
+  # (kopia_acme_token.tf) and written to tf-at-home prd, ci and ci-apply, the
+  # real token in all three: it's part of the app's compose, so plans must see
+  # the applied value.
+  secret_vars = {
+    kopia_acme_cloudflare_token = { project = "tf-at-home", key = "CLOUDFLARE_KOPIA_ACME_TOKEN" }
+  }
 }

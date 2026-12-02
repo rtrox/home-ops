@@ -83,6 +83,9 @@
         "ansible_host": {
           "$ref": "#/$defs/ipv4"
         },
+        "app_address": {
+          "$ref": "#/$defs/ipv4"
+        },
         "dns_name": {
           "type": "string",
           "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
@@ -125,6 +128,9 @@
               "$ref": "#/$defs/key"
             },
             "address": {
+              "$ref": "#/$defs/ipv4"
+            },
+            "app_address": {
               "$ref": "#/$defs/ipv4"
             }
           }

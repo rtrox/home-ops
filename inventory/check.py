@@ -217,6 +217,21 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
                 claim(a, hname)
         elif "subnet" in h:
             err(f"{label}: subnet is set but address is not")
+        # A second address on the host's own interface (an alias, e.g. the
+        # NAS's apps address): same VLAN and subnet rules as `address`.
+        if "app_address" in h:
+            al = f"{label}.app_address"
+            if "address" not in h:
+                err(f"{al}: app_address is set but address is not")
+            a = addr(h["app_address"], al)
+            if a and found:
+                vnet, subnets = found
+                if a not in vnet:
+                    err(f"{al}: {a} is outside VLAN {h['vlan']} ({vnet})")
+                if h.get("subnet") in subnets and a not in subnets[h["subnet"]]:
+                    err(f"{al}: {a} is outside subnet {h['subnet']} ({subnets[h['subnet']]})")
+            if a:
+                claim(a, f"{hname} (app_address)")
         for i, extra in enumerate(h.get("extra_addresses", [])):
             xl = f"{label}.extra_addresses[{i}]"
             x = where_is(h["site"], extra["vlan"], xl)
@@ -234,6 +249,16 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
                 err(f"{ml}: {a} is outside VLAN {m['vlan']} ({x[0]})")
             if a:
                 moves.append((a, hname))
+            # The alias moves with the host, or the move silently drops it. A
+            # warning, not an error, while a destination is still undecided.
+            if ("app_address" in h) != ("app_address" in m):
+                warnings.append(f"{ml}: app_address is set on only one of the host and its moves_to")
+            if "app_address" in m:
+                a = addr(m["app_address"], f"{ml}.app_address")
+                if a and x and a not in x[0]:
+                    err(f"{ml}.app_address: {a} is outside VLAN {m['vlan']} ({x[0]})")
+                if a:
+                    moves.append((a, f"{hname} (app_address)"))
 
     # Reserved LoadBalancer addresses share the address space with the hosts.
     for ra, owner, rm in reserved_claims:
