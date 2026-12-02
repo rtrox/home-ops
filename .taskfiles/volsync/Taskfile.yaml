@@ -38,10 +38,10 @@ tasks:
         if [ -n "${AWS_DEFAULT_REGION}" ]; then export AWS_DEFAULT_REGION; else unset AWS_DEFAULT_REGION; fi
         # Print only the host part of the repository, never a credential
         REPO_HOST="$(printf '%s' "${RESTIC_REPOSITORY}" | sed -E 's#^[a-z0-9]+:##; s#^[a-z0-9]+://##; s#^[^@/]*@##; s#/.*##')"
+        if ! { : </dev/tty; } 2>/dev/null; then echo "volsync: restic-shell needs a terminal; run it from one" >&2; exit 1; fi
         echo "restic credentials loaded for repository host ${REPO_HOST}; type exit to leave"
         # Read the terminal directly and force -i: task may not hand the shell a
         # TTY on stdin, and a shell without one reads EOF and exits at once.
-        if ! { : </dev/tty; } 2>/dev/null; then echo "volsync: restic-shell needs a terminal; run it from one" >&2; exit 1; fi
         exec mise exec -- "${SHELL:-sh}" -i </dev/tty
 
   snapshots:
@@ -116,7 +116,7 @@ tasks:
           RESTIC_CMD: "restic unlock"
 
   check:
-    desc: "Check a repository's structure with restic check (READ_DATA=5% also reads that share of the data)"
+    desc: "Check a repository's structure with restic check (READ_DATA=5% also reads that share of the data); it locks the repository exclusively, so run it between :10 and :50"
     requires: *default-requires
     vars:
       BACKEND: '{{.BACKEND | default "garage"}}'
@@ -150,6 +150,7 @@ tasks:
         failed=""
         apps=$(kubectl get replicationsource -A -o json | jq -r --arg s "-{{.BACKEND}}" \
           '.items[] | select(.metadata.name | endswith($s)) | "\(.metadata.namespace) \(.metadata.name | rtrimstr($s))"')
+        [ -n "$apps" ] || { echo "volsync: no ReplicationSource ends in -{{.BACKEND}}" >&2; exit 1; }
         while read -r ns app; do
           [ -n "$app" ] || continue
           echo "== ${ns}/${app}"
