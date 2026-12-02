@@ -1,0 +1,16 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Container images pinned in Terraform stacks, e.g. TrueNAS custom apps (tag and digest bumped together)",
+      managerFilePatterns: ["/^terraform/stacks/.+\\.tf$/"],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>\\S+)\\n\\s*\\w+\\s*=\\s*"(?<depName>[^:"\\s]+):(?<currentValue>[^@"\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"',
+      ],
+      datasourceTemplate: "docker",
+    },
+  ]
+  // No automerge rule here: autoMerge.json5's "Never Automerge anything that
+  // triggers terraform-apply" already covers terraform/**.
+}

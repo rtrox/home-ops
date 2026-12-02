@@ -32,9 +32,10 @@ full-scope `terraform-apply` token, made by hand with `garage admin-token
 create`; see the `truenas` README), which CI's job firewall doesn't allow yet
 (`github_runner_allowed_lan`; PR #2352 adds it for the `truenas` stack). So
 every plan of this stack needs Garage up: with the NAS down, plan the rest
-with `-target`. The consumers still read the
-`*_MINIO_BUCKET` keys: each moves to its `*_LOCAL_BUCKET` key in its own
-cutover PR. Garage's layout isn't in Terraform (the provider's `garage_node`
+with `-target`. Every consumer reads its
+`*_LOCAL_BUCKET` key since the phase 4 cutovers (Sure, Thanos, CNPG, volsync;
+Nov 30 to Dec 1, 2026); the old `*_MINIO_BUCKET` keys go with the MinIO
+decommission. Garage's layout isn't in Terraform (the provider's `garage_node`
 fails on Garage v2.6.0), and a destroyed key can't be re-imported (Garage
 keeps tombstones), so never destroy and re-create one: rotate by adding a
 second key.
