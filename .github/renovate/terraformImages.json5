@@ -10,16 +10,7 @@
       ],
       datasourceTemplate: "docker",
     },
-  ],
-  packageRules: [
-    {
-      // Merging under terraform/ applies every ci-apply stack, and truenas is
-      // one: an automerged image bump would restart that app (Garage holds
-      // every bucket) with no one watching. Review and merge these by hand.
-      description: "Never automerge container images pinned in Terraform",
-      matchDatasources: ["docker"],
-      matchFileNames: ["terraform/**"],
-      automerge: false,
-    },
-  ],
+  ]
+  // No automerge rule here: autoMerge.json5's "Never Automerge anything that
+  // triggers terraform-apply" already covers terraform/**.
 }
