@@ -248,13 +248,16 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
 ### Connecting a client
 
 ```sh
-kopia repository connect server --url https://kopia.nas.rtrox.io \
+kopia repository connect server --url=https://kopia.nas.rtrox.io:443 \
   --override-username=alice --override-hostname=desktop
 ```
 
-The `user@host` must match a user added above. No `--server-cert-fingerprint`
+The `:443` is required: without a port, Kopia (0.23.1) builds the gRPC
+target as `kopia.nas.rtrox.io:` and fails with `missing port after
+port-separator colon`. The `user@host` must match a user added above; if a
+just-added user is refused, restart the app. No `--server-cert-fingerprint`
 is needed, because the certificate is public. In KopiaUI: Repository →
-Kopia Repository Server, with the same URL. The web UI
+Kopia Repository Server, with the same URL, port included. The web UI
 (`https://kopia.nas.rtrox.io`) logs in as `KOPIA.server_username` /
 `server_password`.
 
