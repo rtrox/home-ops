@@ -8,7 +8,7 @@ _.python.venv = { path = "{{config_root}}/.venv", create = true }
 "aqua:fluxcd/flux2" = ["latest"]
 "github:postfinance/topf" = ["0.6.2"]
 # 0.8.0, not 0.8.1: see the pin in .github/workflows/flate-mini.yaml.
-"github:home-operations/flate" = ["0.8.0"]
+"github:home-operations/flate" = ["0.8.2"]
 "pipx:ansible-core" = ["latest"]
 "pipx:pre-commit" = ["latest"]
 # Terraform (migration phase 1). Pinned: Renovate's mise manager bumps them.
