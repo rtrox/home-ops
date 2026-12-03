@@ -18,7 +18,7 @@ spec:
 
     annotations:
       configmap.reloader.stakater.com/reload: grafana
-      secret.reloader.stakater.com/reload: grafana-admin-secret
+      secret.reloader.stakater.com/reload: grafana-admin-secret,grafana-curt-ae-secret
 
     replicas: 1
 
@@ -285,6 +285,28 @@ spec:
             url: http://alertmanager-operated.observability.svc.cluster.local:9093
             jsonData:
               implementation: prometheus
+          # curt's click detail, read from Workers Analytics Engine (its SQL
+          # API speaks the ClickHouse HTTP dialect). The Authorization header
+          # is Grafana's generic custom header (httpHeaderName1/Value1), sent
+          # by the data source proxy; $__env{} is Grafana's own provisioning
+          # expansion (no Flux substitution on this Kustomization), read from
+          # the pod env below. usePOST keeps the query in the body: GET would
+          # append "/?query=..." to the URL.
+          - access: proxy
+            name: curt-ae
+            uid: curt-ae
+            type: vertamedia-clickhouse-datasource
+            url: https://api.cloudflare.com/client/v4/accounts/148889cccfe1bd01ec5c3dd011b6049d/analytics_engine/sql
+            basicAuth: false
+            withCredentials: false
+            jsonData:
+              usePOST: true
+              tlsAuth: false
+              tlsAuthWithCACert: false
+              useYandexCloudAuthorization: false
+              httpHeaderName1: Authorization
+            secureJsonData:
+              httpHeaderValue1: Bearer $__env{CURT_AE_TOKEN}
 
         deleteDatasources:
           - name: Alertmanager
@@ -347,6 +369,13 @@ spec:
         secretKeyRef:
           name: grafana-admin-secret
           key: oidc-client-secret
+      # optional: Grafana still starts (curt-ae just fails) if the Secret
+      # isn't synced yet.
+      CURT_AE_TOKEN:
+        secretKeyRef:
+          name: grafana-curt-ae-secret
+          key: token
+          optional: true
 
     imageRenderer:
       enabled: true
@@ -361,6 +390,10 @@ spec:
       - natel-discrete-panel
       - pr0ps-trackmap-panel
       - vonage-status-panel
+      # Pinned with `id@version` (the chart joins this list into
+      # GF_PLUGINS_PREINSTALL_SYNC). Altinity's ClickHouse data source, for the
+      # curt-ae Analytics Engine data source; 3.5.0 needs Grafana >= 12.3.0.
+      - vertamedia-clickhouse-datasource@3.5.0
 
     rbac:
       pspEnabled: false
