@@ -10,12 +10,11 @@
 # Applied from the laptop (the stack is ci-skip). The garage provider reaches
 # the admin API on the NAS, which CI's runner can't yet.
 locals {
-  garage_s3_endpoint = "http://s3.nas.rtrox.io:3900"
   # HTTPS through the NAS ingress (Traefik on the NAS's app address, truenas
-  # stack's nas_ingress.tf). Consumers move to it one bucket at a time
-  # (#2404 phase 2); the plain endpoint goes away once none use it.
-  garage_s3_endpoint_https = "https://s3.nas.rtrox.io"
-  garage_region            = "garage"
+  # stack's nas_ingress.tf), since #2404 phase 2. Before that, every bucket
+  # used Garage's plain http://s3.nas.rtrox.io:3900.
+  garage_s3_endpoint = "https://s3.nas.rtrox.io"
+  garage_region      = "garage"
 
   # Doppler key -> bucket. The key is named after its bucket.
   garage_buckets = {
@@ -29,7 +28,7 @@ locals {
 module "garage_volsync" {
   source = "../../../modules/garage-store"
 
-  endpoint = local.garage_s3_endpoint_https
+  endpoint = local.garage_s3_endpoint
   name     = local.garage_buckets.VOLSYNC_LOCAL_BUCKET
   keys     = { (local.garage_buckets.VOLSYNC_LOCAL_BUCKET) = {} }
 }
@@ -37,7 +36,7 @@ module "garage_volsync" {
 module "garage_cnpg" {
   source = "../../../modules/garage-store"
 
-  endpoint = local.garage_s3_endpoint_https
+  endpoint = local.garage_s3_endpoint
   name     = local.garage_buckets.CNPG_LOCAL_BUCKET
   keys     = { (local.garage_buckets.CNPG_LOCAL_BUCKET) = {} }
 }
@@ -45,7 +44,7 @@ module "garage_cnpg" {
 module "garage_thanos" {
   source = "../../../modules/garage-store"
 
-  endpoint = local.garage_s3_endpoint_https
+  endpoint = local.garage_s3_endpoint
   name     = local.garage_buckets.THANOS_LOCAL_BUCKET
   keys     = { (local.garage_buckets.THANOS_LOCAL_BUCKET) = {} }
 }
@@ -53,7 +52,7 @@ module "garage_thanos" {
 module "garage_sure" {
   source = "../../../modules/garage-store"
 
-  endpoint = local.garage_s3_endpoint_https
+  endpoint = local.garage_s3_endpoint
   name     = local.garage_buckets.SURE_LOCAL_BUCKET
   keys     = { (local.garage_buckets.SURE_LOCAL_BUCKET) = {} }
 }
