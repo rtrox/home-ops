@@ -45,9 +45,9 @@ app on the main NAS: one node, replication factor 1, `garage server
 
 - **Endpoint:** `https://s3.nas.rtrox.io` (region `garage`). Garage's plain
   ports, the S3 API on `:3900` and the admin API and `/metrics` on `:3903`,
-  are still published on every host address. No LAN consumer uses `:3900`
-  any more (Kopia's server uses Docker networking); only the garage
-  provider's admin port `:3903` remains, phase 2's last item. RPC (`:3901`)
+  are still published on every host address, but nothing on the LAN uses
+  them any more (Kopia's server uses Docker networking, and the garage provider
+  uses `https://garage-admin.nas.rtrox.io`); phase 3 stops publishing them. RPC (`:3901`)
   is inside the container and not published.
 - **HTTPS endpoints:** the NAS ingress app (below) also serves
   `https://s3.nas.rtrox.io` (path-style only) and
@@ -122,18 +122,17 @@ app on the main NAS: one node, replication factor 1, `garage server
   stack creates, and **a rebuilt Garage has no admin tokens**: its metadata
   is new (or restored from an older snapshot). So: `task tf:apply STACK=truenas
   -- -target=truenas_app.garage`, wait until
-  `http://nas.rtrox.io:3903/health` answers, make both tokens again (see
+  `https://garage-admin.nas.rtrox.io/health` answers (the nas-ingress app must be up), make both tokens again (see
   above), update the three Doppler entries, then a plain apply. The module
   `depends_on` the app, so within one apply the bucket waits for the app's
   update, but not for the daemon to be listening again: if a bucket call
   fails on a restart, re-run the apply (it's idempotent). With the NAS down,
   plan the rest with `-target`.
-- **A garage plan needs the runner to reach `nas.rtrox.io:3903`:** the CI
-  runner's firewall change is its own PR (#2352) and must be applied first,
-  or the plan and apply jobs fail on the Garage resources. That's why the
-  provider's host is `nas.rtrox.io:3903` (`garage_admin_host` in
-  `terraform/terramate.tm.hcl`), not `s3.nas.rtrox.io`: since #2404 that name
-  points at the apps address, which the runner's firewall doesn't allow.
+- **A garage plan needs the runner to reach the NAS ingress:** the provider
+  talks to `https://garage-admin.nas.rtrox.io` (`garage_admin_host`/`_scheme`
+  in `terraform/terramate.tm.hcl`), the NAS's app address on :443, which the
+  CI runner's job firewall allows (`github_runner_allowed_lan`, #2438). So a
+  garage plan also needs the nas-ingress app running.
 
 ## NAS ingress (Traefik)
 
@@ -159,7 +158,7 @@ address or port.
   `ix-kopia_default` and `ix-garage_default` (TrueNAS names a custom app's
   compose project `ix-<app>`; checked on the NAS on 2026-12-02). Nothing is
   published for it: Kopia's 51515 isn't published, and Garage's 3900 and
-  3903 are published only until phase 3 of #2404 (the garage provider still uses 3903).
+  3903 are published only until phase 3 of #2404 (nothing on the LAN uses them).
 - **Timeouts:** the entrypoint's read and write timeouts are off (`0s`),
   for Kopia's long gRPC streams and large S3 uploads.
 - **Dashboard and API:** off (no `--api` flags).
@@ -188,12 +187,10 @@ address or port.
     reboot is fine.
   - The blackbox probes (Monitoring) are what alert: `BlackboxProbeFailed`
     for any of the three names after 15 minutes.
-- **Rollback:** revert #2424, but keep `garage_admin_host =
-  "nas.rtrox.io:3903"` in `terraform/terramate.tm.hcl` and the regenerated
-  `_providers.tf` files. A plain revert puts the provider back on
-  `s3.nas.rtrox.io:3903`, which still resolves to the apps address until the
-  apply moves the record back. The runner's firewall blocks that address, so
-  CI's plan fails. Alternatively, apply the plain revert from the laptop. The
+- **Rollback:** the garage provider and every consumer now depend on this
+  app (#2404 phase 2), so a revert of #2424 also needs them moved back to
+  `nas.rtrox.io:3900`/`:3903` (and the runner's `:3903` rule restored) first.
+  Apply such a revert from the laptop. The
   revert's apply destroys `truenas_app.nas_ingress`, so it waits in
   `tofu-apply-gated`. If the Kopia update runs before `nas-ingress` has
   released `app_address:443`, Kopia's Traefik can't bind and the apply needs
@@ -544,10 +541,10 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
   this stack's state, which PR plan jobs decrypt, and in `hosts-at-home/prd`,
   which their read token reads. The full admin token is not in either: it's
   only in `tf-at-home/prd` and `ci-apply` (a reference), which plan jobs
-  don't read. The runner's firewall change for `nas.rtrox.io:3903` (the
-  garagehq provider's admin API) is PR #2352, a prerequisite for planning
-  this stack, and its Ansible apply must come after this stack's apply that
-  removed the config admin token (until then the full token is in state, the
+  don't read. The runner's firewall change for the garagehq provider's admin API
+  (originally `nas.rtrox.io:3903`, PR #2352; now the NAS ingress, #2438) is a
+  prerequisite for planning this stack, and its first Ansible apply had to come after this stack's apply that
+  removed the config admin token (until then the full token was in state, the
   compose and `hosts-at-home/prd`, all CI-readable).
 - **Known gap, accepted:** the plan token holds `GetKeyInfo`, and Garage
   scopes are per endpoint, not per parameter. A plan's refresh never sends

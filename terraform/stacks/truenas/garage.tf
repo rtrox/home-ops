@@ -5,14 +5,13 @@
 # --single-node` lays the node out itself (the garagehq provider's
 # `garage_node` fails on v2.6.0).
 #
-# The endpoint is https://s3.nas.rtrox.io. The admin API (3903, which the
-# garagehq provider uses, and /metrics) is published too; RPC (3901)
-# stays inside the container. Both published ports are plain HTTP on every
-# host address. The ingress app (nas_ingress.tf) also serves them over HTTPS,
-# https://s3.nas.rtrox.io and https://garage-admin.nas.rtrox.io, reaching
-# this app over its compose network (ix-garage_default). Consumers move to
-# HTTPS one at a time (issue #2404, phase 2); then these publishes are dropped
-# (phase 3).
+# Consumers use HTTPS through the ingress app (nas_ingress.tf):
+# https://s3.nas.rtrox.io and https://garage-admin.nas.rtrox.io (the garagehq
+# provider), reaching this app over its compose network (ix-garage_default);
+# the Kopia server joins that network directly. S3 (3900) and the admin API
+# (3903, and /metrics) are still published as plain HTTP on every host
+# address, but nothing on the LAN uses them since #2404 phase 2; phase 3
+# drops the publishes. RPC (3901) stays inside the container.
 #
 # Two datasets, both prevent_destroy: the data on rusty (the HDD pool), the
 # metadata (an LMDB database, which wants fast storage) on zippy (the SSD
