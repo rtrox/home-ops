@@ -53,6 +53,11 @@ app on the main NAS: one node, replication factor 1, `garage server
   (inventory `app_address`); the plain ports answer there too. Consumers move
   to HTTPS one PR at a time (#2404, phase 2), then the plain publishes are
   dropped (phase 3).
+- **Before moving an S3 consumer to HTTPS (phase 2):** Traefik may normalise
+  some request paths (double slashes, some percent-encoded characters), which
+  changes what Garage sees and breaks SigV4 signatures. Test each consumer
+  with awkward object keys (`a//b`, spaces, `%`, `+`, non-ASCII) before
+  switching it.
 - **Storage:** two datasets, both `prevent_destroy`: the data on
   `rusty/garage` (HDD pool), the LMDB metadata on `zippy/garage-meta` (SSD
   pool). They are bind mounts, not ixVolumes, so deleting the app deletes no
@@ -162,21 +167,34 @@ address or port.
 - **Token:** `CLOUDFLARE_KOPIA_ACME_TOKEN` (`var.kopia_acme_cloudflare_token`,
   see "Credentials"). Renaming it to something generic is a later
   `foundation` change.
-- **Boot order:** `compose up` fails if an external network doesn't exist
-  yet, so `nas-ingress` must start after `kopia` and `garage`. In Terraform,
-  its `depends_on` orders the apply. On the NAS, Docker's restart policy
-  (`unless-stopped`) brings containers back after a reboot, and compose
-  networks are kept across a reboot, so a plain reboot should be fine. The
-  risk is a backend app's network being removed and re-created (stopping
-  `kopia` or `garage` in the UI runs `compose down`, which removes its
-  network, or fails to while `nas-ingress` is attached): `nas-ingress` then
-  holds a stale network or fails to start. **Fix: start `kopia` and `garage`,
-  then restart `nas-ingress`** (Apps, or `docker restart
-  ix-nas-ingress-traefik-1`). To stop a backend app on purpose, stop
-  `nas-ingress` first. How TrueNAS orders app starts at boot, and whether it
-  retries an app that failed to start, isn't verified. The blackbox probes
-  (Monitoring) are what alert: `BlackboxProbeFailed` for any of the three
-  names after 15 minutes.
+- **Boot order and app stops:** `compose up` fails if an external network
+  doesn't exist, so `nas-ingress` needs `kopia` and `garage` (their
+  networks) to exist when it is deployed. In Terraform, its `depends_on`
+  orders the apply. On the NAS:
+  - A TrueNAS app start or update runs `down --remove-orphans`, then
+    `up --force-recreate`. Compose's `down` keeps a network that still has
+    containers attached, so stopping, starting or updating `kopia` or
+    `garage` while `nas-ingress` runs is safe: their networks stay.
+  - **The real risk is the other way round:** redeploying or updating
+    `nas-ingress` while `kopia` or `garage` is stopped fails on the missing
+    external network, and all three names go down. **Fix: start `kopia` and
+    `garage`, then restart `nas-ingress` from the Apps UI.** `docker restart`
+    of the container doesn't help: the app has to be redeployed.
+  - At boot TrueNAS only starts dockerd; containers come back under their
+    restart policy (`unless-stopped`) and the networks persist, so a plain
+    reboot is fine.
+  - The blackbox probes (Monitoring) are what alert: `BlackboxProbeFailed`
+    for any of the three names after 15 minutes.
+- **Rollback:** revert #2424, but keep `garage_admin_host =
+  "nas.rtrox.io:3903"` in `terraform/terramate.tm.hcl` and the regenerated
+  `_providers.tf` files. A plain revert puts the provider back on
+  `s3.nas.rtrox.io:3903`, which still resolves to the apps address until the
+  apply moves the record back. The runner's firewall blocks that address, so
+  CI's plan fails. Alternatively, apply the plain revert from the laptop. The
+  revert's apply destroys `truenas_app.nas_ingress`, so it waits in
+  `tofu-apply-gated`. If the Kopia update runs before `nas-ingress` has
+  released `app_address:443`, Kopia's Traefik can't bind and the apply needs
+  a second run.
 - **Monitoring:** the `https-endpoints` Probe checks `https://kopia.nas.rtrox.io`
   and `https://garage-admin.nas.rtrox.io/health` (module `https_auth`); the
   `s3-endpoints` Probe checks `https://s3.nas.rtrox.io/` (module `https_s3`,

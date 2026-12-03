@@ -19,9 +19,9 @@
 # publishes.
 #
 # **Boot order:** `compose up` fails if an external network doesn't exist, so
-# this app must start after kopia and garage. depends_on below orders the
-# apply; after a reboot or a redeploy of either backend app, see README.md
-# ("NAS ingress (Traefik)") for the risk and the fix (restart nas-ingress).
+# this app can only be deployed while kopia and garage exist. depends_on below
+# orders the apply; redeploying this app while either is stopped takes all
+# three names down. See README.md ("NAS ingress (Traefik)") for the fix.
 #
 # Traefik, not Caddy: Caddy's official image has no Cloudflare DNS module.
 # Its own dashboard and API stay off (no --api flags).
