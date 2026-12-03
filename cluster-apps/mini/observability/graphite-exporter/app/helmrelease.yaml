@@ -37,6 +37,9 @@ spec:
         type: LoadBalancer
         annotations:
           external-dns.kubernetes.io/hostname: graphite-exporter.rtrox.io
+          # Pinned: the NAS's reporting exporter (System > Reporting) sends
+          # to this address, so it must not move when the Service is recreated.
+          lbipam.cilium.io/ips: 172.19.32.201
         ports:
           graphite-tcp:
             protocol: TCP
