@@ -23,6 +23,10 @@ k8s-at-home:
     what: "Pushover keys for alerts"
     written_by: "by hand (pushover.net)"
     read_by: "observability/kube-prometheus-stack"
+  ALERTMANAGER_DISCORD:
+    what: "Discord webhook for alerts ({webhook_url}): every alert goes there, critical ones also to Pushover"
+    written_by: "by hand (Discord channel settings, Integrations > Webhooks)"
+    read_by: "observability/kube-prometheus-stack"
   AUTOBRR:
     what: "autobrr session secret"
     written_by: "by hand (any random string)"
