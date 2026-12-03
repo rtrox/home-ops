@@ -12,7 +12,7 @@ terraform {
     }
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.23.2"
+      version = "1.24.0"
     }
     # On the Terraform registry, not OpenTofu's.
     garage = {
