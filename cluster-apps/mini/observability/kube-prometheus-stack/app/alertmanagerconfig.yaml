@@ -42,6 +42,10 @@ spec:
           - name: severity
             value: critical
             matchType: =
+          # Routed by the next route, so it isn't sent twice.
+          - name: alertname
+            value: KubePodCrashLooping|LastFailedArchiveTime
+            matchType: "!~"
       # Not critical, but loud on purpose (the pushover priority below).
       - receiver: pushover
         continue: true
