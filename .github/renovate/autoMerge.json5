@@ -51,6 +51,15 @@
       ignoreTests: false,
     },
     {
+      // flate's local version (.mise.toml) has to match CI's pinned one
+      // (.github/workflows/flate-mini.yaml, not tracked by Renovate), and a
+      // new release needs its diff checked on a kube-prometheus-stack values
+      // change first (#2407). Has to stay after "Auto merge all patches".
+      description: "Never Automerge flate",
+      automerge: false,
+      matchPackageNames: ["home-operations/flate", "github:home-operations/flate"],
+    },
+    {
       // Temporary hold: Gateway API 1.7 stays held until Envoy Gateway and
       // Cilium support it. Drop this rule once they do. Has to stay after
       // "Auto merge all patches" to win. "gateway-api-crd" PRs are covered

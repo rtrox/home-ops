@@ -21,9 +21,9 @@
       allowedVersions: "/^\\d{1,3}\\.\\d+\\.\\d+$/",
     },
     {
-      description: "flate 0.8.1's changed-only diff fails on both sides for a kube-prometheus-stack values change (HelmRelease rook-ceph/rook-ceph not found; flate#1736), so it is skipped. CI pins 0.8.0 with the action's version input in .github/workflows/flate-mini.yaml, which Renovate doesn't track: when a later release is proposed here, check its diff on such a change, then bump that input too and drop this rule.",
+      description: "flate 0.8.1 and 0.8.2 fail `flate diff` on both sides for a kube-prometheus-stack values change (HelmRelease rook-ceph/rook-ceph not found; flate#1736's fix in 0.8.2 doesn't cover it; #2407), so both are skipped. CI pins 0.8.0 with the action's version input in .github/workflows/flate-mini.yaml, which Renovate doesn't track: when a later release is proposed here, check its diff on such a change, then bump that input too and drop this rule. Never automerged (autoMerge.json5).",
       matchPackageNames: ["home-operations/flate", "github:home-operations/flate"],
-      allowedVersions: "!/^v?0\\.8\\.1$/",
+      allowedVersions: "!/^v?0\\.8\\.[12]$/",
     },
   ],
 }
