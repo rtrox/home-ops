@@ -46,13 +46,17 @@ spec:
           name: sonarr-secret
       - secretRef:
           name: radarr-secret
-    # State (sync mappings, job history) lives in an emptyDir: after a restart,
-    # sync re-adopts the existing custom formats and profiles by name, and the
-    # old CronJob kept no state between runs either. Data (guide clones) is an
-    # emptyDir by chart default.
+    # State (sync mappings, job history) persists, so delete_old_custom_formats
+    # can delete a custom format removed from the config: Reloader restarts the
+    # pod on every config edit, which would wipe an emptyDir first. No Volsync:
+    # if the claim is lost, sync re-adopts existing resources by name. The chart
+    # keeps the claim on uninstall. Data (guide clones) is an emptyDir by chart
+    # default.
     persistence:
       state:
-        enabled: false
+        enabled: true
+        storageClass: ceph-block
+        size: 1Gi
     # The chart's documented starting point; no CPU limit, since one would slow
     # the first guide download against the 5-minute startup probe.
     resources:
