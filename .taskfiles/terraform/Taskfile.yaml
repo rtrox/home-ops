@@ -129,7 +129,7 @@ tasks:
         vars: { STACK: "{{.STACK}}", CMD: plan, CI_KEYS: "{{.CI_KEYS}}" }
 
   apply:
-    desc: Apply a stack (STACK=proxmox). The owner's step; agents are denied it.
+    desc: Apply a stack (STACK=proxmox). Run by the owner, or by the lead after the owner approves the command (CLAUDE.md Rules).
     requires:
       vars: [STACK]
     cmds:

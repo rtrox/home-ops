@@ -36,7 +36,19 @@
       "Bash(curl *deployment_protection_rule*)",
       "Bash(mise exec -- tofu destroy:*)",
       "Bash(doppler run -- tofu destroy:*)",
-      "Bash(tofu -chdir=*destroy*)"
+      "Bash(tofu -chdir=*destroy*)",
+      "Bash(tofu * -destroy*)",
+      "Bash(mise exec -- tofu * -destroy*)",
+      "Bash(doppler run -- tofu * -destroy*)",
+      "Bash(env * tofu * -destroy*)",
+      "Bash(env * tofu destroy*)",
+      "Bash(task tf:* -destroy*)",
+      "Bash(terramate * -destroy*)",
+      "Bash(gh pr merge *--admin*)",
+      "Bash(talosctl wipe:*)",
+      "Bash(gh api *environments*)",
+      "Bash(gh api *rulesets*)",
+      "Bash(gh api *branches/*/protection*)"
     ],
     "ask": [
       "Bash(tofu apply:*)",
@@ -112,7 +124,27 @@
       "Bash(tofu -chdir=*state push*)",
       "Bash(tofu -chdir=*state replace-provider*)",
       "Bash(mise exec -- terramate run:*)",
-      "Bash(gh run rerun:*)"
+      "Bash(gh run rerun:*)",
+      "Bash(task tf:plan:*)",
+      "Bash(task tf:init:*)",
+      "Bash(flux reconcile:*)",
+      "Bash(task ansible:proxmox-apply:*)",
+      "Bash(task talos:apply-node:*)",
+      "Bash(task talos:upgrade-node:*)",
+      "Bash(helm upgrade:*)",
+      "Bash(helm install:*)",
+      "Bash(helm uninstall:*)",
+      "Bash(helm rollback:*)",
+      "Bash(talosctl patch:*)",
+      "Bash(talosctl edit:*)",
+      "Bash(talosctl rollback:*)",
+      "Bash(rclone move:*)",
+      "Bash(rclone moveto:*)",
+      "Bash(kubectl set:*)",
+      "Bash(kubectl taint:*)",
+      "Bash(kubectl run:*)",
+      "Bash(task doppler:notes:*)",
+      "Bash(task volsync:unlock:*)"
     ]
   }
 }

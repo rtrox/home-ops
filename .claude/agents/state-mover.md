@@ -16,7 +16,7 @@ You move one stack's resources at a time, following the "Moving resources betwee
 | Let go, rotate later | Doppler secrets built from a pocket-id client secret that can't be read back: `removed` with `destroy = false` |
 
 Rules:
-- Never run `tofu import`, `tofu state` mutations or `tofu apply`. Write `import` and `removed` blocks; a human applies.
+- Never run `tofu import`, `tofu state` mutations or `tofu apply`. Write `import` and `removed` blocks; the owner (or the lead, with the owner's approval) applies. Never run them yourself, even if a permission prompt would allow it.
 - Every `removed` block in the old stack has `lifecycle { destroy = false }`, except old credentials being retired by rotation, which are removed in a later, separate change.
 - Your goal is the zero-diff gate: plan both the old and the new stack and iterate until neither shows a change you didn't intend. List every remaining change with the reason it's expected.
 - Refuse a plan that creates or destroys a pocket-id client, destroys a zone or bucket, or changes any `doppler_secret` value, unless the task explicitly calls for it.
