@@ -1,0 +1,13 @@
+---
+# yaml-language-server: $schema=https://schemas.recyclarr.dev/v9/settings-schema.json
+# Read once at server startup; Reloader restarts the pod when this changes.
+# Reference: https://recyclarr.dev/reference/settings/server/
+server:
+  schedule:
+    # Once a day at 05:00 Pacific (TZ is set on the container), clear of the
+    # nightly off-site copies and the Terraform drift check.
+    cron: "0 5 * * *"
+  logging:
+    format: text
+    # The cluster collects console output, and the data dir is an emptyDir.
+    files: false
