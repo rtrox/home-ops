@@ -6,6 +6,9 @@ metadata:
   name: recyclarr
 spec:
   interval: 1h
+  # Above the default 5m: the startup probe alone allows 5 minutes for the
+  # first guide download, before image pull time.
+  timeout: 10m
   chartRef:
     kind: OCIRepository
     name: recyclarr
