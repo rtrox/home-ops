@@ -27,7 +27,7 @@ This repository implements a GitOps-managed Kubernetes infrastructure using Flux
 
 ## Infrastructure Migration (in progress)
 
-Terraform is moving from the private `terraform-record` repo into this repo, reorganized by consumer, with internal DNS, Garage storage and a Proxmox-hosted CI runner. The design lives in two docs the repo owner keeps outside the repo: **Home infrastructure: target architecture** and **Home infrastructure: migration plan** (nine phases, 0 to 8, each with tasks and exit checks).
+Terraform has moved from the private `terraform-record` repo (now archived) into this repo, reorganized by consumer; the migration goes on with internal DNS, the network and the move back to the house. Garage storage and the Proxmox-hosted CI runner are in place. The design lives in two docs the repo owner keeps outside the repo: **Home infrastructure: target architecture** and **Home infrastructure: migration plan** (nine phases, 0 to 8, each with tasks and exit checks).
 
 **Current phase:** 5 (internal DNS: a Knot primary in mini, then secondaries and Blocky forwarding). Phases 0, 1, 2 and 4 are done (left in phase 0: the deferred Alertmanager scale-to-zero check; in phase 2: moving `proxmox` and `clusters/mini` to `ci-apply`, which blocks nothing). Phase 1 built the R2 backend, the Terramate skeleton, the inventory, the `proxmox` stack, the CI runner with read-only PR plans, and apartment DNS (dns-a1 on Proxmox, dns-a2 in mini); its Knot spike passed, so the internal zone's primary is Knot, not BIND. Phase 2 moved every stack out of terraform-record, now archived. Phase 4 replaced MinIO with Garage on the NAS. Phase 3 (Doppler renames) runs separately.
 
