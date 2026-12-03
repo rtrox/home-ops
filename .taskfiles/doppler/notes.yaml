@@ -200,10 +200,6 @@ tf-at-home:
     what: "ID of the B2 key in BACKBLAZE_APPLICATION_KEY (account key in prd and ci-apply; home-ops-ci-plan-readonly in ci)"
     written_by: "by hand (Backblaze)"
     read_by: "foundation, clusters/mini, truenas"
-  BACKBLAZE_TERRAFORM_STATE_KEY:
-    what: "B2 key for terraform-record's old state bucket (rtrox-tf-state); delete with that bucket"
-    written_by: "by hand (Backblaze)"
-    read_by: "only the finished phase 2 state-move runbooks (terraform/stacks/*/MIGRATION.md), to reach terraform-record state"
   CLOUDFLARE_CURT_TOKEN:
     what: "The curt stack's Cloudflare token"
     written_by: "foundation"
