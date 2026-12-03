@@ -18,6 +18,6 @@ Check, at minimum:
 - Addressing: new addresses must fit the VLAN and third-octet scheme in the inventory.
 
 Rules:
-- Read-only. Never apply, import, edit state, or write to any system.
+- Read-only. Never apply, import, edit state, or write to any system, even if a permission prompt would allow it.
 - Never print secret values; report the resource address and attribute path only.
 - Verdict first: APPROVE, APPROVE WITH NITS, or BLOCK, followed by findings ranked by severity, each with its evidence (file:line or plan address) and a concrete fix. Say plainly what you could not verify.
