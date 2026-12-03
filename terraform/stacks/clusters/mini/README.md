@@ -52,7 +52,7 @@ CI to plan it with read-only credentials, and to apply it with
 | Cloudflare | `CLOUDFLARE_MINI_TOKEN` = the read-only CI token, plus an account-level `Cloudflare Tunnel Read` on `ci_readonly` | `CLOUDFLARE_MINI_TOKEN` = the real token (foundation adds the `doppler_secret` then, not before: every ci-apply job downloads the whole config) |
 | B2 | `BACKBLAZE_APPLICATION_KEY_ID`/`_KEY`: a hand-made read-only key (`listBuckets`, `readBuckets`, `listKeys`, and whatever reading file-lock settings needs), no file reads | a key that can create keys on these two buckets (`writeKeys` is account-wide in B2, so this is effectively the provider key; decide then) |
 | Doppler | `DOPPLER_MINI_CI_WRITE_TOKEN`, a read token on `min-ci` (below) | the same key, a write token on `min-ci` |
-| Garage | `GARAGE_ADMIN_TOKEN` in `tf-at-home/ci`: the read-only scoped admin token the `truenas` stack's plans already use (`GetBucketInfo`, `GetKeyInfo`; see that README), and the runner able to reach the admin port 3903 (PR #2352) | `GARAGE_ADMIN_TOKEN` in `ci-apply`: a same-project reference to `prd`'s full-scope token (it can create and delete buckets and keys) |
+| Garage | `GARAGE_ADMIN_TOKEN` in `tf-at-home/ci`: the read-only scoped admin token the `truenas` stack's plans already use (`GetBucketInfo`, `GetKeyInfo`; see that README), and the runner able to reach the admin API through the NAS ingress (#2438) | `GARAGE_ADMIN_TOKEN` in `ci-apply`: a same-project reference to `prd`'s full-scope token (it can create and delete buckets and keys) |
 
 **Doppler: `k8s-at-home/min-ci`.** A read token on `k8s-at-home/min` would
 read every secret of every app in mini, and every PR plan job reads `ci`.

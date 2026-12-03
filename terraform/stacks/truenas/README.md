@@ -46,8 +46,8 @@ app on the main NAS: one node, replication factor 1, `garage server
 - **Endpoint:** `https://s3.nas.rtrox.io` (region `garage`). Garage's plain
   ports, the S3 API on `:3900` and the admin API and `/metrics` on `:3903`,
   are still published on every host address, but nothing on the LAN uses
-  them any more (Kopia's server uses Docker networking, the garage provider
-  `https://garage-admin.nas.rtrox.io`); phase 3 stops publishing them. RPC (`:3901`)
+  them any more (Kopia's server uses Docker networking, and the garage provider
+  uses `https://garage-admin.nas.rtrox.io`); phase 3 stops publishing them. RPC (`:3901`)
   is inside the container and not published.
 - **HTTPS endpoints:** the NAS ingress app (below) also serves
   `https://s3.nas.rtrox.io` (path-style only) and
@@ -158,7 +158,7 @@ address or port.
   `ix-kopia_default` and `ix-garage_default` (TrueNAS names a custom app's
   compose project `ix-<app>`; checked on the NAS on 2026-12-02). Nothing is
   published for it: Kopia's 51515 isn't published, and Garage's 3900 and
-  3903 are published only until phase 3 of #2404 (the garage provider still uses 3903).
+  3903 are published only until phase 3 of #2404 (nothing on the LAN uses them).
 - **Timeouts:** the entrypoint's read and write timeouts are off (`0s`),
   for Kopia's long gRPC streams and large S3 uploads.
 - **Dashboard and API:** off (no `--api` flags).
