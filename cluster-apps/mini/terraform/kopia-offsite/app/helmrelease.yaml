@@ -61,7 +61,10 @@ spec:
                   RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY RCLONE_CONFIG_OFFSITE_ACCOUNT \
                   RCLONE_CONFIG_OFFSITE_KEY; do
                   eval "val=\${$v:-}"
-                  case "$val" in ""|"{"*|"http://{"*|*"<no value>"*) bad "$v" ;; esac
+                  # An unrendered template field. Split in two: Helm deletes
+                  # the literal Go-template "no value" marker from rendered output,
+                  # which once turned this pattern into *""* (matches all).
+                  case "$val" in ""|"{"*|"http://{"*|*"<no"" value>"*) bad "$v" ;; esac
                 done
                 count() {
                   out=$(rclone size --json --fast-list "$1") || return 1
