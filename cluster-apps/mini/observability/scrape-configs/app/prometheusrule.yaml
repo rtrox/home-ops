@@ -107,12 +107,16 @@ spec:
             summary: |-
               ZFS pool {{ $labels.pool }} on the NAS is {{ $value | humanizePercentage }} full
         - alert: NASPoolMetricsStale
-          expr: time() - truenas_zpool_textfile_timestamp_seconds{job="scrapeConfig/observability/nas-node"} > 900
+          # Stale file, or node-exporter can't read the directory (it runs as
+          # the apps user; the cron job writes as root).
+          expr: |-
+            time() - node_textfile_mtime_seconds{job="scrapeConfig/observability/nas-node",file=~".*zpool.prom"} > 900
+            or node_textfile_scrape_error{job="scrapeConfig/observability/nas-node"} == 1
           labels:
             severity: warning
           annotations:
             summary: |-
-              The NAS's pool metrics file hasn't been refreshed for over 15 minutes; check the zpool cron job
+              The NAS's pool metrics are stale or unreadable; check the zpool cron job and the nas-exporters dataset's permissions
         - alert: NASExporterDown
           expr: |-
             up{job=~"scrapeConfig/observability/nas-(smartctl|node)"} == 0

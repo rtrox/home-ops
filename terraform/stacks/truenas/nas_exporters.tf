@@ -120,20 +120,22 @@ locals {
   # bytes, health as a word, capacity and fragmentation as a number or `-`).
   # Written to a staging file in the same directory and then renamed, so
   # node-exporter never reads a half-written file; if zpool fails the old file
-  # stays and truenas_zpool_textfile_timestamp_seconds goes stale (alert
-  # NASPoolMetricsStale). Capacity is allocated / size (0 to 1). Health is one
-  # series per pool with the current state, value 1. systime() rather than
-  # `date +%s`, so the command has no `%`, which cron treats specially.
-  # Plain POSIX sh and awk: the host has no more than that to rely on.
+  # stays and its node_textfile_mtime_seconds goes stale (alert
+  # NASPoolMetricsStale, which also fires if node-exporter can't read it). Capacity is allocated / size (0 to 1). Health is one
+  # series per pool with the current state, value 1. No `%` anywhere (cron
+  # treats it specially) and no timestamp metric: node-exporter's own
+  # node_textfile_mtime_seconds shows freshness, so this needs nothing beyond
+  # POSIX awk (the NAS may only have mawk). Each metric's lines are buffered and
+  # printed together in END: the text format wants one group per metric.
   nas_zpool_awk = join(" ", [
     "{ p = \"{pool=\\\"\" $1 \"\\\"}\";",
-    "print \"truenas_zpool_size_bytes\" p \" \" $2;",
-    "print \"truenas_zpool_allocated_bytes\" p \" \" $3;",
-    "print \"truenas_zpool_free_bytes\" p \" \" $4;",
-    "print \"truenas_zpool_health{pool=\\\"\" $1 \"\\\",state=\\\"\" $5 \"\\\"} 1\";",
-    "print \"truenas_zpool_capacity_ratio\" p \" \" $3 / $2;",
-    "if ($7 != \"-\") print \"truenas_zpool_fragmentation_ratio\" p \" \" ($7 + 0) / 100 }",
-    "END { print \"truenas_zpool_textfile_timestamp_seconds \" systime() }",
+    "s = s \"truenas_zpool_size_bytes\" p \" \" $2 \"\\n\";",
+    "a = a \"truenas_zpool_allocated_bytes\" p \" \" $3 \"\\n\";",
+    "f = f \"truenas_zpool_free_bytes\" p \" \" $4 \"\\n\";",
+    "h = h \"truenas_zpool_health{pool=\\\"\" $1 \"\\\",state=\\\"\" $5 \"\\\"} 1\\n\";",
+    "c = c \"truenas_zpool_capacity_ratio\" p \" \" $3 / $2 \"\\n\";",
+    "if ($7 != \"-\") g = g \"truenas_zpool_fragmentation_ratio\" p \" \" ($7 + 0) / 100 \"\\n\" }",
+    "END { ORS = \"\"; print s a f h c g }",
   ])
   nas_zpool_command = join(" ", [
     "zpool list -Hp -o name,size,alloc,free,health,capacity,fragmentation > ${local.nas_zpool_prom_stage}.in &&",
@@ -173,8 +175,16 @@ resource "truenas_cronjob" "nas_zpool_metrics" {
   command         = local.nas_zpool_command
   user            = "root"
   enabled         = true
+  # stdout = true hides it (TrueNAS's "Hide Standard Output"); stderr stays
+  # unhidden so a failing zpool or awk still mails.
   stdout          = true
+  stderr          = false
   schedule_minute = "*/5"
+  # The provider doesn't document defaults for the rest: set them all.
+  schedule_hour  = "*"
+  schedule_dom   = "*"
+  schedule_month = "*"
+  schedule_dow   = "*"
 
   depends_on = [truenas_dataset.nas_exporters]
 }

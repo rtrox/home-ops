@@ -468,11 +468,12 @@ the apps address (plain HTTP, no auth, nothing secret in them), reached at
   show its own namespace).
 
 The pool metrics (`truenas_zpool_size_bytes`, `_allocated_bytes`,
-`_free_bytes`, `_capacity_ratio`, `_fragmentation_ratio`, `_health{state}`,
-`_textfile_timestamp_seconds`) come from the `truenas_cronjob`
+`_free_bytes`, `_capacity_ratio`, `_fragmentation_ratio`, `_health{state}`)
+come from the `truenas_cronjob`
 `nas_zpool_metrics`, every 5 minutes as root: `zpool list -Hp` through awk into
 `zpool.prom` on the `zippy/nas-exporters` dataset, written to a staging file and
-renamed. node-exporter mounts that dataset read-only. The dataset has no
+renamed. node-exporter mounts that dataset read-only; its
+`node_textfile_mtime_seconds` shows the file's age. The dataset has no
 `prevent_destroy`: it holds one regenerated file.
 
 The cluster scrapes both (ScrapeConfigs `nas-smartctl`, `nas-node`) and the
