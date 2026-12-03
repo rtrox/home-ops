@@ -573,7 +573,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Flux errors**: Automatic notifications to Alertmanager
 - **PrometheusRule**: Custom rules for Volsync, CNPG, Flux
 - **Dead-man's switch**: the always-firing `Watchdog` alert routes to healthchecks.io about once a minute (`healthchecks-watchdog` receiver, URL from the `alertmanager-healthchecks` ExternalSecret, Doppler `HEALTHCHECKS` / `watchdog_ping_url`). The check (5m period, 5m grace) alerts if pings stop. Created by hand; imported into Terraform in migration phase 7
-- **Pushover priority**: firing `severity=critical` alerts, plus `KubePodCrashLooping` and `LastFailedArchiveTime`, send at priority 1. Everything else, including all resolved notices, sends at -1 (quiet). Keep critical for things that need action
+- **Routing**: every alert goes to Discord (`ALERTMANAGER_DISCORD` webhook). Pushover (the phone) gets only `severity=critical` alerts plus `KubePodCrashLooping` and `LastFailedArchiveTime`, firing at priority 0 and resolved at -1 (silent). Nothing uses priority 1 or 2: the owner doesn't want to be woken, and those bypass Quiet Hours. Watchdog goes only to healthchecks.io. Keep critical for things that need action
 
 ## Testing and Validation
 
