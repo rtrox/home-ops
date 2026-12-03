@@ -18,3 +18,47 @@ spec:
           annotations:
             summary: |-
               The Kopia repository server on the NAS isn't answering its metrics scrape; desktop backups can't run
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: curt
+spec:
+  groups:
+    - name: curt
+      rules:
+        # Warning, not critical: it goes out quietly (priority -1), not a page.
+        - alert: CurtScrapeFailing
+          expr: |-
+            up{job="scrapeConfig/observability/curt"} == 0
+            or absent(up{job="scrapeConfig/observability/curt"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              curt's metrics scrape is failing
+            description: |-
+              Prometheus can't scrape https://app.trx.fm/metrics. Check the curt-metrics-token Secret (Doppler CURT_METRICS_TOKEN, an API token with the metrics:read scope) and the Worker; /metrics answers 503 until the first click is recorded.
+        # Every outcome, bots included, because all of them use up the daily
+        # limit. Looks at the last 24 hours; the limit itself resets at
+        # midnight UTC.
+        - alert: CurtDailyRequestsHigh
+          expr: sum(increase(curt_clicks_total[24h])) > 0.7 * 100000
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              curt recorded more than 70% of the 100,000 free requests in 24 hours
+            description: |-
+              {{ $value | humanize }} requests in 24 hours. Dashboard, API and other Workers on the account also count towards the limit but are not included here. If curt_metrics_sampled is 1, this number is an estimate and may be too high.
+        - alert: CurtMetricsSampled
+          expr: max(curt_metrics_sampled) == 1
+          for: 10m
+          labels:
+            severity: info
+          annotations:
+            summary: |-
+              curt click counts are estimates, because Analytics Engine sampled the data
