@@ -44,5 +44,10 @@ github_runner_allowed_lan:
     address: "{{ hostvars['nas.rtrox.io'].address }}"
     port: 443
   - name: nas.rtrox.io Garage admin API (garage provider)
+    # Plain port; removed once the garage provider moves to the NAS ingress
+    # below (#2404).
     address: "{{ hostvars['nas.rtrox.io'].address }}"
     port: 3903
+  - name: NAS ingress, HTTPS for garage-admin, s3 and kopia (#2404)
+    address: "{{ hostvars['nas.rtrox.io'].app_address }}"
+    port: 443
