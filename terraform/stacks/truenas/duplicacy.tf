@@ -7,7 +7,7 @@
 # terraform-record's minio stack writes), pasted into TrueNAS by hand, until the
 # Duplicacy cutover. This stack never touches RTROX_DUPLICACY.
 #
-# The garage provider (the admin API, nas.rtrox.io:3903) talks to the Garage
+# The garage provider (the admin API, garage-admin.nas.rtrox.io) talks to the Garage
 # that garage.tf runs: see README.md ("Garage (S3)") for a fresh apply.
 locals {
   # HTTPS through the ingress app (#2404), like every other Garage consumer;

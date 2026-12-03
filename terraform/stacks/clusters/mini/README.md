@@ -28,10 +28,10 @@ endpoint change, restart the compactor, store gateway, ruler and Prometheus
 
 The owner applies them from the laptop (`task tf:apply STACK=clusters/mini`;
 the stack is `ci-skip`): the garage provider reaches Garage's admin API
-(`nas.rtrox.io:3903`) with `GARAGE_ADMIN_TOKEN` from `tf-at-home/prd` (the
+(`https://garage-admin.nas.rtrox.io`, the NAS ingress) with `GARAGE_ADMIN_TOKEN` from `tf-at-home/prd` (the
 full-scope `terraform-apply` token, made by hand with `garage admin-token
-create`; see the `truenas` README), which CI's job firewall doesn't allow yet
-(`github_runner_allowed_lan`; PR #2352 adds it for the `truenas` stack). So
+create`; see the `truenas` README). The stack stays `ci-skip` for now (CI's
+job firewall allows the ingress since #2438, so it could move to CI later). So
 every plan of this stack needs Garage up: with the NAS down, plan the rest
 with `-target`. Every consumer reads its
 `*_LOCAL_BUCKET` key since the phase 4 cutovers (Sure, Thanos, CNPG, volsync;

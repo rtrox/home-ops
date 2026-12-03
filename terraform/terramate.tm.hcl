@@ -179,14 +179,12 @@ globals {
   # HTTPS only: TrueNAS revokes an API key sent over plain HTTP.
   truenas_url = "https://nas.rtrox.io"
 
-  # Garage's admin API (host:port). Plain HTTP on the LAN, so the token
-  # crosses it in clear: a known gap until the provider moves to
-  # https://garage-admin.nas.rtrox.io (#2404, phase 2). S3 is on :3900.
-  # nas.rtrox.io (the NAS's own address), not s3.nas.rtrox.io: that name now
-  # points at the apps address, and the CI runner's job firewall only allows
-  # :3903 on nas.rtrox.io's address (github_runner_allowed_lan). Garage
-  # publishes 3903 on every host address, so both reach it.
-  garage_admin_host = "nas.rtrox.io:3903"
+  # Garage's admin API, over HTTPS through the NAS ingress (Traefik on the
+  # NAS's app address; #2404 phase 2), so the token no longer crosses the LAN
+  # in clear. The CI runner's job firewall allows app_address:443
+  # (github_runner_allowed_lan).
+  garage_admin_host   = "garage-admin.nas.rtrox.io"
+  garage_admin_scheme = "https"
 }
 
 assert {
@@ -310,7 +308,7 @@ generate_hcl "_providers.tf" {
       labels   = ["garage"]
       attributes = {
         host   = global.garage_admin_host
-        scheme = "http"
+        scheme = global.garage_admin_scheme
         token  = tm_hcl_expression("var.garage_admin_token")
       }
     }
