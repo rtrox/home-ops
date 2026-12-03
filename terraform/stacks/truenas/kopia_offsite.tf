@@ -75,7 +75,9 @@ resource "doppler_secret" "kopia_offsite" {
   name    = "KOPIA_OFFSITE"
   value = jsonencode({
     src = {
-      endpoint           = local.kopia_s3_endpoint
+      # The job runs in the cluster, so it reaches Garage through the NAS
+      # ingress over HTTPS (#2404 phase 2), not Garage's plain :3900.
+      endpoint           = "https://${local.nas_ingress_garage_s3_hostname}"
       region             = local.kopia_region
       bucket             = module.garage_kopia.bucket.name
       application_key_id = garage_key.kopia_offsite.access_key_id
