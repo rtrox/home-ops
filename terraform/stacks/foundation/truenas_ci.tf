@@ -1,7 +1,9 @@
 # CI's credentials for the truenas stack (terraform/stacks/truenas, "Before
 # moving this stack to CI"), the same shape as the dns stack's (dns_token.tf,
 # ansible_config.tf). By hand, not here: TRUENAS_API_KEY (the full key in
-# ci-apply, the read-only one in ci) and the B2 keys.
+# ci-apply, the read-only one in ci) and CI's B2 plan key
+# (home-ops-ci-plan-readonly). CI's B2 apply key and the B2 keys the stack
+# hands on (KOPIA_OFFSITE_B2_KEY, TRUENAS_BACKUP_B2_KEY) are in b2_keys.tf.
 
 # Cloudflare: the real token for applies, the read-only CI token for plans.
 resource "doppler_secret" "truenas_token_ci_apply" {

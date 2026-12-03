@@ -14,7 +14,10 @@
 # Stack credentials land here ahead of the stack's ci-apply tag: since
 # Dec 3, 2026 that includes curt's and mini's Cloudflare tokens (Workers
 # Scripts Write; Tunnel Write) and a read/write token on k8s-at-home/min, for
-# clusters/mini, proxmox and curt, which are moving to ci-apply. DOPPLER_HOSTS_TOKEN, which the workflow also reads if
+# clusters/mini, proxmox and curt, which are moving to ci-apply; and CI's B2
+# apply key (BACKBLAZE_APPLICATION_KEY_ID/_KEY, b2_keys.tf), which replaced the
+# hand-set references to prd's account key: it manages bucket settings and
+# can't create keys. DOPPLER_HOSTS_TOKEN, which the workflow also reads if
 # present, is not created: no stack needs it yet.
 
 # Same permissions as the laptop's read/write token, its own token. No

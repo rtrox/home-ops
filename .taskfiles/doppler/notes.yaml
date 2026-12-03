@@ -61,11 +61,11 @@ k8s-at-home:
     read_by: "database/cloudnative-pg (ObjectStore garage), database/cnpg-offsite (copy source)"
   CNPG_OFFSITE_BACKBLAZE_BUCKET:
     what: "B2 bucket and key for the off-site Postgres copy (no delete)"
-    written_by: "clusters/mini"
+    written_by: "foundation"
     read_by: "database/cnpg-offsite"
   CNPG_OFFSITE_RESTORE_BACKBLAZE_BUCKET:
     what: "Read-only B2 key for restoring the off-site Postgres copy"
-    written_by: "clusters/mini"
+    written_by: "foundation"
     read_by: "nothing day to day; restores"
   CNPG_ROOT_CREDENTIALS:
     what: "Postgres superuser"
@@ -105,7 +105,7 @@ k8s-at-home:
     read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, tofu-state-copy"
   KOPIA_OFFSITE:
     what: "Kopia off-site copy: read-only Garage source key and the B2 destination key (no delete) (min-ci)"
-    written_by: "truenas"
+    written_by: "truenas (the B2 key from foundation's KOPIA_OFFSITE_B2_KEY)"
     read_by: "terraform/kopia-offsite"
   MINECRAFT_RCON_PASSWORD:
     what: "Minecraft RCON password"
@@ -188,8 +188,8 @@ k8s-at-home:
     written_by: "by hand, never Terraform"
     read_by: "the volsync component"
   VOLSYNC_BACKBLAZE_BUCKET:
-    what: "B2 bucket and key for volsync"
-    written_by: "clusters/mini"
+    what: "B2 bucket and key for volsync (no delete; the bucket has compliance Object Lock)"
+    written_by: "foundation"
     read_by: "the volsync component"
   VOLSYNC_LOCAL_BUCKET:
     what: "Garage bucket and key for volsync"
@@ -197,12 +197,12 @@ k8s-at-home:
     read_by: "the volsync component"
 tf-at-home:
   BACKBLAZE_APPLICATION_KEY:
-    what: "B2 key for Terraform: the terraform-backblaze account key in prd (ci-apply references it); the read-only home-ops-ci-plan-readonly key in ci"
-    written_by: "by hand (Backblaze)"
+    what: "B2 key for Terraform: the terraform-backblaze account key in prd; the read-only home-ops-ci-plan-readonly key in ci; in ci-apply, home-ops-ci-apply-<date>, bucket settings only (no key, file or delete capability)"
+    written_by: "by hand (Backblaze) in prd and ci; foundation in ci-apply"
     read_by: "foundation, clusters/mini, truenas"
   BACKBLAZE_APPLICATION_KEY_ID:
-    what: "ID of the B2 key in BACKBLAZE_APPLICATION_KEY (account key in prd and ci-apply; home-ops-ci-plan-readonly in ci)"
-    written_by: "by hand (Backblaze)"
+    what: "ID of the B2 key in BACKBLAZE_APPLICATION_KEY (account key in prd; home-ops-ci-plan-readonly in ci; home-ops-ci-apply-<date> in ci-apply)"
+    written_by: "by hand (Backblaze) in prd and ci; foundation in ci-apply"
     read_by: "foundation, clusters/mini, truenas"
   CLOUDFLARE_CURT_TOKEN:
     what: "The curt stack's Cloudflare token: the real token in prd and ci-apply; the shared read-only CI token in ci"
@@ -272,6 +272,10 @@ tf-at-home:
     what: "healthchecks.io ping URL for nightly drift"
     written_by: "by hand (healthchecks.io)"
     read_by: "the terraform-drift workflow"
+  KOPIA_OFFSITE_B2_KEY:
+    what: "B2 key (application_key_id, application_key) for the Kopia off-site job: list, read, write, no delete; the same in prd, ci and ci-apply"
+    written_by: "foundation"
+    read_by: "truenas, as TF_VAR_kopia_offsite_b2_key, into KOPIA_OFFSITE"
   POCKETID_API_TOKEN:
     what: "pocket-id API key, a different one per config; they expire Nov 25, 2027"
     written_by: "by hand (pocket-id admin UI)"
@@ -296,6 +300,10 @@ tf-at-home:
     what: "TrueNAS API key for the truenas stack: user terraform (Local Administrator) in prd; terraform-ro (Read-Only Administrator) in ci, for CI plans; ci-apply references prd"
     written_by: "by hand (TrueNAS: Credentials > Users > Add API Key)"
     read_by: "task tf:* and CI, as TRUENAS_API_KEY"
+  TRUENAS_BACKUP_B2_KEY:
+    what: "B2 key (application_key_id, application_key) for TrueNAS Cloud Sync: list, read, write, no delete; ci has the real key ID and a placeholder key"
+    written_by: "foundation"
+    read_by: "truenas, as TF_VAR_truenas_backup_b2_key, written to TrueNAS"
   TRUENAS_USERNAME:
     what: "Owner of TRUENAS_API_KEY in the same config (terraform in prd, terraform-ro in ci; ci-apply references prd); provider 3.x logs in with both"
     written_by: "by hand"
@@ -331,7 +339,7 @@ hosts-at-home:
     read_by: "the Kopia app (via its compose); the owner, to create or open the repository directly"
   KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET:
     what: "Read-only B2 key for restoring the Kopia off-site copy"
-    written_by: "truenas"
+    written_by: "foundation"
     read_by: "nothing day to day; restores"
   PVE_ACME_EMAIL:
     what: "Proxmox's ACME account email"
@@ -343,8 +351,8 @@ hosts-at-home:
     read_by: "proxmox"
   TRUENAS_BACKUP_BUCKET:
     what: "B2 bucket and key for TrueNAS's off-site copy (Object Lock bucket, a key that can't delete)"
-    written_by: "truenas"
-    read_by: "a copy; the truenas stack writes the key to TrueNAS itself"
+    written_by: "foundation"
+    read_by: "a copy; the truenas stack writes the key to TrueNAS itself, from tf-at-home TRUENAS_BACKUP_B2_KEY"
   TRUENAS_BACKUP_CLOUDFLARE_TOKEN:
     what: "The backup TrueNAS's ACME Cloudflare token"
     written_by: "foundation"
