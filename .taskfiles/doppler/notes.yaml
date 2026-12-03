@@ -325,10 +325,6 @@ hosts-at-home:
     what: "Read token for tf-at-home/ci"
     written_by: "by hand"
     read_by: "the github-runner role"
-  DUPLICACY_LOCAL_BUCKET:
-    what: "Garage bucket and key for Duplicacy (replaces RTROX_DUPLICACY, the MinIO one)"
-    written_by: "truenas"
-    read_by: "nothing yet; pasted into TrueNAS at the Duplicacy cutover"
   GARAGE_METRICS_TOKEN:
     what: "Bearer token for Garage's /metrics on the admin port"
     written_by: "truenas"
