@@ -290,7 +290,7 @@ resource "doppler_secret" "kopia_local_bucket" {
   })
 }
 
-# Duplicacy's Garage bucket and key (duplicacy.tf until #2402), never used:
+# Duplicacy's Garage bucket and key (duplicacy.tf, removed for #2402), never used:
 # Kopia replaced Duplicacy before its cutover. Forgotten, not destroyed (the
 # bucket is prevent_destroy); the empty bucket and its key are deleted by hand
 # (`garage bucket delete rtrox-duplicacy`, `garage key delete`). Its Doppler

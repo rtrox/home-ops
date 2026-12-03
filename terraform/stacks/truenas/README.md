@@ -205,7 +205,8 @@ address or port.
 ## Kopia
 
 `kopia.tf`: a Kopia repository server, the central server for desktop
-backups (four Linux and Windows machines; it replaced Duplicacy in December 2026). A TrueNAS
+backups (four Linux and Windows machines; it replaced Duplicacy in December
+2026). A TrueNAS
 custom app on the main NAS with one container, which runs `kopia server
 start` on `:51515` (HTTPS and gRPC, with a self-signed certificate generated
 at each start). That port isn't published on the host; only its metrics port
