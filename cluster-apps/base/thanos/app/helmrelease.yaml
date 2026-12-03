@@ -30,10 +30,14 @@ spec:
       extraArgs:
         - --compact.concurrency=4
         - --delete-delay=30m
-        - --retention.resolution-raw=30d
-        - --retention.resolution-5m=60d
-        - --retention.resolution-1h=3650d
-        - --downsampling.disable
+        # Raw (full detail) 90 days, ~0.57 GB/day in Garage (~52 GB); 5m
+        # downsampled 1 year and 1h 5 years for long-range trends (curt's
+        # per-link history, capacity). Downsampling was disabled until
+        # 2026-12-02, so 5m/1h blocks only exist from then on. The compactor
+        # downloads whole blocks to its 30Gi volume to downsample them.
+        - --retention.resolution-raw=90d
+        - --retention.resolution-5m=365d
+        - --retention.resolution-1h=1825d
       persistence:
         enabled: true
         storageClass: "ceph-block"

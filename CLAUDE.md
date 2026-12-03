@@ -554,7 +554,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 
 ### Prometheus Stack
 
-- **Retention**: 14 days local, long-term via Thanos
+- **Retention**: 14 days local, long-term via Thanos (compactor in `cluster-apps/base/thanos`): raw 90 days, 5m downsampled 1 year, 1h 5 years (downsampling on since 2026-12-02); about 0.57 GB/day raw in Garage
 - **Storage**: 55Gi ceph-block
 - **Scrape interval**: 1m
 - **Thanos**: S3 backend (Garage on the NAS) with compression
