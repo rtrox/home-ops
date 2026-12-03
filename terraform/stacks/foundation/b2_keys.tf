@@ -147,8 +147,11 @@ resource "doppler_secret" "b2_consumer" {
 #                          ci gets the real key ID but a placeholder key: plans
 #                          compare the credential by key ID only (its
 #                          provider_attributes_json is ignore_changes), and
-#                          applies re-plan with ci-apply. So PR jobs can't read
-#                          a key that writes the backup bucket.
+#                          applies re-plan with ci-apply. The placeholder only
+#                          keeps the key out of the ci config: the truenas
+#                          state (which PR jobs can decrypt) still holds it in
+#                          the credential's provider_attributes_json, as it
+#                          did before this move.
 locals {
   truenas_b2_key_configs = {
     "prd"      = { config = "prd", real = true }
@@ -210,9 +213,12 @@ resource "doppler_secret" "truenas_b2_key" {
 # after a day, which in a bucket without Object Lock loses everything within
 # about two days, and in a locked one everything whose lock has run out;
 # (2) make any bucket allPublic, so anyone can download its files. Buckets in
-# home-ops without Object Lock: nas-rtrox-io-kopia-offsite (and
-# k8s-rtrox-io-volsync-store until the owner turns its lock on). Any bucket
-# outside home-ops (terraform-record's, or made by hand) is exposed the same way.
+# home-ops without Object Lock: nas-rtrox-io-kopia-offsite. Any bucket outside
+# home-ops (made by hand) is exposed the same way. (3) writeBucketRetentions
+# can set a locked bucket's default retention to none, so new uploads go
+# unlocked (files already locked stay locked; compliance can't be shortened),
+# or put a long compliance lock on an unlocked bucket, locking in its storage
+# cost. Kept so CI can apply retention changes once clusters/mini is ci-apply.
 # CI's plan key (home-ops-ci-plan-readonly, made by hand) is unchanged.
 resource "b2_application_key" "ci_apply" {
   key_name = "home-ops-ci-apply-2026-12"

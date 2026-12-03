@@ -587,7 +587,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 | --- | --- | --- |
 | TrueNAS | `TRUENAS_API_KEY` and `TRUENAS_USERNAME`: user terraform-ro (Read-Only Administrator); its placeholder secrets don't drift (`cloud_sync.tf`); the Garage app's compose reads back unredacted (checked with `CI_KEYS` after the first apply) | the full key (a Doppler reference to `prd`) |
 | B2 | `home-ops-ci-plan-readonly`: list and read buckets, their settings and keys, no files | `home-ops-ci-apply-2026-12` (foundation's `b2_keys.tf`, since Dec 2026; the account key before): `listBuckets`, `readBuckets`, `writeBuckets`, read and write bucket retentions and encryption, `listKeys`. No key, file or delete capability. Account-wide (see "B2 apply key") |
-| B2 keys handed on | `KOPIA_OFFSITE_B2_KEY` real (`KOPIA_OFFSITE` is in `min-ci`, which plan jobs read anyway); `TRUENAS_BACKUP_B2_KEY` with the real key ID and a placeholder key (plans compare the credential by key ID only) | both real |
+| B2 keys handed on | `KOPIA_OFFSITE_B2_KEY` real (`KOPIA_OFFSITE` is in `min-ci`, which plan jobs read anyway); `TRUENAS_BACKUP_B2_KEY` with the real key ID and a placeholder key (plans compare the credential by key ID only; the real key is still in this stack's state, which PR jobs can decrypt) | both real |
 | Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` = the read-only CI token (foundation's `truenas_ci.tf`) | the real token |
 | Garage | `GARAGE_ADMIN_TOKEN` = `ci-plan-readonly` (`GetBucketInfo`, `GetKeyInfo` only), made by hand | `GARAGE_ADMIN_TOKEN` = a same-project reference to `prd`'s `terraform-apply` token (full scope, made by hand) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN`, read on `hosts-at-home/prd` | read/write |
