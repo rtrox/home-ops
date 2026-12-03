@@ -274,7 +274,6 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
 
 - Taskfiles in `.taskfiles/` directory
 - No scattered shell scripts
-- `task garage:copy|check|size SRC=<MINIO_KEY> DST=<GARAGE_KEY>` copies a MinIO bucket to Garage (never deleting; extra rclone args after `--`, e.g. excludes, for copy and check); temporary, removed with MinIO
 
 **Storage Classes:**
 
@@ -505,11 +504,11 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 ### CloudNative-PG (PostgreSQL)
 
 - **HA**: 3-node cluster with streaming replication
-- **Backup**: WAL archiving + base backups to Garage via the Barman Cloud plugin (ObjectStore `garage`; MinIO until the 2026-11-30 cutover)
+- **Backup**: WAL archiving + base backups to Garage via the Barman Cloud plugin (ObjectStore `garage`)
 - **Retention**: 14 days (`retentionPolicy` on the ObjectStore, not the Cluster)
 - **Compression**: bzip2 for data and WAL
 - **Schedule**: Daily (@daily) + immediate on creation
-- **Off-site copy**: nightly rclone copy (`database/cnpg-offsite`, 02:00 UTC) of the Garage bucket to B2 `k8s-mini-rtrox-io-cnpg-offsite` (Object Lock 45d, no delete key), monitored by a healthchecks.io cron check. It copies and never deletes (a `sync` from MinIO until the Garage cutover); the bucket's lifecycle rule hides each file 30 days after upload and deletes it 30 days later, so B2 keeps about a 30-day window
+- **Off-site copy**: nightly rclone copy (`database/cnpg-offsite`, 02:00 UTC) of the Garage bucket to B2 `k8s-mini-rtrox-io-cnpg-offsite` (Object Lock 45d, no delete key), monitored by a healthchecks.io cron check. It copies and never deletes; the bucket's lifecycle rule hides each file 30 days after upload and deletes it 30 days later, so B2 keeps about a 30-day window
 
 ### Kopia off-site
 
