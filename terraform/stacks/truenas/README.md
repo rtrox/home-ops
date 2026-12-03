@@ -536,7 +536,7 @@ blocks can carry them into it.
 | Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` (foundation's `truenas_token.tf`) | Zone Read and DNS Write on rtrox.io |
 | B2 | the shared provider key | everything but `bypassGovernance`; `writeKeys` is account-wide in B2, so no narrower key can create this bucket's keys |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN` | read and write `hosts-at-home/prd` |
-| TrueNAS | `TRUENAS_API_KEY` | the full API key (user terraform, Local Administrator) |
+| TrueNAS | `TRUENAS_API_KEY`, `TRUENAS_USERNAME` | the full API key (user terraform, Local Administrator) and its username |
 | Garage | `GARAGE_ADMIN_TOKEN` (`tf-at-home/prd`, made by hand) | the `terraform-apply` admin token, scope `*`: every bucket and key |
 
 Not a provider credential: `CLOUDFLARE_KOPIA_ACME_TOKEN` (foundation's
@@ -559,7 +559,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 
 | | Plans (`tf-at-home/ci`) | Applies (`ci-apply`) |
 | --- | --- | --- |
-| TrueNAS | `TRUENAS_API_KEY`: user terraform-ro (Read-Only Administrator); its placeholder secrets don't drift (`cloud_sync.tf`); the Garage app's compose reads back unredacted (checked with `CI_KEYS` after the first apply) | the full key (a Doppler reference to `prd`) |
+| TrueNAS | `TRUENAS_API_KEY` and `TRUENAS_USERNAME`: user terraform-ro (Read-Only Administrator); its placeholder secrets don't drift (`cloud_sync.tf`); the Garage app's compose reads back unredacted (checked with `CI_KEYS` after the first apply) | the full key (a Doppler reference to `prd`) |
 | B2 | `home-ops-ci-plan-readonly`: list and read buckets, their settings and keys, no files | the account key (a reference to `prd`) |
 | Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` = the read-only CI token (foundation's `truenas_ci.tf`) | the real token |
 | Garage | `GARAGE_ADMIN_TOKEN` = `ci-plan-readonly` (`GetBucketInfo`, `GetKeyInfo` only), made by hand | `GARAGE_ADMIN_TOKEN` = a same-project reference to `prd`'s `terraform-apply` token (full scope, made by hand) |
@@ -602,7 +602,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
   protects against someone who has Garage's data and not this state.
 - Test what CI's keys see from the laptop with `task tf:plan STACK=truenas
   CI_KEYS="BACKBLAZE_APPLICATION_KEY_ID BACKBLAZE_APPLICATION_KEY
-  TRUENAS_API_KEY GARAGE_ADMIN_TOKEN CLOUDFLARE_TRUENAS_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN
+  TRUENAS_API_KEY TRUENAS_USERNAME GARAGE_ADMIN_TOKEN CLOUDFLARE_TRUENAS_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN
   CLOUDFLARE_KOPIA_ACME_TOKEN"`.
 
 **The state's re-encryption** (once, before the merge that tagged it

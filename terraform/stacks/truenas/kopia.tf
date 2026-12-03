@@ -202,6 +202,13 @@ resource "truenas_app" "kopia" {
   app_name       = "kopia"
   custom_compose = yamlencode(local.kopia_compose)
 
+  # Provider 3.1.0+ enforces timeouts (20 minutes by default); a slow image
+  # pull on a deploy or update shouldn't fail the apply.
+  timeouts {
+    create = "30m"
+    update = "30m"
+  }
+
   lifecycle {
     precondition {
       condition = (

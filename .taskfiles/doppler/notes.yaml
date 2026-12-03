@@ -292,6 +292,10 @@ tf-at-home:
     what: "TrueNAS API key for the truenas stack: user terraform (Local Administrator) in prd; terraform-ro (Read-Only Administrator) in ci, for CI plans; ci-apply references prd"
     written_by: "by hand (TrueNAS: Credentials > Users > Add API Key)"
     read_by: "task tf:* and CI, as TRUENAS_API_KEY"
+  TRUENAS_USERNAME:
+    what: "Owner of TRUENAS_API_KEY in the same config (terraform in prd, terraform-ro in ci; ci-apply references prd); provider 3.x logs in with both"
+    written_by: "by hand"
+    read_by: "task tf:* and CI, as TRUENAS_USERNAME"
 hosts-at-home:
   CI_DOPPLER_HOSTS_READ:
     what: "Read token for hosts-at-home/ci"

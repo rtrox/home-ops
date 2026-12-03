@@ -132,6 +132,13 @@ resource "truenas_app" "garage" {
   app_name       = "garage"
   custom_compose = yamlencode(local.garage_compose)
 
+  # Provider 3.1.0+ enforces timeouts (20 minutes by default); a slow image
+  # pull on a deploy or update shouldn't fail the apply.
+  timeouts {
+    create = "30m"
+    update = "30m"
+  }
+
   depends_on = [
     truenas_dataset.garage_data,
     truenas_dataset.garage_meta,

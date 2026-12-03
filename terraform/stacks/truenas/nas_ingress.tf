@@ -182,6 +182,13 @@ resource "truenas_app" "nas_ingress" {
   app_name       = "nas-ingress"
   custom_compose = yamlencode(local.nas_ingress_compose)
 
+  # Provider 3.1.0+ enforces timeouts (20 minutes by default); a slow image
+  # pull on a deploy or update shouldn't fail the apply.
+  timeouts {
+    create = "30m"
+    update = "30m"
+  }
+
   lifecycle {
     precondition {
       condition = (

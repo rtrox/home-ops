@@ -151,8 +151,11 @@ globals {
     # TrueNAS API keys, made by hand (Credentials > Users > Add API Key): the
     # user terraform (Local Administrator) in prd and ci-apply, terraform-ro
     # (Read-Only Administrator) in ci. API keys used over plain HTTP are revoked.
+    # TRUENAS_USERNAME is the key's owner (terraform / terraform-ro; ci-apply
+    # references prd's): provider 3.x logs in with both.
     truenas = [
       { env = "TRUENAS_API_KEY", project = "tf-at-home", key = "TRUENAS_API_KEY" },
+      { env = "TRUENAS_USERNAME", project = "tf-at-home", key = "TRUENAS_USERNAME" },
     ]
     # The Garage admin token, made by hand with `garage admin-token create`
     # (truenas README): the full-scope token in prd (ci-apply references it),
@@ -283,7 +286,8 @@ generate_hcl "_providers.tf" {
       }
     }
 
-    # The truenas provider (PjSalty/truenas) reads TRUENAS_API_KEY itself.
+    # The truenas provider (PjSalty/truenas) reads TRUENAS_API_KEY and
+    # TRUENAS_USERNAME itself.
     tm_dynamic "provider" {
       for_each = tm_contains(global.providers, "truenas") ? [1] : []
       labels   = ["truenas"]
