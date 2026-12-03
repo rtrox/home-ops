@@ -11,18 +11,20 @@
 # the token: CI's plans skip the plugin (proxmox's ci-plan-exclude.txt, since
 # reading it needs Sys.Modify), so the variable only has to resolve.
 #
-# Lifetime: Terraform reissues the token every 90 days and each token expires
-# 90 days after its reissue was due, so 180 days at most.
-# - The token is only reissued when someone applies this stack after the
-#   rotation date, so the 90 days of slack is how long applies can lapse before
-#   renewals break. Proxmox uses the token roughly every 60 days (Let's Encrypt
-#   certificates last 90 days, renewed 30 days out), so the slack covers more
-#   than a full renewal cycle, and an expired token costs one failed renewal
-#   attempt with about a month of certificate still left to fix it.
-# - 90 days bounds how long a copy that leaks (it sits in the host's
-#   /etc/pve/priv/acme/plugins.cfg and in the proxmox stack's encrypted state)
-#   stays useful.
-# After a reissue, apply the proxmox stack to put the new value in the plugin.
+# Lifetime: a foundation apply after the 90-day rotation date reissues the
+# token (each expires 90 days after its reissue was due, so 180 days at most).
+# - The reissue deletes the old token in the same apply (create_before_destroy
+#   only orders it), while the plugin on pve still holds the old one. So apply
+#   the proxmox stack right after any foundation apply that replaces
+#   cloudflare_api_token.pve_acme, or the next renewal fails. Nothing else
+#   catches it: CI's plans and drift skip the plugin (ci-plan-exclude.txt).
+#   Proxmox renews about every 60 days (90-day certificates, renewed 30 days
+#   out), so a missed proxmox apply costs failed renewals with up to a month
+#   of certificate left to fix it.
+# - If foundation isn't applied, the token outlives its rotation date by 90
+#   days, which bounds how long a leaked copy (pve's
+#   /etc/pve/priv/acme/plugins.cfg, the proxmox stack's encrypted state) stays
+#   useful.
 # The check below warns in any plan once the live token is within 30 days of
 # expiry.
 locals {
