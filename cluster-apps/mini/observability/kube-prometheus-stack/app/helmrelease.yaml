@@ -27,6 +27,10 @@ spec:
       targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.endpoint
     - kind: Secret
       name: thanos-objstore-bucket
+      valuesKey: INSECURE
+      targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.insecure
+    - kind: Secret
+      name: thanos-objstore-bucket
       valuesKey: REGION
       targetPath: prometheus.prometheusSpec.thanos.objectStorageConfig.secret.config.region
     - kind: Secret
@@ -188,7 +192,7 @@ spec:
             secret:
               type: s3
               config:
-                insecure: true
+                # insecure comes from the thanos-objstore-bucket Secret.
                 # Garage only serves path-style requests.
                 bucket_lookup_type: path
 

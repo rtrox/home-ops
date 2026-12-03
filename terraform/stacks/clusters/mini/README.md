@@ -18,12 +18,14 @@ names, through the `garage-store` module. Each has
 one key, named after the bucket, with read and write on that bucket only. Each
 writes `{application_key_id, application_key, endpoint, bucket, region}` to
 Doppler `k8s-at-home/min` as `VOLSYNC_LOCAL_BUCKET`, `CNPG_LOCAL_BUCKET`,
-`THANOS_LOCAL_BUCKET` and `SURE_LOCAL_BUCKET` (`endpoint` is
-`http://s3.nas.rtrox.io:3900`, a full URL like the B2 keys', not MinIO's
-host:port; `region` is `garage`, and Garage needs path-style requests).
-**Each cutover adapts its template:** volsync's `s3:http://{{ .endpoint }}`,
-CNPG's and cnpg-offsite's endpoint, Sure's hard-coded `us-east-1`, and
-Thanos's host:port `endpoint` (strip the scheme, `insecure: true`).
+`THANOS_LOCAL_BUCKET` and `SURE_LOCAL_BUCKET` (`endpoint` is a full URL like
+the B2 keys', not MinIO's host:port: `https://s3.nas.rtrox.io` through the NAS
+ingress for buckets already moved (#2404 phase 2; Thanos so far), otherwise
+`http://s3.nas.rtrox.io:3900`; `region` is `garage`, and Garage needs
+path-style requests). Thanos's template strips the scheme and derives
+`insecure` from it. Thanos reads its objstore config only at startup: after an
+endpoint change, restart the compactor, store gateway, ruler and Prometheus
+(its sidecar).
 
 The owner applies them from the laptop (`task tf:apply STACK=clusters/mini`;
 the stack is `ci-skip`): the garage provider reaches Garage's admin API
