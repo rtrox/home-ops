@@ -8,9 +8,9 @@ terraform-record's `cloudflare` and `backblaze` stacks in migration P2-5.
 The hosts' ACME DNS-01 tokens (`TRUENAS_CLOUDFLARE_TOKEN`,
 `TRUENAS_BACKUP_CLOUDFLARE_TOKEN`) live in `foundation`
 (`truenas_acme_tokens.tf`), so this stack can't mint tokens. It also runs
-Garage (S3, replacing MinIO) as a TrueNAS custom app, with its datasets and the
+Garage (S3) as a TrueNAS custom app, with its datasets and the
 `s3.nas.rtrox.io` record (see "Garage (S3)"), a Kopia repository
-server trial for desktop backups (`kopia.nas.rtrox.io`, see "Kopia (trial)"),
+server for desktop backups (`kopia.nas.rtrox.io`, see "Kopia"),
 and the NAS ingress app, a Traefik that terminates TLS for both (see "NAS
 ingress (Traefik)").
 
@@ -37,11 +37,10 @@ the bucket forgotten and purged by hand (Nov 2026). Two trade-offs came with it:
 
 ## Garage (S3)
 
-`garage.tf`: Garage v2 (replaces MinIO, migration phase 4) as a TrueNAS custom
+`garage.tf`: Garage v2 (replaced MinIO in migration phase 4) as a TrueNAS custom
 app on the main NAS: one node, replication factor 1, `garage server
 --single-node` (it lays itself out, so the layout isn't Terraform's).
-`duplicacy.tf` makes Duplicacy's bucket on it (below); mini's buckets are in
-`clusters/mini`.
+Kopia's bucket is in `kopia.tf`; mini's buckets are in `clusters/mini`.
 
 - **Endpoint:** `https://s3.nas.rtrox.io` (region `garage`). Garage publishes
   no ports on the host (#2404 phase 3): the S3 API (`:3900`) and the admin API
@@ -103,21 +102,15 @@ app on the main NAS: one node, replication factor 1, `garage server
   unclean shutdown that corrupts LMDB, restore the newest snapshot from
   `metadata_dir/snapshots` (Garage's recovery docs).
 
-- **Duplicacy's bucket:** `duplicacy.tf` makes `rtrox-duplicacy` (MinIO's
-  name) through the `garage-store` module: one key of the same name with read
-  and write on that bucket only (never owner), and writes
-  `{application_key_id, application_key, endpoint, bucket, region}` to
-  `hosts-at-home/prd` as `DUPLICACY_LOCAL_BUCKET` (endpoint
-  `https://s3.nas.rtrox.io`, region `garage`). Nothing reads it yet:
-  Duplicacy keeps using `RTROX_DUPLICACY` (the MinIO key, written by
-  terraform-record; this stack never touches it) until its cutover. The
-  bucket is `prevent_destroy`, and a destroyed key can't be re-imported, so
-  rotate a key by adding a second one.
+- **Buckets:** made through the `garage-store` module (Kopia's in
+  `kopia.tf`): one key per bucket with read and write on that bucket only
+  (never owner). The bucket is `prevent_destroy`, and a destroyed key can't be
+  re-imported, so rotate a key by adding a second one.
 - **The garagehq provider and a fresh apply:** the provider configures
   itself with only a host and a token (it makes no API call until a resource
   is read or written), so the provider being configured before Garage exists
   isn't a failure by itself. But on a first apply, or a rebuild after a
-  disaster, `module.garage_duplicacy` needs the admin API up, which this
+  disaster, `module.garage_kopia` needs the admin API up, which this
   stack creates, and **a rebuilt Garage has no admin tokens**: its metadata
   is new (or restored from an older snapshot). So: `task tf:apply STACK=truenas
   -- -target=truenas_app.garage`, wait until
@@ -209,10 +202,10 @@ address or port.
   publishing 3900 and 3903 at all (the ingress reaches Garage over its
   compose network, so it needs neither).
 
-## Kopia (trial)
+## Kopia
 
 `kopia.tf`: a Kopia repository server, the central server for desktop
-backups (four Linux and Windows machines, moving from Duplicacy). A TrueNAS
+backups (four Linux and Windows machines; it replaced Duplicacy in December 2026). A TrueNAS
 custom app on the main NAS with one container, which runs `kopia server
 start` on `:51515` (HTTPS and gRPC, with a self-signed certificate generated
 at each start). That port isn't published on the host; only its metrics port
@@ -221,7 +214,7 @@ is (see Monitoring). The NAS ingress app (below) serves it as
 in this app.
 
 - **Repository:** Garage bucket `kopia`, with one key that can read and write
-  that bucket only (`garage-store`, as Duplicacy's). The key is in
+  that bucket only (`garage-store`). The key is in
   `hosts-at-home/prd` as `KOPIA_LOCAL_BUCKET`. Kopia's S3 flags:
   `KOPIA_LOCAL_BUCKET`'s endpoint is `https://s3.nas.rtrox.io` (the ingress
   app), so from the laptop Kopia's flags are `--endpoint=s3.nas.rtrox.io
@@ -377,7 +370,10 @@ Kopia Repository Server, with the same URL, port included. The web UI
   it's down; `BlackboxCertExpiringSoon` when the certificate has less than
   14 days left, which catches a failed Traefik renewal.
 
-### Trial checklist
+### Verification checklist
+
+Run at adoption (December 2026); repeat after a major change to the server or
+the ingress.
 
 1. **gRPC through Traefik works.** This is the first thing to prove: Kopia's
    docs only show nginx (`grpc_pass grpcs://`), and Traefik to Kopia is
@@ -446,7 +442,7 @@ Untested: connecting Kopia read-only straight to B2's S3-compatible endpoint
 (`kopia repository connect s3 --readonly`). Don't use `connect b2`; it's
 deprecated in Kopia 0.23.1.
 
-### Left out of the trial
+### Left out
 
 - **Per-device freshness:** nothing alerts when a device stops backing up.
   Clients only snapshot while powered on, and a per-device check (an
@@ -483,8 +479,7 @@ For the B2 key, the new key keeps `legacy_api = true` while TrueNAS's rclone
 is older than 1.73 (it refuses the key otherwise). After the first apply,
 Verify Credential and a Dry Run of the task before removing the old key.
 
-Duplicacy's MinIO bucket (`RTROX_DUPLICACY`) stays in terraform-record until
-the Duplicacy cutover; its Garage bucket is `duplicacy.tf`. The architecture's `host` module (records, ACME token, backup
+The architecture's `host` module (records, ACME token, backup
 bucket) is extracted later; the resources here are keyed by host so `moved`
 blocks can carry them into it.
 
@@ -548,7 +543,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 - **Known gap, accepted:** the plan token holds `GetKeyInfo`, and Garage
   scopes are per endpoint, not per parameter. A plan's refresh never sends
   `showSecretKey`, but a PR job's own code could call `GetKeyInfo` with
-  `showSecretKey=true` and read every key's secret (Duplicacy's, mini's).
+  `showSecretKey=true` and read every key's secret (Kopia's, mini's).
   Those secrets are in this stack's and clusters/mini's state anyway (both
   CI-decryptable), and in Doppler. The admin
   API is also plain HTTP on the LAN.

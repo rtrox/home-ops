@@ -1,4 +1,4 @@
-# Kopia repository server (trial), a TrueNAS custom app on the main NAS next
+# Kopia repository server, a TrueNAS custom app on the main NAS next
 # to Garage: the central server desktop backups connect to, replacing
 # Duplicacy. Off-site copy: kopia_offsite.tf; monitoring is a metrics scrape and a
 # blackbox probe (README.md, "Monitoring").
@@ -161,8 +161,7 @@ resource "truenas_dataset" "kopia" {
   }
 }
 
-# The repository's bucket and its key (read and write on it only), like
-# duplicacy.tf.
+# The repository's bucket and its key (read and write on it only).
 module "garage_kopia" {
   source = "../../modules/garage-store"
 
@@ -176,7 +175,7 @@ module "garage_kopia" {
 # The repository password encrypts every backup. **Losing it loses every
 # backup**; the owner keeps a Bitwarden copy. prevent_destroy refuses a
 # `-replace`: a new value wouldn't open the existing repository. Changing it
-# isn't supported (README.md, "Kopia (trial)"). No symbols in any of
+# isn't supported (README.md, "Kopia"). No symbols in any of
 # these: Compose would treat a `$` as interpolation.
 resource "random_password" "kopia_repository" {
   length  = 48
@@ -262,7 +261,7 @@ resource "doppler_secret" "kopia" {
 }
 
 # {application_key_id, application_key, endpoint, bucket, region}, the shape of
-# DUPLICACY_LOCAL_BUCKET (duplicacy.tf). The endpoint is the HTTPS one through
+# clusters/mini's *_LOCAL_BUCKET keys. The endpoint is the HTTPS one through
 # the ingress app, for the laptop; the server itself uses garage:3900 (above).
 resource "doppler_secret" "kopia_local_bucket" {
   provider = doppler.hosts_at_home_prd
@@ -289,4 +288,17 @@ resource "doppler_secret" "kopia_local_bucket" {
     bucket             = module.garage_kopia.bucket.name
     region             = local.kopia_region
   })
+}
+
+# Duplicacy's Garage bucket and key (duplicacy.tf until #2402), never used:
+# Kopia replaced Duplicacy before its cutover. Forgotten, not destroyed (the
+# bucket is prevent_destroy); the empty bucket and its key are deleted by hand
+# (`garage bucket delete rtrox-duplicacy`, `garage key delete`). Its Doppler
+# secret DUPLICACY_LOCAL_BUCKET is destroyed. Drop this block after the apply.
+removed {
+  from = module.garage_duplicacy
+
+  lifecycle {
+    destroy = false
+  }
 }

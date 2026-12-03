@@ -1,6 +1,6 @@
-# Garage v2 (S3 storage that replaces MinIO), a TrueNAS custom app on the main
+# Garage v2 (S3 storage; replaced MinIO in migration phase 4), a TrueNAS custom app on the main
 # NAS: one node, replication factor 1 (migration P4-1). Buckets and keys are
-# garage-store modules (duplicacy.tf here, mini's in clusters/mini), and the
+# garage-store modules (kopia.tf here, mini's in clusters/mini), and the
 # cluster layout isn't Terraform's: `server
 # --single-node` lays the node out itself (the garagehq provider's
 # `garage_node` fails on v2.6.0).
@@ -14,8 +14,8 @@
 #
 # Two datasets, both prevent_destroy: the data on rusty (the HDD pool), the
 # metadata (an LMDB database, which wants fast storage) on zippy (the SSD
-# pool). MinIO's data lives in an ixVolume, which TrueNAS deletes with its app,
-# hence a dataset of our own. The app mounts them as bind mounts, so removing
+# pool). TrueNAS deletes an app's ixVolumes with the app, hence datasets of
+# our own. The app mounts them as bind mounts, so removing
 # the app never removes data (remove_ix_volumes stays at its default, false).
 #
 # **A plan that destroys or replaces truenas_dataset.garage_* is a mistake:**
