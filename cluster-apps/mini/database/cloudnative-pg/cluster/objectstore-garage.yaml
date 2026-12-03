@@ -21,7 +21,8 @@ spec:
       compression: bzip2
       maxParallel: 8
     destinationPath: s3://${BUCKET}/
-    # Garage's endpoint is a full URL (http://s3.nas.rtrox.io:3900).
+    # Garage's endpoint is a full URL: https://s3.nas.rtrox.io through the NAS
+    # ingress since #2404 phase 2 (http://s3.nas.rtrox.io:3900 before).
     endpointURL: ${ENDPOINT}
     s3Credentials:
       accessKeyId:
