@@ -75,6 +75,10 @@ k8s-at-home:
     what: "CurseForge API key"
     written_by: "by hand (console.curseforge.com)"
     read_by: "default/minecraft-vanilla"
+  CURT_METRICS_TOKEN:
+    what: "curt API token with the metrics:read scope, for the /metrics scrape"
+    written_by: "by hand (a curt admin creates it)"
+    read_by: "observability/scrape-configs"
   DOPPLER_CI_STORE_TOKEN:
     what: "Read token for k8s-at-home/min-ci"
     written_by: "foundation"

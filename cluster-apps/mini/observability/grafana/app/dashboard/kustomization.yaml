@@ -7,6 +7,12 @@ configMapGenerator:
     files:
       - home.json
       - dns-queries.json
+      # Verbatim from github.com/rtrox/curt, grafana/curt-dashboard.json at
+      # commit 93a177d1fc64e17169e320a978e650b55cd2066a, sha256
+      # f0714d8efd8bdbbf16bf81a03fde710dde3c5fc1e1907c50cabbe63506350355.
+      # Don't edit it here: re-copy from a new curt commit and update this.
+      # Refresh is 5m; faster would spend the 10k/day Analytics Engine budget.
+      - curt-dashboard.json
 generatorOptions:
   disableNameSuffixHash: true
   annotations:

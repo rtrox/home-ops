@@ -38,3 +38,26 @@ spec:
   staticConfigs:
     - targets:
         - kopia.nas.rtrox.io:51516
+---
+# curt, the URL shortener on Cloudflare Workers (github.com/rtrox/curt), at its
+# admin host. Each scrape runs 2 Workers Analytics Engine queries against a
+# 10,000/day free budget: every 2m is 1,440 a day, and the Grafana dashboard
+# (refresh 5m) spends up to 2,304 more per open copy. Don't scrape faster.
+# The bearer token is a curt API token with the metrics:read scope.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: curt
+spec:
+  scheme: HTTPS
+  metricsPath: /metrics
+  scrapeInterval: 2m
+  scrapeTimeout: 30s
+  authorization:
+    type: Bearer
+    credentials:
+      name: curt-metrics-token
+      key: token
+  staticConfigs:
+    - targets:
+        - app.trx.fm:443
