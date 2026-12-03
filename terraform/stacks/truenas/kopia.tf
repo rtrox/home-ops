@@ -1,6 +1,6 @@
 # Kopia repository server (trial), a TrueNAS custom app on the main NAS next
 # to Garage: the central server desktop backups connect to, replacing
-# Duplicacy. No off-site copy yet; monitoring is a metrics scrape and a
+# Duplicacy. Off-site copy: kopia_offsite.tf; monitoring is a metrics scrape and a
 # blackbox probe (README.md, "Monitoring").
 #
 # Two containers on the app's own compose network:

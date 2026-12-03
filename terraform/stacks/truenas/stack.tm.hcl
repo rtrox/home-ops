@@ -1,6 +1,6 @@
 stack {
   name        = "truenas"
-  description = "The two TrueNAS hosts' A records, the main TrueNAS's cloud-sync B2 bucket and key, Garage (S3) and the Kopia repository server trial on the main TrueNAS"
+  description = "The two TrueNAS hosts' A records, the main TrueNAS's cloud-sync B2 bucket and key, Garage (S3) and the Kopia repository server trial on the main TrueNAS and its nightly B2 off-site copy (bucket, keys, the job secret)"
   id          = "b971bcc6-8fdc-431f-9266-ca7eb58d9ffb"
 
   # Applied by CI on merge (terraform-apply.yaml), like dns. A plan with a
@@ -20,7 +20,7 @@ stack {
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
   providers      = ["backblaze", "cloudflare", "garage", "truenas"]
-  doppler_writes = ["hosts-at-home/prd"]
+  doppler_writes = ["hosts-at-home/prd", "k8s-at-home/min-ci"]
 
   # Its own Cloudflare token (foundation's truenas_token.tf): Zone Read and DNS
   # Write on rtrox.io, nothing else. The TrueNAS ACME tokens are foundation's

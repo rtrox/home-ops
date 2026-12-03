@@ -296,11 +296,56 @@ Kopia Repository Server, with the same URL, port included. The web UI
    `kopia snapshot list --all`. This is the recovery path if the server is
    gone.
 
+### Off-site copy
+
+`kopia_offsite.tf` and the cluster job `terraform/kopia-offsite`
+(`cluster-apps/mini/terraform/kopia-offsite`) copy the repository's raw objects
+(Garage bucket `kopia`) to the B2 bucket `nas-rtrox-io-kopia-offsite` nightly at
+11:00 UTC (3 AM PST, 4 AM PDT), with
+`rclone sync`, so no repository password is involved. The first run is the full
+seed. The job reads Garage with its own read-only key (`kopia-offsite`; the
+server's key stays the only writer) and refuses to run if the source is empty
+or under half the size of the copy, and bounds how many files one run may hide
+(about 10% of the copy, at least 100). Doppler `KOPIA_OFFSITE`
+(`k8s-at-home/min-ci`, read through the `doppler-ci` store, since CI applies
+this stack and holds no write token for `min`) holds both sides; a
+healthchecks.io check watches it.
+
+It is a sync, because Kopia maintenance deletes unused pack files and the copy
+follows. The bucket has no age-based rule (pack files stay live for years), and
+the job's B2 key has no `deleteFiles`, so a deletion is a hide. Retention is
+the bucket's versioning: a hidden or overwritten version is deleted 30 days
+later (no Object Lock). A bad sync is recoverable for 30 days.
+
+**Gap:** a stolen job key can hide every file in the copy. They stay
+recoverable from their versions for 30 days. The job's B2 key is in `min-ci`,
+so CI plan jobs can read it; that is no new exposure, since CI can already
+decrypt this stack's state.
+
+**Large cleanups and the deadline:** the job doesn't retry (`backoffLimit: 0`),
+so `--max-delete` (about 10% of the copy, at least 100) bounds a whole night. A
+legitimately large Kopia cleanup makes the job fail, pinging `/fail`, for a few
+nights while it catches up 10% at a time. To clear it, check the source, then
+run the job once by hand with a higher limit. A first seed that runs past the
+6-hour deadline is killed without a `/fail` ping; the next night resumes, and
+the missed success ping alerts.
+
+**Restore:** the read-only key is `KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET`
+(`hosts-at-home/prd`). Use `rclone copy` with rclone's native b2 backend (the
+key ID as `account`, the key as `key`) from the B2 bucket back into the Garage
+`kopia` bucket (or a new bucket), then point Kopia at Garage as usual
+(`repository connect s3`, step 5 above).
+
+To recover from a bad sync, copy the state from before it, which the read-only
+key can do: `rclone copy --b2-version-at "<time before the bad sync>"`. This
+works for 30 days after the sync hid or overwrote the files.
+
+Untested: connecting Kopia read-only straight to B2's S3-compatible endpoint
+(`kopia repository connect s3 --readonly`). Don't use `connect b2`; it's
+deprecated in Kopia 0.23.1.
+
 ### Left out of the trial
 
-- **Off-site copy:** the repository lives only on the NAS's Garage. There is
-  no B2 copy (Kopia's `repository sync-to`, or an rclone copy like
-  `cnpg-offsite`).
 - **Per-device freshness:** nothing alerts when a device stops backing up.
   Clients only snapshot while powered on, and a per-device check (an
   after-snapshot action pinging healthchecks.io) would need setting up on
