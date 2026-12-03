@@ -9,8 +9,10 @@ The hosts' ACME DNS-01 tokens (`TRUENAS_CLOUDFLARE_TOKEN`,
 `TRUENAS_BACKUP_CLOUDFLARE_TOKEN`) live in `foundation`
 (`truenas_acme_tokens.tf`), so this stack can't mint tokens. It also runs
 Garage (S3, replacing MinIO) as a TrueNAS custom app, with its datasets and the
-`s3.nas.rtrox.io` record (see "Garage (S3)"), and a Kopia repository
-server trial for desktop backups (`kopia.nas.rtrox.io`, see "Kopia (trial)").
+`s3.nas.rtrox.io` record (see "Garage (S3)"), a Kopia repository
+server trial for desktop backups (`kopia.nas.rtrox.io`, see "Kopia (trial)"),
+and the NAS ingress app, a Traefik that terminates TLS for both (see "NAS
+ingress (Traefik)").
 
 Tagged `ci-apply`: CI plans it on PRs, applies it on merge and checks it for
 drift nightly, with the shared state passphrase (see "In CI" below).
@@ -41,9 +43,21 @@ app on the main NAS: one node, replication factor 1, `garage server
 `duplicacy.tf` makes Duplicacy's bucket on it (below); mini's buckets are in
 `clusters/mini`.
 
-- **Endpoint:** `http://s3.nas.rtrox.io:3900` (region `garage`); the A record
-  points at the NAS's inventory address. The admin API and `/metrics` are on
-  `:3903`. RPC (`:3901`) is inside the container and not published.
+- **Endpoint:** `http://s3.nas.rtrox.io:3900` (region `garage`). The admin
+  API and `/metrics` are on `:3903`. Both are plain HTTP, published on every
+  host address. RPC (`:3901`) is inside the container and not published.
+- **HTTPS endpoints:** the NAS ingress app (below) also serves
+  `https://s3.nas.rtrox.io` (path-style only) and
+  `https://garage-admin.nas.rtrox.io` (the admin API and `/metrics`). The
+  `s3` and `garage-admin` A records point at the NAS's apps address
+  (inventory `app_address`); the plain ports answer there too. Consumers move
+  to HTTPS one PR at a time (#2404, phase 2), then the plain publishes are
+  dropped (phase 3).
+- **Before moving an S3 consumer to HTTPS (phase 2):** Traefik may normalise
+  some request paths (double slashes, some percent-encoded characters), which
+  changes what Garage sees and breaks SigV4 signatures. Test each consumer
+  with awkward object keys (`a//b`, spaces, `%`, `+`, non-ASCII) before
+  switching it.
 - **Storage:** two datasets, both `prevent_destroy`: the data on
   `rusty/garage` (HDD pool), the LMDB metadata on `zippy/garage-meta` (SSD
   pool). They are bind mounts, not ixVolumes, so deleting the app deletes no
@@ -105,7 +119,7 @@ app on the main NAS: one node, replication factor 1, `garage server
   stack creates, and **a rebuilt Garage has no admin tokens**: its metadata
   is new (or restored from an older snapshot). So: `task tf:apply STACK=truenas
   -- -target=truenas_app.garage`, wait until
-  `http://s3.nas.rtrox.io:3903/health` answers, make both tokens again (see
+  `http://nas.rtrox.io:3903/health` answers, make both tokens again (see
   above), update the three Doppler entries, then a plain apply. The module
   `depends_on` the app, so within one apply the bucket waits for the app's
   update, but not for the daemon to be listening again: if a bucket call
@@ -113,34 +127,107 @@ app on the main NAS: one node, replication factor 1, `garage server
   plan the rest with `-target`.
 - **A garage plan needs the runner to reach `nas.rtrox.io:3903`:** the CI
   runner's firewall change is its own PR (#2352) and must be applied first,
-  or the plan and apply jobs fail on the Garage resources.
+  or the plan and apply jobs fail on the Garage resources. That's why the
+  provider's host is `nas.rtrox.io:3903` (`garage_admin_host` in
+  `terraform/terramate.tm.hcl`), not `s3.nas.rtrox.io`: since #2404 that name
+  points at the apps address, which the runner's firewall doesn't allow.
+
+## NAS ingress (Traefik)
+
+`nas_ingress.tf`: the TrueNAS custom app `nas-ingress`, one Traefik
+container that terminates TLS for the NAS's apps (#2404). It listens on the
+NAS's apps address (inventory `app_address`, 172.21.1.13), port 443, with
+Let's Encrypt certificates by DNS-01 through Cloudflare. The TrueNAS UI stays
+on the NAS's own address (172.21.1.12) only, so the two never share an
+address or port.
+
+| Name | Backend | Notes |
+| --- | --- | --- |
+| `kopia.nas.rtrox.io` | `https://kopia:51515` | HTTP/2 (gRPC), Kopia's self-signed certificate not verified (`insecureSkipVerify`) |
+| `s3.nas.rtrox.io` | `http://garage:3900` | path-style only: no vhost buckets, no wildcard |
+| `garage-admin.nas.rtrox.io` | `http://garage:3903` | admin API, `/health` (no auth), `/metrics` (metrics token) |
+
+- **Networking:** Docker networking, not host networking. Traefik runs as
+  568 and listens on 8443 in the container, published as `app_address:443`:
+  binding 443 itself would need root, because Docker gives a non-root user no
+  capabilities (`cap_add` only reaches the bounding set) and the image's
+  binary has no file capabilities. It reaches the backends by service name
+  by joining their apps' default compose networks as external networks,
+  `ix-kopia_default` and `ix-garage_default` (TrueNAS names a custom app's
+  compose project `ix-<app>`; checked on the NAS on 2026-12-02). Nothing is
+  published for it: Kopia's 51515 isn't published, and Garage's 3900 and
+  3903 are published only for consumers still on plain HTTP.
+- **Timeouts:** the entrypoint's read and write timeouts are off (`0s`),
+  for Kopia's long gRPC streams and large S3 uploads.
+- **Dashboard and API:** off (no `--api` flags).
+- **Storage:** `acme.json` on `zippy/kopia-traefik`
+  (`truenas_dataset.kopia_traefik`, `prevent_destroy`), the dataset Kopia's
+  in-app Traefik used, so its certificate carried over. The name is
+  historical; never rename the dataset or its address.
+- **Token:** `CLOUDFLARE_KOPIA_ACME_TOKEN` (`var.kopia_acme_cloudflare_token`,
+  see "Credentials"). Renaming it to something generic is a later
+  `foundation` change.
+- **Boot order and app stops:** `compose up` fails if an external network
+  doesn't exist, so `nas-ingress` needs `kopia` and `garage` (their
+  networks) to exist when it is deployed. In Terraform, its `depends_on`
+  orders the apply. On the NAS:
+  - A TrueNAS app start or update runs `down --remove-orphans`, then
+    `up --force-recreate`. Compose's `down` keeps a network that still has
+    containers attached, so stopping, starting or updating `kopia` or
+    `garage` while `nas-ingress` runs is safe: their networks stay.
+  - **The real risk is the other way round:** redeploying or updating
+    `nas-ingress` while `kopia` or `garage` is stopped fails on the missing
+    external network, and all three names go down. **Fix: start `kopia` and
+    `garage`, then restart `nas-ingress` from the Apps UI.** `docker restart`
+    of the container doesn't help: the app has to be redeployed.
+  - At boot TrueNAS only starts dockerd; containers come back under their
+    restart policy (`unless-stopped`) and the networks persist, so a plain
+    reboot is fine.
+  - The blackbox probes (Monitoring) are what alert: `BlackboxProbeFailed`
+    for any of the three names after 15 minutes.
+- **Rollback:** revert #2424, but keep `garage_admin_host =
+  "nas.rtrox.io:3903"` in `terraform/terramate.tm.hcl` and the regenerated
+  `_providers.tf` files. A plain revert puts the provider back on
+  `s3.nas.rtrox.io:3903`, which still resolves to the apps address until the
+  apply moves the record back. The runner's firewall blocks that address, so
+  CI's plan fails. Alternatively, apply the plain revert from the laptop. The
+  revert's apply destroys `truenas_app.nas_ingress`, so it waits in
+  `tofu-apply-gated`. If the Kopia update runs before `nas-ingress` has
+  released `app_address:443`, Kopia's Traefik can't bind and the apply needs
+  a second run.
+- **Monitoring:** the `https-endpoints` Probe checks `https://kopia.nas.rtrox.io`
+  and `https://garage-admin.nas.rtrox.io/health` (module `https_auth`); the
+  `s3-endpoints` Probe checks `https://s3.nas.rtrox.io/` (module `https_s3`,
+  which wants a 403: Garage refuses an unsigned request with
+  `AccessDenied`). All feed `BlackboxCertExpiringSoon`, which catches a
+  failed renewal.
+- **Rollout (#2404):** (1) this app, and the `s3` and `garage-admin` records
+  on the apps address, plain ports kept; (2) consumers to HTTPS, one PR at a
+  time (Volsync, CNPG, Thanos, Sure, cnpg-offsite, the `garage` tasks, the
+  `*_LOCAL_BUCKET` endpoints, Kopia's own S3 connection, the garage provider
+  to `https://garage-admin.nas.rtrox.io`, which needs the CI runner's
+  firewall to allow the apps address on 443); (3) close-out: Garage stops
+  publishing 3900 and 3903 at all (the ingress reaches Garage over its
+  compose network, so it needs neither).
 
 ## Kopia (trial)
 
 `kopia.tf`: a Kopia repository server, the central server for desktop
 backups (four Linux and Windows machines, moving from Duplicacy). A TrueNAS
-custom app on the main NAS with two containers:
-
-- **kopia** runs `kopia server start` on `:51515` (HTTPS and gRPC, with a
-  self-signed certificate generated at each start). Not published on the host,
-  except its metrics port (see Monitoring).
-- **traefik** serves `https://kopia.nas.rtrox.io` on the NAS's apps address
-  (inventory `app_address`, 172.21.1.13, port 443) with a Let's Encrypt
-  certificate (DNS-01 through Cloudflare, token `CLOUDFLARE_KOPIA_ACME_TOKEN`
-  from foundation's `kopia_acme_token.tf`), and proxies to
-  `https://kopia:51515` over HTTP/2 without verifying Kopia's certificate.
-  That hop never leaves the app's compose network.
-
-The TrueNAS UI stays on the NAS's own address (172.21.1.12) only, so the two
-never share an address or port.
+custom app on the main NAS with one container, which runs `kopia server
+start` on `:51515` (HTTPS and gRPC, with a self-signed certificate generated
+at each start). That port isn't published on the host; only its metrics port
+is (see Monitoring). The NAS ingress app (below) serves it as
+`https://kopia.nas.rtrox.io`. Until #2404 that Traefik was a second container
+in this app.
 
 - **Repository:** Garage bucket `kopia`, with one key that can read and write
   that bucket only (`garage-store`, as Duplicacy's). The key is in
   `hosts-at-home/prd` as `KOPIA_LOCAL_BUCKET`. Kopia's S3 flags:
   `--endpoint s3.nas.rtrox.io:3900 --disable-tls --region garage`.
-- **Storage:** `zippy/kopia` (config, cache, logs) and `zippy/kopia-traefik`
-  (`acme.json`), both `prevent_destroy`, as bind mounts. The backups
-  themselves are in Garage.
+- **Storage:** `zippy/kopia` (config, cache, logs), `prevent_destroy`, as a
+  bind mount. The backups themselves are in Garage. (`zippy/kopia-traefik`
+  is the ingress app's now.)
 - **Secrets:** `hosts-at-home/prd` `KOPIA` = `{repository_password,
   server_username, server_password, server_control_password}`, generated
   here and passed to the container as environment.
@@ -199,7 +286,8 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
 4. **Apply this stack** (merge the PR; CI applies it). That creates the
    bucket, key, datasets, app, record and Doppler secrets. The kopia
    container restarts in a loop until step 6.
-   Check Traefik's first-start log (`docker logs ix-kopia-traefik-1`) for an
+   Check Traefik's first-start log (`docker logs ix-nas-ingress-traefik-1`;
+   `ix-kopia-traefik-1` before #2404) for an
    `acme.json` permissions error (it must be writable by 568 and mode 600)
    and for the certificate being obtained.
 5. **Copy the repository password to Bitwarden:** `repository_password` from
@@ -398,8 +486,8 @@ blocks can carry them into it.
 
 Not a provider credential: `CLOUDFLARE_KOPIA_ACME_TOKEN` (foundation's
 `kopia_acme_token.tf`, the sensitive variable `kopia_acme_cloudflare_token`),
-the DNS-01 token that goes into the Kopia app's compose for Traefik. It has
-Zone Read and DNS Write on rtrox.io.
+the DNS-01 token that goes into the NAS ingress app's compose for Traefik. It
+has Zone Read and DNS Write on rtrox.io.
 
 ## Known follow-ups
 

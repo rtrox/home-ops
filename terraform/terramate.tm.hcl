@@ -180,8 +180,13 @@ globals {
   truenas_url = "https://nas.rtrox.io"
 
   # Garage's admin API (host:port). Plain HTTP on the LAN, so the token
-  # crosses it in clear: a known gap until Garage gets TLS. S3 is on :3900.
-  garage_admin_host = "s3.nas.rtrox.io:3903"
+  # crosses it in clear: a known gap until the provider moves to
+  # https://garage-admin.nas.rtrox.io (#2404, phase 2). S3 is on :3900.
+  # nas.rtrox.io (the NAS's own address), not s3.nas.rtrox.io: that name now
+  # points at the apps address, and the CI runner's job firewall only allows
+  # :3903 on nas.rtrox.io's address (github_runner_allowed_lan). Garage
+  # publishes 3903 on every host address, so both reach it.
+  garage_admin_host = "nas.rtrox.io:3903"
 }
 
 assert {

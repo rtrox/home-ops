@@ -27,7 +27,7 @@ Thanos's host:port `endpoint` (strip the scheme, `insecure: true`).
 
 The owner applies them from the laptop (`task tf:apply STACK=clusters/mini`;
 the stack is `ci-skip`): the garage provider reaches Garage's admin API
-(`s3.nas.rtrox.io:3903`) with `GARAGE_ADMIN_TOKEN` from `tf-at-home/prd` (the
+(`nas.rtrox.io:3903`) with `GARAGE_ADMIN_TOKEN` from `tf-at-home/prd` (the
 full-scope `terraform-apply` token, made by hand with `garage admin-token
 create`; see the `truenas` README), which CI's job firewall doesn't allow yet
 (`github_runner_allowed_lan`; PR #2352 adds it for the `truenas` stack). So

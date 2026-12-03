@@ -125,8 +125,8 @@ all:
           subnet: servers
           address: 172.21.1.12
           # TrueNAS apps' address, an interface alias; the UI is bound to
-          # `address` only, so apps can publish 443 here (Kopia's Traefik,
-          # terraform/stacks/truenas/kopia.tf).
+          # `address` only, so apps can publish 443 here (the NAS ingress
+          # Traefik, terraform/stacks/truenas/nas_ingress.tf).
           app_address: 172.21.1.13
           dns_name: nas.rtrox.io
           purpose: Primary NAS (HL15)

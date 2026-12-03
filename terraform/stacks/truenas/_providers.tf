@@ -34,7 +34,7 @@ variable "garage_admin_token" {
   type      = string
 }
 provider "garage" {
-  host   = "s3.nas.rtrox.io:3903"
+  host   = "nas.rtrox.io:3903"
   scheme = "http"
   token  = var.garage_admin_token
 }

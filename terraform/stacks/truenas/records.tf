@@ -11,6 +11,12 @@ locals {
     for group in values(local.inventory_hosts.all.children) :
     group.hosts if try(group.hosts, null) != null
   ]...)
+
+  # The main NAS's apps address (inventory app_address, an interface alias;
+  # the TrueNAS UI is bound to `address` only). The ingress app publishes 443
+  # here (nas_ingress.tf), Kopia its metrics port, and the kopia, s3 and
+  # garage-admin names point at it.
+  nas_app_address = try(local.inventory_all_hosts["nas.rtrox.io"].app_address, null)
 }
 
 resource "cloudflare_dns_record" "host" {
