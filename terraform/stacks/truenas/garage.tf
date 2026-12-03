@@ -9,9 +9,8 @@
 # https://s3.nas.rtrox.io and https://garage-admin.nas.rtrox.io (the garagehq
 # provider), reaching this app over its compose network (ix-garage_default);
 # the Kopia server joins that network directly. S3 (3900) and the admin API
-# (3903, and /metrics) are still published as plain HTTP on every host
-# address, but nothing on the LAN uses them since #2404 phase 2; phase 3
-# drops the publishes. RPC (3901) stays inside the container.
+# (3903, and /metrics) aren't published on the host since #2404 phase 3.
+# RPC (3901) stays inside the container.
 #
 # Two datasets, both prevent_destroy: the data on rusty (the HDD pool), the
 # metadata (an LMDB database, which wants fast storage) on zippy (the SSD
@@ -111,12 +110,9 @@ locals {
           GARAGE_RPC_SECRET    = random_bytes.garage_rpc_secret.hex
           GARAGE_METRICS_TOKEN = sensitive(random_password.garage_metrics_token.result)
         }
-        # Plain HTTP on every address, for consumers not yet on HTTPS; phase
-        # 3 of #2404 drops both. The ingress app doesn't use them.
-        ports = [
-          "3900:3900",
-          "3903:3903",
-        ]
+        # Nothing published (#2404 phase 3): S3 and the admin API are reached
+        # over HTTPS through the ingress app, or on this app's compose network
+        # (ix-garage_default) by the ingress and the Kopia server.
         volumes = [
           "${truenas_dataset.garage_meta.mount_point}:/var/lib/garage/meta",
           "${truenas_dataset.garage_data.mount_point}:/var/lib/garage/data",
@@ -145,8 +141,7 @@ resource "truenas_app" "garage" {
 # The S3 endpoint's name: s3.nas.rtrox.io -> the NAS's apps address
 # (inventory app_address, so the NAS's move back to the house is an inventory
 # edit, as in records.tf), where the ingress app (nas_ingress.tf) serves
-# https://s3.nas.rtrox.io. Plain http://s3.nas.rtrox.io:3900 keeps working on
-# that address too, since the ports below are published on every address.
+# https://s3.nas.rtrox.io. Garage publishes no ports of its own.
 resource "cloudflare_dns_record" "garage_s3" {
   zone_id = local.zone_id
   name    = local.nas_ingress_garage_s3_hostname
