@@ -22,6 +22,10 @@ locals {
   ci_readonly_permissions = {
     zone = ["Zone Read", "DNS Read", "Zone WAF Read", "Zone Settings Read"]
     user = ["API Tokens Read"]
+    # Account-level reads for the stacks that plan in CI with this token:
+    # clusters/mini (its tunnel) and curt (D1, Workers KV, Workers Scripts).
+    # Zone Read on curt's zones is covered by the account-wide zone policy.
+    account = ["Cloudflare Tunnel Read", "D1 Read", "Workers KV Storage Read", "Workers Scripts Read"]
   }
 }
 
@@ -49,6 +53,13 @@ resource "cloudflare_api_token" "ci_readonly" {
       permission_groups = [for name in local.ci_readonly_permissions.user : { id = local.permission_group_ids[name] }]
       # A string, not jsonencode(): a sensitive value can't be a map key.
       resources = "{\"com.cloudflare.api.user.${local.cloudflare_user_id}\":\"*\"}"
+    },
+    {
+      # This account only. Cloudflare can't limit these to one tunnel, database
+      # or Worker.
+      effect            = "allow"
+      permission_groups = [for name in local.ci_readonly_permissions.account : { id = local.permission_group_ids[name] }]
+      resources         = jsonencode({ "com.cloudflare.api.account.${local.account_id}" = "*" })
     },
   ]
 
@@ -85,6 +96,23 @@ resource "doppler_secret" "ci_cloudflare_token" {
   project = "tf-at-home"
   config  = "ci"
   name    = "CLOUDFLARE_TERRAFORM_TOKEN"
+  value   = cloudflare_api_token.ci_readonly.value
+}
+
+# The same read-only token under the per-stack keys of the stacks that plan in
+# CI with it (provider_keys), as truenas_ci.tf does for CLOUDFLARE_TRUENAS_TOKEN.
+# The real tokens go to ci-apply (mini_ci_apply.tf, curt_tokens.tf).
+resource "doppler_secret" "mini_token_ci" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "CLOUDFLARE_MINI_TOKEN"
+  value   = cloudflare_api_token.ci_readonly.value
+}
+
+resource "doppler_secret" "curt_token_ci" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "CLOUDFLARE_CURT_TOKEN"
   value   = cloudflare_api_token.ci_readonly.value
 }
 

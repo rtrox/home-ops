@@ -49,42 +49,18 @@ CI to plan it with read-only credentials, and to apply it with
 
 | For CI | Plan (`ci`) | Apply (`ci-apply`) |
 | --- | --- | --- |
-| Cloudflare | `CLOUDFLARE_MINI_TOKEN` = the read-only CI token, plus an account-level `Cloudflare Tunnel Read` on `ci_readonly` | `CLOUDFLARE_MINI_TOKEN` = the real token (foundation adds the `doppler_secret` then, not before: every ci-apply job downloads the whole config) |
+| Cloudflare | `CLOUDFLARE_MINI_TOKEN` = the read-only CI token (`ci_readonly`, which has account-level `Cloudflare Tunnel Read`); done in foundation | `CLOUDFLARE_MINI_TOKEN` = the real token; done in foundation (`mini_ci_apply.tf`) |
 | B2 | `BACKBLAZE_APPLICATION_KEY_ID`/`_KEY`: a hand-made read-only key (`listBuckets`, `readBuckets`, `listKeys`, and whatever reading file-lock settings needs), no file reads | a key that can create keys on these two buckets (`writeKeys` is account-wide in B2, so this is effectively the provider key; decide then) |
-| Doppler | `DOPPLER_MINI_CI_WRITE_TOKEN`, a read token on `min-ci` (below) | the same key, a write token on `min-ci` |
+| Doppler | `DOPPLER_MINI_WRITE_TOKEN`, a read token on `k8s-at-home/min`; done in foundation | the same key, a read/write token on `min`; done in foundation |
 | Garage | `GARAGE_ADMIN_TOKEN` in `tf-at-home/ci`: the read-only scoped admin token the `truenas` stack's plans already use (`GetBucketInfo`, `GetKeyInfo`; see that README), and the runner able to reach the admin API through the NAS ingress (#2438) | `GARAGE_ADMIN_TOKEN` in `ci-apply`: a same-project reference to `prd`'s full-scope token (it can create and delete buckets and keys) |
 
-**Doppler: `k8s-at-home/min-ci`.** A read token on `k8s-at-home/min` would
-read every secret of every app in mini, and every PR plan job reads `ci`.
-So the line is: a secret written by a stack CI plans goes to `min-ci`, an
-environment of its own (not a branch of `min`, which would inherit its
-secrets). Foundation made it, with one token per consumer under
-`DOPPLER_MINI_CI_WRITE_TOKEN`: read-only in `tf-at-home/ci`, read/write in
-`ci-apply` and `prd`. This stack's new secrets are written there.
-
-foundation, which CI never plans, keeps writing its mini secrets to `min`.
-
-Phase 3 replaces this line with a split by purpose: `kubernetes` holds app
-secrets and `kubernetes-platform` what the cluster runs on, this stack's
-included, and CI gets a token for each. If the stack goes into CI before that,
-its existing secrets move to `min-ci` first, in the order below. After the
-split, the same order moves each secret to its project instead, and the
-reference in step 3 names the project too. Either way, one secret at a time
-(any other order has Terraform overwrite or delete the live value, or the
-cluster read a dangling reference):
-
-1. Write the current value to `min-ci` by hand (Doppler).
-2. Forget the old `doppler_secret` from this stack's state (`removed` block
-   with `destroy = false`), so Terraform never touches the one in `min`
-   again. Plan-check that it's a forget, not a destroy.
-3. Only then set the reference in `min` (`${min-ci.KEY}`; references are on
-   Doppler's free plan, config inheritance isn't), and check the cluster
-   Secret is unchanged (compare a hash of its value before and after).
-4. Import the `min-ci` secret at its new address.
-
-The cluster reads `min-ci` through a second ClusterSecretStore, `doppler-ci`,
-with its own read-only token, so the existing `doppler` store keeps reading
-`min`.
+**Doppler: `k8s-at-home/min`.** This stack writes to `min`, which holds every
+mini app's secrets, so every PR plan job can read them through the read token
+in `ci`. The owner accepted that broader read over moving this stack's secrets
+to `min-ci` or splitting `min` (Dec 2026): no secrets move, and the cluster
+keeps reading them through the existing `doppler` store. `min-ci` stays for
+`infra.yaml` clients (`clusters/mini-services`). Phase 3's split into
+`kubernetes` and `kubernetes-platform` projects can narrow this later.
 
 **State.** This stack's state uses the shared passphrase: `ci-skip`, unlike
 `laptop-only`, doesn't change that. So CI could decrypt it once it exists,

@@ -20,6 +20,7 @@ locals {
       local.truenas_token_permissions,
       local.truenas_acme_token_permissions,
       local.kopia_acme_token_permissions,
+      local.pve_acme_token_permissions,
       flatten(values(local.curt_token_permissions)),
     )) :
     name => one([for g in data.cloudflare_api_token_permission_groups_list.all.result : g.id if g.name == name])
