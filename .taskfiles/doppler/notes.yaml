@@ -52,13 +52,9 @@ k8s-at-home:
     written_by: "by hand (set the same value on the GitHub webhook)"
     read_by: "flux-system/flux-operator"
   CNPG_LOCAL_BUCKET:
-    what: "Garage bucket and key for Postgres WAL and base backups (replaces the MinIO one)"
+    what: "Garage bucket and key for Postgres WAL and base backups"
     written_by: "clusters/mini"
     read_by: "database/cloudnative-pg (ObjectStore garage), database/cnpg-offsite (copy source)"
-  CNPG_MINIO_BUCKET:
-    what: "MinIO bucket and key for Postgres WAL and base backups, before the Garage cutover"
-    written_by: "terraform-record minio"
-    read_by: "database/cloudnative-pg (cloudnative-pg-secret keeps its keys for the old ObjectStore until MinIO is removed); unused since the Garage cutover"
   CNPG_OFFSITE_BACKBLAZE_BUCKET:
     what: "B2 bucket and key for the off-site Postgres copy (no delete)"
     written_by: "clusters/mini"
@@ -148,7 +144,7 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "downloads/radarr"
   RESTIC_PASSWORD:
-    what: "Encrypts every volsync repository in Garage (and the old MinIO copies); B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
+    what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
     written_by: "by hand"
     read_by: "the volsync component"
   SABNZBD:
@@ -168,21 +164,13 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "default/sure, database/cloudnative-pg"
   SURE_LOCAL_BUCKET:
-    what: "Garage bucket and key for Sure's uploads (replaces the MinIO one)"
+    what: "Garage bucket and key for Sure's uploads"
     written_by: "clusters/mini"
     read_by: "default/sure"
-  SURE_MINIO_BUCKET:
-    what: "MinIO bucket and key for Sure's uploads, before its Garage cutover"
-    written_by: "terraform-record minio"
-    read_by: "nothing since the Garage cutover; the copy is kept until Sure is verified, then removed with MinIO"
   THANOS_LOCAL_BUCKET:
-    what: "Garage bucket and key for Thanos (replaces the MinIO one)"
+    what: "Garage bucket and key for Thanos"
     written_by: "clusters/mini"
     read_by: "observability/kube-prometheus-stack (Thanos's object store: sidecar, store gateway, compactor, ruler)"
-  THANOS_MINIO_BUCKET:
-    what: "MinIO bucket and key for Thanos, before its Garage cutover"
-    written_by: "terraform-record minio"
-    read_by: "nothing since the Garage cutover; the copy is kept until a compaction cycle succeeds, then removed with MinIO"
   TOFU_STATE_HISTORY_BACKBLAZE_BUCKET:
     what: "B2 bucket and key for the OpenTofu state copy"
     written_by: "foundation"
@@ -200,13 +188,9 @@ k8s-at-home:
     written_by: "clusters/mini"
     read_by: "the volsync component"
   VOLSYNC_LOCAL_BUCKET:
-    what: "Garage bucket and key for volsync (replaces the MinIO one)"
+    what: "Garage bucket and key for volsync"
     written_by: "clusters/mini"
     read_by: "the volsync component"
-  VOLSYNC_MINIO_BUCKET:
-    what: "MinIO bucket and key for volsync, before its Garage cutover"
-    written_by: "terraform-record minio"
-    read_by: "nothing since the Garage cutover; delete with MinIO"
 tf-at-home:
   BACKBLAZE_APPLICATION_KEY:
     what: "B2 key for Terraform: the terraform-backblaze account key in prd (ci-apply references it); the read-only home-ops-ci-plan-readonly key in ci"
@@ -217,9 +201,9 @@ tf-at-home:
     written_by: "by hand (Backblaze)"
     read_by: "foundation, clusters/mini, truenas"
   BACKBLAZE_TERRAFORM_STATE_KEY:
-    what: "B2 key for the old state bucket; goes with MinIO in phase 4"
+    what: "B2 key for terraform-record's old state bucket (rtrox-tf-state); delete with that bucket"
     written_by: "by hand (Backblaze)"
-    read_by: "terraform-record minio"
+    read_by: "only the finished phase 2 state-move runbooks (terraform/stacks/*/MIGRATION.md), to reach terraform-record state"
   CLOUDFLARE_CURT_TOKEN:
     what: "The curt stack's Cloudflare token"
     written_by: "foundation"
@@ -267,11 +251,11 @@ tf-at-home:
   DOPPLER_MINI_WRITE_TOKEN:
     what: "Write token for k8s-at-home/min"
     written_by: "foundation"
-    read_by: "clusters/mini, terraform-record minio"
+    read_by: "clusters/mini"
   DOPPLER_TRUENAS_WRITE_TOKEN:
     what: "Token for hosts-at-home/prd: read/write in prd and ci-apply; read-only in ci, for plans"
     written_by: "foundation"
-    read_by: "truenas, terraform-record minio"
+    read_by: "truenas"
   GARAGE_ADMIN_TOKEN:
     what: "Garage admin API token for the garage provider: the full-scope `terraform-apply` token in prd (ci-apply references prd's); the read-only `ci-plan-readonly` token (GetBucketInfo, GetKeyInfo) in ci"
     written_by: "by hand, garage admin-token create"
@@ -284,14 +268,6 @@ tf-at-home:
     what: "healthchecks.io ping URL for nightly drift"
     written_by: "by hand (healthchecks.io)"
     read_by: "the terraform-drift workflow"
-  MINIO_PASSWORD:
-    what: "MinIO admin password; goes with MinIO in phase 4"
-    written_by: "by hand"
-    read_by: "terraform-record minio"
-  MINIO_USER:
-    what: "MinIO admin user; goes with MinIO in phase 4"
-    written_by: "by hand"
-    read_by: "terraform-record minio"
   POCKETID_API_TOKEN:
     what: "pocket-id API key, a different one per config; they expire Nov 25, 2027"
     written_by: "by hand (pocket-id admin UI)"
@@ -357,10 +333,6 @@ hosts-at-home:
     what: "Proxmox API token (read-only in ci)"
     written_by: "the Ansible proxmox role"
     read_by: "proxmox"
-  RTROX_DUPLICACY:
-    what: "MinIO bucket and key for Duplicacy"
-    written_by: "terraform-record minio"
-    read_by: "pasted into TrueNAS"
   TRUENAS_BACKUP_BUCKET:
     what: "B2 bucket and key for TrueNAS's off-site copy (Object Lock bucket, a key that can't delete)"
     written_by: "truenas"

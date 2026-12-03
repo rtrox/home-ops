@@ -35,8 +35,8 @@ job firewall allows the ingress since #2438, so it could move to CI later). So
 every plan of this stack needs Garage up: with the NAS down, plan the rest
 with `-target`. Every consumer reads its
 `*_LOCAL_BUCKET` key since the phase 4 cutovers (Sure, Thanos, CNPG, volsync;
-Nov 30 to Dec 1, 2026); the old `*_MINIO_BUCKET` keys go with the MinIO
-decommission. Garage's layout isn't in Terraform (the provider's `garage_node`
+Nov 30 to Dec 1, 2026); the old `*_MINIO_BUCKET` keys went with the MinIO
+decommission (#2402). Garage's layout isn't in Terraform (the provider's `garage_node`
 fails on Garage v2.6.0), and a destroyed key can't be re-imported (Garage
 keeps tombstones), so never destroy and re-create one: rotate by adding a
 second key.
