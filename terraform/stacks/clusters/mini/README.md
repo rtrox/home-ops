@@ -20,9 +20,8 @@ writes `{application_key_id, application_key, endpoint, bucket, region}` to
 Doppler `k8s-at-home/min` as `VOLSYNC_LOCAL_BUCKET`, `CNPG_LOCAL_BUCKET`,
 `THANOS_LOCAL_BUCKET` and `SURE_LOCAL_BUCKET` (`endpoint` is a full URL like
 the B2 keys', not MinIO's host:port: `https://s3.nas.rtrox.io` through the NAS
-ingress for buckets already moved (#2404 phase 2; Thanos, Volsync and CNPG so far), otherwise
-`http://s3.nas.rtrox.io:3900`; `region` is `garage`, and Garage needs
-path-style requests). Thanos's template strips the scheme and derives
+ingress since #2404 phase 2, `http://s3.nas.rtrox.io:3900` before; `region` is
+`garage`, and Garage needs path-style requests). Thanos's template strips the scheme and derives
 `insecure` from it. Thanos reads its objstore config only at startup: after an
 endpoint change, restart the compactor, store gateway, ruler and Prometheus
 (its sidecar).
