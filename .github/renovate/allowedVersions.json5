@@ -25,11 +25,5 @@
       matchPackageNames: ["home-operations/flate", "github:home-operations/flate"],
       allowedVersions: "!/^v?0\\.8\\.[12]$/",
     },
-    {
-      description: "TrueNAS provider 3.x supports TrueNAS 25.10+; the NAS is older than 25.10, which only the 2.x line (partly) supports, per versions.tf. Hold 3.x until the NAS upgrade (#2403), then drop this rule and take the latest 3.x.",
-      matchDatasources: ["terraform-provider"],
-      matchPackageNames: ["/^pjsalty\\/truenas$/i"],
-      allowedVersions: "<3",
-    },
   ],
 }

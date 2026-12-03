@@ -5,8 +5,9 @@
 # state can be readable by CI (phase 4, "truenas into CI"). Filled by a
 # server-side copy from the old bucket, then Cloud Sync switched to it.
 #
-# legacy_api: TrueNAS 25.04's rclone (1.67) logs in with B2's v1 API, which
-# refuses a v4 bucket-limited key. rclone 1.73 is said to accept them.
+# legacy_api: TrueNAS's rclone logs in with B2's v1 API, which refuses a v4
+# bucket-limited key: 1.67 on 25.04, still 1.70.2 on 25.10.8 (checked
+# 2026-12-03). rclone 1.73 is said to accept them.
 #
 # Object Lock (governance, 45 days), as the CNPG off-site bucket: neither the
 # key nor the lifecycle rule can remove a version within 45 days of upload.
