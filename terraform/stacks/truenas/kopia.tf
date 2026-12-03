@@ -39,9 +39,14 @@ locals {
   kopia_hostname = "kopia.nas.rtrox.io"
   kopia_bucket   = "kopia"
   kopia_region   = "garage"
-  # Kopia takes host:port plus --disable-tls, not a URL; Garage is plain HTTP.
-  kopia_s3_host     = "s3.nas.rtrox.io:3900"
-  kopia_s3_endpoint = "http://${local.kopia_s3_host}"
+  # The server reaches Garage over Docker networking (it joins garage.tf's
+  # compose network), never over the LAN: Kopia takes host:port plus
+  # --disable-tls, not a URL, and the traffic stays on the NAS's bridge.
+  kopia_garage_host = "garage:3900"
+  # The endpoint for the laptop (README.md: creating the repository, recovery
+  # straight from Garage): HTTPS through the ingress app, a URL here, a bare
+  # host (no port, no --disable-tls) in Kopia's flags.
+  kopia_s3_endpoint = "https://${local.nas_ingress_garage_s3_hostname}"
 
   # Kopia's server port: HTTPS and gRPC, self-signed. Not published; the
   # ingress app reaches it over this app's compose network.
@@ -60,23 +65,30 @@ locals {
   # kopia.nas.rtrox.io on this port.
   kopia_metrics_port = 51516
 
-  # Connect if not connected, then serve. `repository status` fails when
-  # there's no config yet (or it can't open the repository); `connect` then
-  # opens the existing repository or fails, and the container restarts. Never
-  # `repository create`. No `$` anywhere: Compose would interpolate it, and
-  # every secret reaches kopia through its own environment variables
+  # Connect if not connected to this endpoint, then serve. `repository status`
+  # fails when there's no config yet (or it can't open the repository); the
+  # grep fails while the config on the dataset still names an older endpoint
+  # (it stores the one it was connected with, and `status` alone would keep
+  # using it). Then `disconnect` (nothing to remove on a first start, so its
+  # failure is ignored) and `connect` open the existing repository or fail, and
+  # the container restarts. Never `repository create`. Once connected to the
+  # current endpoint, later starts skip all this. Disconnecting clears the
+  # local cache, which refills. No `$` anywhere: Compose would interpolate it,
+  # and every secret reaches kopia through its own environment variables
   # (KOPIA_PASSWORD, AWS_*, KOPIA_SERVER_*).
   kopia_start = join("\n", [
     "set -e",
     join(" ", [
+      "grep -q '\"endpoint\": *\"${local.kopia_garage_host}\"' /data/config/repository.config 2>/dev/null &&",
       "kopia repository status >/dev/null 2>&1 ||",
+      "{ kopia repository disconnect || true;",
       "kopia repository connect s3",
       "--bucket=${local.kopia_bucket}",
-      "--endpoint=${local.kopia_s3_host}",
+      "--endpoint=${local.kopia_garage_host}",
       "--disable-tls",
       "--region=${local.kopia_region}",
       "--override-username=${local.kopia_server_identity.username}",
-      "--override-hostname=${local.kopia_server_identity.hostname}",
+      "--override-hostname=${local.kopia_server_identity.hostname}; }",
     ]),
     join(" ", [
       "exec kopia server start",
@@ -122,9 +134,18 @@ locals {
         ports = [
           "${local.nas_app_address}:${local.kopia_metrics_port}:${local.kopia_metrics_port}",
         ]
+        # The app's own network (the ingress app reaches kopia:51515 on it)
+        # and Garage's, for garage:3900.
+        networks = ["default", "garage"]
         volumes = [
           "${truenas_dataset.kopia.mount_point}:/data",
         ]
+      }
+    }
+    networks = {
+      garage = {
+        name     = local.nas_ingress_backend_networks.garage
+        external = true
       }
     }
   }
@@ -194,9 +215,12 @@ resource "truenas_app" "kopia" {
     }
   }
 
+  # compose up fails if ix-garage_default doesn't exist (README.md, "NAS
+  # ingress"): truenas_app.garage must be applied first.
   depends_on = [
     truenas_dataset.kopia,
     module.garage_kopia,
+    truenas_app.garage,
   ]
 }
 
@@ -240,8 +264,8 @@ resource "doppler_secret" "kopia" {
 }
 
 # {application_key_id, application_key, endpoint, bucket, region}, the shape of
-# DUPLICACY_LOCAL_BUCKET (duplicacy.tf). Kopia takes the endpoint as host:port
-# with --disable-tls (README.md).
+# DUPLICACY_LOCAL_BUCKET (duplicacy.tf). The endpoint is the HTTPS one through
+# the ingress app, for the laptop; the server itself uses garage:3900 (above).
 resource "doppler_secret" "kopia_local_bucket" {
   provider = doppler.hosts_at_home_prd
 

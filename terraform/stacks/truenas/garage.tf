@@ -5,7 +5,7 @@
 # --single-node` lays the node out itself (the garagehq provider's
 # `garage_node` fails on v2.6.0).
 #
-# The endpoint is http://s3.nas.rtrox.io:3900. The admin API (3903, which the
+# The endpoint is https://s3.nas.rtrox.io. The admin API (3903, which the
 # garagehq provider uses, and /metrics) is published too; RPC (3901)
 # stays inside the container. Both published ports are plain HTTP on every
 # host address. The ingress app (nas_ingress.tf) also serves them over HTTPS,

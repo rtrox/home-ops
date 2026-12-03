@@ -43,9 +43,12 @@ app on the main NAS: one node, replication factor 1, `garage server
 `duplicacy.tf` makes Duplicacy's bucket on it (below); mini's buckets are in
 `clusters/mini`.
 
-- **Endpoint:** `http://s3.nas.rtrox.io:3900` (region `garage`). The admin
-  API and `/metrics` are on `:3903`. Both are plain HTTP, published on every
-  host address. RPC (`:3901`) is inside the container and not published.
+- **Endpoint:** `https://s3.nas.rtrox.io` (region `garage`). Garage's plain
+  ports, the S3 API on `:3900` and the admin API and `/metrics` on `:3903`,
+  are still published on every host address. No LAN consumer uses `:3900`
+  any more (Kopia's server uses Docker networking); only the garage
+  provider's admin port `:3903` remains, phase 2's last item. RPC (`:3901`)
+  is inside the container and not published.
 - **HTTPS endpoints:** the NAS ingress app (below) also serves
   `https://s3.nas.rtrox.io` (path-style only) and
   `https://garage-admin.nas.rtrox.io` (the admin API and `/metrics`). The
@@ -106,7 +109,7 @@ app on the main NAS: one node, replication factor 1, `garage server
   and write on that bucket only (never owner), and writes
   `{application_key_id, application_key, endpoint, bucket, region}` to
   `hosts-at-home/prd` as `DUPLICACY_LOCAL_BUCKET` (endpoint
-  `http://s3.nas.rtrox.io:3900`, region `garage`). Nothing reads it yet:
+  `https://s3.nas.rtrox.io`, region `garage`). Nothing reads it yet:
   Duplicacy keeps using `RTROX_DUPLICACY` (the MinIO key, written by
   terraform-record; this stack never touches it) until its cutover. The
   bucket is `prevent_destroy`, and a destroyed key can't be re-imported, so
@@ -156,7 +159,7 @@ address or port.
   `ix-kopia_default` and `ix-garage_default` (TrueNAS names a custom app's
   compose project `ix-<app>`; checked on the NAS on 2026-12-02). Nothing is
   published for it: Kopia's 51515 isn't published, and Garage's 3900 and
-  3903 are published only for consumers still on plain HTTP.
+  3903 are published only until phase 3 of #2404 (the garage provider still uses 3903).
 - **Timeouts:** the entrypoint's read and write timeouts are off (`0s`),
   for Kopia's long gRPC streams and large S3 uploads.
 - **Dashboard and API:** off (no `--api` flags).
@@ -224,7 +227,22 @@ in this app.
 - **Repository:** Garage bucket `kopia`, with one key that can read and write
   that bucket only (`garage-store`, as Duplicacy's). The key is in
   `hosts-at-home/prd` as `KOPIA_LOCAL_BUCKET`. Kopia's S3 flags:
-  `--endpoint s3.nas.rtrox.io:3900 --disable-tls --region garage`.
+  `KOPIA_LOCAL_BUCKET`'s endpoint is `https://s3.nas.rtrox.io` (the ingress
+  app), so from the laptop Kopia's flags are `--endpoint=s3.nas.rtrox.io
+  --region=garage`: a bare host, no port and no `--disable-tls` (HTTPS is
+  Kopia's default for S3). The server itself doesn't use it: it joins Garage's
+  compose network (`ix-garage_default`, as `nas-ingress` does) and connects to
+  `garage:3900` with `--disable-tls`, traffic that never leaves the NAS. Its
+  start script reconnects once when the config on the dataset names another
+  endpoint (`disconnect`, then `connect`, never `create`; the local cache
+  refills).
+- **Boot and stop order:** like `nas-ingress`, the Kopia app needs
+  `ix-garage_default` to exist (`compose up` fails on a missing external
+  network). Redeploying or updating Kopia while Garage is stopped fails the
+  same way. **Fix: start `garage`, then redeploy Kopia from the Apps UI.**
+  Stopping or updating Garage while Kopia runs is safe: Compose's `down`
+  keeps a network that still has containers attached. A plain reboot is fine
+  (the restart policy brings both back; Kopia retries until Garage answers).
 - **Storage:** `zippy/kopia` (config, cache, logs), `prevent_destroy`, as a
   bind mount. The backups themselves are in Garage. (`zippy/kopia-traefik`
   is the ingress app's now.)
@@ -305,7 +323,7 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
      dir="$(mktemp -d)"
      kopia --config-file="$dir/repository.config" \
        repository create s3 --no-persist-credentials --bucket=kopia \
-       --endpoint=s3.nas.rtrox.io:3900 --disable-tls --region=garage \
+       --endpoint=s3.nas.rtrox.io --region=garage \
        --override-username=kopia --override-hostname=nas
      rm -rf "$dir"
    '
