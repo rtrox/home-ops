@@ -5,7 +5,7 @@ terraform {
     # Writes the infra.yaml clients' secrets to k8s-at-home/min-ci (infra.tf).
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.23.2"
+      version = "1.24.0"
     }
     # App secrets it generates (paperless.tf).
     random = {
