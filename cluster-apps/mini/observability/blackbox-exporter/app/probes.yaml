@@ -57,3 +57,22 @@ spec:
     staticConfig:
       static:
         - https://kopia.nas.rtrox.io # Kopia repository server (Traefik on the NAS)
+        # Garage's admin API health (unauthenticated: 200 with quorum, 503
+        # without), through the NAS ingress app's Traefik.
+        - https://garage-admin.nas.rtrox.io/health
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
+# S3 endpoints: up if TLS works and the API answers an unsigned request with
+# 403. Also feeds BlackboxCertExpiringSoon (helmrelease.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: s3-endpoints
+spec:
+  module: https_s3
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - https://s3.nas.rtrox.io/ # Garage S3 (Traefik on the NAS)

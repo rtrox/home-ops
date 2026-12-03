@@ -7,7 +7,12 @@
 #
 # The endpoint is http://s3.nas.rtrox.io:3900. The admin API (3903, which the
 # garagehq provider uses, and /metrics) is published too; RPC (3901)
-# stays inside the container.
+# stays inside the container. Both published ports are plain HTTP on every
+# host address. The ingress app (nas_ingress.tf) also serves them over HTTPS,
+# https://s3.nas.rtrox.io and https://garage-admin.nas.rtrox.io, reaching
+# this app over its compose network (ix-garage_default). Consumers move to
+# HTTPS one at a time (issue #2404, phase 2); then these publishes are dropped
+# (phase 3).
 #
 # Two datasets, both prevent_destroy: the data on rusty (the HDD pool), the
 # metadata (an LMDB database, which wants fast storage) on zippy (the SSD
@@ -107,6 +112,8 @@ locals {
           GARAGE_RPC_SECRET    = random_bytes.garage_rpc_secret.hex
           GARAGE_METRICS_TOKEN = sensitive(random_password.garage_metrics_token.result)
         }
+        # Plain HTTP on every address, for consumers not yet on HTTPS; phase
+        # 3 of #2404 drops both. The ingress app doesn't use them.
         ports = [
           "3900:3900",
           "3903:3903",
@@ -136,13 +143,16 @@ resource "truenas_app" "garage" {
   ]
 }
 
-# The S3 endpoint's name: s3.nas.rtrox.io -> the NAS's address (inventory, so
-# the NAS's move back to the house is an inventory edit, as in records.tf).
+# The S3 endpoint's name: s3.nas.rtrox.io -> the NAS's apps address
+# (inventory app_address, so the NAS's move back to the house is an inventory
+# edit, as in records.tf), where the ingress app (nas_ingress.tf) serves
+# https://s3.nas.rtrox.io. Plain http://s3.nas.rtrox.io:3900 keeps working on
+# that address too, since the ports below are published on every address.
 resource "cloudflare_dns_record" "garage_s3" {
   zone_id = local.zone_id
-  name    = "s3.nas.rtrox.io"
+  name    = local.nas_ingress_garage_s3_hostname
   type    = "A"
-  content = try(local.inventory_all_hosts["nas.rtrox.io"].address, null)
+  content = local.nas_app_address
   comment = "Garage S3 API on the NAS"
   proxied = false
   ttl     = 1
@@ -150,10 +160,10 @@ resource "cloudflare_dns_record" "garage_s3" {
   lifecycle {
     precondition {
       condition = (
-        can(cidrhost("${local.inventory_all_hosts["nas.rtrox.io"].address}/32", 0)) &&
-        !strcontains(try(local.inventory_all_hosts["nas.rtrox.io"].address, ":"), ":")
+        can(cidrhost("${local.nas_app_address}/32", 0)) &&
+        !strcontains(coalesce(local.nas_app_address, ":"), ":")
       )
-      error_message = "nas.rtrox.io is missing from inventory/hosts.yaml, or has no valid IPv4 address there."
+      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
     }
   }
 }
