@@ -56,9 +56,8 @@ spec:
     - targets:
         - metrics.nas.rtrox.io:9633
 ---
-# The NAS host itself (ZFS ARC, filesystems, load) and, through the textfile
-# collector, the pool size/capacity/health metrics (truenas_zpool_*) that a
-# cron job on the NAS writes. Not the same as the `node-exporter` job, which is
+# The NAS host itself: ZFS pool state (live kstats), every dataset's space,
+# ARC, load. Not the same as the `node-exporter` job, which is
 # the Ansible-managed DNS hosts.
 apiVersion: monitoring.coreos.com/v1alpha1
 kind: ScrapeConfig

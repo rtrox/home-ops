@@ -34,7 +34,8 @@ spec:
         # smartctl_device_attribute{attribute_name, attribute_value_type="raw"},
         # smartctl_device_temperature{temperature_type="current"},
         # smartctl_device_self_test_log_error_count (ATA disks only).
-        # truenas_zpool_* come from the cron job in nas_exporters.tf.
+        # Pools come from node-exporter: node_zfs_zpool_state (live kstats, 1
+        # for the current state) and node_filesystem_* per mounted dataset.
         - alert: NASDiskSmartFailing
           expr: smartctl_device_smart_status{job="scrapeConfig/observability/nas-smartctl"} == 0
           for: 5m
@@ -53,18 +54,31 @@ spec:
             summary: |-
               A S.M.A.R.T. self-test on NAS disk {{ $labels.device }} failed within the last day
         - alert: NASPoolNotOnline
-          expr: truenas_zpool_health{job="scrapeConfig/observability/nas-node", state!="ONLINE"} == 1
+          expr: node_zfs_zpool_state{job="scrapeConfig/observability/nas-node", state!="online"} == 1
           for: 5m
           labels:
             severity: critical
           annotations:
             summary: |-
-              ZFS pool {{ $labels.pool }} on the NAS is {{ $labels.state }}, not ONLINE
+              ZFS pool {{ $labels.zpool }} on the NAS is {{ $labels.state }}, not online
+        # A pool that fails to import has no kstats at all, so its state series
+        # vanish rather than change. Compare with the most pools seen in the
+        # last 7 days instead of a fixed count.
+        - alert: NASPoolMissing
+          expr: |-
+            count(count by (zpool) (node_zfs_zpool_state{job="scrapeConfig/observability/nas-node"}))
+              < max_over_time(count(count by (zpool) (node_zfs_zpool_state{job="scrapeConfig/observability/nas-node"}))[7d:1h])
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              The NAS reports fewer ZFS pools than it did in the last 7 days; a pool failed to import
         # Seagate disks name attribute 5 Reallocated_Sector_Ct, the Crucial
         # SSDs Reallocate_NAND_Blk_Cnt.
         - alert: NASDiskReallocatedSectorsRising
           expr: |-
-            increase(smartctl_device_attribute{job="scrapeConfig/observability/nas-smartctl", attribute_name=~"Reallocated_Sector_Ct|Reallocate_NAND_Blk_Cnt", attribute_value_type="raw"}[1d]) > 0
+            delta(smartctl_device_attribute{job="scrapeConfig/observability/nas-smartctl", attribute_name=~"Reallocated_Sector_Ct|Reallocate_NAND_Blk_Cnt", attribute_value_type="raw"}[1d]) > 0
           labels:
             severity: warning
           annotations:
@@ -98,25 +112,46 @@ spec:
           annotations:
             summary: |-
               NAS disk {{ $labels.device }} is at {{ $value }} C
+        # Percent full, estimated from node-exporter alone (no cron job on the
+        # NAS, owner's choice). The kstats carry no pool size, so: used = what
+        # every mounted dataset of the pool holds (statfs size - avail), and
+        # size = used + the pool's free space (the root dataset's avail). Snapshot
+        # space is invisible to statfs, so this reads a few points LOW (3-4
+        # points on rusty in Dec 2026, with 8.7 TB of snapshots): 85% here is
+        # nearer 88% for real. `@` excludes snapshot automounts.
+        - record: nas:zpool_used_ratio:estimate
+          expr: |-
+            sum by (pool) (
+              label_replace(
+                node_filesystem_size_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"}
+                - node_filesystem_avail_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"},
+                "pool", "$1", "device", "([^/]+).*"
+              )
+            )
+            /
+            (
+              sum by (pool) (
+                label_replace(
+                  node_filesystem_size_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"}
+                  - node_filesystem_avail_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"},
+                  "pool", "$1", "device", "([^/]+).*"
+                )
+              )
+              + max by (pool) (
+                label_replace(
+                  node_filesystem_avail_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device=~"[^/@]+"},
+                  "pool", "$1", "device", "(.*)"
+                )
+              )
+            )
         - alert: NASPoolCapacityHigh
-          expr: truenas_zpool_capacity_ratio{job="scrapeConfig/observability/nas-node", pool!="boot-pool"} > 0.85
+          expr: nas:zpool_used_ratio:estimate{pool!="boot-pool"} > 0.85
           for: 1h
           labels:
             severity: warning
           annotations:
             summary: |-
-              ZFS pool {{ $labels.pool }} on the NAS is {{ $value | humanizePercentage }} full
-        - alert: NASPoolMetricsStale
-          # Stale file, or node-exporter can't read the directory (it runs as
-          # the apps user; the cron job writes as root).
-          expr: |-
-            time() - node_textfile_mtime_seconds{job="scrapeConfig/observability/nas-node",file=~".*zpool.prom"} > 900
-            or node_textfile_scrape_error{job="scrapeConfig/observability/nas-node"} == 1
-          labels:
-            severity: warning
-          annotations:
-            summary: |-
-              The NAS's pool metrics are stale or unreadable; check the zpool cron job and the nas-exporters dataset's permissions
+              ZFS pool {{ $labels.pool }} on the NAS is about {{ $value | humanizePercentage }} full (an estimate that leaves out snapshots, so it is likely a few points more)
         - alert: NASExporterDown
           expr: |-
             up{job=~"scrapeConfig/observability/nas-(smartctl|node)"} == 0
