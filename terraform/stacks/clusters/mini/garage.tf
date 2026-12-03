@@ -53,7 +53,7 @@ module "garage_thanos" {
 module "garage_sure" {
   source = "../../../modules/garage-store"
 
-  endpoint = local.garage_s3_endpoint
+  endpoint = local.garage_s3_endpoint_https
   name     = local.garage_buckets.SURE_LOCAL_BUCKET
   keys     = { (local.garage_buckets.SURE_LOCAL_BUCKET) = {} }
 }
