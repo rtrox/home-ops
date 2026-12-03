@@ -234,8 +234,8 @@ in this app.
   compose network (`ix-garage_default`, as `nas-ingress` does) and connects to
   `garage:3900` with `--disable-tls`, traffic that never leaves the NAS. Its
   start script reconnects once when the config on the dataset names another
-  endpoint (`disconnect`, then `connect`, never `create`; the local cache
-  refills).
+  endpoint (`connect` overwrites the config; never `create`). Later starts
+  only reconnect when the config or status check fails, as before.
 - **Boot and stop order:** like `nas-ingress`, the Kopia app needs
   `ix-garage_default` to exist (`compose up` fails on a missing external
   network). Redeploying or updating Kopia while Garage is stopped fails the

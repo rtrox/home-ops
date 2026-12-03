@@ -69,11 +69,10 @@ locals {
   # fails when there's no config yet (or it can't open the repository); the
   # grep fails while the config on the dataset still names an older endpoint
   # (it stores the one it was connected with, and `status` alone would keep
-  # using it). Then `disconnect` (nothing to remove on a first start, so its
-  # failure is ignored) and `connect` open the existing repository or fail, and
-  # the container restarts. Never `repository create`. Once connected to the
-  # current endpoint, later starts skip all this. Disconnecting clears the
-  # local cache, which refills. No `$` anywhere: Compose would interpolate it,
+  # using it). Then `connect` (which overwrites the existing config) opens the
+  # existing repository or fails, and the container restarts. Never
+  # `repository create`. Once connected to the current endpoint, later starts
+  # only reconnect when the config or status check fails. No `$` anywhere: Compose would interpolate it,
   # and every secret reaches kopia through its own environment variables
   # (KOPIA_PASSWORD, AWS_*, KOPIA_SERVER_*).
   kopia_start = join("\n", [
@@ -81,14 +80,13 @@ locals {
     join(" ", [
       "grep -q '\"endpoint\": *\"${local.kopia_garage_host}\"' /data/config/repository.config 2>/dev/null &&",
       "kopia repository status >/dev/null 2>&1 ||",
-      "{ kopia repository disconnect || true;",
       "kopia repository connect s3",
       "--bucket=${local.kopia_bucket}",
       "--endpoint=${local.kopia_garage_host}",
       "--disable-tls",
       "--region=${local.kopia_region}",
       "--override-username=${local.kopia_server_identity.username}",
-      "--override-hostname=${local.kopia_server_identity.hostname}; }",
+      "--override-hostname=${local.kopia_server_identity.hostname}",
     ]),
     join(" ", [
       "exec kopia server start",

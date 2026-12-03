@@ -4,7 +4,7 @@ variable "name" {
 }
 
 variable "endpoint" {
-  description = "The S3 endpoint URL consumers use, e.g. http://s3.nas.rtrox.io:3900 (not the admin API)."
+  description = "The S3 endpoint URL consumers use, e.g. https://s3.nas.rtrox.io (not the admin API)."
   type        = string
 }
 

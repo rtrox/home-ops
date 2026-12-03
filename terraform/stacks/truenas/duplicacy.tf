@@ -13,7 +13,7 @@ locals {
   # HTTPS through the ingress app (#2404), like every other Garage consumer;
   # nothing reads DUPLICACY_LOCAL_BUCKET yet, so this only changes the value
   # written to Doppler.
-  duplicacy_s3_endpoint = "https://s3.nas.rtrox.io"
+  duplicacy_s3_endpoint = "https://${local.nas_ingress_garage_s3_hostname}"
   duplicacy_region      = "garage"
   duplicacy_bucket      = "rtrox-duplicacy"
 }
