@@ -31,7 +31,9 @@ github_runner_subnet: 10.254.254.0/24
 # only pocket-id. nas.rtrox.io: the TrueNAS API, for the truenas stack (its
 # web UI is on the same port; the API key is the real control), and Garage's
 # admin API (:3903), for the garage provider (plans get a read-only scoped
-# token; S3 on :3900 stays closed).
+# token; S3 on :3900 stays closed). The NAS ingress (app_address:443, #2404)
+# also serves s3.nas and kopia.nas, so jobs can reach those over HTTPS too;
+# S3 still needs a bucket key and Kopia a user password, which CI doesn't hold.
 github_runner_allowed_lan:
   - name: pve.rtrox.io API
     address: "{{ hostvars[groups['proxmox'][0]].address }}"
@@ -44,5 +46,10 @@ github_runner_allowed_lan:
     address: "{{ hostvars['nas.rtrox.io'].address }}"
     port: 443
   - name: nas.rtrox.io Garage admin API (garage provider)
+    # Plain port; removed once the garage provider moves to the NAS ingress
+    # below (#2404).
     address: "{{ hostvars['nas.rtrox.io'].address }}"
     port: 3903
+  - name: NAS ingress, HTTPS for garage-admin, s3 and kopia (#2404)
+    address: "{{ hostvars['nas.rtrox.io'].app_address }}"
+    port: 443
