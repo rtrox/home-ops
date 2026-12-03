@@ -289,16 +289,3 @@ resource "doppler_secret" "kopia_local_bucket" {
     region             = local.kopia_region
   })
 }
-
-# Duplicacy's Garage bucket and key (duplicacy.tf, removed for #2402), never used:
-# Kopia replaced Duplicacy before its cutover. Forgotten, not destroyed (the
-# bucket is prevent_destroy); the empty bucket and its key are deleted by hand
-# (`garage bucket delete rtrox-duplicacy`, `garage key delete`). Its Doppler
-# secret DUPLICACY_LOCAL_BUCKET is destroyed. Drop this block after the apply.
-removed {
-  from = module.garage_duplicacy
-
-  lifecycle {
-    destroy = false
-  }
-}
