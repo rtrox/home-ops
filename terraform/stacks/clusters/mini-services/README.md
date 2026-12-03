@@ -1,8 +1,8 @@
 # clusters/mini-services
 
-pocket-id's groups and OIDC clients. The groups and the older clients are
-hand-written in `pocketid.tf`. New clients are declared
-by the app, in `infra.yaml` (`infra.tf`).
+pocket-id's groups and OIDC clients. The groups and the remaining public
+clients (PKCE, no secret) are hand-written in `pocketid.tf`. Every other client
+is declared by its app, in `infra.yaml` (`infra.tf`).
 
 ## infra.yaml
 
@@ -53,8 +53,8 @@ is fine: it retries).
 
 - Deleting `infra.yaml` destroys the client (and the Doppler secret), so that
   apply waits for the owner's approval in `tofu-apply-gated`.
-- Deleting a hand-written client's entry in `pocketid.tf` works the same way,
-  except that its Doppler secret is hand-set: delete that too.
+- Deleting a hand-written client's entry in `pocketid.tf` works the same way
+  (it is public, so there is no Doppler secret to delete).
 - Flipping `public` replaces the client (a destroy, so also gated): pocket-id
   makes a secret only when it creates the client, so an in-place change to
   confidential would have none. The app gets a new client id and secret.
@@ -73,7 +73,9 @@ to re-plan: the client is created again with a new id and secret, and Doppler
 is updated.
 
 ## Moving a client from pocketid.tf to infra.yaml
-The hand-written clients' secrets were set by hand and aren't in state. Moving
+
+Only needed for a confidential client; `pocketid.tf` now holds public ones
+only, so this is history unless one is added there again. The hand-written clients' secrets were set by hand and aren't in state. Moving
 one to infra.yaml replaces it with a new client whose secret this stack writes.
 In one PR:
 
