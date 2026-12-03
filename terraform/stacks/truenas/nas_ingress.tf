@@ -14,8 +14,7 @@
 # as app_address:443. It reaches the backends by service name by joining the
 # other apps' default compose networks as external networks (names below).
 # No backend port is published for it: Kopia's 51515 isn't published at all,
-# and Garage's 3900 and 3903 are still published on every address, unused
-# since #2404 phase 2; phase 3 drops those publishes.
+# and neither are Garage's 3900 and 3903 (#2404 phase 3).
 #
 # **Boot order:** `compose up` fails if an external network doesn't exist, so
 # this app can only be deployed while kopia and garage exist. depends_on below

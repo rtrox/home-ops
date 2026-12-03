@@ -43,12 +43,11 @@ app on the main NAS: one node, replication factor 1, `garage server
 `duplicacy.tf` makes Duplicacy's bucket on it (below); mini's buckets are in
 `clusters/mini`.
 
-- **Endpoint:** `https://s3.nas.rtrox.io` (region `garage`). Garage's plain
-  ports, the S3 API on `:3900` and the admin API and `/metrics` on `:3903`,
-  are still published on every host address, but nothing on the LAN uses
-  them any more (Kopia's server uses Docker networking, and the garage provider
-  uses `https://garage-admin.nas.rtrox.io`); phase 3 stops publishing them. RPC (`:3901`)
-  is inside the container and not published.
+- **Endpoint:** `https://s3.nas.rtrox.io` (region `garage`). Garage publishes
+  no ports on the host (#2404 phase 3): the S3 API (`:3900`) and the admin API
+  and `/metrics` (`:3903`) are reached through the NAS ingress over HTTPS, or
+  on the `ix-garage_default` compose network (the ingress and the Kopia
+  server). RPC (`:3901`) is inside the container too.
 - **HTTPS endpoints:** the NAS ingress app (below) also serves
   `https://s3.nas.rtrox.io` (path-style only) and
   `https://garage-admin.nas.rtrox.io` (the admin API and `/metrics`). The
@@ -158,7 +157,7 @@ address or port.
   `ix-kopia_default` and `ix-garage_default` (TrueNAS names a custom app's
   compose project `ix-<app>`; checked on the NAS on 2026-12-02). Nothing is
   published for it: Kopia's 51515 isn't published, and Garage's 3900 and
-  3903 are published only until phase 3 of #2404 (nothing on the LAN uses them).
+  3903 aren't published either (#2404 phase 3).
 - **Timeouts:** the entrypoint's read and write timeouts are off (`0s`),
   for Kopia's long gRPC streams and large S3 uploads.
 - **Dashboard and API:** off (no `--api` flags).
@@ -189,7 +188,7 @@ address or port.
     for any of the three names after 15 minutes.
 - **Rollback:** the garage provider and every consumer now depend on this
   app (#2404 phase 2), so a revert of #2424 also needs them moved back to
-  `nas.rtrox.io:3900`/`:3903` (and the runner's `:3903` rule restored) first.
+  `nas.rtrox.io:3900`/`:3903` (re-publishing those ports, and the runner's `:3903` rule restored) first.
   Apply such a revert from the laptop. The
   revert's apply destroys `truenas_app.nas_ingress`, so it waits in
   `tofu-apply-gated`. If the Kopia update runs before `nas-ingress` has
