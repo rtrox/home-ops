@@ -14,6 +14,10 @@ spec:
   values:
     controllers:
       graphite-exporter:
+        # The mapping is a subPath mount, which never sees ConfigMap updates,
+        # so restart the pod when it changes.
+        annotations:
+          reloader.stakater.com/auto: "true"
         containers:
           app:
             args:

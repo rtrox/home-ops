@@ -24,12 +24,3 @@ spec:
               No metrics from the NAS's Graphite exporter for 15 minutes. Check
               System > Reporting > Exporters on the NAS (destination
               172.19.32.201:2003) and the graphite-exporter pod.
-        # HDDs (Exos) are rated to 60 C, the SSDs to 70 C.
-        - alert: TrueNASDiskTemperatureHigh
-          expr: disk_temperature{exported_job="truenas"} > 50
-          for: 15m
-          labels:
-            severity: warning
-          annotations:
-            summary: |-
-              NAS disk {{ $labels.serial }} is at {{ $value }} C (over 50 C for 15 minutes)
