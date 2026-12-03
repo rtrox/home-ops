@@ -37,7 +37,7 @@ module "garage_volsync" {
 module "garage_cnpg" {
   source = "../../../modules/garage-store"
 
-  endpoint = local.garage_s3_endpoint
+  endpoint = local.garage_s3_endpoint_https
   name     = local.garage_buckets.CNPG_LOCAL_BUCKET
   keys     = { (local.garage_buckets.CNPG_LOCAL_BUCKET) = {} }
 }
