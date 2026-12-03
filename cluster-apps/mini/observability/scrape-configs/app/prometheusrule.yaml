@@ -118,23 +118,28 @@ spec:
         # size = used + the pool's free space (the root dataset's avail). Snapshot
         # space is invisible to statfs, so this reads a few points LOW (3-4
         # points on rusty in Dec 2026, with 8.7 TB of snapshots): 85% here is
-        # nearer 88% for real. `@` excludes snapshot automounts.
+        # nearer 88% for real. `@` excludes snapshot automounts; max by
+        # (pool, device) counts a dataset mounted at two paths once.
         - record: nas:zpool_used_ratio:estimate
           expr: |-
             sum by (pool) (
-              label_replace(
-                node_filesystem_size_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"}
-                - node_filesystem_avail_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"},
-                "pool", "$1", "device", "([^/]+).*"
+              max by (pool, device) (
+                label_replace(
+                  node_filesystem_size_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"}
+                  - node_filesystem_avail_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"},
+                  "pool", "$1", "device", "([^/]+).*"
+                )
               )
             )
             /
             (
               sum by (pool) (
-                label_replace(
-                  node_filesystem_size_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"}
-                  - node_filesystem_avail_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"},
-                  "pool", "$1", "device", "([^/]+).*"
+                max by (pool, device) (
+                  label_replace(
+                    node_filesystem_size_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"}
+                    - node_filesystem_avail_bytes{job="scrapeConfig/observability/nas-node", fstype="zfs", device!~".*@.*"},
+                    "pool", "$1", "device", "([^/]+).*"
+                  )
                 )
               )
               + max by (pool) (

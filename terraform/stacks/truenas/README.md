@@ -475,7 +475,13 @@ exporters. The kstats carry no pool size, so "percent full"
 (`nas:zpool_used_ratio:estimate`) is estimated as the space every mounted
 dataset holds over that plus the pool's free space. Snapshots don't show up in
 statfs, so it reads a few points low (3 to 4 on rusty in Dec 2026, with 8.7 TB
-of snapshots).
+of snapshots). Zvols and unmounted or locked datasets are invisible too.
+
+- **Removing a pool on purpose:** `NASPoolMissing` compares with the most
+  pools seen in the last 7 days, so it fires (critical) for up to a week.
+  Silence it in Alertmanager for 7 days.
+- **If zippy fails to import:** the apps live on zippy, so the exporters
+  can't run either; only `NASExporterDown` (warning) fires.
 
 The cluster scrapes both (ScrapeConfigs `nas-smartctl`, `nas-node`) and the
 PrometheusRule `nas-disks` alerts in
