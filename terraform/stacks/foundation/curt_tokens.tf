@@ -9,6 +9,11 @@
 #                   tf-at-home/prd and never goes to CI.
 # - curt_analytics: the admin Worker's, read-only. Copied by hand into a Worker
 #                   secret, so it doesn't rotate on its own.
+# - curt_grafana:   mini's Grafana's, read-only, the same permission as the
+#                   Worker's but its own token so each can be revoked alone.
+#                   Delivered to k8s-at-home/min, so it doesn't rotate on its own
+#                   either: a reissue would leave Grafana on a dead token until
+#                   its ExternalSecret refreshes.
 #
 # No token for Wrangler deploys: one that can deploy a Worker can bind any R2
 # bucket to it, tofu-state included, so it isn't handed to curt's GitHub repo.
@@ -114,4 +119,35 @@ resource "doppler_secret" "curt_analytics_token" {
   config  = "prd"
   name    = "CURT_ANALYTICS_CLOUDFLARE_TOKEN"
   value   = cloudflare_api_token.curt_analytics.value
+}
+
+resource "cloudflare_api_token" "curt_grafana" {
+  name   = "curt-grafana"
+  status = "active"
+
+  policies = [
+    {
+      # This account only.
+      effect            = "allow"
+      permission_groups = [for name in local.curt_token_permissions.analytics : { id = local.permission_group_ids[name] }]
+      resources         = jsonencode({ "com.cloudflare.api.account.${local.account_id}" = "*" })
+    },
+  ]
+
+  lifecycle {
+    create_before_destroy = true
+    precondition {
+      condition     = alltrue([for name in local.curt_token_permissions.analytics : local.permission_group_ids[name] != null])
+      error_message = "A Cloudflare permission group was not found by name; Cloudflare may have renamed it."
+    }
+  }
+}
+
+# Read by mini's Grafana (observability/grafana) through the default doppler
+# ClusterSecretStore, for the curt-ae data source.
+resource "doppler_secret" "curt_grafana_token" {
+  project = "k8s-at-home"
+  config  = "min"
+  name    = "CURT_GRAFANA_AE_TOKEN"
+  value   = cloudflare_api_token.curt_grafana.value
 }
