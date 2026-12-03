@@ -171,10 +171,10 @@ resource "truenas_app" "nas_exporters" {
 # Pool metrics every 5 minutes, as root (zpool list needs it), output hidden
 # (nothing prints on success; errors still reach TrueNAS's cron error mail).
 resource "truenas_cronjob" "nas_zpool_metrics" {
-  description     = "Write zpool metrics for node-exporter's textfile collector"
-  command         = local.nas_zpool_command
-  user            = "root"
-  enabled         = true
+  description = "Write zpool metrics for node-exporter's textfile collector"
+  command     = local.nas_zpool_command
+  user        = "root"
+  enabled     = true
   # stdout = true hides it (TrueNAS's "Hide Standard Output"); stderr stays
   # unhidden so a failing zpool or awk still mails.
   stdout          = true
