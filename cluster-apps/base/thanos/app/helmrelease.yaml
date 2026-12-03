@@ -25,8 +25,19 @@ spec:
     additionalReplicaLabels: ["__replica__"]
     serviceMonitor:
       enabled: true
+    query:
+      # Let queries over long ranges read the 5m/1h downsampled blocks.
+      extraArgs:
+        - --query.auto-downsampling
     compact:
       enabled: true
+      # Downsampling loads a whole raw block (up to ~8 GB on disk) per pass.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 1Gi
+        limits:
+          memory: 8Gi
       extraArgs:
         - --compact.concurrency=4
         - --delete-delay=30m
