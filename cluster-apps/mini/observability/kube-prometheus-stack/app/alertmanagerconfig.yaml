@@ -110,8 +110,10 @@ spec:
                 </small>
               {{- end }}
             {{- end }}
+          # Never wakes anyone (owner's choice): 0 (normal) respects Pushover's
+          # Quiet Hours, unlike 1 or 2. Resolved notices are silent (-1).
           priority: |-
-            {{ $priority := "-1" }}{{ range .Alerts.Firing }}{{ if or (eq .Labels.severity "critical") (eq .Labels.alertname "KubePodCrashLooping") (eq .Labels.alertname "LastFailedArchiveTime") }}{{ $priority = "1" }}{{ end }}{{ end }}{{ $priority }}
+            {{ if eq .Status "firing" }}0{{ else }}-1{{ end }}
           sendResolved: true
           sound: gamelan
           title: >-
