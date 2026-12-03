@@ -451,6 +451,51 @@ deprecated in Kopia 0.23.1.
   every machine, so it was left out.
 - **Users as code:** users are added by hand.
 
+## NAS exporters (disk health and pool metrics)
+
+`nas_exporters.tf` is one custom app, `nas-exporters`, with two containers on
+the apps address (plain HTTP, no auth, nothing secret in them), reached at
+`metrics.nas.rtrox.io`:
+
+- **smartctl-exporter** (:9633): S.M.A.R.T. status, attributes, temperature
+  and self-test logs for every disk. It is **privileged and root** with `/dev`
+  bind-mounted, because smartctl's SG_IO and NVMe admin ioctls need the raw
+  device nodes and `CAP_SYS_RAWIO`; mounting `/dev` read-only wouldn't change
+  that. It only reads: the weekly short and monthly long self-tests are the
+  two TrueNAS cron jobs, not this app.
+- **node-exporter** (:9100): root (not privileged), with the host mounted
+  read-only. Pool health live from the kernel's ZFS kstats
+  (`node_zfs_zpool_state`), every dataset's space (`node_filesystem_*`), ARC,
+  load. Network collectors are off (the container is bridge-networked, so they
+  would show its own namespace). Root so that statfs works on datasets nested
+  under directories the apps user can't search.
+
+No cron job or textfile (owner's choice): everything is live from the two
+exporters. The kstats carry no pool size, so "percent full"
+(`nas:zpool_used_ratio:estimate`) is estimated as the space every mounted
+dataset holds over that plus the pool's free space. Snapshots don't show up in
+statfs, so it reads a few points low (3 to 4 on rusty in Dec 2026, with 8.7 TB
+of snapshots). Zvols and unmounted or locked datasets are invisible too.
+
+- **Removing a pool on purpose:** `NASPoolMissing` compares with the most
+  pools seen in the last 7 days, so it fires (critical) for up to a week.
+  Silence it in Alertmanager for 7 days.
+- **If zippy fails to import:** the apps live on zippy, so the exporters
+  can't run either; only `NASExporterDown` (warning) fires.
+
+The cluster scrapes both (ScrapeConfigs `nas-smartctl`, `nas-node`) and the
+PrometheusRule `nas-disks` alerts in
+`cluster-apps/mini/observability/scrape-configs/app/`. `critical` alerts
+(S.M.A.R.T. failing, a new self-test error, a pool not online, a pool missing)
+also reach the phone at normal priority; the rest go to Discord. Disks are
+labelled by ID (`--smartctl.scan-device-type=by-id`), so a reboot that swaps
+`sda`/`sdb` doesn't move a disk's history.
+
+**Check:** `curl -s http://metrics.nas.rtrox.io:9633/metrics | grep smartctl_device_smart_status`
+(one series per disk, 12 expected) and
+`curl -s http://metrics.nas.rtrox.io:9100/metrics | grep node_zfs_zpool_state`
+(three pools, one series per state, 1 on the current one).
+
 ## Rotating a credential
 
 The Cloud Sync B2 key is written to TrueNAS by this stack (`cloud_sync.tf`):

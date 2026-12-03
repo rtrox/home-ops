@@ -1,6 +1,6 @@
 stack {
   name        = "truenas"
-  description = "The two TrueNAS hosts' A records, the main TrueNAS's cloud-sync B2 bucket and key, Garage (S3), the Kopia repository server and its nightly B2 off-site copy (bucket, keys, the job secret), and the NAS ingress (Traefik, TLS for Kopia and Garage's S3 and admin APIs) on the main TrueNAS"
+  description = "The two TrueNAS hosts' A records, the main TrueNAS's cloud-sync B2 bucket and key, Garage (S3), the Kopia repository server and its nightly B2 off-site copy (bucket, keys, the job secret), the NAS ingress (Traefik, TLS for Kopia and Garage's S3 and admin APIs) and the NAS exporters (smartctl and node) on the main TrueNAS"
   id          = "b971bcc6-8fdc-431f-9266-ca7eb58d9ffb"
 
   # Applied by CI on merge (terraform-apply.yaml), like dns. A plan with a
