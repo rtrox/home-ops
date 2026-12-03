@@ -4,8 +4,8 @@
 # hidden 30 days after upload and deleted 30 days after that. Barman keeps 14
 # days at the source with a daily base backup, so B2 holds about a 30-day
 # window, every base backup in it with the WAL it needs. (Until 2026-11-30 the
-# job ran `rclone sync` from MinIO; copy since the Garage cutover, so the
-# MinIO-era backups leave by this rule, by ~2026-12-30.)
+# job ran `rclone sync` from MinIO, since removed; it copies from Garage now.
+# The MinIO-era backups still here leave by this rule, by ~2026-12-30.)
 #
 # B2 lists only visible files, so anything still in Garage after 30 days
 # (timeline .history files, which Barman never prunes, or the last backup if
