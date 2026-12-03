@@ -451,6 +451,42 @@ deprecated in Kopia 0.23.1.
   every machine, so it was left out.
 - **Users as code:** users are added by hand.
 
+## NAS exporters (disk health and pool metrics)
+
+`nas_exporters.tf` is one custom app, `nas-exporters`, with two containers on
+the apps address (plain HTTP, no auth, nothing secret in them), reached at
+`metrics.nas.rtrox.io`:
+
+- **smartctl-exporter** (:9633): S.M.A.R.T. status, attributes, temperature
+  and self-test logs for every disk. It is **privileged and root** with `/dev`
+  bind-mounted, because smartctl's SG_IO and NVMe admin ioctls need the raw
+  device nodes and `CAP_SYS_RAWIO`; mounting `/dev` read-only wouldn't change
+  that. It only reads: the weekly short and monthly long self-tests are the
+  two TrueNAS cron jobs, not this app.
+- **node-exporter** (:9100): host stats, ZFS ARC, and the textfile collector.
+  Network collectors are off (the container is bridge-networked, so they would
+  show its own namespace).
+
+The pool metrics (`truenas_zpool_size_bytes`, `_allocated_bytes`,
+`_free_bytes`, `_capacity_ratio`, `_fragmentation_ratio`, `_health{state}`,
+`_textfile_timestamp_seconds`) come from the `truenas_cronjob`
+`nas_zpool_metrics`, every 5 minutes as root: `zpool list -Hp` through awk into
+`zpool.prom` on the `zippy/nas-exporters` dataset, written to a staging file and
+renamed. node-exporter mounts that dataset read-only. The dataset has no
+`prevent_destroy`: it holds one regenerated file.
+
+The cluster scrapes both (ScrapeConfigs `nas-smartctl`, `nas-node`) and the
+PrometheusRule `nas-disks` alerts in
+`cluster-apps/mini/observability/scrape-configs/app/`. `critical` alerts
+(S.M.A.R.T. failing, a failed self-test, a pool not ONLINE) also reach the
+phone; the rest go to Discord.
+
+**Check:** `curl -s http://metrics.nas.rtrox.io:9633/metrics | grep smartctl_device_smart_status`
+(one series per disk, 12 expected), and
+`curl -s http://metrics.nas.rtrox.io:9100/metrics | grep truenas_zpool_` (the
+three pools; empty until the cron job's first run). If `zpool.prom` is missing,
+run the cron job from the TrueNAS UI (System, Cron Jobs, Run Now).
+
 ## Rotating a credential
 
 The Cloud Sync B2 key is written to TrueNAS by this stack (`cloud_sync.tf`):

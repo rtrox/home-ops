@@ -39,6 +39,39 @@ spec:
     - targets:
         - kopia.nas.rtrox.io:51516
 ---
+# Disk health on the NAS (terraform/stacks/truenas/nas_exporters.tf):
+# smartctl_exporter, plain HTTP on the NAS's apps address (metrics.nas.rtrox.io
+# is a DNS record of its own for it and node-exporter). The exporter polls the
+# disks every 60s, so a faster scrape adds nothing.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: nas-smartctl
+spec:
+  scheme: HTTP
+  metricsPath: /metrics
+  scrapeInterval: 60s
+  scrapeTimeout: 30s
+  staticConfigs:
+    - targets:
+        - metrics.nas.rtrox.io:9633
+---
+# The NAS host itself (ZFS ARC, filesystems, load) and, through the textfile
+# collector, the pool size/capacity/health metrics (truenas_zpool_*) that a
+# cron job on the NAS writes. Not the same as the `node-exporter` job, which is
+# the Ansible-managed DNS hosts.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: nas-node
+spec:
+  scheme: HTTP
+  metricsPath: /metrics
+  scrapeInterval: 60s
+  staticConfigs:
+    - targets:
+        - metrics.nas.rtrox.io:9100
+---
 # curt, the URL shortener on Cloudflare Workers (github.com/rtrox/curt), at its
 # admin host. Each scrape runs 2 Workers Analytics Engine queries against a
 # 10,000/day free budget: every 2m is 1,440 a day, and the Grafana dashboard

@@ -23,6 +23,112 @@ spec:
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
+  name: nas-disks
+spec:
+  groups:
+    - name: nas-disks
+      rules:
+        # critical goes to the phone, warning to Discord only (the other rules
+        # in this file follow the same split).
+        # smartctl_exporter's names: smartctl_device_smart_status (1 = PASSED),
+        # smartctl_device_attribute{attribute_name, attribute_value_type="raw"},
+        # smartctl_device_temperature{temperature_type="current"},
+        # smartctl_device_self_test_log_error_count (ATA disks only).
+        # truenas_zpool_* come from the cron job in nas_exporters.tf.
+        - alert: NASDiskSmartFailing
+          expr: smartctl_device_smart_status{job="scrapeConfig/observability/nas-smartctl"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              Disk {{ $labels.device }} on the NAS reports S.M.A.R.T. status FAILED; replace it and check the pool
+        # The log keeps the last 21 tests, so the count stays above zero for
+        # months after a failure; alert on it going up, not on it being non-zero.
+        - alert: NASDiskSelfTestFailed
+          expr: delta(smartctl_device_self_test_log_error_count{job="scrapeConfig/observability/nas-smartctl"}[1d]) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              A S.M.A.R.T. self-test on NAS disk {{ $labels.device }} failed within the last day
+        - alert: NASPoolNotOnline
+          expr: truenas_zpool_health{job="scrapeConfig/observability/nas-node", state!="ONLINE"} == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              ZFS pool {{ $labels.pool }} on the NAS is {{ $labels.state }}, not ONLINE
+        # Seagate disks name attribute 5 Reallocated_Sector_Ct, the Crucial
+        # SSDs Reallocate_NAND_Blk_Cnt.
+        - alert: NASDiskReallocatedSectorsRising
+          expr: |-
+            increase(smartctl_device_attribute{job="scrapeConfig/observability/nas-smartctl", attribute_name=~"Reallocated_Sector_Ct|Reallocate_NAND_Blk_Cnt", attribute_value_type="raw"}[1d]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              NAS disk {{ $labels.device }} reallocated sectors in the last day; it is starting to fail
+        - alert: NASDiskPendingSectors
+          expr: |-
+            smartctl_device_attribute{job="scrapeConfig/observability/nas-smartctl", attribute_name="Current_Pending_Sector", attribute_value_type="raw"} > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              NAS disk {{ $labels.device }} has {{ $value }} pending (unreadable) sectors
+        # HDDs (rotation rate above 0) over 50 C, everything else (SATA SSD,
+        # NVMe) over 70 C: SSDs run hotter without harm.
+        - alert: NASDiskTemperatureHigh
+          expr: |-
+            (
+              smartctl_device_temperature{job="scrapeConfig/observability/nas-smartctl", temperature_type="current"} > 50
+              and on (instance, device) smartctl_device_rotation_rate > 0
+            )
+            or
+            (
+              smartctl_device_temperature{job="scrapeConfig/observability/nas-smartctl", temperature_type="current"} > 70
+              unless on (instance, device) smartctl_device_rotation_rate > 0
+            )
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              NAS disk {{ $labels.device }} is at {{ $value }} C
+        - alert: NASPoolCapacityHigh
+          expr: truenas_zpool_capacity_ratio{job="scrapeConfig/observability/nas-node", pool!="boot-pool"} > 0.85
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              ZFS pool {{ $labels.pool }} on the NAS is {{ $value | humanizePercentage }} full
+        - alert: NASPoolMetricsStale
+          expr: time() - truenas_zpool_textfile_timestamp_seconds{job="scrapeConfig/observability/nas-node"} > 900
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The NAS's pool metrics file hasn't been refreshed for over 15 minutes; check the zpool cron job
+        - alert: NASExporterDown
+          expr: |-
+            up{job=~"scrapeConfig/observability/nas-(smartctl|node)"} == 0
+            or absent(up{job="scrapeConfig/observability/nas-smartctl"})
+            or absent(up{job="scrapeConfig/observability/nas-node"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              A NAS exporter (smartctl or node) isn't answering its scrape; disk and pool alerts are blind
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
   name: curt
 spec:
   groups:

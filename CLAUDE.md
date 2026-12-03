@@ -572,6 +572,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 
 - **Flux errors**: Automatic notifications to Alertmanager
 - **PrometheusRule**: Custom rules for Volsync, CNPG, Flux
+- **NAS disks and pools**: the `nas-exporters` app on the main NAS (`terraform/stacks/truenas/nas_exporters.tf`: smartctl_exporter plus node-exporter, and a 5-minute cron job that writes `truenas_zpool_*` through node-exporter's textfile collector) is scraped through `metrics.nas.rtrox.io` (ScrapeConfigs `nas-smartctl`, `nas-node`); the `nas-disks` PrometheusRule alerts on failing S.M.A.R.T., failed self-tests, a pool not ONLINE (critical) and on sectors, temperature, pool capacity and stale or missing metrics (warning)
 - **Dead-man's switch**: the always-firing `Watchdog` alert routes to healthchecks.io about once a minute (`healthchecks-watchdog` receiver, URL from the `alertmanager-healthchecks` ExternalSecret, Doppler `HEALTHCHECKS` / `watchdog_ping_url`). The check (5m period, 5m grace) alerts if pings stop. Created by hand; imported into Terraform in migration phase 7
 - **Routing**: every alert goes to Discord (`ALERTMANAGER_DISCORD` webhook). Pushover (the phone) gets only `severity=critical` alerts plus `KubePodCrashLooping` and `LastFailedArchiveTime`, firing at priority 0 and resolved at -1 (silent). Nothing uses priority 1 or 2: the owner doesn't want to be woken, and those bypass Quiet Hours. Watchdog goes only to healthchecks.io. Keep critical for things that need action
 
