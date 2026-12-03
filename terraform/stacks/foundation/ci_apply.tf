@@ -11,8 +11,10 @@
 #                          would store the resolved passphrase in this stack's
 #                          state (its `computed` attribute), and Terraform must
 #                          never hold it.
-# Each stack's provider credentials are added when that stack opts in to
-# ci-apply (none yet). DOPPLER_HOSTS_TOKEN, which the workflow also reads if
+# Stack credentials land here ahead of the stack's ci-apply tag: since
+# Dec 3, 2026 that includes curt's and mini's Cloudflare tokens (Workers
+# Scripts Write; Tunnel Write) and a read/write token on k8s-at-home/min, for
+# clusters/mini, proxmox and curt, which are moving to ci-apply. DOPPLER_HOSTS_TOKEN, which the workflow also reads if
 # present, is not created: no stack needs it yet.
 
 # Same permissions as the laptop's read/write token, its own token. No

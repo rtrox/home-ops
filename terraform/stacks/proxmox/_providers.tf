@@ -2,6 +2,10 @@
 
 provider "doppler" {
 }
+variable "pve_acme_cloudflare_token" {
+  sensitive = true
+  type      = string
+}
 provider "cloudflare" {
 }
 provider "proxmox" {

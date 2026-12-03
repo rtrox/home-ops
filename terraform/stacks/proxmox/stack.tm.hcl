@@ -14,4 +14,10 @@ stack {
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
   providers = ["cloudflare", "proxmox"]
+
+  # The ACME plugin's DNS-01 token, made by foundation (pve_acme_token.tf): the
+  # real token in prd and ci-apply, a placeholder in ci (plans skip the plugin).
+  secret_vars = {
+    pve_acme_cloudflare_token = { project = "tf-at-home", key = "CLOUDFLARE_PVE_ACME_TOKEN" }
+  }
 }

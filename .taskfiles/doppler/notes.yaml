@@ -205,7 +205,7 @@ tf-at-home:
     written_by: "by hand (Backblaze)"
     read_by: "foundation, clusters/mini, truenas"
   CLOUDFLARE_CURT_TOKEN:
-    what: "The curt stack's Cloudflare token"
+    what: "The curt stack's Cloudflare token: the real token in prd and ci-apply; the shared read-only CI token in ci"
     written_by: "foundation"
     read_by: "curt"
   CLOUDFLARE_DNS_TOKEN:
@@ -213,7 +213,7 @@ tf-at-home:
     written_by: "foundation"
     read_by: "dns"
   CLOUDFLARE_MINI_TOKEN:
-    what: "The mini stack's Cloudflare token"
+    what: "The mini stack's Cloudflare token: the real token in prd and ci-apply; the shared read-only CI token in ci"
     written_by: "foundation"
     read_by: "clusters/mini"
   CLOUDFLARE_TERRAFORM_TOKEN:
@@ -228,6 +228,10 @@ tf-at-home:
     what: "Cloudflare token for Kopia's Traefik DNS-01 (kopia.nas.rtrox.io): the real token in prd, ci and ci-apply, since it's part of the app's compose"
     written_by: "foundation"
     read_by: "truenas (into the Kopia app)"
+  CLOUDFLARE_PVE_ACME_TOKEN:
+    what: "Cloudflare token for Proxmox's ACME DNS-01 plugin: the real token in prd and ci-apply; a placeholder in ci (CI's plans skip the plugin)"
+    written_by: "foundation"
+    read_by: "proxmox"
   CLOUDFLARE_USER_ID:
     what: "The owner's Cloudflare user ID"
     written_by: "by hand (Cloudflare)"
@@ -249,7 +253,7 @@ tf-at-home:
     written_by: "foundation"
     read_by: "clusters/mini-services"
   DOPPLER_MINI_WRITE_TOKEN:
-    what: "Write token for k8s-at-home/min"
+    what: "Token for k8s-at-home/min: read/write in prd and ci-apply; read-only in ci (can read every mini app secret; accepted)"
     written_by: "foundation"
     read_by: "clusters/mini"
   DOPPLER_TRUENAS_WRITE_TOKEN:
