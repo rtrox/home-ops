@@ -1,0 +1,35 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+# The NAS pushes its reporting metrics to this exporter (System > Reporting >
+# Exporters, destination 172.19.32.201:2003). The mapping's `job`/`instance`
+# labels arrive as exported_job/exported_instance.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: truenas
+spec:
+  groups:
+    - name: truenas
+      rules:
+        # The exporter drops a series 5 minutes after its last sample, so this
+        # fires when the NAS stops sending (it went unnoticed for months when the
+        # NAS still pointed at an old cluster's address).
+        - alert: TrueNASMetricsMissing
+          expr: absent(uptime{exported_job="truenas"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              No metrics from the NAS's Graphite exporter for 15 minutes. Check
+              System > Reporting > Exporters on the NAS (destination
+              172.19.32.201:2003) and the graphite-exporter pod.
+        # HDDs (Exos) are rated to 60 C, the SSDs to 70 C.
+        - alert: TrueNASDiskTemperatureHigh
+          expr: disk_temperature{exported_job="truenas"} > 50
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              NAS disk {{ $labels.serial }} is at {{ $value }} C (over 50 C for 15 minutes)
