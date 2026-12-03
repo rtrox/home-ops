@@ -75,6 +75,10 @@ k8s-at-home:
     what: "CurseForge API key"
     written_by: "by hand (console.curseforge.com)"
     read_by: "default/minecraft-vanilla"
+  CURT_GRAFANA_AE_TOKEN:
+    what: "Cloudflare Account Analytics Read token for Grafana's curt-ae data source"
+    written_by: "foundation"
+    read_by: "observability/grafana"
   DOPPLER_CI_STORE_TOKEN:
     what: "Read token for k8s-at-home/min-ci"
     written_by: "foundation"
