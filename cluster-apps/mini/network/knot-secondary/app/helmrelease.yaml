@@ -1,0 +1,134 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+# A secondary of the internal rtrox.io zone (migration phase 5), so the cluster
+# answers it locally: CoreDNS will forward rtrox.io here in a later change. It
+# transfers the zone from the hidden primary (ansible/roles/knot, 172.21.99.5)
+# and holds nothing that needs a backup.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: knot-secondary
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: knot-secondary
+  values:
+    controllers:
+      knot-secondary:
+        # One replica. NOTIFY reaches the Service through the LoadBalancer IP,
+        # which sends it to one backend: with two pods the other would only catch
+        # up at the SOA refresh (1h). A restart (node drain, upgrade) means a
+        # short gap and a fresh transfer; clients get a second server later
+        # (dns-a1, ns1, ns2 serve the zone too).
+        replicas: 1
+        annotations:
+          # A TSIG key rotation (the Secret) restarts Knot.
+          reloader.stakater.com/auto: "true"
+        pod:
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 2000
+            runAsGroup: 2000
+            fsGroup: 2000
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+        containers:
+          app:
+            image:
+              # Same release as ansible/roles/knot (knot_version 3.6.2), pinned by
+              # digest (the manifest list).
+              repository: docker.io/cznic/knot
+              tag: v3.6.2@sha256:174b0fcb24c6c3bc5065c9d1ce46b588eec607a5f32bc40ff0cda60150f00bd9
+            # Overrides the image's default command, so the config path is ours.
+            command:
+              - knotd
+            args:
+              - --config
+              - /config/knot.conf
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: &dnsPort 5353
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 3
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: *dnsPort
+                  periodSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 20m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+
+    persistence:
+      config:
+        type: secret
+        name: knot-secondary-config
+        globalMounts:
+          - path: /config/knot.conf
+            subPath: knot.conf
+            readOnly: true
+      # Timers (the zone's refresh/expiry state). Lost on a restart, which just
+      # means the zone transfers again, so an emptyDir, not a PVC: a PVC would
+      # add a Ceph dependency and a stale-copy risk for nothing.
+      storage:
+        type: emptyDir
+        sizeLimit: 128Mi
+        globalMounts:
+          - path: /storage
+      # Control socket and pid file.
+      rundir:
+        type: emptyDir
+        sizeLimit: 16Mi
+        globalMounts:
+          - path: /rundir
+
+    service:
+      app:
+        type: LoadBalancer
+        # Cluster, like every other LoadBalancer here: Cilium runs in DSR mode,
+        # so the pod sees the real client address (the primary's, for the notify
+        # ACL in knot.conf). The ClusterIP (knot-secondary.network.svc.cluster.local:53)
+        # is the in-cluster path.
+        externalTrafficPolicy: Cluster
+        annotations:
+          # Reserved in inventory/sites.yaml (loadbalancer_pools.mini.reserved.knot-secondary).
+          # A hard-coded copy: change it there and here together (phase 8 move checklist).
+          lbipam.cilium.io/ips: 172.19.32.203
+        # Only the primary (NOTIFY) and mini itself (nodes; pods, for the blackbox
+        # SOA probe, in case Cilium also checks in-cluster sources) may reach the
+        # LB IP. In-cluster clients use the ClusterIP.
+        loadBalancerSourceRanges:
+          - 172.21.99.5/32 # knot-primary
+          - 172.21.31.1/32 # mini nodes
+          - 172.21.31.2/32
+          - 172.21.31.3/32
+          - 10.244.0.0/16 # mini's pods
+        ports:
+          dns-udp:
+            port: 53
+            targetPort: *dnsPort
+            protocol: UDP
+          dns-tcp:
+            port: 53
+            targetPort: *dnsPort
+            protocol: TCP

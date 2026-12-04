@@ -47,7 +47,7 @@ acl:
 remote:
 {% for r in knot_notify_remotes %}
   - id: {{ r.id }}
-    address: {{ r.address }}@53
+    address: {{ r.address }}@{{ r.port | default(53) }}
     # The secondary's notify ACL requires the transfer key on the NOTIFY.
     key: transfer
 {% endfor %}

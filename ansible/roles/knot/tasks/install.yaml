@@ -1,4 +1,15 @@
 ---
+- name: Check that CZ.NIC builds Knot for this OS and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in knot_supported_releases
+      - ansible_facts['architecture'] in knot_supported_architectures
+    fail_msg: >-
+      No CZ.NIC Knot build for {{ ansible_facts['distribution_release'] }} /
+      {{ ansible_facts['architecture'] }} (knot_supported_releases and
+      knot_supported_architectures in the role defaults)
+    quiet: true
+
 - name: Install the apt prerequisites
   ansible.builtin.apt:
     name: [ca-certificates, gnupg]
@@ -34,17 +45,42 @@
     group: root
     mode: "0644"
 
-- name: Install Knot and kdig
-  ansible.builtin.apt:
-    name:
-      - "knot={{ knot_version }}"
-      - "knot-dnsutils={{ knot_version }}"
-    state: present
-    # Always refresh: a cache_valid_time window would skip it when another role
-    # (docker) refreshed the cache just before the CZ.NIC source was added, and
-    # the pinned version would then have no candidate.
-    update_cache: true
-  register: knot_install
+# The package starts Knot on install with its default config (port 53), which
+# on dns-a1/ns1/ns2 is Blocky's. On a first install there, a policy-rc.d that
+# denies service starts keeps the package from touching the live resolver; Knot
+# is started later by tasks/main.yaml, with our config (port 5353). Only when
+# Knot isn't installed yet (`knotd` is the stat from tasks/main.yaml).
+- name: Install Knot
+  block:
+    - name: Keep the package from starting Knot on its own (first install on a resolver)
+      ansible.builtin.copy:
+        dest: /usr/sbin/policy-rc.d
+        content: |
+          #!/bin/sh
+          exit 101
+        owner: root
+        group: root
+        mode: "0755"
+      when: knot_mode == 'secondary' and not knotd.stat.exists
+
+    - name: Install Knot and kdig
+      ansible.builtin.apt:
+        name:
+          - "knot={{ knot_version }}"
+          - "knot-dnsutils={{ knot_version }}"
+        state: present
+        # Always refresh: a cache_valid_time window would skip it when another role
+        # (docker) refreshed the cache just before the CZ.NIC source was added, and
+        # the pinned version would then have no candidate.
+        update_cache: true
+      register: knot_install
+  always:
+    # Even when apt failed: a left-over policy-rc.d would block every service start.
+    - name: Allow service starts again
+      ansible.builtin.file:
+        path: /usr/sbin/policy-rc.d
+        state: absent
+      when: knot_mode == 'secondary' and not knotd.stat.exists
 
 # The package unit already waits for network-online.target, runs as the knot
 # user with CAP_NET_BIND_SERVICE and checks the config before start; it only

@@ -1,14 +1,19 @@
 ---
 # primary: the zone's hidden primary (knot-primary). secondary: transfers the
-# zone from it (skeleton only, no host uses it yet).
+# zone from it (dns-a1, ns1, ns2).
 knot_mode: primary
 
 # Knot comes from CZ.NIC's apt repo, not Debian: Debian 13 ships 3.4.6, which
 # has no `zonefile-skip` (added in 3.5), and the primary needs it. Pinned to an
 # exact version (an apt preference holds it, so `apt upgrade` never moves it);
 # bump it here on purpose after reading the NEWS. 3.6 is the current stable
-# branch (EOL Q3 2028).
-knot_version: "3.6.2-cznic.1~trixie"
+# branch (EOL Q3 2028). The suffix is the host's Debian codename: CZ.NIC builds
+# the same 3.6.2 for bookworm (ns1 Raspberry Pi OS, ns2 Armbian) and trixie
+# (the VMs), amd64 and arm64 alike (checked against the repo's Packages files).
+knot_version: "3.6.2-cznic.1~{{ ansible_facts['distribution_release'] }}"
+# What the repo builds; install.yaml stops on anything else.
+knot_supported_releases: [bookworm, trixie]
+knot_supported_architectures: [x86_64, aarch64]
 knot_apt_key_url: https://pkg.labs.nic.cz/gpg
 # Pins the key file's content. Its fingerprint is
 # 9C71 D59C D4CE 8BD2 966A 7A3E AB6A 3031 2401 9B64 (CZ.NIC Labs Packaging).
@@ -104,15 +109,34 @@ knot_transfer_addresses: >-
   + (groups['dns'] | map('extract', hostvars, 'address') | list)
   + knot_mini_nodes }}
 
-# Secondaries to NOTIFY after each change, as {id, address} (empty until they
-# exist; without NOTIFY they poll at the SOA refresh, 1h). Each secondary's own
-# notify ACL must allow this host's address (the primary's, 172.21.99.5).
-knot_notify_remotes: []
-# e.g.
-#   - { id: dns-a1, address: 172.21.99.1 }
+# Secondaries to NOTIFY after each change, as {id, address, port}: dns-a1, ns1
+# and ns2 from the inventory (port knot_secondary_port: Blocky owns 53 there),
+# and the in-cluster secondary behind its LoadBalancer IP (port 53). Each
+# secondary's notify ACL allows this host's address (the primary's, 172.21.99.5)
+# and the `transfer` key the remotes carry. Without NOTIFY a secondary polls at
+# the SOA refresh (1h). **Rebuilding the primary: set this to [] until the dns
+# stack has re-applied** (the unixtime serial would otherwise let a near-empty
+# zone replace the secondaries' copies).
+knot_notify_remotes: >-
+  {% set r = [] %}{% for h in groups['dns_apartment'] + groups['dns'] %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53}] }}
+# The in-cluster secondary's LoadBalancer IP (cluster-apps/mini/network/knot-secondary;
+# inventory/sites.yaml reserved.knot-secondary).
+knot_mini_secondary_address: 172.19.32.203
 
-# --- Secondary mode (skeleton, not used by any host yet) ---
-# NB: the default knot_listen (the host's address, port 53) would collide with
-# Blocky on dns-a1/ns1/ns2, which already listen on port 53; set knot_listen
-# (another address or port) when wiring a secondary onto them.
-knot_primary_address: 172.21.99.5
+# --- Secondary mode (dns-a1, ns1, ns2) ---
+# Port 53 is Blocky's on all three, so Knot listens on 5353 (the host's own
+# address and loopback; Blocky forwards rtrox.io to 127.0.0.1:5353 in a later
+# change). Nothing else on these hosts may hold UDP 5353 (e.g. avahi-daemon,
+# systemd-resolved's mDNS): secondary.yaml checks before it writes the config.
+knot_secondary_port: 5353
+knot_secondary_listen:
+  - "127.0.0.1@{{ knot_secondary_port }}"
+  - "{{ address }}@{{ knot_secondary_port }}"
+# The primary, from the inventory.
+knot_primary_address: "{{ hostvars[groups['dns_primary'][0]].address }}"
+# Small: the zone is a few hundred records. The journal is the secondary's only
+# copy on disk (no zone file is written, see the template), so keep it, but
+# cap it low (Pi flash). The LMDB maps are sparse; these are ceilings.
+knot_secondary_journal_max_usage: 8M
+knot_secondary_journal_db_max_size: 64M
+knot_secondary_timer_db_max_size: 8M

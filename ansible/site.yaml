@@ -95,6 +95,13 @@
         - name: Set up Blocky
           include_role:
             name: blocky
+        # A Knot secondary of the internal rtrox.io zone, on port 5353 (Blocky
+        # keeps 53). Never restarts Blocky or keepalived. Key: KNOT_TRANSFER_TSIG.
+        - name: Set up the Knot secondary
+          include_role:
+            name: knot
+          vars:
+            knot_mode: secondary
         - name: Set up Alloy (ships the journal, incl. DNS query logs, to Loki)
           include_role:
             name: alloy
@@ -137,6 +144,10 @@
     - role: node-exporter
     - role: valkey
     - role: blocky
+    # A Knot secondary of the internal rtrox.io zone, on port 5353 (Blocky keeps 53).
+    - role: knot
+      vars:
+        knot_mode: secondary
     # TODO: auto-upgrade is left out: it reboots at a fixed hour and dns-a1 is
     # the apartment's only resolver until dns-a2 exists. Add it then (with the
     # dns-peer-check) so the two never upgrade together.

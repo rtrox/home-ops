@@ -9,6 +9,7 @@ resources:
   - ./envoy-gateway/ks.yaml
   - ./cloudflared/ks.yaml
   - ./blocky/ks.yaml
+  - ./knot-secondary/ks.yaml
 components:
   - ../../components/namespace
   - ../../components/flux/alerts
