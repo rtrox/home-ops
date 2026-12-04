@@ -8,7 +8,7 @@
 # transfer         transfer only                               Knot secondaries (Ansible: dns-a1,
 #                                                              ns1, ns2; in mini: from min-ci)
 # tf-apply         update                                      the dns stack's applies
-# tf-plan          transfer only (reads the zone to plan)      the dns stack's CI plans
+# tf-plan          none (signed queries only, no AXFR)         the dns stack's CI plans
 #
 # The rights are Knot's ACLs (a later PR); a key grants nothing by itself.
 # Knot needs all four to verify them.
@@ -96,8 +96,8 @@ resource "doppler_secret" "tsig_transfer_ansible" {
 resource "doppler_secret" "tsig_dns_provider" {
   for_each = local.tsig_dns_provider_vars
 
-  project = "tf-at-home"
-  config  = each.value.config
+  project = local.doppler_config_ref["tf-at-home/${each.value.config}"].project
+  config  = local.doppler_config_ref["tf-at-home/${each.value.config}"].name
   name    = "DNS_UPDATE_${each.value.variable}"
   value = {
     KEYNAME      = "${each.value.key}."

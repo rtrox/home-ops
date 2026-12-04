@@ -91,14 +91,14 @@ k8s-at-home:
     what: "Read token for k8s-at-home/min-ci"
     written_by: "foundation"
     read_by: "the doppler-ci ClusterSecretStore"
-  EXTERNAL_DNS_TSIG:
-    what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) external-dns uses to update the internal zone on the Knot primary and to transfer it (min-ci)"
-    written_by: "foundation"
-    read_by: "the internal-zone external-dns (RFC2136)"
   EXTERNALDNS_CLOUDFLARE_TOKEN:
     what: "Cloudflare token for DNS records"
     written_by: "foundation"
     read_by: "external-dns"
+  EXTERNAL_DNS_TSIG:
+    what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) external-dns uses to update the internal zone on the Knot primary and to transfer it (min-ci)"
+    written_by: "foundation"
+    read_by: "the internal-zone external-dns (RFC2136)"
   GRAFANA_ADMIN:
     what: "Grafana admin login"
     written_by: "by hand"
@@ -114,7 +114,7 @@ k8s-at-home:
   KNOT_TSIG:
     what: "All four TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan (min-ci)"
     written_by: "foundation"
-    read_by: "the Knot primary and the in-cluster secondaries"
+    read_by: "the Knot primary and the in-cluster secondaries (readable by CI plan jobs; holds update keys)"
   KOPIA_OFFSITE:
     what: "Kopia off-site copy: read-only Garage source key and the B2 destination key (no delete) (min-ci)"
     written_by: "truenas (the B2 key from foundation's KOPIA_OFFSITE_B2_KEY)"

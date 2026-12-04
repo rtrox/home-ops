@@ -668,7 +668,7 @@ read them.
 | `external-dns` | update + transfer | `k8s-at-home/min-ci`: `KNOT_TSIG` (all four) and `EXTERNAL_DNS_TSIG` | Knot; external-dns (RFC2136, `--rfc2136-axfr`) |
 | `transfer` | transfer only | `k8s-at-home/min-ci`: in `KNOT_TSIG`; `ansible/prd`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini; Ansible on dns-a1, ns1, ns2) |
 | `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's applies (laptop, CI) |
-| `tf-plan` | transfer only | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
+| `tf-plan` | none: the provider reads records with signed queries, not AXFR, so the key needs no ACL right | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
 
 - Shapes: `KNOT_TSIG` is one JSON object keyed by Knot name, each
   `{name, algorithm, secret}`; `EXTERNAL_DNS_TSIG` and `KNOT_TRANSFER_TSIG` are
@@ -677,8 +677,14 @@ read them.
   plain strings because the provider reads environment variables.
 - `min-ci` is readable by CI plan jobs (an accepted gap, like `min`), and
   `KNOT_TSIG` holds all four keys, so a PR plan job can read the `tf-apply` and
-  `external-dns` secrets. Knot's ACLs (a later PR) limit what a key can do, not
-  who can read it; note this gap there.
+  `external-dns` secrets. So can any namespace's ExternalSecret (the
+  `doppler-ci` store has no namespace conditions), and CI also reads
+  `KNOT_TRANSFER_TSIG` in `ansible/prd` (transfer only). Knot's ACLs (a later
+  PR) limit what a key can do, not who can read it. That PR should: limit the
+  `external-dns` key to the pod CIDR (10.244.0.0/16), so a CI job on the runner
+  can't use it; give `tf-apply` and `external-dns` non-overlapping names with
+  `update-owner`/`update-type`; and have the in-cluster secondaries render only
+  the `transfer` entry of `KNOT_TSIG`.
 - Intended wiring (a later PR, not here): the `dns` stack's hashicorp/dns
   provider reads `DNS_UPDATE_KEYNAME` (an FQDN, so with a trailing dot),
   `DNS_UPDATE_KEYALGORITHM` and `DNS_UPDATE_KEYSECRET` from the environment;
@@ -697,7 +703,9 @@ read them.
 No automation yet. From the laptop, plan first, then apply that plan:
 
 ```sh
-task tf:plan STACK=foundation -- -replace='random_bytes.tsig["<knot name>"]' -out=<plan file>
+task tf:plan STACK=foundation -- -replace='random_bytes.tsig["<knot name>"]' -out=<absolute path in the scratchpad>
+task tf:apply STACK=foundation -- <the same path>
+rm <the same path>
 ```
 
 The new secret reaches Doppler in the same apply, but nothing picks it up by
