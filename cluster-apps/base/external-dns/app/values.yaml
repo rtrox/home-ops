@@ -15,8 +15,8 @@ extraArgs:
   # needs relabelling. Applies to Services, HTTPRoutes (the route, not its
   # gateway) and DNSEndpoints. With policy sync, labelling an object that is
   # already public "internal" deletes its Cloudflare record on the next loop.
-  # The internal instance takes the complement for DNSEndpoints and Services
-  # (zone!=public): unlabelled routes belong in both zones.
+  # The internal instance (network/external-dns-internal) takes the complement
+  # (zone!=public) for every source: unlabelled objects belong in both zones.
   - --label-filter=dns.rtrox.io/zone!=internal
   - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
   - --crd-source-kind=DNSEndpoint

@@ -99,6 +99,11 @@ spec:
 
     route:
       main:
+        # The apex can't be a CNAME in the internal Knot zone, and Terraform
+        # owns the internal apex A (terraform/stacks/dns): "public" keeps this
+        # route out of the internal external-dns instance.
+        labels:
+          dns.rtrox.io/zone: public
         annotations:
           external-dns.kubernetes.io/cloudflare-proxied: "true"
         hostnames:

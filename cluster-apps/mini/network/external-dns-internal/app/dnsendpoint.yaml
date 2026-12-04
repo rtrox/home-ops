@@ -1,0 +1,19 @@
+---
+# min-ext.rtrox.io inside the house: the envoy-external gateway's LB IP, so
+# internal clients reach external apps directly instead of through the
+# Cloudflare Tunnel. Every route on envoy-external is a CNAME to min-ext. The
+# public instance writes min-ext as a CNAME to the tunnel (cloudflared's
+# DNSEndpoint, labelled "public"); this one is labelled "internal", so each
+# instance ignores the other's.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: min-ext-internal
+  labels:
+    dns.rtrox.io/zone: internal
+spec:
+  endpoints:
+    - dnsName: min-ext.rtrox.io
+      recordType: A
+      targets:
+        - 172.19.32.2 # envoy-external (lbipam.cilium.io/ips in envoy-gateway/config/external.yaml)

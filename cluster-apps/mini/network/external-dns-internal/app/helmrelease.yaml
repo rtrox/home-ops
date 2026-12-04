@@ -1,0 +1,101 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/helmrelease-helm-v2beta2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: external-dns-internal
+spec:
+  interval: 10m
+  chartRef:
+    kind: OCIRepository
+    name: externaldns-internal
+  dependsOn:
+    - name: external-secrets
+      namespace: external-secrets
+  values:
+    # Same release as the public (Cloudflare) instance, v0.24.0, pinned by
+    # digest (the manifest list). The public one runs the chart's default tag.
+    image:
+      tag: v0.24.0@sha256:a80a146d2540fa138565e404f0625157271071a06093021f27ae19d8316d10f9
+
+    provider:
+      name: rfc2136
+
+    # Writes the internal split-horizon zone rtrox.io on the hidden Knot
+    # primary (knot-primary, ansible/roles/knot). Terraform (terraform/stacks/dns,
+    # internal_zone.tf) owns the static names; this owns Kubernetes routes and
+    # its own registry TXT records, and (policy sync) deletes only records whose
+    # TXT registry entry names owner "mini".
+    policy: sync
+    registry: txt
+    txtOwnerId: mini
+    txtPrefix: k8s.
+
+    sources:
+      - service
+      - gateway-httproute
+      - crd
+
+    domainFilters:
+      - rtrox.io
+
+    triggerLoopOnEvent: true
+
+    # The TSIG key name and secret come from the ExternalSecret as env vars
+    # (kingpin maps --flag to EXTERNAL_DNS_FLAG), never as args.
+    env:
+      - name: EXTERNAL_DNS_RFC2136_TSIG_KEYNAME
+        valueFrom:
+          secretKeyRef:
+            name: external-dns-internal-tsig
+            key: EXTERNAL_DNS_RFC2136_TSIG_KEYNAME
+      - name: EXTERNAL_DNS_RFC2136_TSIG_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: external-dns-internal-tsig
+            key: EXTERNAL_DNS_RFC2136_TSIG_SECRET
+
+    extraArgs:
+      # Complement of the public instance's zone!=internal: objects labelled
+      # dns.rtrox.io/zone=public (Bluesky's apex route, the tunnel CNAME) are
+      # the public instance's alone; unlabelled objects go to both zones.
+      - --label-filter=dns.rtrox.io/zone!=public
+      - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
+      - --crd-source-kind=DNSEndpoint
+      - --rfc2136-host=172.21.99.5
+      - --rfc2136-port=53
+      - --rfc2136-zone=rtrox.io
+      - --rfc2136-tsig-secret-alg=hmac-sha256
+      # Lists the zone (AXFR, TSIG-signed) to find what exists; without it
+      # external-dns can't see records and behaves as create-only.
+      - --rfc2136-axfr
+      # A record without a TTL (the registry TXTs) would be written with TTL 0.
+      # 300 s is the zone's default and what Terraform's records use.
+      - --rfc2136-min-ttl=300s
+
+    podAnnotations:
+      secret.reloader.stakater.com/reload: external-dns-internal-tsig
+
+    resources:
+      requests:
+        cpu: 13m
+        memory: 128M
+      limits:
+        memory: 256M
+
+    serviceMonitor:
+      enabled: true
+
+  # Stops Kubernetes injecting a *_SERVICE_HOST/*_PORT env var per Service in
+  # the namespace (as the public instance).
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              version: v1
+              kind: Deployment
+              name: external-dns-internal
+            patch: |
+              - op: add
+                path: /spec/template/spec/enableServiceLinks
+                value: false
