@@ -12,5 +12,5 @@ spec:
       targets:
         - ${TUNNEL_ENDPOINT}
       providerSpecific:
-        - name: external-dns.kubernetes.io/cloudflare-proxied
+        - name: cloudflare/proxied
           value: "true"
