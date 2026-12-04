@@ -1,0 +1,12 @@
+# Talos generates KubeEtcdEncryptionConfig from the secrets bundle: one
+# secretbox key, always named key2. The etcd encryption key was rotated
+# (#2461, rotation phase 5), and the new key is named key3, so this deletes the
+# generated document and 14-etcd-encryption.sops.yaml supplies the full one.
+#
+# Keep this file and 14 together, permanently. Without 14, kube-apiserver has
+# no encryption config and every Secret becomes unreadable; without this file,
+# Talos rejects the duplicate document. The data in etcd is encrypted with
+# key3, which the generated document doesn't know.
+apiVersion: v1alpha1
+kind: KubeEtcdEncryptionConfig
+$patch: delete
