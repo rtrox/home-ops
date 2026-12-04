@@ -5,6 +5,12 @@
     fail_msg: "knot_mode must be primary or secondary"
     quiet: true
 
+# Secondaries: the key and port checks come first, before any install, and
+# they run in --check on a fresh host too.
+- name: Check the secondary's key and port
+  ansible.builtin.import_tasks: preflight-secondary.yaml
+  when: knot_mode == 'secondary'
+
 # Read-only, so it runs in --check too. On a fresh VM nothing is written in
 # --check (no apt repo), so the pinned version has no candidate and the install
 # and everything after it can't be checked until a real run (same idea as

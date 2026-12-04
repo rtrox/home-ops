@@ -94,3 +94,25 @@ spec:
     staticConfig:
       static:
         - 172.21.99.5:53 # knot-primary (apartment, Proxmox VM)
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
+# The Knot secondaries of the internal rtrox.io zone: each answers the zone's
+# SOA (Blocky keeps :53 on the Ansible hosts, so they listen on 8053). Failures
+# alert through BlackboxProbeFailed; a secondary that answers but runs behind
+# the primary alerts through KnotSecondarySerialLag (both in helmrelease.yaml,
+# which names this Probe's job).
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: dns-knot-secondaries
+spec:
+  module: dns_soa_internal
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - 172.21.99.1:8053 # dns-a1
+        - 172.30.99.1:8053 # ns1
+        - 172.30.99.2:8053 # ns2
+        - 172.19.32.203:53 # knot-secondary in mini (its LoadBalancer IP)

@@ -87,7 +87,7 @@ Keys: `KNOT_TSIG` (Doppler `ansible/prd`, JSON `{<name>: {name, algorithm, secre
 | `tf-plan` | query | the runner (it needs an entry, since it only reads) |
 | `transfer` | transfer | dns-a1 172.21.99.1, ns1 172.30.99.1, ns2 172.30.99.2, mini's nodes |
 
-Unsigned queries are answered (normal Knot); there is no host firewall on the VM (the repo has no input-firewall pattern), so reach is limited by the network. NOTIFY: `knot_notify_remotes` is empty until secondaries exist; their notify ACL must allow 172.21.99.5 (the remotes carry the `transfer` key).
+Unsigned queries are answered (normal Knot); there is no host firewall on the VM (the repo has no input-firewall pattern), so reach is limited by the network. NOTIFY: `knot_notify_remotes` lists the four secondaries (dns-a1, ns1, ns2 at port 8053, derived from the inventory; mini's at its LoadBalancer IP 172.19.32.203, port 53); each remote carries the `transfer` key, and each secondary's notify ACL allows only 172.21.99.5 with that key.
 
 Addresses (mini nodes, runner, dns-a1, ns1, ns2) are derived from the inventory in the role defaults, so a move to the house follows `address`; override the `knot_*_addresses` vars to change them. `knotc` will warn about missing glue for the apex NS names (ns1, ns2, dns-a1): they have no A records until the `dns` stack writes them, which is expected.
 
@@ -96,7 +96,28 @@ task ansible:knot-check   # dry run (limit dns_primary)
 task ansible:knot-apply
 ```
 
-Verify: `kdig @172.21.99.5 SOA rtrox.io` answers; an AXFR without a key is refused (`kdig @172.21.99.5 AXFR rtrox.io`); a signed query with `tf-plan` from the runner answers (NOTAUTH if no ACL entry matches its key and address); after the first load the serial is the current unixtime, not 1796000000. If the primary is rebuilt, re-apply the `dns` stack at once (external-dns refills its records within a minute). **Rebuilding the primary:** keep `knot_notify_remotes` empty (or block transfers) until the `dns` stack has re-applied, or the unixtime serial lets the near-empty zone wipe the secondaries. A TSIG key rotation: re-run this play.
+Verify: `kdig @172.21.99.5 SOA rtrox.io` answers; an AXFR without a key is refused (`kdig @172.21.99.5 AXFR rtrox.io`); a signed query with `tf-plan` from the runner answers (NOTAUTH if no ACL entry matches its key and address); after the first load the serial is the current unixtime, not 1796000000. If the primary is rebuilt, re-apply the `dns` stack at once (external-dns refills its records within a minute). **Rebuilding the primary:** set `knot_notify_remotes: []` (e.g. `-e '{"knot_notify_remotes": []}'`) until the `dns` stack has re-applied, or the unixtime serial lets the near-empty zone wipe the secondaries (they would also poll at the SOA refresh, 1h, so re-applying the stack promptly matters either way). A TSIG key rotation: re-run this play.
+
+## Knot secondaries (`dns-a1`, `ns1`, `ns2`, and mini)
+
+`dns-a1` (`dns_apartment` play) and ns1/ns2 (`dns` play) run the `knot` role with `knot_mode: secondary`, after `blocky`. The role never touches Blocky, keepalived or Docker. What it does there:
+
+- **Install**: the same CZ.NIC repo and pinned 3.6.2, with the apt suite taken from the host's codename (`knot_version` ends in `~<codename>`). CZ.NIC builds 3.6.2 for bookworm and trixie on amd64 and arm64 (checked in its Packages files), which covers dns-a1 (trixie, amd64), ns1 (Raspberry Pi 5, Debian 12, arm64) and ns2 (Orange Pi 5 Pro, Armbian on bookworm, arm64); any other codename or architecture stops the role. The package starts Knot on install, but its packaged default config has `listen` commented out and Knot 3.6.2 has no built-in listen address, so that start binds nothing and port 53 stays Blocky's; the role then writes its own config and restarts Knot. The architecture check uses `dpkg --print-architecture` (the userland), not the kernel's.
+- **Port**: Knot listens on 127.0.0.1 and the host's own address, **port 8053** (`knot_secondary_port`); Blocky keeps :53. Not 5353: that is mDNS, which avahi-daemon or systemd-resolved may hold on 0.0.0.0. Nothing else may hold port 8053 there: the role checks `ss` and the key before installing anything (also in `--check` on a fresh host) and fails with the offender's name. Blocky's conditional forwarding of `rtrox.io` to 127.0.0.1:8053 is a later change.
+- **Transfer**: from 172.21.99.5:53 (the inventory's primary) with the `transfer` key, `KNOT_TRANSFER_TSIG` from Doppler `ansible/prd` (`{name, algorithm, secret}`; the play fails if missing, malformed or not named `transfer`; `no_log`). The remote pins `via:` to the host's own address, so the primary's transfer ACL (which lists dns-a1, ns1, ns2 by those addresses) matches even with the keepalived VIP on the interface. ns1/ns2 reach the primary over ZeroTier routing: if that NATs their source address, the ACL won't match and AXFR is refused (check live).
+- **NOTIFY**: accepted only from 172.21.99.5, signed with `transfer`. No update or transfer ACL; zones are unsigned.
+- **Storage** (Pi flash): no zone file is read or written (`zonefile-load: none`, `zonefile-sync: -1`). The journal holds the whole zone (`journal-content: all`, so a restart serves the last copy immediately, even with the primary down; `changes` would leave the zone empty until the next transfer), capped at `journal-max-usage: 8M` (LMDB map 64M, sparse), and each update writes only a small changeset. Logs go to journald, which is in RAM on the Pis.
+
+In mini, `cluster-apps/mini/network/knot-secondary` is the fourth secondary: the same config shape from an ExternalSecret (`KNOT_TRANSFER_TSIG` in `k8s-at-home/min-ci`, rendering fails on a bad key instead of writing an empty one), port 5353 in the pod, an emptyDir (it re-transfers on a restart; no PVC), LoadBalancer 172.19.32.203:53 limited to the primary, mini's nodes and pods, and a ClusterIP for in-cluster clients. Its transfers leave the cluster SNATed to a node IP (in the primary's transfer ACL); the primary's NOTIFY arrives with its own address (Cilium DSR keeps the source), which is what its notify ACL allows.
+
+```sh
+task ansible:check HOST=dns-a1.rtrox.io   # then apply, then ns1, then ns2; one at a time
+task ansible:apply HOST=dns-a1.rtrox.io
+```
+
+**Order**: (1) apply `knot-primary` first (`task ansible:knot-check`, `task ansible:knot-apply`; it gets the notify list and its restart is the only change), (2) dns-a1, then ns1, then ns2 (each: check, apply), (3) merge the Flux change for mini's secondary. Applying a secondary before the primary lists it is fine (it transfers on its first start); applying the primary first only sends NOTIFYs to hosts that don't listen yet (they log a refused NOTIFY).
+
+Verify on each secondary: `kdig @<host address> -p 8053 SOA rtrox.io` has the primary's serial (`kdig @172.21.99.5 SOA rtrox.io`); `kdig @<host> -p 8053 AXFR rtrox.io` without a key, or signed with a wrong key, is refused (a secondary has no transfer ACL); after a test change on the primary the serial moves on all of them within seconds (NOTIFY), not an hour. Blackbox probes the four SOAs and `KnotSecondarySerialLag` (warning) fires when one trails the primary for 30 minutes.
 
 ## Running
 
@@ -118,8 +139,8 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 ## Playbook layout (`site.yaml`)
 
 1. **All hosts**: `journald`, `armbian`, `raspberry-pi`, `auto-upgrade`, `secure-ssh`, `geerlingguy.docker`, `raspi-monitor`, `node-exporter`, then hostname, UTC timezone and common packages.
-2. **`dns`**: `valkey`, `blocky`, `alloy`, `keepalived`, `tailscaled`.
-3. **`dns_apartment`** (dns-a1): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `valkey`, `blocky`, then `qemu-guest-agent` and a few packages.
+2. **`dns`**: `valkey`, `blocky`, `alloy`, `keepalived`, `tailscaled`, `knot` (secondary, last, with `force_handlers`: a Knot failure skips nothing and drops no pending Blocky or keepalived handler).
+3. **`dns_apartment`** (dns-a1): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `valkey`, `blocky`, `knot` (secondary), then `qemu-guest-agent` and a few packages.
 4. **`dns_primary`** (knot-primary): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `knot` (primary mode), then `qemu-guest-agent`.
 5. **`avahi`**: `vlans`, `avahi`.
 6. **`runners`** (runner.rtrox.io): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `github-runner`, plus `qemu-guest-agent`. The role needs `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ` and `CI_DOPPLER_HOSTS_READ` from `hosts-at-home/prd` (the `task ansible:*` wrapper provides them).
@@ -139,7 +160,7 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 | `blocky`         | yes            | Blocky DNS container (config: the shared `cluster-apps/components/blocky/00-shared.yaml` plus a per-host file), frees port 53 from systemd-resolved, pins `/etc/resolv.conf`. Syncs its cache and blocking state with the other DNS host through Valkey (optional: DNS keeps working without it) |
 | `alloy`          | yes (`dns`)    | Grafana Alloy container that ships the host's in-RAM journal to Loki on Mini (`loki-lan`, 172.19.32.200), including Blocky's per-query JSON lines as `stream="dns-query"`. Writes nothing to disk: positions on a tmpfs, unsent logs in memory only. In Grafana: `{host="ns1"}` for host logs, `{stream="dns-query"} \| json` for queries |
 | `keepalived`     | yes            | VRRP virtual IP shared between ns1/ns2 (v4 and v6, kept in sync). A host gives up the VIP when its local DNS server stops accepting connections on port 53 (`chk_dns`, ~6s to detect), so the peer takes over; tested at ~5s of VIP downtime when Blocky stops on the holder |
-| `knot`           | yes (`dns_primary`) | Knot DNS (native CZ.NIC package, pinned) for the internal zone. `knot_mode: primary` is the hidden primary (TSIG keys from `KNOT_TSIG`, ACLs, journal-backed zone); `secondary` is an untested skeleton no host uses yet. See "Knot primary" |
+| `knot`           | yes (`dns_primary`, `dns`, `dns_apartment`) | Knot DNS (native CZ.NIC package, pinned) for the internal zone. `knot_mode: primary` is the hidden primary (TSIG keys from `KNOT_TSIG`, ACLs, journal-backed zone); `secondary` (dns-a1, ns1, ns2) transfers it with `KNOT_TRANSFER_TSIG`, on port 8053. See "Knot primary" and "Knot secondaries" |
 | `tailscaled`     | yes            | Tailscale daemon container (pinned by digest; Renovate updates it)                                 |
 | `vlans`          | yes            | 802.1q VLAN interfaces via NetworkManager                                                          |
 | `avahi`          | yes            | Avahi mDNS reflector container (masks the host's own avahi-daemon)                                 |

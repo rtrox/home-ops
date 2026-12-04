@@ -1,30 +1,7 @@
 ---
-# Skeleton for the secondaries (dns-a1, ns1, ns2), which a later PR wires in.
-# Not run anywhere yet, so untested. They get only the `transfer` key
+# Secondaries (dns-a1, ns1, ns2). They get only the `transfer` key
 # (KNOT_TRANSFER_TSIG in ansible/prd, {name, algorithm, secret}), never the
-# update keys.
-- name: Check that the transfer key is there
-  ansible.builtin.assert:
-    that: lookup('ansible.builtin.env', 'KNOT_TRANSFER_TSIG') | length > 0
-    fail_msg: "KNOT_TRANSFER_TSIG is empty: run through task ansible:* (Doppler ansible/prd)"
-    quiet: true
-
-- name: Parse the transfer key
-  ansible.builtin.set_fact:
-    knot_transfer_tsig: "{{ lookup('ansible.builtin.env', 'KNOT_TRANSFER_TSIG') | from_json }}"
-  no_log: true
-
-- name: Check that the transfer key is complete
-  ansible.builtin.assert:
-    that:
-      - knot_transfer_tsig is mapping
-      - knot_transfer_tsig.name | default('') == 'transfer'
-      - knot_transfer_tsig.algorithm | default('') is match('^hmac-sha(1|224|256|384|512)$')
-      - knot_transfer_tsig.secret | default('') is match('^[A-Za-z0-9+/]{16,}={0,2}$')
-    fail_msg: "KNOT_TRANSFER_TSIG is malformed or incomplete"
-    quiet: true
-  no_log: true
-
+# update keys. Blocky keeps :53; Knot listens on 8053.
 - name: Write the Knot config
   ansible.builtin.template:
     src: knot-secondary.conf.j2
@@ -33,5 +10,5 @@
     group: knot
     mode: "0640"
     validate: knotc -c %s conf-check
-  no_log: true
+  no_log: true # holds the TSIG secret
   notify: restart knot service

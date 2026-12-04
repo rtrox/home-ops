@@ -1,4 +1,23 @@
 ---
+# The userland's architecture (what apt installs), not the kernel's: a 64-bit
+# kernel can run a 32-bit userland.
+- name: Read the dpkg architecture
+  ansible.builtin.command: dpkg --print-architecture
+  register: knot_dpkg_arch
+  changed_when: false
+  check_mode: false
+
+- name: Check that CZ.NIC builds Knot for this OS and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in knot_supported_releases
+      - knot_dpkg_arch.stdout in knot_supported_architectures
+    fail_msg: >-
+      No CZ.NIC Knot build for {{ ansible_facts['distribution_release'] }} /
+      {{ knot_dpkg_arch.stdout }} (knot_supported_releases and
+      knot_supported_architectures in the role defaults)
+    quiet: true
+
 - name: Install the apt prerequisites
   ansible.builtin.apt:
     name: [ca-certificates, gnupg]
@@ -34,6 +53,10 @@
     group: root
     mode: "0644"
 
+# The package starts Knot on install, but its default knot.conf has `listen`
+# commented out and Knot 3.6.2 has no built-in listen address, so that start
+# binds nothing (port 53 stays Blocky's on dns-a1/ns1/ns2). Our config, with its
+# own listen addresses, is written next and restarts Knot.
 - name: Install Knot and kdig
   ansible.builtin.apt:
     name:

@@ -1,7 +1,9 @@
-# Managed by Ansible (roles/knot, secondary mode: skeleton, untested).
+# Managed by Ansible (roles/knot, secondary mode). The transfer TSIG secret is in here.
+# Knot {{ knot_version }}.
 server:
     rundir: /run/knot
-    listen: [{{ knot_listen | join(', ') }}]
+    # Port {{ knot_secondary_port }}: Blocky owns 53 on this host.
+    listen: [{{ knot_secondary_listen | join(', ') }}]
 
 log:
   - target: syslog
@@ -9,6 +11,8 @@ log:
 
 database:
     storage: {{ knot_storage_dir }}
+    journal-db-max-size: {{ knot_secondary_journal_db_max_size }}
+    timer-db-max-size: {{ knot_secondary_timer_db_max_size }}
 
 key:
   - id: transfer
@@ -19,8 +23,12 @@ remote:
   - id: primary
     address: {{ knot_primary_address }}@53
     key: transfer
+    # Pin the source to this host's own address so the primary's transfer ACL
+    # (which lists it) matches, whatever else is on the interface (keepalived VIP).
+    via: {{ address }}
 
-# The primary's NOTIFY, from its address.
+# NOTIFY is accepted only from the primary's address, signed with `transfer`.
+# A secondary needs no update or transfer ACL.
 acl:
   - id: notify-from-primary
     address: {{ knot_primary_address }}
@@ -31,5 +39,13 @@ zone:
   - domain: {{ knot_zone }}
     master: primary
     acl: [notify-from-primary]
+    # No zone file at all: nothing is loaded from or written to one (flash
+    # wear). The journal holds the whole zone (content `all`), so a restart
+    # serves the last transferred copy at once, even if the primary is down;
+    # `changes` would leave the zone empty until the next transfer. Each
+    # transfer writes a small changeset; journal-max-usage caps the history.
     zonefile-load: none
+    zonefile-sync: -1
     journal-content: all
+    journal-max-usage: {{ knot_secondary_journal_max_usage }}
+    # Unsigned: the primary's zone isn't DNSSEC-signed, and neither is this copy.
