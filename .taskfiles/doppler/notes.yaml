@@ -11,9 +11,9 @@ ansible:
     written_by: "dns"
     read_by: "the keepalived role"
   KNOT_TRANSFER_TSIG:
-    what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) the Ansible Knot secondaries use for zone transfers (AXFR) of the internal zone; the same key as `transfer` in KNOT_TSIG"
+    what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) the Knot secondaries use for zone transfers (AXFR) of the internal zone; the same key as `transfer` in KNOT_TSIG. In ansible/prd and k8s-at-home/min-ci"
     written_by: "foundation"
-    read_by: "the Knot role (dns-a1, ns1, ns2)"
+    read_by: "the Knot role (dns-a1, ns1, ns2; ansible/prd), the in-cluster Knot secondary (min-ci)"
   VALKEY_APARTMENT_PASSWORD:
     what: "Valkey password on dns-a1; BLOCKY_APARTMENT in k8s-at-home/min-ci is the same value"
     written_by: "dns"
@@ -112,9 +112,9 @@ k8s-at-home:
     written_by: "by hand (healthchecks.io)"
     read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, tofu-state-copy"
   KNOT_TSIG:
-    what: "All four TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan (min-ci)"
+    what: "All four TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan (ansible/prd)"
     written_by: "foundation"
-    read_by: "the Knot primary and the in-cluster secondaries (readable by CI plan jobs; holds update keys)"
+    read_by: "the Knot role on the primary VM (readable by CI plan jobs; holds update keys)"
   KOPIA_OFFSITE:
     what: "Kopia off-site copy: read-only Garage source key and the B2 destination key (no delete) (min-ci)"
     written_by: "truenas (the B2 key from foundation's KOPIA_OFFSITE_B2_KEY)"
@@ -261,7 +261,7 @@ tf-at-home:
     written_by: "foundation"
     read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DNS_UPDATE_KEYNAME:
-    what: "TSIG key name, with a trailing dot, for the dns stack: tf-apply in prd and ci-apply (update right), tf-plan in ci (transfer only)"
+    what: "TSIG key name, with a trailing dot, for the dns stack: tf-apply in prd and ci-apply (update right), tf-plan in ci (query only: signed reads)"
     written_by: "foundation"
     read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DNS_UPDATE_KEYSECRET:
