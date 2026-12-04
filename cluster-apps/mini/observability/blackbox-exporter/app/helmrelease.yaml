@@ -83,6 +83,21 @@ spec:
             validate_answer_rrs:
               fail_if_none_matches_regexp:
                 - ".*\tIN\tA\t.*"
+        # The internal zone's SOA, for a name server that is authoritative for
+        # rtrox.io but resolves nothing else (the hidden Knot primary).
+        dns_soa_internal:
+          prober: dns
+          timeout: 5s
+          dns:
+            query_name: rtrox.io
+            query_type: SOA
+            transport_protocol: udp
+            preferred_ip_protocol: ip4
+            valid_rcodes:
+              - NOERROR
+            validate_answer_rrs:
+              fail_if_none_matches_regexp:
+                - ".*\tIN\tSOA\t.*"
     serviceMonitor:
       enabled: true
       selfMonitor:

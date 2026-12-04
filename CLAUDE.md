@@ -546,6 +546,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Policy**: Sync (create/update/delete records)
 - **Integration**: Automatic DNS via Gateway API annotations
 - **Public vs internal zone**: both zones are named `rtrox.io`, so `--domain-filter` can't separate them; external-dns instances filter by the label `dns.rtrox.io/zone` (`public` or `internal`). The public Cloudflare instance runs `--label-filter=dns.rtrox.io/zone!=internal`, so unlabelled objects stay public and anything labelled `internal` is left to the internal (RFC2136 to Knot) instance. It applies to Services, HTTPRoutes (the route's labels, not the gateway's) and DNSEndpoints. With `policy: sync`, labelling an existing public object `internal` deletes its Cloudflare record on the next loop
+- **Internal zone primary VM**: the internal `rtrox.io` zone's hidden Knot primary is `knot-primary` (172.21.99.5, Proxmox VM), configured by the Ansible `knot` role (`task ansible:knot-apply`; native CZ.NIC Knot 3.6 package, journal-backed zone, TSIG keys from `KNOT_TSIG`, ACLs in the role's `defaults/main.yaml`). See ansible/README.md. Secondaries come later
 
 ### Certificates
 

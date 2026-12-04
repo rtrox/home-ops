@@ -1,0 +1,61 @@
+---
+- name: Check that the TSIG keys are there
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'KNOT_TSIG') | length > 0
+    fail_msg: >-
+      KNOT_TSIG is empty: run through task ansible:* (Doppler ansible/prd,
+      written by the foundation stack)
+    quiet: true
+
+- name: Parse the TSIG keys
+  ansible.builtin.set_fact:
+    knot_tsig: "{{ lookup('ansible.builtin.env', 'KNOT_TSIG') | from_json }}"
+  no_log: true # the secrets
+
+# Never write a config with a missing or empty secret: Knot would start with a
+# key nobody can sign for, or none.
+- name: Check that all four TSIG keys are complete
+  ansible.builtin.assert:
+    that:
+      - knot_tsig is mapping
+      - item in knot_tsig
+      - knot_tsig[item] is mapping
+      - knot_tsig[item].name | default('') == item
+      - knot_tsig[item].algorithm | default('') is match('^hmac-sha(1|224|256|384|512)$')
+      - knot_tsig[item].secret | default('') is match('^[A-Za-z0-9+/]{16,}={0,2}$')
+    fail_msg: "KNOT_TSIG is malformed or incomplete (key {{ item }}); expected {name, algorithm, secret} for each of external-dns, transfer, tf-apply, tf-plan"
+    quiet: true
+  loop: [external-dns, transfer, tf-apply, tf-plan]
+  loop_control:
+    label: "{{ item }}" # the key's name, never its value
+  no_log: true
+
+- name: Create the zone directory
+  ansible.builtin.file:
+    path: "{{ knot_zone_dir }}"
+    state: directory
+    owner: root
+    group: knot
+    mode: "0750"
+
+# Written before the config, which names it. Knot only reads it: a restart
+# applies a change to it, and so does `knotc zone-reload`.
+- name: Write the zone file (SOA and NS only)
+  ansible.builtin.template:
+    src: zone.j2
+    dest: "{{ knot_zone_dir }}/{{ knot_zone }}.zone"
+    owner: root
+    group: knot
+    mode: "0640"
+  notify: reload knot zone
+
+- name: Write the Knot config
+  ansible.builtin.template:
+    src: knot-primary.conf.j2
+    dest: "{{ knot_conf_dir }}/knot.conf"
+    owner: root
+    group: knot
+    mode: "0640"
+    validate: knotc -c %s conf-check
+  no_log: true # holds the TSIG secrets
+  notify: restart knot service

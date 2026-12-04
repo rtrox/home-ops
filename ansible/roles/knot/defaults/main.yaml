@@ -1,0 +1,108 @@
+---
+# primary: the zone's hidden primary (knot-primary). secondary: transfers the
+# zone from it (skeleton only, no host uses it yet).
+knot_mode: primary
+
+# Knot comes from CZ.NIC's apt repo, not Debian: Debian 13 ships 3.4.6, which
+# has no `zonefile-skip` (added in 3.5), and the primary needs it. Pinned to an
+# exact version (an apt preference holds it, so `apt upgrade` never moves it);
+# bump it here on purpose after reading the NEWS. 3.6 is the current stable
+# branch (EOL Q3 2028).
+knot_version: "3.6.2-cznic.1~trixie"
+knot_apt_key_url: https://pkg.labs.nic.cz/gpg
+# Pins the key file's content. Its fingerprint is
+# 9C71 D59C D4CE 8BD2 966A 7A3E AB6A 3031 2401 9B64 (CZ.NIC Labs Packaging).
+knot_apt_key_sha256: "e82408f6c31b994e896f9c4244fa73bf92a10435289cab1f5ef5b619adae6482" # gitleaks:allow (a public file hash)
+knot_apt_repo: "https://pkg.labs.nic.cz/knot-dns {{ ansible_facts['distribution_release'] }} main"
+
+knot_zone: rtrox.io
+knot_conf_dir: /etc/knot
+knot_zone_dir: /etc/knot/zones
+knot_storage_dir: /var/lib/knot
+
+# Addresses Knot listens on (port 53). Default: loopback and the host's own
+# address from the inventory.
+knot_listen:
+  - 127.0.0.1
+  - "{{ address }}"
+
+# --- Zone file (the seed: SOA + NS only, see templates/zone.j2) ---
+# The primary's name goes in the SOA's MNAME only, never in an NS record: no
+# client queries it.
+knot_zone_mname: knot-primary.rtrox.io.
+knot_zone_rname: hostmaster.rtrox.io.
+# Read at the first load only; serial-policy unixtime moves it to the current
+# unix time on the first update. 1796000000 is early December 2026, below any
+# unixtime serial from here on.
+knot_zone_serial: 1796000000
+knot_zone_refresh: 3600
+knot_zone_retry: 600
+knot_zone_expire: 2419200 # 4 weeks: secondaries keep answering while the primary is down
+knot_zone_minimum: 300 # the negative-caching TTL
+knot_zone_ttl: 300
+# The visible name servers: the future secondaries (ns1 and ns2 at the house,
+# dns-a1 in the apartment; A records for them come from the dns stack, over
+# RFC 2136). Knot doesn't need them to resolve.
+knot_zone_ns:
+  - ns1.rtrox.io.
+  - ns2.rtrox.io.
+  - dns-a1.rtrox.io.
+
+# --- Persistence ---
+# The journal on disk is the zone's source of truth (RFC 2136 writes land
+# there); the zone file only seeds a cold start and carries SOA + NS. On every
+# load Knot diffs the file's SOA and NS against the journal's zone and applies
+# the difference (the serial becomes unixtime). Records of any type listed in
+# knot_zonefile_skip are never reverted from the file, so dynamic records
+# survive a restart. Types NOT listed that were added over RFC 2136 (NS
+# delegations, HINFO, URI, ...) are reverted to the file on a restart, so
+# delegations belong in the zone file (templates/zone.j2).
+knot_zonefile_skip:
+  [
+    A,
+    AAAA,
+    CNAME,
+    TXT,
+    MX,
+    SRV,
+    PTR,
+    CAA,
+    NAPTR,
+    SSHFP,
+    TLSA,
+    HTTPS,
+    SVCB,
+    DNAME,
+    LOC,
+    DS,
+  ]
+knot_journal_max_usage: 64M
+# The LMDB map (sparse); well above journal-max-usage.
+knot_journal_db_max_size: 256M
+
+# --- Access (primary) ---
+# Mini's nodes. Pod traffic leaving the cluster is SNATed to the node's address
+# (Cilium: bpf.masquerade, native routing only for the pod CIDR 10.244.0.0/16,
+# cluster-apps/mini/kube-system/cilium/app/values.yaml), so Knot sees these,
+# not pod IPs. They're also where an in-cluster secondary would transfer from.
+knot_mini_nodes: [172.21.31.1, 172.21.31.2, 172.21.31.3]
+# The CI runner (plans read with tf-plan; applies update with tf-apply).
+knot_runner_addresses: [172.21.1.30]
+# Who may use the tf-apply key. The laptop path (applying the dns stack by
+# hand) is undecided: add its address here.
+knot_tf_apply_addresses: "{{ knot_runner_addresses }}"
+knot_tf_plan_addresses: "{{ knot_runner_addresses }}"
+# external-dns in mini (RFC 2136 updates and its AXFR listing).
+knot_external_dns_addresses: "{{ knot_mini_nodes }}"
+# Secondaries: dns-a1, ns1, ns2 and mini's nodes (a future in-cluster secondary).
+knot_transfer_addresses: "{{ ['172.21.99.1', '172.30.99.1', '172.30.99.2'] + knot_mini_nodes }}"
+
+# Secondaries to NOTIFY after each change, as {id, address} (empty until they
+# exist; without NOTIFY they poll at the SOA refresh, 1h). Each secondary's own
+# notify ACL must allow this host's address (the primary's, 172.21.99.5).
+knot_notify_remotes: []
+# e.g.
+#   - { id: dns-a1, address: 172.21.99.1 }
+
+# --- Secondary mode (skeleton, not used by any host yet) ---
+knot_primary_address: 172.21.99.5

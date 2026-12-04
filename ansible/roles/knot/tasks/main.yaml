@@ -1,0 +1,26 @@
+---
+- name: Check the mode
+  ansible.builtin.assert:
+    that: knot_mode in ['primary', 'secondary']
+    fail_msg: "knot_mode must be primary or secondary"
+    quiet: true
+
+- name: Install Knot
+  ansible.builtin.import_tasks: install.yaml
+
+- name: Configure the primary
+  ansible.builtin.import_tasks: primary.yaml
+  when: knot_mode == 'primary'
+
+- name: Configure the secondary
+  ansible.builtin.import_tasks: secondary.yaml
+  when: knot_mode == 'secondary'
+
+- name: Enable and start Knot
+  ansible.builtin.systemd:
+    name: knot
+    enabled: true
+    state: started
+    daemon_reload: true
+  # In --check the package may only be simulated, so its unit doesn't exist yet.
+  when: not (ansible_check_mode and knot_install is changed)

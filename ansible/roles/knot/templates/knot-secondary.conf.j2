@@ -1,0 +1,35 @@
+# Managed by Ansible (roles/knot, secondary mode: skeleton, untested).
+server:
+    rundir: /run/knot
+    listen: [{{ knot_listen | join(', ') }}]
+
+log:
+  - target: syslog
+    any: info
+
+database:
+    storage: {{ knot_storage_dir }}
+
+key:
+  - id: transfer
+    algorithm: {{ knot_transfer_tsig.algorithm }}
+    secret: "{{ knot_transfer_tsig.secret }}"
+
+remote:
+  - id: primary
+    address: {{ knot_primary_address }}@53
+    key: transfer
+
+# The primary's NOTIFY, from its address.
+acl:
+  - id: notify-from-primary
+    address: {{ knot_primary_address }}
+    key: transfer
+    action: notify
+
+zone:
+  - domain: {{ knot_zone }}
+    master: primary
+    acl: [notify-from-primary]
+    zonefile-load: none
+    journal-content: all
