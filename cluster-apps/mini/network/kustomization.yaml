@@ -5,6 +5,7 @@ kind: Kustomization
 namespace: network
 resources:
   - ./external-dns/ks.yaml
+  - ./external-dns-internal/ks.yaml
   - ./envoy-gateway/ks.yaml
   - ./cloudflared/ks.yaml
   - ./blocky/ks.yaml
