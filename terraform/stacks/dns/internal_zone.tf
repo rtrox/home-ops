@@ -12,6 +12,9 @@
 #                   ztnet), the apex, and the names under records_rtrox_io
 #                   (mail, verification, DKIM, DMARC, Bluesky). See the README
 #                   for the list.
+#   truenas         the NAS's service names (*.nas: kopia, s3, garage-admin,
+#                   metrics), truenas/internal_records.tf.
+#   clusters/mini   mini (the API name), clusters/mini/internal_records.tf.
 #   external-dns    every Kubernetes route's hostname and its registry TXT
 #                   records (a later PR), except the apex: the Bluesky route is
 #                   rtrox.io, so the internal external-dns must skip it (the
@@ -24,10 +27,10 @@
 # public answers for a host agree. (The public zone keeps holding private
 # addresses for them until the later cutover.)
 #
-# Not mirrored (the zone holds rtrox.io only): other zones' records, and
-# records other stacks write for names that aren't an inventory host
-# (truenas: metrics.nas, kopia.nas, s3.nas, garage-admin.nas). See the README's
-# open questions.
+# Not mirrored here: other zones' records, and Kubernetes route hostnames. The
+# names other stacks publish in Cloudflare are written to Knot by those stacks
+# (truenas: metrics.nas, kopia.nas, s3.nas, garage-admin.nas; clusters/mini:
+# mini.rtrox.io), each name by one writer. See the README.
 locals {
   internal_zone = "rtrox.io."
   internal_ttl  = 300 # the zone's own default
