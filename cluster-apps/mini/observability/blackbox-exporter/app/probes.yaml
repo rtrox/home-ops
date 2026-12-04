@@ -97,7 +97,7 @@ spec:
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # The Knot secondaries of the internal rtrox.io zone: each answers the zone's
-# SOA (Blocky keeps :53 on the Ansible hosts, so they listen on 5353). Failures
+# SOA (Blocky keeps :53 on the Ansible hosts, so they listen on 8053). Failures
 # alert through BlackboxProbeFailed; a secondary that answers but runs behind
 # the primary alerts through KnotSecondarySerialLag (both in helmrelease.yaml,
 # which names this Probe's job).
@@ -112,7 +112,7 @@ spec:
   targets:
     staticConfig:
       static:
-        - 172.21.99.1:5353 # dns-a1
-        - 172.30.99.1:5353 # ns1
-        - 172.30.99.2:5353 # ns2
+        - 172.21.99.1:8053 # dns-a1
+        - 172.30.99.1:8053 # ns1
+        - 172.30.99.2:8053 # ns2
         - 172.19.32.203:53 # knot-secondary in mini (its LoadBalancer IP)

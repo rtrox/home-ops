@@ -48,7 +48,7 @@
 # The package starts Knot on install with its default config (port 53), which
 # on dns-a1/ns1/ns2 is Blocky's. On a first install there, a policy-rc.d that
 # denies service starts keeps the package from touching the live resolver; Knot
-# is started later by tasks/main.yaml, with our config (port 5353). Only when
+# is started later by tasks/main.yaml, with our config (port 8053). Only when
 # Knot isn't installed yet (`knotd` is the stat from tasks/main.yaml).
 - name: Install Knot
   block:

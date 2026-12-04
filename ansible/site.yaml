@@ -95,7 +95,7 @@
         - name: Set up Blocky
           include_role:
             name: blocky
-        # A Knot secondary of the internal rtrox.io zone, on port 5353 (Blocky
+        # A Knot secondary of the internal rtrox.io zone, on port 8053 (Blocky
         # keeps 53). Never restarts Blocky or keepalived. Key: KNOT_TRANSFER_TSIG.
         - name: Set up the Knot secondary
           include_role:
@@ -144,7 +144,7 @@
     - role: node-exporter
     - role: valkey
     - role: blocky
-    # A Knot secondary of the internal rtrox.io zone, on port 5353 (Blocky keeps 53).
+    # A Knot secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps 53).
     - role: knot
       vars:
         knot_mode: secondary

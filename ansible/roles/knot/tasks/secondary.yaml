@@ -1,7 +1,7 @@
 ---
 # Secondaries (dns-a1, ns1, ns2). They get only the `transfer` key
 # (KNOT_TRANSFER_TSIG in ansible/prd, {name, algorithm, secret}), never the
-# update keys. Blocky keeps :53; Knot listens on 5353.
+# update keys. Blocky keeps :53; Knot listens on 8053.
 - name: Check that the transfer key is there
   ansible.builtin.assert:
     that: lookup('ansible.builtin.env', 'KNOT_TRANSFER_TSIG') | length > 0
@@ -24,8 +24,8 @@
     quiet: true
   no_log: true
 
-# Read-only. Something else on UDP/TCP 5353 (avahi-daemon, systemd-resolved's
-# mDNS) would make Knot fail to bind and restart-loop; say so before writing.
+# Read-only. Something else on UDP/TCP 8053 would make Knot fail to bind and
+# restart-loop; say so before writing.
 - name: Look for other listeners on port {{ knot_secondary_port }}
   ansible.builtin.command: ss -H -lunt -p "sport = :{{ knot_secondary_port }}"
   register: knot_port_listeners
