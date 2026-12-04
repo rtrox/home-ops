@@ -4,10 +4,11 @@ stack {
   id          = "c17753ff-4224-4901-aa83-53af40872024"
 
   # Applied by CI on merge, and ALWAYS gated: any change waits for the owner's
-  # approval in tofu-apply-gated (ci-apply-gated), which also covers the
-  # runner's own VM. PR and post-merge plans use the read-only ci-plan token
-  # and skip the ACME plugin (ci-plan-exclude.txt); the apply job plans and
-  # applies the full stack with the ci-apply token (see terraform-apply.yaml).
+  # approval in tofu-apply-gated (ci-apply-gated). A change to the runner's own
+  # VM is never applied by CI (the apply job refuses it): do that from the
+  # laptop. PR plans and nightly drift use the read-only ci-plan token and skip
+  # the ACME plugin (ci-plan-exclude.txt); the post-merge plan-full job and the
+  # apply job plan the full stack with the ci-apply token (terraform-apply.yaml).
   tags = ["ci-apply", "ci-apply-gated"]
 
   # vms.tf and records.tf read these; an inventory change must re-plan the stack.

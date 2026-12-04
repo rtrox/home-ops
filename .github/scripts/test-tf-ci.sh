@@ -197,45 +197,77 @@ rg rm -q cluster-apps/mini/default/app/infra.yaml && rg commit -qm del
 infra_case "deleted" "stacks/clusters/mini-services," main
 unset -f terramate
 
-# tf_stack_gated: the ci-apply-gated tag or a ci-plan-exclude.txt means always
-# gated (0); neither means not (1); a failing list means undecided (2).
+# tf_stack_gated: the ci-apply-gated tag at HEAD (stubbed terramate) or at
+# BEFORE (the stack file in the clone) means gated (0); neither means not (1);
+# an unknown BEFORE means gated; a failing list means undecided (2).
 TM_FAIL=0
+TM_TAGGED=stacks/proxmox
 terramate() {
   [ "$TM_FAIL" = 1 ] && return 1
   case "$*" in
-    *"--tags ci-apply-gated"*) printf 'stacks/proxmox\n' ;;
-    *"--changed"*) printf 'CHANGED:%s\n' "$*" ;;
-    *) printf 'ALL:%s\n' "$*" ;;
+    *"--tags ci-apply-gated"*) printf '%s\n' "$TM_TAGGED" ;;
+    *) return 1 ;;
   esac
 }
-gate_case() { # NAME EXPECTED-RC STACK
+gr=$tmp/gr
+mkdir -p "$gr/terraform/stacks/proxmox" "$gr/terraform/stacks/dns"
+printf 'stack { tags = ["ci-apply", "ci-apply-gated"] }\n' >"$gr/terraform/stacks/proxmox/stack.tm.hcl"
+printf 'stack { tags = ["ci-apply"] }\n' >"$gr/terraform/stacks/dns/stack.tm.hcl"
+rg() { git -C "$gr" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+rg init -q -b main && rg add -A && rg commit -qm tagged
+tagged_sha=$(git -C "$gr" rev-parse HEAD)
+printf 'stack { tags = ["ci-apply"] }\n' >"$gr/terraform/stacks/proxmox/stack.tm.hcl"
+rg add -A && rg commit -qm untagged
+untagged_sha=$(git -C "$gr" rev-parse HEAD)
+gate_case() { # NAME EXPECTED-RC STACK BEFORE
   local rc=0
-  (cd "$tmp/tfd" && tf_stack_gated "$3") || rc=$?
+  (cd "$gr/terraform" && tf_stack_gated "$3" "$4") || rc=$?
   if [ "$rc" -eq "$2" ]; then check "stack gate: $1" ok; else check "stack gate: $1 (rc $rc)" no; fi
 }
-mkdir -p "$tmp/tfd/stacks/plain" "$tmp/tfd/stacks/excl"
-: >"$tmp/tfd/stacks/excl/ci-plan-exclude.txt"
-gate_case "tagged stack" 0 stacks/proxmox
-gate_case "stack with ci-plan-exclude.txt" 0 stacks/excl
-gate_case "plain stack" 1 stacks/plain
+gate_case "tagged at HEAD" 0 stacks/proxmox "$untagged_sha"
+TM_TAGGED=
+gate_case "tag removed in this push" 0 stacks/proxmox "$tagged_sha"
+gate_case "untagged at both" 1 stacks/proxmox "$untagged_sha"
+gate_case "plain stack" 1 stacks/dns "$tagged_sha"
+gate_case "stack new in this push" 1 stacks/new "$tagged_sha"
+gate_case "empty before is unknown" 0 stacks/dns ""
+gate_case "all-zero before is unknown" 0 stacks/dns 0000000000000000000000000000000000000000
+gate_case "before not in the clone is unknown" 0 stacks/dns 1111111111111111111111111111111111111111
 TM_FAIL=1
-gate_case "failing list is undecided (callers gate)" 2 stacks/plain
+gate_case "failing list is undecided (callers gate)" 2 stacks/dns "$tagged_sha"
 TM_FAIL=0
 
-# tf_stack_changed: a known BEFORE asks terramate for the changed stacks; an
-# empty, all-zero or unknown BEFORE lists every plannable stack (fail closed).
-before=$(git -C "$repo" rev-parse HEAD)
-changed_case() { # NAME EXPECTED-PREFIX BEFORE
-  local got
-  got=$(cd "$repo/terraform" && tf_stack_changed arr "$3" && printf '%s' "${arr[@]}")
-  if [[ $got == "$2"* ]]; then check "stack changed: $1" ok; else check "stack changed: $1 ($got)" no; fi
+# tf_plan_touches_runner: any change to the runner's VM, or an unreadable
+# plan, is refused; the other VM and no-ops are fine.
+runner_case() { # NAME EXPECT(touches|clear) JSON
+  printf '%s' "$3" >"$tmp/run.json"
+  local got=clear
+  tf_plan_touches_runner "$tmp/run.json" && got=touches
+  if [ "$got" = "$2" ]; then check "runner guard: $1" ok; else check "runner guard: $1 (got $got)" no; fi
 }
-changed_case "known before" "CHANGED:list --run-order --changed --git-change-base $before" "$before"
-changed_case "empty before" "ALL:list --run-order --no-tags laptop-only,ci-skip" ""
-changed_case "all-zero before" "ALL:list --run-order --no-tags laptop-only,ci-skip" 0000000000000000000000000000000000000000
-changed_case "unknown commit" "ALL:list --run-order --no-tags laptop-only,ci-skip" 1111111111111111111111111111111111111111
-TM_FAIL=1
-if (cd "$repo/terraform" && tf_stack_changed arr "$before") >/dev/null 2>&1; then check "stack changed: failing list is an error" no; else check "stack changed: failing list is an error" ok; fi
+rv() { # ADDRESS ACTIONS [EXTRA]
+  printf '{"format_version":"1.2","resource_changes":[{"address":"%s"%s,"change":{"actions":%s}}]}' "$1" "${3:-}" "$2"
+}
+runner='proxmox_virtual_environment_vm.vm[\"runner\"]'
+runner_case "update" touches "$(rv "$runner" '["update"]')"
+runner_case "replace" touches "$(rv "$runner" '["delete","create"]')"
+runner_case "delete" touches "$(rv "$runner" '["delete"]')"
+runner_case "no-op" clear "$(rv "$runner" '["no-op"]')"
+runner_case "read" clear "$(rv "$runner" '["read"]')"
+runner_case "another VM" clear "$(rv 'proxmox_virtual_environment_vm.vm[\"dns-a1\"]' '["update"]')"
+runner_case "moved from the runner's address" touches "$(rv 'proxmox_virtual_environment_vm.other' '["no-op"]' ",\"previous_address\":\"$runner\"")"
+runner_case "no changes at all" clear '{"format_version":"1.2"}'
+runner_case "unparsable" touches 'not json'
+runner_case "empty file" touches ''
+runner_case "resource_changes wrong type" touches '{"format_version":"1.2","resource_changes":"x"}'
+runner_case "runner change without actions" touches "{\"format_version\":\"1.2\",\"resource_changes\":[{\"address\":\"$runner\",\"change\":{}}]}"
+rm -f "$tmp/run.json"
+
+# VM names are public (vms.tf): their keys show in the summary headers.
+printf '  # proxmox_virtual_environment_vm.vm["runner"] will be updated in-place\n  # cloudflare_dns_record.vm["dns-a1"] will be created\n  # cloudflare_dns_record.other["secret"] will be created\nPlan: 1 to add, 1 to change, 0 to destroy.\n' >"$tmp/vm.log"
+vmh=$(tf_summary_headers "$tmp/vm.log")
+if grep -qF 'proxmox_virtual_environment_vm.vm["runner"] will be updated' <<<"$vmh" && grep -qF 'cloudflare_dns_record.vm["dns-a1"] will be created' <<<"$vmh" && ! grep -qF secret <<<"$vmh"; then check "summary: VM names show, other keys stay redacted" ok; else check "summary: VM names show, other keys stay redacted" no; fi
+
 unset -f terramate rg
 
 exit "$fails"
