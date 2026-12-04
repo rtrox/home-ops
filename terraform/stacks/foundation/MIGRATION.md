@@ -674,7 +674,7 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
 | `external-dns` | update + transfer | `k8s-at-home/min-ci`: `EXTERNAL_DNS_TSIG`; `ansible/prd`: in `KNOT_TSIG` | Knot (the role on the primary); external-dns (RFC2136, `--rfc2136-axfr`) |
 | `transfer` | transfer only | `ansible/prd`: in `KNOT_TSIG` and `KNOT_TRANSFER_TSIG`; `k8s-at-home/min-ci`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini from min-ci; Ansible on dns-a1, ns1, ns2) |
 | `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's applies (laptop, CI) |
-| `tf-plan` | query only: Knot checks ACLs for every TSIG-signed query and the provider signs its reads (not AXFR), so the primary needs an ACL `key: tf-plan, action: query` (from the runner) | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
+| `tf-plan` | query only: a signed query is allowed by ANY ACL entry whose key and address match (Knot skips the action check for queries) and gets NOTAUTH when none does; the provider signs its reads (not AXFR), so `tf-plan` needs its own entry `key: tf-plan, action: query` (from the runner) | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
 
 - Shapes: `KNOT_TSIG` (`ansible/prd`) is one JSON object keyed by Knot name, each
   `{name, algorithm, secret}`; `EXTERNAL_DNS_TSIG` and `KNOT_TRANSFER_TSIG` (in
@@ -690,14 +690,16 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
   `ansible/prd` for the Ansible secondaries (ns1, ns2, dns-a1), which must not get
   the other keys; the Knot role on the primary reads `KNOT_TSIG`. Knot's ACLs (the
   Ansible role) limit what a key can do, not who can read it. The role should:
-  limit the `external-dns` key to the pod CIDR (10.244.0.0/16), so a CI job on the
-  runner can't use it; give `tf-apply` and `external-dns` non-overlapping names
-  with `update-owner`/`update-type`; and allow `tf-plan` only `query`.
-- Intended wiring (a later PR, not here): the `dns` stack's hashicorp/dns
-  provider reads `DNS_UPDATE_KEYNAME` (an FQDN, so with a trailing dot),
+  limit the `external-dns` key to mini's node addresses (pod traffic leaving the
+  cluster is SNATed to them, not the pod CIDR), so a CI job on the runner can't
+  use it, and `tf-apply` to the runner; give `tf-apply` and `external-dns`
+  non-overlapping names with `update-owner`/`update-type`; and give `tf-plan`
+  only a `query` entry (`tf-apply` has `update`, and its `query` is redundant).
+- Wiring (done, phase 5 PR 5; `terraform/stacks/dns/README.md`): the `dns`
+  stack's hashicorp/dns provider reads `DNS_UPDATE_KEYNAME` (an FQDN, so with a trailing dot),
   `DNS_UPDATE_KEYALGORITHM` and `DNS_UPDATE_KEYSECRET` from the environment;
-  `DNS_UPDATE_SERVER` is the primary's address, not a secret, so it is set in
-  the stack. `terramate.tm.hcl`'s `provider_env` gets one row per name, the same
+  the server, the primary's address, is not a secret, so the generated provider
+  block sets it (from the inventory). `terramate.tm.hcl`'s `provider_env` gets one row per name, the same
   Doppler key in every config: plans read `ci`, applies `ci-apply`, the laptop
   `prd`.
 - Moving `KNOT_TSIG` (Dec 2026, after the first apply): `tsig_knot` changes

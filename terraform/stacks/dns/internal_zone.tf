@@ -1,0 +1,135 @@
+# The static records of the INTERNAL zone rtrox.io (split horizon, migration
+# phase 5), written into the hidden Knot primary (knot-primary.rtrox.io) over
+# RFC 2136, signed with a TSIG key (hashicorp/dns provider; see the README's
+# "Internal zone"). The public zone in Cloudflare is untouched: these are the
+# answers internal clients get. Knot's journal is the source of truth (the zone
+# file only seeds SOA and NS), and these records survive a restart because their
+# types are in the Ansible role's zonefile-skip.
+#
+# Who owns which names (the split matters: Knot's update-owner hardening is
+# going to enforce it):
+#   this stack      host names (the inventory's dns_name, plus knot-primary and
+#                   ztnet), the apex, and the names under records_rtrox_io
+#                   (mail, verification, DKIM, DMARC, Bluesky). See the README
+#                   for the list.
+#   external-dns    every Kubernetes route's hostname and its registry TXT
+#                   records (a later PR), except the apex: the Bluesky route is
+#                   rtrox.io, so the internal external-dns must skip it (the
+#                   annotation `external-dns.alpha.kubernetes.io/controller:
+#                   none`, or a filter). min-int/min-ext come from k8s too.
+#
+# Host records come from inventory/hosts.yaml (stack.tm.hcl watches it), as the
+# public host records in host_records.tf, proxmox and truenas do; there the
+# address is the same private one the public record holds, so internal and
+# public answers for a host agree. (The public zone keeps holding private
+# addresses for them until the later cutover.)
+#
+# Not mirrored (the zone holds rtrox.io only): other zones' records, and
+# records other stacks write for names that aren't an inventory host
+# (truenas: metrics.nas, kopia.nas, s3.nas, garage-admin.nas). See the README's
+# open questions.
+locals {
+  internal_zone = "rtrox.io."
+  internal_ttl  = 300 # the zone's own default
+
+  # Every inventory host with an rtrox.io dns_name and an IPv4 address, keyed by
+  # that name. (inventory_all_hosts is host_records.tf's.)
+  internal_inventory_hosts = {
+    for _, h in local.inventory_all_hosts : h.dns_name => h.address
+    if try(endswith(h.dns_name, ".rtrox.io") && h.dns_name != "rtrox.io", false) && try(h.address != null, false)
+  }
+
+  # Added by hand: knot-primary has no dns_name on purpose (the proxmox stack
+  # keeps it out of Cloudflare), so it's looked up by inventory name; ztnet is
+  # not in the inventory (a DigitalOcean droplet), its address is the public
+  # record's.
+  internal_extra_hosts = {
+    "knot-primary.rtrox.io" = local.inventory_all_hosts["knot-primary.rtrox.io"].address
+    "ztnet.rtrox.io"        = cloudflare_dns_record.ztnet.content
+  }
+
+  internal_hosts = merge(local.internal_inventory_hosts, local.internal_extra_hosts)
+
+  # The apex can't be a CNAME in Knot, and Bluesky's PDS answers at rtrox.io
+  # (cluster-apps/mini/default/bluesky-pds), so the apex is an A record at
+  # envoy-external. (Bluesky's own handle check needs only the _atproto TXT
+  # below and an HTTPS answer at the apex.) At the move to the house, change
+  # the site key to house, as for loki_lan_address.
+  inventory_sites       = yamldecode(file("${path.module}/../../../inventory/sites.yaml"))
+  internal_apex_address = local.inventory_sites.sites.apartment.loadbalancer_pools.mini.reserved["envoy-external"].address
+
+  # records_rtrox_io (records.tf), grouped by owner name, as record sets. Names
+  # are fully qualified there; Knot's are relative to the zone. Every record in
+  # that list is mirrored, as nothing in it is public-only for an internal
+  # client (an internal MTA or checker may look up the MX, SPF and DMARC; the
+  # PDS looks up its own handle's _atproto): one list, so they can't drift.
+  internal_txt = { for r in values(local.records_rtrox_io) : r.name => r.content... if r.type == "TXT" }
+  internal_mx = {
+    for r in values(local.records_rtrox_io) : r.name => {
+      preference = r.priority
+      exchange   = "${r.content}." # a fully qualified target
+    }... if r.type == "MX"
+  }
+  internal_cname = { for r in values(local.records_rtrox_io) : r.name => "${r.content}." if r.type == "CNAME" }
+
+  # Names the NS records of the zone point at (ansible/roles/knot
+  # knot_zone_ns): their A records are the glue Knot warns is missing.
+  internal_ns_targets = ["ns1.rtrox.io", "ns2.rtrox.io", "dns-a1.rtrox.io"]
+}
+
+check "internal_ns_glue" {
+  assert {
+    condition     = alltrue([for n in local.internal_ns_targets : contains(keys(local.internal_hosts), n)])
+    error_message = "A name server of the internal zone (ns1, ns2, dns-a1) has no A record here: it's missing from the inventory, or has no dns_name or address."
+  }
+}
+
+resource "dns_a_record_set" "internal_host" {
+  for_each = local.internal_hosts
+
+  zone      = local.internal_zone
+  name      = trimsuffix(each.key, ".rtrox.io")
+  addresses = [each.value]
+  ttl       = local.internal_ttl
+}
+
+# rtrox.io. itself: no `name`.
+resource "dns_a_record_set" "internal_apex" {
+  zone      = local.internal_zone
+  addresses = [local.internal_apex_address]
+  ttl       = local.internal_ttl
+}
+
+resource "dns_txt_record_set" "internal" {
+  for_each = local.internal_txt
+
+  zone = local.internal_zone
+  name = each.key == "rtrox.io" ? null : trimsuffix(each.key, ".rtrox.io")
+  txt  = each.value
+  ttl  = local.internal_ttl
+}
+
+resource "dns_mx_record_set" "internal" {
+  for_each = local.internal_mx
+
+  zone = local.internal_zone
+  name = each.key == "rtrox.io" ? null : trimsuffix(each.key, ".rtrox.io")
+  ttl  = local.internal_ttl
+
+  dynamic "mx" {
+    for_each = each.value
+    content {
+      preference = mx.value.preference
+      exchange   = mx.value.exchange
+    }
+  }
+}
+
+resource "dns_cname_record" "internal" {
+  for_each = local.internal_cname
+
+  zone  = local.internal_zone
+  name  = trimsuffix(each.key, ".rtrox.io")
+  cname = each.value
+  ttl   = local.internal_ttl
+}
