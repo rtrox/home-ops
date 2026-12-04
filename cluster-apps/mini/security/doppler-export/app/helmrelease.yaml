@@ -106,9 +106,15 @@ spec:
                   eval "val=\${$v:-}"
                   case "$val" in ""|"{"*) bad "$v" ;; esac
                 done
+                # age refuses to mix post-quantum and classic recipients in one
+                # file, so each list is encrypted to its own file.
                 case "${AGE_RECIPIENTS:-}" in "") bad AGE_RECIPIENTS ;; esac
                 for r in $AGE_RECIPIENTS; do
-                  case "$r" in age1*[!a-z0-9]*|age1) bad AGE_RECIPIENTS ;; age1*) ;; *) bad AGE_RECIPIENTS ;; esac
+                  case "$r" in age1pq1*|age1*[!a-z0-9]*|age1) bad AGE_RECIPIENTS ;; age1*) ;; *) bad AGE_RECIPIENTS ;; esac
+                done
+                case "${AGE_PQ_RECIPIENTS:-}" in "") bad AGE_PQ_RECIPIENTS ;; esac
+                for r in $AGE_PQ_RECIPIENTS; do
+                  case "$r" in age1pq1*[!a-z0-9]*|age1pq1) bad AGE_PQ_RECIPIENTS ;; age1pq1*) ;; *) bad AGE_PQ_RECIPIENTS ;; esac
                 done
                 [ -x /tools/age ] && [ -x /tools/jq ] || bad TOOLS
                 # Token map: object of "project/config" -> non-empty string.
@@ -126,6 +132,8 @@ spec:
 
                 rargs=""
                 for r in $AGE_RECIPIENTS; do rargs="$rargs -r $r"; done
+                pqargs=""
+                for r in $AGE_PQ_RECIPIENTS; do pqargs="$pqargs -r $r"; done
                 date=$(date -u +%Y-%m-%d)
                 out=/work/doppler/$date
                 mkdir -p "$out" || die "cannot create output directory"
@@ -139,7 +147,10 @@ spec:
                 echo "# file size_bytes sha256 secret_count" > "$out/manifest.txt"
                 for key in $keys; do
                   total=$((total + 1))
+                  # <project>__<config>.json.age (classic recipients) and
+                  # .json.pq.age (post-quantum); both or neither.
                   name="${key%%/*}__${key#*/}.json.age"
+                  pqname="${key%%/*}__${key#*/}.json.pq.age"
                   # Per-config token; never printed.
                   token=$(printf '%s' "$DOPPLER_EXPORT_TOKENS" | jq -r --arg k "$key" '.[$k]')
                   # Plaintext lives only in the memory-backed /mem; wget exits
@@ -165,16 +176,19 @@ spec:
                       esac ;;
                   esac
                   # shellcheck disable=SC2086
-                  if ! age $rargs -o "$out/$name" "$plain" >/dev/null 2>&1; then
-                    echo "config $key: encryption failed"; rm -f "${plain:?}" "${out:?}/${name:?}"; continue
+                  if ! age $rargs -o "$out/$name" "$plain" >/dev/null 2>&1 \
+                    || ! age $pqargs -o "$out/$pqname" "$plain" >/dev/null 2>&1; then
+                    echo "config $key: encryption failed"; rm -f "${plain:?}" "${out:?}/${name:?}" "${out:?}/${pqname:?}"; continue
                   fi
                   rm -f "${plain:?}"
-                  if [ ! -s "$out/$name" ]; then
-                    echo "config $key: encrypted file is empty"; rm -f "${out:?}/${name:?}"; continue
+                  if [ ! -s "$out/$name" ] || [ ! -s "$out/$pqname" ]; then
+                    echo "config $key: encrypted file is empty"; rm -f "${out:?}/${name:?}" "${out:?}/${pqname:?}"; continue
                   fi
-                  size=$(wc -c < "$out/$name")
-                  sum=$(sha256sum "$out/$name" | cut -d' ' -f1)
-                  echo "$name $size $sum $count" >> "$out/manifest.txt"
+                  for f in "$name" "$pqname"; do
+                    size=$(wc -c < "$out/$f")
+                    sum=$(sha256sum "$out/$f" | cut -d' ' -f1)
+                    echo "$f $size $sum $count" >> "$out/manifest.txt"
+                  done
                   echo "config $key: ok ($count secrets)"
                   ok=$((ok + 1))
                 done
@@ -215,6 +229,14 @@ spec:
                 age1ptsqml5nfm2rq004uprw4wf4ghc965cygut4n7ejkt0esfxr7a7sxpmz5m
                 age1ns2r38fd24cpfmhmn3qeu8x28nrq6ehjdc72yz4q44sxk8aej9vqtr5jue
                 age1lsf3sk6jdjgm49tna2g2s7hxdj5tvsqrvm0a9gwsuugdtwacfaeqsrwae3
+              # Post-quantum (ML-KEM-768 + X25519) recipients, one per device,
+              # written to .json.pq.age alongside the classic files until the
+              # classic output is dropped (#2461); not secret. Order: work
+              # laptop, CachyOS laptop. The desktop (WSL) is added later; until
+              # then it reads only the classic files.
+              AGE_PQ_RECIPIENTS: >-
+                age1pq1d2cms52xqndszmf22qn0ttrp4ss3pp7s23unq2vfga0uk76he4sszh3gpgrpnn3jzcg2gv3858s8k6zcndju3d6dmdgs7nxpveq3q9h9jt6erwqn3xc5y5y50lgeysg9zcc2sgrytq27dlp2e54h323s5ga2pxnux379m25dzgs26z29fdalcwh6p2kdfe4q0lq6qk0spptedsawgq8rj5mzuqtsee4zsgxtdj4r4x2ecnxff9qkc20qvlqgjuqfts85evrue29sxnm9jfww28eaq2w9d5xznm53993ef3fmpfma694mwakqv9uvd94xxpkdxclhfsk38qewqvjf0yyyqrmz834w2eegfwmaa4dzmjsjxk0rcp75hycrj89r4nwvdesqd69cw0tukwqh5fmjg3eutmtfzzskdsfjlq9mlv4tzws26j4rdytucm0kmjkqhe5fnhg8wu395vexwhksqqn543479tftlh2sdkpjttwmvdp9v5tg0pqh5pkuxf6yy4dq9dqwtx9f7g2tpwlp343qzmz29gw3ypzv93ppvtem0w30wfhgfgjsrx93873cezjkz4w32tz7fnye2znya5zsw022zm7qze65yjtv8qkd87ry4az5h2vm0fq6gqly2zu4lxtm87jcszl4gnn4xkgk8wpjqnr2vyenydq94gu6sudczqmxgg5uea3e4kx2e8xwu3txfuzvnv9fpqftq2kw40p54v79resksur8uewqxk5un0s5y5mgmgtpk53sfasyevjav5660v65xq9c7nskvyeg9a8yrtpf2cv9y5utwqqjlm8qqa94w2yqsv8xt3d6d3vxx9m2v8wsylzpsu8rr2wzeqzjmd99k9s45d0ca29xegqp4cppnhaj3pujvl82p3l04dgts6e60r5epk9qv8pau7vawyvz4fsqz5nshdnutj6znskr3gadkzqgdfl2dhmws568z6uqqwcmrm936q8zdet78vhxvae7qdy5pkprcckxk4gnkf47ce2ad3cxw3up833jj8z2gzshvk96e4fkywy32zmeq5u7t9t4ds66mx4386zvtxmp8eewxrfwqs0c4dvnh9zjr0dqrx5lw4lalych4vgh9wgv79v5h4xfgvkz8gggaazq3avmmq9ern0jqeausqc0yfjufc7f4cpyrwrmgv5jzm892y6zq0evaea44xzefvmjk88mlxaj7tvxssd9dh7pznv6g7s6v26cvm9z8jpg8a9hj053wj2nfyg470xqk7ns5gnu5scp4fnhw6cfat78cwcjgsuwswryvvekw4su0wsn8j2k9k7mq3g9arr0z2xfpqsf2x0vgej6f3x8d2kx4yecdv35lr76knzqvpay42079gnt6drcmtemyks6n0krcp7waryg4y4mtmhcsrentf7v4ywg7pfxtrs59cff4jg4ft7p2e6s626jrhe6j0rkd9eqngtka2n90zp8hytpkh9snk7dxdw92zgcjsyaz39nfwp3veqwxhlu597qfa78vtyc6re5twagkkeemr8ju090fzjqx5csd22x5ulf9t9awl9te4rudleu0020evsamzdsjye2rjfs8lhxy42awy0mw7y0vu7xprv8ehvxeclvtqgxetqj8ddcmsdn6lkg8hqt4xj8ujfjuwzpvddz7uxqwu4dyy5h56e774p6a9gxfdcuwze8xkercj388gugnfujl4tyknpp2rrlkdgtcyehf2zfgddgkuuw99nppp8fgzw2cdueyn4j4g965985pfmgqydjgvgszqwz3khlkv667sehk6eet4zm977fxh959pq4kd9p20dv9hp35e48stz64jsd6v5a63pt9nxc2h8g0g80tcmfrxc8ccv3cy2wwzgu25xje8qpms28qfghc68ygk6ayrnqyh6zfnvcyc84vvyqtqlu
+                age1pq128xtlgqvsd2wcx8cpz8mv9nfsepquwn95hu4rwe48qz85cqmtdqjqlphxm2zd82zawls95qyy5xrn5amvw99dpsuv74a4hq0m5puessezyfcc068jcanftr6alt3dswkxyss9xpk5jecv655nnspgf3yrl8mpy7c5qxpsx40txf82ng9g2y8pgx5vyylyjef34tc70a80mltgnqckkkq8kjaddzu62rfj88vgwgkku39c7zsnxzjycdzdmwzxgz00p3pplz9t8z2le5ppegr5t9q0y0a4yxtyp6hnydj2ermqx4redyg96mntdtxhemkdkxpxauduge4nw58469vqve956ezk7lv8zq89eds4pjerfcjpkk4fx2nsdvrmxvf7xahq4mnqv604wtspjj3ze2erssncjxeh6zu084vnzjz5uf9n8ufwaj4tpv0rnl6w0qzclznxhfngllqx88h4fvg9ve5snqmt4q5f2u6gcm6s67au5ycvaaxwlfsldyrf0mxxz4j26ge9yqlkwfzmt0xka3wjxspfsfr9ytwuv99498pfhe9cegn66nlt4zh72srtdaz5fen9nff2dqlmj9mf4qjvyum8rxvyhew644uzv60zet8hw843lc2d95e5lywsxa7napu6xcf5vjqxqzp5ywgz9y6t6fgr60yrk6cr897r2ewwxfp6pvfy8pyvx6wfgw0zvn3qauqgz7xa7t8020dwepq5ssdapyh3qjfavqusfzf58kvaz2xc7tm2y9gk63f3kapqa0pjxxayse6mnq692dp5yu6waqs6frz29cjg92vnqtq44j20vfh643p99sn87yrfpu2yfwzrnc6j3zzrps6wpntq2cq4q4dvdw9wy2vn4sc3mega9dzct9zsnhexjk023d2gksnswau38739sj9zc9433fzkckpzxcytv3gyaxp00rmmeuzl22qy93xcudqs8esfv325qgzekxg054qj4ux0w6a7p5f0j5dqgynz6xjt4pmvhlz28zldzu3r7amkrcr2dmlzw2s2p7ct3k8uestchfnqt3hd8ve2fu2t3stfs38lnq84cxn5s5ted7rdae5mgrudsmmgrxpndnswys5yxv3ggtgrjt4ps4e43gku5mu0wpxgjxp3yrejqazngvhuey8twg7n4me7t4pf569jukm2p7z4nyg5zfynnrtjaezdyzvguk4azme7dt9wq7r84n5smhmexlhkc4aj8am3gnj8ww2rdpmug75yf3tfx4mh8y4jn20ghknvz9p274dvdzvktyugqxu5s8edxnncay2gln2pnt2zaptnxujj2k8pyu8zpvvjt7zgvt6zvsjy37ww4cdtv5g5t5fze9r8w2nkp8sm64acpynqt06yzk72vvzm88q8ayl0z2hle6ztka80pxr8zn9qy44wfp389djfjyftn052t9pynrl58vkz2mqsr5d4s6kkwxs4pj0el79glgpsu2uc9f5dy3s2vyj7pum75uyjfav5qk8wgly0jg6gf36q75np9r5tpztppshlxyp7xuteku6w6qljg0tx4mtu9ghhraykntj9ytxxltujhxhk22hfcmczg7q53pgpf7exv2clvu99py43qktd8cssgztu7u4amprk29ggq7rnunqc2cu7cqgyjxp5d9ty2zsyzn4jkfdcwas39s3n2yj9j0540wzjs4q7pl66fzd6um28tugcc89wp9d0pgs73zwd5tkmxcqq9y50jm8wyfcpdgajfmfs3nncvfwcujv6d5xngg7v2f45phsppvvww8ewu0548yg4que20nuj8uk0guu8xzfyx93amxnkyp89x3jp2ushfxmtqp28zy74jnujfckn2xmqpx80n7x9avcr6mtjrr7tl883hz4mx3eawzujff40khu2kxmw9lsvwyq8qe6vjam
             envFrom:
               - secretRef:
                   name: doppler-export-secret
