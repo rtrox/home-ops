@@ -8,18 +8,22 @@ stack {
   # anything else applies straight away.
   tags = ["ci-apply"]
 
-  # host_records.tf reads it; an inventory change must re-plan the stack.
+  # host_records.tf and internal_zone.tf read them; an inventory change must
+  # re-plan the stack. (sites.yaml: the apex's address, envoy-external's.)
   # Changing the address or dns_name of ns1, ns2, avahi or unifi in
   # inventory/hosts.yaml updates their public A record on merge, ungated. A
-  # removed or renamed host fails a precondition instead.
+  # removed or renamed host fails a precondition instead. Any inventory host's
+  # change also updates its record in the internal zone (internal_zone.tf).
   watch = [
     "/inventory/hosts.yaml",
+    "/inventory/sites.yaml",
   ]
 }
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers = ["cloudflare"]
+  # dns: the internal zone's records (internal_zone.tf), over RFC 2136.
+  providers = ["cloudflare", "dns"]
 
   # Its own Cloudflare token (foundation's dns_token.tf): Zone Read/Write,
   # DNS Write, Zone WAF Write and Zone Settings Write on the account's zones, nothing else. In

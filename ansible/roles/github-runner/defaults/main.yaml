@@ -33,7 +33,12 @@ github_runner_subnet: 10.254.254.0/24
 # ingress (app_address:443, #2404): garage-admin.nas for the garage provider
 # (plans get a read-only scoped token). It also serves s3.nas and kopia.nas,
 # so jobs can reach those over HTTPS too; S3 still needs a bucket key and
-# Kopia a user password, which CI doesn't hold.
+# Kopia a user password, which CI doesn't hold. The Knot primary (port 53,
+# udp and tcp): the dns stack writes the internal zone over RFC 2136 and its
+# plans read it, both TSIG-signed. The hashicorp/dns provider queries over udp
+# and retries over tcp on a truncated answer, so both are open. An entry's
+# `protocol` is tcp unless set. Knot sees the runner's own address: the job
+# network masquerades to the host.
 github_runner_allowed_lan:
   - name: pve.rtrox.io API
     address: "{{ hostvars[groups['proxmox'][0]].address }}"
@@ -48,3 +53,10 @@ github_runner_allowed_lan:
   - name: NAS ingress, HTTPS for garage-admin, s3 and kopia (#2404)
     address: "{{ hostvars['nas.rtrox.io'].app_address }}"
     port: 443
+  - name: Knot primary, DNS over udp (dns stack, RFC 2136 + TSIG)
+    address: "{{ hostvars['knot-primary.rtrox.io'].address }}"
+    port: 53
+    protocol: udp
+  - name: Knot primary, DNS over tcp (dns stack, RFC 2136 + TSIG)
+    address: "{{ hostvars['knot-primary.rtrox.io'].address }}"
+    port: 53

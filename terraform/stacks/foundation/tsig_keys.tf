@@ -12,9 +12,11 @@
 # tf-plan          query only (signed reads, no AXFR)          the dns stack's CI plans
 #
 # The rights are Knot's ACLs (the Ansible Knot role); a key grants nothing by
-# itself. Knot checks ACLs for every TSIG-signed query, and the hashicorp/dns
-# provider signs its reads, so the primary needs `key: tf-plan, action: query`
-# (from the runner). The primary needs all four keys to verify them.
+# itself. A signed query is allowed by ANY ACL entry whose key and address
+# match, and gets NOTAUTH when none does; the hashicorp/dns provider signs its
+# reads, so `tf-plan` needs its own entry, `key: tf-plan, action: query` (from
+# the runner). `tf-apply`'s entry (update, from the runner) already covers its
+# own reads. The primary needs all four keys to verify them.
 #
 # Destinations (Doppler project/config: key):
 #   ansible/prd:        KNOT_TSIG, a JSON object keyed by Knot name, each

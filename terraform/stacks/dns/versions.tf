@@ -6,6 +6,10 @@ terraform {
       source  = "cloudflare/cloudflare"
       version = "5.29.0"
     }
+    dns = {
+      source  = "hashicorp/dns"
+      version = "3.6.2"
+    }
     doppler = {
       source  = "DopplerHQ/doppler"
       version = "1.24.0"

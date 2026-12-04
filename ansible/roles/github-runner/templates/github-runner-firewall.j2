@@ -34,7 +34,7 @@ done
 
 # The LAN hosts a plan needs.
 {% for rule in github_runner_allowed_lan %}
-ipt -A "$CHAIN" -d {{ rule.address }} -p tcp --dport {{ rule.port }} -j ACCEPT  # {{ rule.name }}
+ipt -A "$CHAIN" -d {{ rule.address }} -p {{ rule.protocol | default('tcp') }} --dport {{ rule.port }} -j ACCEPT  # {{ rule.name }}
 {% endfor %}
 
 # The rest of the private and link-local ranges.
