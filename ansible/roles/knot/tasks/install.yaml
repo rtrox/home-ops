@@ -40,8 +40,10 @@
       - "knot={{ knot_version }}"
       - "knot-dnsutils={{ knot_version }}"
     state: present
+    # Always refresh: a cache_valid_time window would skip it when another role
+    # (docker) refreshed the cache just before the CZ.NIC source was added, and
+    # the pinned version would then have no candidate.
     update_cache: true
-    cache_valid_time: 3600
   register: knot_install
 
 # The package unit already waits for network-online.target, runs as the knot
