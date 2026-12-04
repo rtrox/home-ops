@@ -16,4 +16,4 @@ spec:
     - dnsName: min-ext.rtrox.io
       recordType: A
       targets:
-        - 172.19.32.2 # envoy-external (lbipam.cilium.io/ips in envoy-gateway/config/external.yaml)
+        - 172.19.32.2 # envoy-external: inventory/sites.yaml reserved.envoy-external (moves_to 172.30.32.2); update both at the house move

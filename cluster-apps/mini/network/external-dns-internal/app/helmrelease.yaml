@@ -16,6 +16,7 @@ spec:
     # Same release as the public (Cloudflare) instance, v0.24.0, pinned by
     # digest (the manifest list). The public one runs the chart's default tag.
     image:
+      repository: registry.k8s.io/external-dns/external-dns
       tag: v0.24.0@sha256:a80a146d2540fa138565e404f0625157271071a06093021f27ae19d8316d10f9
 
     provider:
@@ -69,7 +70,8 @@ spec:
       # Lists the zone (AXFR, TSIG-signed) to find what exists; without it
       # external-dns can't see records and behaves as create-only.
       - --rfc2136-axfr
-      # A record without a TTL (the registry TXTs) would be written with TTL 0.
+      # A Kubernetes-sourced record without a TTL (most routes, and the registry
+      # TXTs) would be written with TTL 0.
       # 300 s is the zone's default and what Terraform's records use.
       - --rfc2136-min-ttl=300s
 

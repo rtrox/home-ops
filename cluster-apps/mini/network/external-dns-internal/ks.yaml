@@ -11,9 +11,10 @@ spec:
     labels:
       app.kubernetes.io/name: *appname
   interval: 30m
+  retryInterval: 2m
   timeout: 5m
   path: ./cluster-apps/mini/network/external-dns-internal/app
-  prune: false # Never delete this: pruning the DNSEndpoint would delete min-ext's A record
+  prune: true # the zone is rebuildable; a revert should remove the instance, not orphan it
   sourceRef:
     kind: GitRepository
     name: flux-system
