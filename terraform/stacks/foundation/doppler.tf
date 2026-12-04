@@ -35,6 +35,11 @@ locals {
       environments = {
         prd = { name = "HL15" }
         ci  = { name = "Continuous Integration" }
+        # The Proxmox API token for CI's applies (proxmox_ci_apply.tf), written
+        # by Ansible. Its own root config, so the ci token and the prd write
+        # token can't read it. Its root config is not managed (unmanaged_root,
+        # below).
+        ci-apply = { name = "CI Apply", unmanaged_root = true }
       }
     }
     "k8s-at-home" = {

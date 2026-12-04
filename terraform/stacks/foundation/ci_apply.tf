@@ -12,13 +12,17 @@
 #                          state (its `computed` attribute), and Terraform must
 #                          never hold it.
 # Stack credentials land here ahead of the stack's ci-apply tag: since
-# Dec 3, 2026 that includes curt's and mini's Cloudflare tokens (Workers
-# Scripts Write; Tunnel Write) and a read/write token on k8s-at-home/min, for
+# Dec 3, 2026 that includes curt's, mini's and proxmox's Cloudflare tokens
+# (Workers Scripts Write; Tunnel Write; Zone Read + DNS Write) and a read/write token on k8s-at-home/min, for
 # clusters/mini, proxmox and curt, which are moving to ci-apply; and CI's B2
 # apply key (BACKBLAZE_APPLICATION_KEY_ID/_KEY, b2_keys.tf), which replaced the
 # hand-set references to prd's account key: it manages bucket settings and
 # can't create keys. DOPPLER_HOSTS_TOKEN, which the workflow also reads if
-# present, is not created: no stack needs it yet.
+# present, is a read-only token for hosts-at-home/ci-apply, where the proxmox
+# stack's Proxmox API token lives (proxmox_ci_apply.tf). Once present,
+# tf-ci.sh gives EVERY ci-apply stack's apply job this hosts-at-home/ci-apply
+# token, so a future ci-apply stack that needs hosts-at-home keys must have
+# them in hosts-at-home/ci-apply.
 
 # Same permissions as the laptop's read/write token, its own token. No
 # prevent_destroy, unlike the laptop's: replacing it only cuts CI off until the

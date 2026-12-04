@@ -13,7 +13,7 @@ locals {
   cloudflare_user_id = var.cloudflare_user_id
 
   # Only what home-ops' stacks plan in CI today (proxmox: zone lookup, DNS
-  # records, API tokens; dns: zones, records, the custom WAF and rate-limit rulesets, zone settings;
+  # records; dns: zones, records, the custom WAF and rate-limit rulesets, zone settings;
   # truenas: zone lookup, records). Add
   # groups when a stack needs them; never an account-wide R2 read, which would
   # expose every bucket's objects, and no account-level group: Account Settings
@@ -101,7 +101,8 @@ resource "doppler_secret" "ci_cloudflare_token" {
 
 # The same read-only token under the per-stack keys of the stacks that plan in
 # CI with it (provider_keys), as truenas_ci.tf does for CLOUDFLARE_TRUENAS_TOKEN.
-# The real tokens go to ci-apply (mini_ci_apply.tf, curt_tokens.tf).
+# The real tokens go to ci-apply (mini_ci_apply.tf, curt_tokens.tf,
+# proxmox_ci_apply.tf).
 resource "doppler_secret" "mini_token_ci" {
   project = "tf-at-home"
   config  = "ci"
@@ -113,6 +114,13 @@ resource "doppler_secret" "curt_token_ci" {
   project = "tf-at-home"
   config  = "ci"
   name    = "CLOUDFLARE_CURT_TOKEN"
+  value   = cloudflare_api_token.ci_readonly.value
+}
+
+resource "doppler_secret" "proxmox_token_ci" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "CLOUDFLARE_PROXMOX_TOKEN"
   value   = cloudflare_api_token.ci_readonly.value
 }
 

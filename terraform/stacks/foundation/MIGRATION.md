@@ -515,8 +515,8 @@ What it makes:
 
 Not here, on purpose: provider tokens per stack (added to `ci-apply` when a
 stack opts in to `ci-apply`); `hosts-at-home/ci-apply` and
-`DOPPLER_HOSTS_TOKEN` (the apply workflow and `tf-ci.sh` still read it, but
-optionally, and no stack needs it yet, so nothing creates it); and the rest of
+`DOPPLER_HOSTS_TOKEN` (the apply workflow and `tf-ci.sh` read it optionally;
+created since #2469, `proxmox_ci_apply.tf`, along with `hosts-at-home/ci-apply`); and the rest of
 GitHub (phase 7).
 
 ## 0. Preconditions
