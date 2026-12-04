@@ -109,6 +109,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
   - 172.19.32.3-.6: assigned automatically (lowest free address) to LoadBalancer Services that don't request one: scrypted-nvr, qbittorrent-gluetun, owncast-rtmp, minecraft-vanilla. Not pinned, so they can change if a Service is recreated
   - 172.19.32.200: loki-lan, Loki's push endpoint for Alloy on the Ansible DNS hosts (source-restricted to ns1/ns2)
   - 172.19.32.201: graphite-exporter, Graphite (2003) from the NAS's reporting exporter
+  - 172.19.32.202: knot, the hidden primary of the internal `rtrox.io` zone (UDP+TCP 53; `loadBalancerSourceRanges` limit it to the CI runner, dns-a1, ns1, ns2 and mini's nodes)
   - **Picking a fixed address:** `kubectl get svc -A | grep LoadBalancer` shows what's actually taken; grepping the repo for `lbipam.cilium.io/ips` misses the automatic ones. Pin new addresses high in the pool (e.g. .200+) so they can't collide with automatic ones
 
 **Storage Classes:**
@@ -545,6 +546,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Policy**: Sync (create/update/delete records)
 - **Integration**: Automatic DNS via Gateway API annotations
 - **Public vs internal zone**: both zones are named `rtrox.io`, so `--domain-filter` can't separate them; external-dns instances filter by the label `dns.rtrox.io/zone` (`public` or `internal`). The public Cloudflare instance runs `--label-filter=dns.rtrox.io/zone!=internal`, so unlabelled objects stay public and anything labelled `internal` is left to the internal (RFC2136 to Knot) instance. It applies to Services, HTTPRoutes (the route's labels, not the gateway's) and DNSEndpoints. With `policy: sync`, labelling an existing public object `internal` deletes its Cloudflare record on the next loop
+- **Internal zone primary (Knot)**: `cluster-apps/mini/network/knot` runs a single hidden Knot primary for the internal `rtrox.io` zone (`cznic/knot`, bjw-s app-template, 1Gi `ceph-block` PVC, no Volsync: Terraform and external-dns rewrite everything). The journal is authoritative across restarts (`journal-content: all`, `zonefile-sync: -1`, `zonefile-load: difference-no-serial` plus `zonefile-skip` for every type but SOA/NS, so a restart doesn't revert RFC 2136 records), `serial-policy: unixtime`, unsigned; the zone file ConfigMap holds only SOA + NS. Knot listens on 5353 in the pod; the Service maps 53 and is the in-cluster path (`knot.network.svc.cluster.local`). The whole `knot.conf` is an ExternalSecret rendered from `KNOT_TSIG` (doppler-ci). ACLs: `external-dns` update+transfer from the pod CIDR, `tf-apply` update from the runner, `transfer` from dns-a1/ns1/ns2/pod CIDR, `tf-plan` none. Cilium DSR keeps client source IPs, so the ACLs match real addresses
 
 ### Certificates
 

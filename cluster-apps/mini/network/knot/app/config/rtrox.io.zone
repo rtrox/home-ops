@@ -1,0 +1,29 @@
+; Initial contents of the internal rtrox.io zone, read by Knot only when it has
+; no zone in its journal (a cold start, e.g. a new PVC). Everything else in the
+; zone is written over RFC 2136 (the dns stack with the tf-apply key, external-dns
+; with the external-dns key) and lives in the journal on the PVC, so keep this to
+; SOA + NS. Other record types are never reverted from this file (the zone's
+; `zonefile-skip` in knot.conf), but NS and SOA changes made over RFC 2136 are.
+;
+; Names (A records for them come from the dns stack, a later PR):
+;   knot-primary.rtrox.io  the hidden primary, 172.19.32.202. In the SOA's MNAME
+;                          only, never in an NS record: no client queries it.
+;   ns1, ns2, dns-a1       the visible nameservers (the Knot secondaries).
+;
+; The SOA serial only matters at the first load: serial-policy unixtime moves it
+; to the current unix time on the first update. A later cold start (PVC lost)
+; reloads this one, so secondaries that kept a newer serial wait for the next
+; update to catch up. 1796000000 is early December 2026, below any unixtime
+; serial from here on.
+$ORIGIN rtrox.io.
+$TTL 300
+@ 300 SOA knot-primary.rtrox.io. hostmaster.rtrox.io. (
+        1796000000 ; serial
+        3600       ; refresh: secondaries poll hourly (NOTIFY makes it immediate)
+        600        ; retry
+        2419200    ; expire: 4 weeks, so secondaries keep answering if the primary is down
+        300        ; minimum: the negative-caching TTL
+)
+@ 300 NS ns1.rtrox.io.
+@ 300 NS ns2.rtrox.io.
+@ 300 NS dns-a1.rtrox.io.

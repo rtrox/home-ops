@@ -1,0 +1,135 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+# The hidden primary of the internal rtrox.io zone (migration phase 5). Nothing
+# queries it for answers: secondaries (Ansible hosts, later one in mini) transfer
+# the zone from it, and external-dns / the dns stack update it over RFC 2136.
+# Everything in it is rebuildable (Terraform and external-dns rewrite it), so the
+# PVC is not backed up with Volsync.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: knot
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: knot
+  values:
+    controllers:
+      knot:
+        # One replica on a ReadWriteOnce volume: Recreate, never two Knots on the journal.
+        replicas: 1
+        strategy: Recreate
+        annotations:
+          # A TSIG key rotation (the Secret) or a zone-file change restarts Knot.
+          reloader.stakater.com/auto: "true"
+        pod:
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 2000
+            runAsGroup: 2000
+            fsGroup: 2000
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+        containers:
+          app:
+            image:
+              repository: docker.io/cznic/knot
+              tag: v3.6.2@sha256:174b0fcb24c6c3bc5065c9d1ce46b588eec607a5f32bc40ff0cda60150f00bd9
+            # Overrides the image's default command, so the config path is ours.
+            command:
+              - knotd
+            args:
+              - --config
+              - /config/knot.conf
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: &dnsPort 5353
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 3
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: *dnsPort
+                  periodSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 20m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+
+    persistence:
+      config:
+        type: secret
+        name: knot-config
+        globalMounts:
+          - path: /config/knot.conf
+            subPath: knot.conf
+            readOnly: true
+      zone:
+        type: configMap
+        name: knot-zone
+        globalMounts:
+          - path: /zones
+            readOnly: true
+      # Journal, timers and (unused) KASP db: the zone's state across restarts.
+      storage:
+        type: persistentVolumeClaim
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        storageClass: ceph-block
+        globalMounts:
+          - path: /storage
+      # Control socket and pid file.
+      rundir:
+        type: emptyDir
+        globalMounts:
+          - path: /rundir
+
+    service:
+      app:
+        type: LoadBalancer
+        # Cluster, like every other LoadBalancer here (see Blocky): Cilium runs in
+        # DSR mode, so the pod still sees the real client address, which the ACLs
+        # in knot.conf match on. The ClusterIP (knot.network.svc.cluster.local:53)
+        # is the in-cluster path (external-dns, a future in-cluster secondary).
+        externalTrafficPolicy: Cluster
+        annotations:
+          # A hard-coded copy; also in CLAUDE.md's LB list.
+          lbipam.cilium.io/ips: 172.19.32.202
+        # Only the hosts that talk to the primary may reach the LB IP. In-cluster
+        # clients use the ClusterIP and aren't filtered by this.
+        loadBalancerSourceRanges:
+          - 172.21.1.30/32 # CI runner (the dns stack's applies and plans)
+          - 172.21.99.1/32 # dns-a1
+          - 172.30.99.1/32 # ns1 (house, over ZeroTier routing)
+          - 172.30.99.2/32 # ns2
+          - 172.21.31.1/32 # mini nodes
+          - 172.21.31.2/32
+          - 172.21.31.3/32
+        ports:
+          dns-udp:
+            port: 53
+            targetPort: *dnsPort
+            protocol: UDP
+          dns-tcp:
+            port: 53
+            targetPort: *dnsPort
+            protocol: TCP

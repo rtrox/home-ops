@@ -1,0 +1,16 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./externalsecret.yaml
+  - ./helmrelease.yaml
+  - ./ocirepository.yaml
+
+# ConfigMap knot-zone: the zone's initial contents (SOA + NS), read only on a cold start.
+configMapGenerator:
+  - name: knot-zone
+    files:
+      - config/rtrox.io.zone
+generatorOptions:
+  disableNameSuffixHash: true
