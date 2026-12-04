@@ -3,14 +3,39 @@
 version: "3"
 
 tasks:
-  re-encrypt:
-    desc: Decrypt and re-encrypt all sops secrets
+  rekey:
+    desc: >-
+      Re-encrypt every tracked *.sops.yaml to the recipients in .sops.yaml,
+      with a new data key (needs an identity that opens the current files)
     vars:
       SECRET_FILES:
-        sh: find . -type f \( -name '*.sops.yaml' -o -name '*.bty.yaml' -o '*.cho.yaml' \) -name  ! -name ".sops.yaml"
+        sh: git ls-files -- '*.sops.yaml' '*.sops.yml' ':(exclude,glob)**/.sops.yaml'
+    preconditions:
+      - mise which sops >/dev/null
+      - sh: test -z "$(git status --porcelain -- {{.SECRET_FILES | catLines}})"
+        msg: "commit or stash changes to the sops files first"
     cmds:
+      # updatekeys re-wraps the file's existing data key for the new
+      # recipients, and leaves every value's ciphertext unchanged. That old data
+      # key is also wrapped to the previous recipients in git history, so on
+      # its own it protects nothing. rotate then makes a new data key and
+      # re-encrypts every value without writing plaintext to disk.
       - for:
           var: SECRET_FILES
+        # The decrypted content's sha256 before and after must match (compared,
+        # never printed). If it doesn't, or the new file won't open with your
+        # identities, the file is restored from git.
         cmd: |
-          sops --decrypt --in-place "{{ .ITEM }}"
-          sops --encrypt --in-place "{{ .ITEM }}"
+          set -eo pipefail
+          f="{{.ITEM}}"
+          before=$(mise exec -- sops decrypt "$f" | sha256sum)
+          if mise exec -- sops updatekeys --yes "$f" \
+            && mise exec -- sops rotate --in-place "$f" \
+            && after=$(mise exec -- sops decrypt "$f" | sha256sum) \
+            && [ "$before" = "$after" ]; then
+            echo "rekeyed $f (content unchanged)"
+          else
+            git checkout -- "$f"
+            echo "FAILED $f: restored from git" >&2
+            exit 1
+          fi

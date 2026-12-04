@@ -7,6 +7,9 @@ _.python.venv = { path = "{{config_root}}/.venv", create = true }
 "aqua:kubernetes-sigs/kustomize" = ["latest"]
 "aqua:fluxcd/flux2" = ["latest"]
 "github:postfinance/topf" = ["0.6.2"]
+# topf shells out to sops; post-quantum age keys (age1pq1…) need sops >= 3.12
+# (#2461), so pin it here rather than rely on the system package.
+"aqua:getsops/sops" = ["3.13.3"]
 # 0.8.0, matching CI's pin in .github/workflows/flate-mini.yaml: 0.8.1 and
 # 0.8.2 fail `flate diff` on any kube-prometheus-stack values change (#2407).
 "github:home-operations/flate" = ["0.8.0"]
