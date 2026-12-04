@@ -7,6 +7,14 @@ env:
         key: cloudflare-token
 
 extraArgs:
+  # This is the public (Cloudflare) instance. A second, internal instance
+  # (RFC2136 to Knot) writes the internal rtrox.io zone; both zones share the
+  # name, so --domain-filter can't separate them. Isolation is by label
+  # dns.rtrox.io/zone: objects labelled "internal" belong to the other instance
+  # and are ignored here. Objects without the label stay public, so nothing
+  # needs relabelling. Applies to Services, HTTPRoutes (the route, not its
+  # gateway) and DNSEndpoints.
+  - --label-filter=dns.rtrox.io/zone!=internal
   - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
   - --crd-source-kind=DNSEndpoint
   - --cloudflare-dns-records-per-page=1000
