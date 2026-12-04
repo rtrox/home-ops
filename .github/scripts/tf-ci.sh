@@ -186,12 +186,14 @@ tf_infra_changed() {
 }
 
 # tf_stack_gated STACK BEFORE: run from terraform/, inside the clone. Returns
-# 0 when STACK must wait for approval for ANY change (the `ci-apply-gated`
-# tag: the plan gate alone would let an update through), 1 when it need not,
-# 2 when that couldn't be decided; callers treat 2 as gated (fail closed).
-# The tag is checked at HEAD (Terramate) AND at BEFORE (the push's previous
-# commit, read from the stack file), so a push that removes the tag is still
-# gated. BEFORE empty, all zeros or not in the clone (manual dispatch,
+# 0 when STACK must wait for approval for ANY change (the plan gate alone would
+# let an update through), 1 when it need not, 2 when that couldn't be decided;
+# callers treat 2 as gated (fail closed). Gated means: the `ci-apply-gated` tag
+# at HEAD (Terramate) or at BEFORE (the push's previous commit, read from the
+# stack file), OR the stack gets the Proxmox credential (a `hosts-at-home` row
+# in its generated _provider_env.json; an unreadable file is gated). The second
+# rule protects the credential and means dropping the tag doesn't ungate such
+# a stack, even in a run that was skipped or rejected. BEFORE empty, all zeros or not in the clone (manual dispatch,
 # force-push) is unknown, hence gated. A stack that did not exist at BEFORE
 # has no tag there.
 tf_stack_gated() {
@@ -200,6 +202,10 @@ tf_stack_gated() {
   for s in "${tagged[@]}"; do
     if [ "$s" = "$stack" ]; then return 0; fi
   done
+  local uses_hosts
+  uses_hosts=$(jq -r 'if type == "array" and all(.[]; (.project | type) == "string")
+    then any(.[]; .project == "hosts-at-home") else error end' "$stack/_provider_env.json" 2>/dev/null) || return 0
+  if [ "$uses_hosts" != false ]; then return 0; fi
   if [ -z "$before" ] || [[ $before =~ ^0+$ ]] || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
     return 0
   fi
@@ -218,13 +224,15 @@ TF_RUNNER_ADDRESS='proxmox_virtual_environment_vm.vm["runner"]'
 
 # tf_plan_touches_runner JSON: returns 0 when the plan (`tofu show -json`)
 # changes the runner's VM in any way (any action other than no-op and read, or
-# a move from or to its address), or cannot be read (fail closed); 1 when it
-# provably does not.
+# a non-no-op move from or to its address, or a VM named "runner" under any
+# address), or cannot be read (fail closed); 1 when it provably does not.
 tf_plan_touches_runner() {
   local out
   out=$(jq -r --arg a "$TF_RUNNER_ADDRESS" 'if (type == "object") and ((.resource_changes // []) | type) == "array"
     then [(.resource_changes // [])[]
-      | select(.address == $a or .previous_address == $a)
+      | select(.address == $a or .previous_address == $a
+          or (.type == "proxmox_virtual_environment_vm"
+              and (.change.before.name? == "runner" or .change.after.name? == "runner")))
       | select(((.change.actions // ["unknown"]) - ["no-op", "read"] | length) > 0
           or .previous_address == $a or .address != $a)] | length
     else error end' "$1" 2>/dev/null) || return 0

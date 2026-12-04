@@ -128,7 +128,8 @@ for n in "${!stacks[@]}"; do
       echo "::endgroup::"; cd "$root/terraform" || exit 1; continue
     fi
     if [ "$always_gated" = true ]; then
-      reason="this stack always waits for approval (ci-apply-gated)"
+      reason="this stack always waits for approval (ci-apply-gated or the Proxmox credential)"
+      if gate_reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then reason="$reason; $gate_reason"; fi
       is_gated=true
     elif reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then
       is_gated=true

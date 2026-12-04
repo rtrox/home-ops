@@ -219,6 +219,12 @@ tagged_sha=$(git -C "$gr" rev-parse HEAD)
 printf 'stack { tags = ["ci-apply"] }\n' >"$gr/terraform/stacks/proxmox/stack.tm.hcl"
 rg add -A && rg commit -qm untagged
 untagged_sha=$(git -C "$gr" rev-parse HEAD)
+mkdir -p "$gr/terraform/stacks/hosts" "$gr/terraform/stacks/new" "$gr/terraform/stacks/broken"
+printf '[{"env":"A","project":"tf-at-home","key":"K"}]' >"$gr/terraform/stacks/proxmox/_provider_env.json"
+printf '[{"env":"A","project":"tf-at-home","key":"K"}]' >"$gr/terraform/stacks/dns/_provider_env.json"
+printf '[{"env":"A","project":"tf-at-home","key":"K"},{"env":"B","project":"hosts-at-home","key":"L"}]' >"$gr/terraform/stacks/hosts/_provider_env.json"
+printf '[]' >"$gr/terraform/stacks/new/_provider_env.json"
+printf 'not json' >"$gr/terraform/stacks/broken/_provider_env.json"
 gate_case() { # NAME EXPECTED-RC STACK BEFORE
   local rc=0
   (cd "$gr/terraform" && tf_stack_gated "$3" "$4") || rc=$?
@@ -230,6 +236,9 @@ gate_case "tag removed in this push" 0 stacks/proxmox "$tagged_sha"
 gate_case "untagged at both" 1 stacks/proxmox "$untagged_sha"
 gate_case "plain stack" 1 stacks/dns "$tagged_sha"
 gate_case "stack new in this push" 1 stacks/new "$tagged_sha"
+gate_case "uses the hosts-at-home credential, untagged" 0 stacks/hosts "$untagged_sha"
+gate_case "unreadable _provider_env.json is gated" 0 stacks/broken "$untagged_sha"
+gate_case "missing _provider_env.json is gated" 0 stacks/absent "$untagged_sha"
 gate_case "empty before is unknown" 0 stacks/dns ""
 gate_case "all-zero before is unknown" 0 stacks/dns 0000000000000000000000000000000000000000
 gate_case "before not in the clone is unknown" 0 stacks/dns 1111111111111111111111111111111111111111
@@ -256,6 +265,11 @@ runner_case "no-op" clear "$(rv "$runner" '["no-op"]')"
 runner_case "read" clear "$(rv "$runner" '["read"]')"
 runner_case "another VM" clear "$(rv 'proxmox_virtual_environment_vm.vm[\"dns-a1\"]' '["update"]')"
 runner_case "moved from the runner's address" touches "$(rv 'proxmox_virtual_environment_vm.other' '["no-op"]' ",\"previous_address\":\"$runner\"")"
+vmn() { # ADDRESS NAME ACTIONS
+  printf '{"format_version":"1.2","resource_changes":[{"address":"%s","type":"proxmox_virtual_environment_vm","change":{"actions":%s,"before":{"name":"%s"},"after":{"name":"%s"}}}]}' "$1" "$3" "$2" "$2"
+}
+runner_case "runner VM under another address" touches "$(vmn 'proxmox_virtual_environment_vm.vm[\"x\"]' runner '["update"]')"
+runner_case "other VM name under another address" clear "$(vmn 'proxmox_virtual_environment_vm.vm[\"x\"]' dns-a1 '["update"]')"
 runner_case "no changes at all" clear '{"format_version":"1.2"}'
 runner_case "unparsable" touches 'not json'
 runner_case "empty file" touches ''

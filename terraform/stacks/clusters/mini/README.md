@@ -33,7 +33,7 @@ CI applies them on merge (the stack is `ci-apply`; the owner can still
 full-scope `terraform-apply` token, made by hand with `garage admin-token
 create`; see the `truenas` README). CI's
 job firewall allows the ingress (#2438). So
-every plan of this stack needs Garage up: with the NAS down, plan the rest
+every plan of this stack needs Garage up: with the NAS down, its CI plan fails red (the other stacks still apply); plan the rest
 with `-target`. Every consumer reads its
 `*_LOCAL_BUCKET` key since the phase 4 cutovers (Sure, Thanos, CNPG, volsync;
 Nov 30 to Dec 1, 2026); the old `*_MINIO_BUCKET` keys went with the MinIO

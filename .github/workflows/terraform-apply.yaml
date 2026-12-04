@@ -8,12 +8,13 @@ name: terraform-apply
 # in the `tofu-apply` Environment (no reviewers), unless (a) its post-merge
 # plan has any destroy, replace or forget, or a create of a type in
 # TF_GATE_ON_CREATE (tf_plan_gate, from `tofu show -json` of the saved plan,
-# failing closed), or (b) the stack is tagged `ci-apply-gated` (tf_stack_gated:
-# ANY change waits; proxmox), in which case its apply job waits for owner
+# failing closed), or (b) tf_stack_gated: the stack is tagged `ci-apply-gated`
+# or gets the Proxmox credential (a hosts-at-home row in its
+# _provider_env.json), so ANY change waits (proxmox), in which case its apply job waits for owner
 # approval in `tofu-apply-gated`. The plan jobs decide and the apply job
-# re-checks its own re-plan and the tag. The tag is read at the pushed commit
-# AND at `github.event.before`, so a push that removes it is still gated; an
-# unknown `before` (workflow_dispatch, force-push) gates every stack.
+# re-checks its own re-plan and tf_stack_gated. The tag is read at the pushed
+# commit AND at `github.event.before`, so a push that removes it is still gated
+# (and the credential rule holds without the tag); an unknown `before` (workflow_dispatch, force-push) gates every stack.
 # Shared bash: .github/scripts/tf-ci.sh, .github/scripts/tf-apply-plan.sh.
 #
 # Runner guard. CI never applies a change to the runner's own VM
@@ -30,7 +31,9 @@ name: terraform-apply
 #   1. Two plan jobs plan every ci-apply stack and show the headers and counts
 #      in their job summaries. That is what the approver reviews. Each outputs a
 #      hash of each stack's summary lines, and `announce` merges their results
-#      (matrix in stack run order, comment lines).
+#      (comment lines, and the matrix in stack run order but with the gated
+#      stacks after the ungated ones, so a pending approval, e.g. proxmox's,
+#      doesn't hold up the stacks that apply straight away).
 #        `plan`       read-only credentials, no Environment: the stacks WITHOUT
 #                     ci-plan-exclude.txt.
 #        `plan-full`  the stacks WITH ci-plan-exclude.txt (proxmox: its ACME
@@ -232,7 +235,7 @@ jobs:
           R2: ${{ needs['plan-full'].result }}
         run: |
           set -euo pipefail
-          matrix=$(jq -cs 'if all(.[]; type == "array") then add | sort_by(.idx) else error end' <<<"${M1:-[]}"$'\n'"${M2:-[]}")
+          matrix=$(jq -cs 'if all(.[]; type == "array") then add | sort_by([.gated, .idx]) else error end' <<<"${M1:-[]}"$'\n'"${M2:-[]}")
           ok=true
           for v in "$O1" "$O2" "$R1" "$R2"; do
             if [ "$v" != success ]; then ok=false; fi
