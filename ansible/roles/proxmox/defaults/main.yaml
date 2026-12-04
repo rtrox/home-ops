@@ -19,6 +19,9 @@ proxmox_ssh_harden: true
 #              under the same key name so the generated provider reads it as is.
 #              On PVE 9 PVEAuditor includes VM.GuestAgent.Audit, which plans of
 #              agent-enabled VMs need.
+#   ci-apply   the custom role below (not Administrator), for CI applies of the
+#              proxmox stack, in hosts-at-home/ci-apply under the same key name.
+#              The ACME resources stay laptop-applied, so it doesn't cover them.
 # `pveum acl modify` only adds entries: changing a token's role here later
 # leaves the old one in place, so remove it by hand (pveum acl delete).
 # hosts-at-home/ci must be a root config (a Doppler environment), not a branch
@@ -34,6 +37,40 @@ proxmox_terraform_tokens:
   - id: ci-plan
     role: PVEAuditor
     doppler_config: ci
+  - id: ci-apply
+    role: "{{ proxmox_ci_apply_role.name }}"
+    doppler_config: ci-apply
+
+# Custom role for the ci-apply token (created or updated by
+# tasks/terraform-role.yaml; never deleted). Each privilege and the resource in
+# terraform/stacks/proxmox/vms.tf that needs it:
+proxmox_ci_apply_role:
+  name: TerraformCIApply
+  privs:
+    # proxmox_virtual_environment_vm (template and clones): create, clone, read
+    - VM.Allocate
+    - VM.Clone
+    - VM.Audit
+    - VM.PowerMgmt # started/on_boot handling, stop on the template
+    - VM.Config.CPU # cpu block
+    - VM.Config.Memory # memory block
+    - VM.Config.Disk # disk block, resize, import_from
+    - VM.Config.Network # network_device
+    - VM.Config.Cloudinit # initialization block
+    - VM.Config.Options # name, description, tags, on_boot, agent
+    - VM.Config.HWType # machine (q35), bios, scsi_hardware, vga, operating_system
+    - VM.GuestAgent.Audit # reading agent-enabled VMs on refresh
+    # disks, cloud-init drive and the imported image on local / local-lvm
+    - Datastore.Audit
+    - Datastore.AllocateSpace
+    - Datastore.AllocateTemplate # proxmox_download_file (import content)
+    # the NIC's bridge (vmbr0); the provider also reads the bridge list
+    - SDN.Use
+    # node reads during plan
+    - Sys.Audit
+    # proxmox_download_file.debian13: the download-url call needs Sys.Audit and
+    # Sys.Modify (bpg/proxmox docs). Owner-accepted: the token is local-only.
+    - Sys.Modify
 
 # Let's Encrypt account. Only root@pam can create it (see tasks/acme.yaml).
 proxmox_acme_account_name: letsencrypt

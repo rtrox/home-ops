@@ -231,7 +231,7 @@ tf-at-home:
   CLOUDFLARE_PVE_ACME_TOKEN:
     what: "Cloudflare token for Proxmox's ACME DNS-01 plugin: the real token in prd and ci-apply; a placeholder in ci (CI's plans skip the plugin)"
     written_by: "foundation"
-    read_by: "proxmox"
+    read_by: "proxmox (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   CLOUDFLARE_USER_ID:
     what: "The owner's Cloudflare user ID"
     written_by: "by hand (Cloudflare)"
@@ -346,9 +346,9 @@ hosts-at-home:
     written_by: "by hand"
     read_by: "the proxmox role"
   PVE_TERRAFORM_API_TOKEN:
-    what: "Proxmox API token (read-only in ci)"
+    what: "Proxmox API token: Administrator in prd; read-only (PVEAuditor) in ci; the custom TerraformCIApply role in ci-apply, for CI applies of the proxmox stack"
     written_by: "the Ansible proxmox role"
-    read_by: "proxmox"
+    read_by: "proxmox (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   TRUENAS_BACKUP_BUCKET:
     what: "B2 bucket and key for TrueNAS's off-site copy (Object Lock bucket, a key that can't delete)"
     written_by: "foundation"
