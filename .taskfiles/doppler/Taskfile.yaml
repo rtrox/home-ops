@@ -42,3 +42,55 @@ tasks:
             done
           done
         silent: true
+
+  verify-export:
+    desc: >-
+      Check a Doppler export (DIR=<copy of doppler/<date>>) against its manifest:
+      size, sha256 and secret count per file, decrypting in a pipe and printing
+      only file names and counts (ONLY=pq|classic|all, IDENTITY=<age identities file>)
+    requires:
+      vars: [DIR]
+    vars:
+      ONLY: '{{.ONLY | default "all"}}'
+      # The sops keys file holds both the classic and the post-quantum identity.
+      IDENTITY: '{{.IDENTITY | default (env "SOPS_AGE_KEY_FILE") | default (printf "%s/.config/sops/age/keys.txt" (env "HOME"))}}'
+    preconditions:
+      - which age jq sha256sum
+      - sh: test -f "{{.DIR}}/manifest.txt"
+        msg: "no manifest.txt in DIR={{.DIR}}"
+      - sh: test -f "{{.IDENTITY}}"
+        msg: "no age identities file at {{.IDENTITY}} (set IDENTITY=)"
+      - sh: case "{{.ONLY}}" in pq|classic|all) ;; *) exit 1 ;; esac
+        msg: "ONLY must be pq, classic or all"
+    cmds:
+      # Plaintext only ever exists inside the age | jq pipe: no file, no output.
+      - cmd: |
+          set -u
+          cd "{{.DIR}}"
+          checked=0; bad=0
+          while read -r file size sum count; do
+            case "$file" in ""|"#"*) continue ;; esac
+            case "{{.ONLY}}:$file" in
+              pq:*.json.pq.age|classic:*.json.age|all:*) ;;
+              *) continue ;;
+            esac
+            checked=$((checked + 1))
+            if [ ! -f "$file" ]; then echo "MISSING  $file"; bad=$((bad + 1)); continue; fi
+            got_size=$(wc -c < "$file" | tr -d ' ')
+            got_sum=$(sha256sum "$file" | cut -d' ' -f1)
+            if [ "$got_size" != "$size" ] || [ "$got_sum" != "$sum" ]; then
+              echo "CHANGED  $file (size or sha256 differs from the manifest)"; bad=$((bad + 1)); continue
+            fi
+            # `|| true`: a file that won't decrypt is reported below, and must
+            # not end the run (Task's shell stops on a failed pipeline).
+            got=$( { age -d -i "{{.IDENTITY}}" "$file" 2>/dev/null || true; } \
+              | jq 'del(.DOPPLER_PROJECT, .DOPPLER_CONFIG, .DOPPLER_ENVIRONMENT) | length' 2>/dev/null || true)
+            case "$got" in
+              "") echo "NODECRYPT $file (no identity in IDENTITY opens it, or it isn't JSON)"; bad=$((bad + 1)) ;;
+              "$count") echo "ok       $file ($got secrets)" ;;
+              *) echo "COUNT    $file (manifest $count, decrypted $got)"; bad=$((bad + 1)) ;;
+            esac
+          done < manifest.txt
+          echo "checked $checked file(s), $bad problem(s)"
+          [ "$checked" -gt 0 ] && [ "$bad" -eq 0 ]
+        silent: true
