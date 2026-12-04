@@ -1,0 +1,54 @@
+# Rotation phase 4 (#2461): accept the new Kubernetes CA, aggregator CA and
+# service-account public key next to the issuing ones. Public material only.
+# K1 lists the NEW values; K2 (after the bundle is promoted) lists the OLD
+# ones; K3 deletes this file.
+apiVersion: v1alpha1
+kind: KubeAPIServerCAConfig
+acceptedCAs:
+  - |-
+    -----BEGIN CERTIFICATE-----
+    MIIBijCCATCgAwIBAgIRAPAyU6UyZTekpZKQYY8NEJkwCgYIKoZIzj0EAwIwFTET
+    MBEGA1UEChMKa3ViZXJuZXRlczAeFw0yNjEyMDQxODI5NTFaFw0zNjEyMDExODI5
+    NTFaMBUxEzARBgNVBAoTCmt1YmVybmV0ZXMwWTATBgcqhkjOPQIBBggqhkjOPQMB
+    BwNCAASOcT4jCkWgjxpCwDwZBIjqw4E07I65MsvJRYPmFfxIRWSP+mnRHWGBmPQg
+    lr2sfgPlxfUX9XFTQ3K2ZJQjd+mLo2EwXzAOBgNVHQ8BAf8EBAMCAoQwHQYDVR0l
+    BBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0O
+    BBYEFPA8g1/BGOc7AI7aykNPHDpgwr4OMAoGCCqGSM49BAMCA0gAMEUCICutqBjB
+    QXWUaxB+B1wCXK8LO2953CKj7UH96SbQxYF7AiEAi29X6HI5p0Y1TpSCtPTxzn6Z
+    HTsweUavtTkZ+eR9/RU=
+    -----END CERTIFICATE-----
+---
+apiVersion: v1alpha1
+kind: KubeAggregatorCAConfig
+acceptedCAs:
+  - |-
+    -----BEGIN CERTIFICATE-----
+    MIIBYTCCAQagAwIBAgIRAMMSlWESt/JjEQXTIsMXyoMwCgYIKoZIzj0EAwIwADAe
+    Fw0yNjEyMDQxODI5NTFaFw0zNjEyMDExODI5NTFaMAAwWTATBgcqhkjOPQIBBggq
+    hkjOPQMBBwNCAAT8Iy8Jwn+Dp6HjKL/g6NP/pBUjhtYVk4dYD9sIy8ZlbU4qWNCX
+    L3BTCme+GC1pF9EkLgBZt+c7A9sgHhSynry3o2EwXzAOBgNVHQ8BAf8EBAMCAoQw
+    HQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA8GA1UdEwEB/wQFMAMBAf8w
+    HQYDVR0OBBYEFLKn50E/ZY74A3cNCQuG0j4OCLEEMAoGCCqGSM49BAMCA0kAMEYC
+    IQCowdXXxECUIE6vBy/KFQ0lBTbOZP9lKcbiOBZaQj9XewIhAJV6UYjz0dRqsb0p
+    lDSkciZpR2rUB0JkvEPx2qgSaqN+
+    -----END CERTIFICATE-----
+---
+apiVersion: v1alpha1
+kind: KubeServiceAccountConfig
+accepted:
+  publicKeys:
+    - |-
+      -----BEGIN PUBLIC KEY-----
+      MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAzE+T0J0UV6JT9vsc4wN+
+      bDwzq8vtWMdJKeyfyEem154miLHMx7KXoKx/l9l+cBm5eTe4stUQjGliYO/RHvOh
+      vhEPxqQoMvTaH5LQFJKjSS0cOo5MCbOB7uh20n822x8KobasYy171W6P7rZvKakT
+      pGKdWtJCRfTzIRlwmyNz9xC0smOEYbUWMSYcBIi3cg1uGsvpkIktAUnCFtcOouBY
+      sDMskWQwazEcFw0SQZqdIQ0OGjIiKdP4M58fGjt9jalFUoi59UvylusdIsIC2fnn
+      LVBpWjPvKNZCo+Ub3jQyTM9pVNV8EKekwvNDFjTvxtai5mJSpyRdxLejpl4paEYn
+      1BiJzTE53hhF2XkGLVSitODTV7NZWhenrVi6C0L5AWhCvnnLUNyryS2bW6eQTmTd
+      lkiWHRWLQQciEqqEvRXzSGs+ILHkycLh6gwfW/rAs2dC5pEif0Ohj9Pit035gvHO
+      3h+DWTjUzTuV4YfChbEsP33xrx+y67h/7TuONhMB17X/GUf2aVcuvh/MmP6S5siJ
+      JVzsUyGQEj1sOWz33Ntk0z9af0FEa/w/9ZCJ1k0DbjPlPYxBDTT1LSLqPZPjo8ob
+      EPafmRJTV7CtAU3P1domkEKLCE61yrMoAH4W4G5hZWDHLbG7uVIr7V8Wgx5F+cN3
+      mFN4h+l8dqz5oQrruk2hSmkCAwEAAQ==
+      -----END PUBLIC KEY-----
