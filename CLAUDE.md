@@ -543,7 +543,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Sources**: Service, Gateway HTTPRoute, CRD
 - **Policy**: Sync (create/update/delete records)
 - **Integration**: Automatic DNS via Gateway API annotations
-- **Public vs internal zone**: both zones are named `rtrox.io`, so `--domain-filter` can't separate them; external-dns instances filter by the label `dns.rtrox.io/zone` (`public` or `internal`). The public Cloudflare instance runs `--label-filter=dns.rtrox.io/zone!=internal`, so unlabelled objects stay public and anything labelled `internal` is left to the internal (RFC2136 to Knot) instance. It applies to Services, HTTPRoutes (the route's labels, not the gateway's) and DNSEndpoints
+- **Public vs internal zone**: both zones are named `rtrox.io`, so `--domain-filter` can't separate them; external-dns instances filter by the label `dns.rtrox.io/zone` (`public` or `internal`). The public Cloudflare instance runs `--label-filter=dns.rtrox.io/zone!=internal`, so unlabelled objects stay public and anything labelled `internal` is left to the internal (RFC2136 to Knot) instance. It applies to Services, HTTPRoutes (the route's labels, not the gateway's) and DNSEndpoints. With `policy: sync`, labelling an existing public object `internal` deletes its Cloudflare record on the next loop
 
 ### Certificates
 
