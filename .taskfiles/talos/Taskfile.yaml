@@ -25,7 +25,7 @@ tasks:
     desc: Render node machine configs and the talosconfig (output is gitignored)
     requires: *default-requires
     preconditions:
-      - mise which topf >/dev/null && which sops
+      - mise which topf >/dev/null && mise which sops >/dev/null
       - test -f {{.TOPF_CONFIG}}
       - test -f {{.TALOS_DIR}}/secrets.sops.yaml
     cmds:
@@ -37,7 +37,7 @@ tasks:
     desc: Render and validate every node config with talosctl (run before applying)
     requires: *default-requires
     preconditions:
-      - mise which topf >/dev/null && which sops talosctl
+      - mise which topf >/dev/null && mise which sops >/dev/null && which talosctl
     cmds:
       - task: generate-clusterconfig
       - |-
@@ -49,7 +49,7 @@ tasks:
     desc: Apply topf config to all nodes (DRY_RUN=true to preview; exits 2 if changes; CONFIRM=false skips the prompt)
     requires: *default-requires
     preconditions:
-      - mise which topf >/dev/null && which sops
+      - mise which topf >/dev/null && mise which sops >/dev/null
       - test -f {{.TOPF_CONFIG}}
     cmds:
       - mise exec -- topf --topfconfig {{.TOPF_CONFIG}} apply
@@ -63,7 +63,7 @@ tasks:
         - *requires-cluster-name
         - NODE
     preconditions:
-      - mise which topf >/dev/null && which sops talosctl
+      - mise which topf >/dev/null && mise which sops >/dev/null && which talosctl
       - test -f {{.TOPF_CONFIG}}
       - test -f "{{.TALOSCONFIG}}"
     cmds:
@@ -79,7 +79,7 @@ tasks:
         - *requires-cluster-name
         - NODE
     preconditions:
-      - mise which topf >/dev/null && which sops talosctl yq
+      - mise which topf >/dev/null && mise which sops >/dev/null && which talosctl yq
       - test -f "{{.TALOSCONFIG}}"
       - talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} get machineconfig
     vars:
