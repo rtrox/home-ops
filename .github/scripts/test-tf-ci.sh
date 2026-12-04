@@ -195,6 +195,47 @@ infra_case "already listed, not doubled" "stacks/clusters/mini-services," main s
 rg checkout -q main && rg merge -q --ff-only pr && rg checkout -q -b pr2
 rg rm -q cluster-apps/mini/default/app/infra.yaml && rg commit -qm del
 infra_case "deleted" "stacks/clusters/mini-services," main
+unset -f terramate
+
+# tf_stack_gated: the ci-apply-gated tag or a ci-plan-exclude.txt means always
+# gated (0); neither means not (1); a failing list means undecided (2).
+TM_FAIL=0
+terramate() {
+  [ "$TM_FAIL" = 1 ] && return 1
+  case "$*" in
+    *"--tags ci-apply-gated"*) printf 'stacks/proxmox\n' ;;
+    *"--changed"*) printf 'CHANGED:%s\n' "$*" ;;
+    *) printf 'ALL:%s\n' "$*" ;;
+  esac
+}
+gate_case() { # NAME EXPECTED-RC STACK
+  local rc=0
+  (cd "$tmp/tfd" && tf_stack_gated "$3") || rc=$?
+  if [ "$rc" -eq "$2" ]; then check "stack gate: $1" ok; else check "stack gate: $1 (rc $rc)" no; fi
+}
+mkdir -p "$tmp/tfd/stacks/plain" "$tmp/tfd/stacks/excl"
+: >"$tmp/tfd/stacks/excl/ci-plan-exclude.txt"
+gate_case "tagged stack" 0 stacks/proxmox
+gate_case "stack with ci-plan-exclude.txt" 0 stacks/excl
+gate_case "plain stack" 1 stacks/plain
+TM_FAIL=1
+gate_case "failing list is undecided (callers gate)" 2 stacks/plain
+TM_FAIL=0
+
+# tf_stack_changed: a known BEFORE asks terramate for the changed stacks; an
+# empty, all-zero or unknown BEFORE lists every plannable stack (fail closed).
+before=$(git -C "$repo" rev-parse HEAD)
+changed_case() { # NAME EXPECTED-PREFIX BEFORE
+  local got
+  got=$(cd "$repo/terraform" && tf_stack_changed arr "$3" && printf '%s' "${arr[@]}")
+  if [[ $got == "$2"* ]]; then check "stack changed: $1" ok; else check "stack changed: $1 ($got)" no; fi
+}
+changed_case "known before" "CHANGED:list --run-order --changed --git-change-base $before" "$before"
+changed_case "empty before" "ALL:list --run-order --no-tags laptop-only,ci-skip" ""
+changed_case "all-zero before" "ALL:list --run-order --no-tags laptop-only,ci-skip" 0000000000000000000000000000000000000000
+changed_case "unknown commit" "ALL:list --run-order --no-tags laptop-only,ci-skip" 1111111111111111111111111111111111111111
+TM_FAIL=1
+if (cd "$repo/terraform" && tf_stack_changed arr "$before") >/dev/null 2>&1; then check "stack changed: failing list is an error" no; else check "stack changed: failing list is an error" ok; fi
 unset -f terramate rg
 
 exit "$fails"
