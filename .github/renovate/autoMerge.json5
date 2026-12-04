@@ -210,5 +210,21 @@
       ],
       automerge: false,
     },
+    {
+      // Each Envoy Gateway minor ships with one Envoy proxy minor, and the
+      // proxy image is pinned separately (EnvoyProxy `envoy` in
+      // cluster-apps/mini/network/envoy-gateway/config/envoy.yaml), behind a
+      // range guard in allowedVersions.json5. An automerged EG minor (#2010)
+      // left the proxy on the previous Envoy minor. Patches still automerge:
+      // they stay on the same Envoy minor. Has to stay after "Auto merge all
+      // patches" to win.
+      description: "Never Automerge Envoy Gateway minors and majors",
+      matchPackageNames: ["docker.io/envoyproxy/gateway-helm", "envoyproxy/gateway"],
+      matchUpdateTypes: ["major", "minor"],
+      automerge: false,
+      prBodyNotes: [
+        ":warning: **Manual Review Required**: a new Envoy Gateway minor pairs with a new Envoy proxy minor. In the same PR, bump the proxy image in `cluster-apps/mini/network/envoy-gateway/config/envoy.yaml` to the release's `DefaultEnvoyProxyImage` (`api/v1alpha1/shared_types.go` at the new tag), pinned by index digest, and move the range in `.github/renovate/allowedVersions.json5`. Check the [compatibility matrix](https://gateway.envoyproxy.io/news/releases/matrix/) and bump the CRDs (`cluster-apps/base/envoy-gateway/app/crds.yaml`) too.",
+      ],
+    },
   ],
 }
