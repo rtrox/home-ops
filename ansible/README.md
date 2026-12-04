@@ -10,7 +10,7 @@ Configuration for the non-Kubernetes machines: the Raspberry Pi / Orange Pi boxe
 | `ns2.rtrox.io`   | 172.30.99.2 | `dns`   | Blocky + keepalived `BACKUP`, Tailscale      |
 | `avahi.rtrox.io` | 172.30.99.3 | `avahi` | VLAN interfaces (200, 300) + Avahi reflector |
 | `dns-a1.rtrox.io` | 172.21.99.1 | `dns_apartment` (in `vms`) | Apartment resolver (Proxmox VM): Blocky + Valkey, no keepalived |
-| `knot-primary.rtrox.io` | 172.21.99.5 | `dns_primary` (in `vms`) | Hidden Knot primary of the internal zone (Proxmox VM); no role yet, no play targets it, no public DNS record |
+| `knot-primary.rtrox.io` | 172.21.99.5 | `dns_primary` (in `vms`) | Hidden Knot primary of the internal zone (Proxmox VM): `knot` role (primary mode), no public DNS record |
 | `pve.rtrox.io`   | 172.21.1.21 | `proxmox` | Proxmox VE host, run with `proxmox.yaml` (see [docs/proxmox](../docs/proxmox/README.md)) |
 
 ## Setup
@@ -72,6 +72,32 @@ curl 'http://172.21.99.1/api/blocking/disable?duration=10m'   # pauses blocking 
 
 Blocky's upstreams (DoH to Cloudflare and Quad9, with their IPs as bootstrap resolvers), blocklists, allowlists, client groups and caching live once in [`cluster-apps/components/blocky/00-shared.yaml`](../cluster-apps/components/blocky/00-shared.yaml). The `blocky` role copies it to `/etc/blocky/00-shared.yaml` and renders the per-host settings (ports, Valkey address, query log, `clientLookup`, Prometheus) from `roles/blocky/templates/host.yaml.j2` to `/etc/blocky/10-host.yaml`. Blocky runs with `--config /etc/blocky` and merges every YAML file in the folder in alphabetical order (mappings merge, lists are replaced, so keep each key in one file). The same file is rendered into mini's ConfigMap for dns-a2 (`cluster-apps/components/blocky`, a Kustomize component, since Flux only reads files below a Kustomization's path). Editing the shared file means re-applying every resolver (one at a time).
 
+## Knot primary (`knot-primary`)
+
+`knot-primary` is a Proxmox VM (Debian 13, 1 vCPU / 1 GiB) in the `dns_primary` group: the hidden primary of the internal `rtrox.io` zone. Its play in `site.yaml`: `admin-user`, `secure-ssh`, `geerlingguy.docker` (only for `node-exporter`), `node-exporter`, `knot` (`knot_mode: primary`), plus `qemu-guest-agent` (the Terraform VM already has the agent enabled; without it in the guest, Proxmox can't see memory use and shows ~99%).
+
+Knot is the native CZ.NIC package, not Docker: Debian 13 ships 3.4.6, which lacks `zonefile-skip` (3.5+), so the role adds CZ.NIC's apt repo (key checked by sha256, fingerprint in `defaults/main.yaml`) and pins `knot_version` (3.6.2) with an apt preference. The zone is `rtrox.io`, unsigned; the zone file holds only SOA + NS (names of the future secondaries), everything else is written over RFC 2136 and kept in Knot's journal (`journal-content: all`, `zonefile-sync: -1`, `zonefile-load: difference-no-serial`, `serial-policy: unixtime`, `zonefile-skip` for the dynamic types). On every load the file's SOA/NS are diffed in and the serial becomes unixtime; RFC 2136 records of types not in `knot_zonefile_skip` (NS delegations, HINFO, URI) vanish on a restart, so delegations go in the zone file (`templates/zone.j2`).
+
+Keys: `KNOT_TSIG` (Doppler `ansible/prd`, JSON `{<name>: {name, algorithm, secret}}` for `external-dns`, `transfer`, `tf-apply`, `tf-plan`); the play fails if it is missing, malformed or lacks one of the four. `knot.conf` is `0640 root:knot`. ACLs (all keyed, with addresses):
+
+| Key | Rights | From |
+| --- | --- | --- |
+| `external-dns` | update, transfer | mini's nodes 172.21.31.1-3 (pod traffic leaving the cluster is SNATed to node IPs: Cilium `bpf.masquerade`, native routing only for 10.244.0.0/16) |
+| `tf-apply` | query, update | the CI runner 172.21.1.30 (`knot_tf_apply_addresses`; add the laptop there if the dns stack is applied by hand). `query` is redundant: a signed query is allowed by any ACL entry whose key and address match (Knot skips the action check for queries), and NOTAUTH comes only when none matches |
+| `tf-plan` | query | the runner (it needs an entry, since it only reads) |
+| `transfer` | transfer | dns-a1 172.21.99.1, ns1 172.30.99.1, ns2 172.30.99.2, mini's nodes |
+
+Unsigned queries are answered (normal Knot); there is no host firewall on the VM (the repo has no input-firewall pattern), so reach is limited by the network. NOTIFY: `knot_notify_remotes` is empty until secondaries exist; their notify ACL must allow 172.21.99.5 (the remotes carry the `transfer` key).
+
+Addresses (mini nodes, runner, dns-a1, ns1, ns2) are derived from the inventory in the role defaults, so a move to the house follows `address`; override the `knot_*_addresses` vars to change them. `knotc` will warn about missing glue for the apex NS names (ns1, ns2, dns-a1): they have no A records until the `dns` stack writes them, which is expected.
+
+```sh
+task ansible:knot-check   # dry run (limit dns_primary)
+task ansible:knot-apply
+```
+
+Verify: `kdig @172.21.99.5 SOA rtrox.io` answers; an AXFR without a key is refused (`kdig @172.21.99.5 AXFR rtrox.io`); a signed query with `tf-plan` from the runner answers (NOTAUTH if no ACL entry matches its key and address); after the first load the serial is the current unixtime, not 1796000000. If the primary is rebuilt, re-apply the `dns` stack at once (external-dns refills its records within a minute). **Rebuilding the primary:** keep `knot_notify_remotes` empty (or block transfers) until the `dns` stack has re-applied, or the unixtime serial lets the near-empty zone wipe the secondaries. A TSIG key rotation: re-run this play.
+
 ## Running
 
 From the repo root, via [Task](../.taskfiles/README.md#ansible-tasks):
@@ -94,8 +120,9 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 1. **All hosts**: `journald`, `armbian`, `raspberry-pi`, `auto-upgrade`, `secure-ssh`, `geerlingguy.docker`, `raspi-monitor`, `node-exporter`, then hostname, UTC timezone and common packages.
 2. **`dns`**: `valkey`, `blocky`, `alloy`, `keepalived`, `tailscaled`.
 3. **`dns_apartment`** (dns-a1): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `valkey`, `blocky`, then `qemu-guest-agent` and a few packages.
-4. **`avahi`**: `vlans`, `avahi`.
-5. **`runners`** (runner.rtrox.io): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `github-runner`, plus `qemu-guest-agent`. The role needs `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ` and `CI_DOPPLER_HOSTS_READ` from `hosts-at-home/prd` (the `task ansible:*` wrapper provides them).
+4. **`dns_primary`** (knot-primary): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `knot` (primary mode), then `qemu-guest-agent`.
+5. **`avahi`**: `vlans`, `avahi`.
+6. **`runners`** (runner.rtrox.io): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `github-runner`, plus `qemu-guest-agent`. The role needs `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ` and `CI_DOPPLER_HOSTS_READ` from `hosts-at-home/prd` (the `task ansible:*` wrapper provides them).
 
 ## Roles
 
@@ -112,6 +139,7 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 | `blocky`         | yes            | Blocky DNS container (config: the shared `cluster-apps/components/blocky/00-shared.yaml` plus a per-host file), frees port 53 from systemd-resolved, pins `/etc/resolv.conf`. Syncs its cache and blocking state with the other DNS host through Valkey (optional: DNS keeps working without it) |
 | `alloy`          | yes (`dns`)    | Grafana Alloy container that ships the host's in-RAM journal to Loki on Mini (`loki-lan`, 172.19.32.200), including Blocky's per-query JSON lines as `stream="dns-query"`. Writes nothing to disk: positions on a tmpfs, unsent logs in memory only. In Grafana: `{host="ns1"}` for host logs, `{stream="dns-query"} \| json` for queries |
 | `keepalived`     | yes            | VRRP virtual IP shared between ns1/ns2 (v4 and v6, kept in sync). A host gives up the VIP when its local DNS server stops accepting connections on port 53 (`chk_dns`, ~6s to detect), so the peer takes over; tested at ~5s of VIP downtime when Blocky stops on the holder |
+| `knot`           | yes (`dns_primary`) | Knot DNS (native CZ.NIC package, pinned) for the internal zone. `knot_mode: primary` is the hidden primary (TSIG keys from `KNOT_TSIG`, ACLs, journal-backed zone); `secondary` is an untested skeleton no host uses yet. See "Knot primary" |
 | `tailscaled`     | yes            | Tailscale daemon container (pinned by digest; Renovate updates it)                                 |
 | `vlans`          | yes            | 802.1q VLAN interfaces via NetworkManager                                                          |
 | `avahi`          | yes            | Avahi mDNS reflector container (masks the host's own avahi-daemon)                                 |
@@ -128,6 +156,7 @@ Secrets are in Doppler `hosts-at-home/prd` (set by hand) and `ansible/prd` (gene
 | `VALKEY_HOUSE_PASSWORD` (`ansible/prd`) | `valkey`, `blocky` on ns1 and ns2 |
 | `VALKEY_APARTMENT_PASSWORD` (`ansible/prd`) | `valkey`, `blocky` on dns-a1; dns-a2 reads the same value as `BLOCKY_APARTMENT` in `k8s-at-home/min-ci` |
 | `KEEPALIVED_HOUSE_PASSWORD` (`ansible/prd`) | `keepalived` (8 characters: all VRRP uses) |
+| `KNOT_TSIG` (`ansible/prd`) | `knot` (primary); `KNOT_TRANSFER_TSIG` is for the secondary mode, later |
 | `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ`, `CI_DOPPLER_HOSTS_READ` | `github-runner` |
 
 ## Linting

@@ -1,0 +1,74 @@
+# Managed by Ansible (roles/knot, primary mode). The TSIG secrets are in here.
+# Knot {{ knot_version }}.
+server:
+    rundir: /run/knot
+    listen: [{{ knot_listen | join(', ') }}]
+
+log:
+  - target: syslog
+    any: info
+
+database:
+    storage: {{ knot_storage_dir }}
+    journal-db-max-size: {{ knot_journal_db_max_size }}
+
+key:
+{% for name in ['external-dns', 'transfer', 'tf-apply', 'tf-plan'] %}
+  - id: {{ name }}
+    algorithm: {{ knot_tsig[name].algorithm }}
+    secret: "{{ knot_tsig[name].secret }}"
+{% endfor %}
+
+# A TSIG-signed query is allowed by ANY ACL entry whose key and address match
+# (Knot skips the action check for queries); it gets NOTAUTH only when no entry
+# matches. So tf-plan, which only reads, needs an entry (action: query), while
+# external-dns needs no `query` (it only updates and transfers). `query` on
+# tf-apply is redundant (its entry already matches its signed reads); it is
+# kept to state the intent.
+acl:
+  - id: external-dns
+    key: external-dns
+    address: [{{ knot_external_dns_addresses | join(', ') }}]
+    action: [update, transfer]
+  - id: tf-apply
+    key: tf-apply
+    address: [{{ knot_tf_apply_addresses | join(', ') }}]
+    action: [query, update]
+  - id: tf-plan
+    key: tf-plan
+    address: [{{ knot_tf_plan_addresses | join(', ') }}]
+    action: query
+  - id: transfer
+    key: transfer
+    address: [{{ knot_transfer_addresses | join(', ') }}]
+    action: transfer
+{% if knot_notify_remotes | length > 0 %}
+
+remote:
+{% for r in knot_notify_remotes %}
+  - id: {{ r.id }}
+    address: {{ r.address }}@53
+    # The secondary's notify ACL requires the transfer key on the NOTIFY.
+    key: transfer
+{% endfor %}
+{% endif %}
+
+zone:
+  - domain: {{ knot_zone }}
+    file: {{ knot_zone_dir }}/{{ knot_zone }}.zone
+    acl: [external-dns, tf-apply, tf-plan, transfer]
+{% if knot_notify_remotes | length > 0 %}
+    notify: [{{ knot_notify_remotes | map(attribute='id') | join(', ') }}]
+{% endif %}
+    # The journal is authoritative across restarts: the file is never written
+    # (zonefile-sync -1), the journal holds the whole zone, and the file only
+    # seeds a cold start and carries SOA + NS.
+    zonefile-sync: -1
+    journal-content: all
+    journal-max-usage: {{ knot_journal_max_usage }}
+    # On a load the file is diffed against the journal's zone (ignoring the
+    # serial), so edits to SOA/NS apply; types in zonefile-skip are left alone.
+    zonefile-load: difference-no-serial
+    zonefile-skip: [{{ knot_zonefile_skip | join(', ') }}]
+    # A rebuilt primary's serial stays ahead of the secondaries'.
+    serial-policy: unixtime

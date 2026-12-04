@@ -1,0 +1,70 @@
+---
+- name: Install the apt prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, gnupg]
+    state: present
+
+- name: Add the CZ.NIC Labs package signing key
+  ansible.builtin.get_url:
+    url: "{{ knot_apt_key_url }}"
+    dest: /usr/share/keyrings/cznic-labs-pkg.gpg
+    checksum: "sha256:{{ knot_apt_key_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add the CZ.NIC Labs Knot DNS apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/cznic-labs-knot-dns.list
+    content: "deb [signed-by=/usr/share/keyrings/cznic-labs-pkg.gpg] {{ knot_apt_repo }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: knot_apt_source
+
+# Holds Knot at knot_version: nothing upgrades it until the variable changes.
+- name: Pin the Knot packages to the chosen version
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/knot
+    content: |
+      Package: knot knot-* libknot* libdnssec* libzscanner*
+      Pin: version {{ knot_version }}
+      Pin-Priority: 1001
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install Knot and kdig
+  ansible.builtin.apt:
+    name:
+      - "knot={{ knot_version }}"
+      - "knot-dnsutils={{ knot_version }}"
+    state: present
+    # Always refresh: a cache_valid_time window would skip it when another role
+    # (docker) refreshed the cache just before the CZ.NIC source was added, and
+    # the pinned version would then have no candidate.
+    update_cache: true
+  register: knot_install
+
+# The package unit already waits for network-online.target, runs as the knot
+# user with CAP_NET_BIND_SERVICE and checks the config before start; it only
+# restarts on abort, so this also restarts it after a clean failure.
+- name: Create the Knot unit override directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/knot.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make Knot restart on any failure
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/knot.service.d/10-ansible.conf
+    content: |
+      [Service]
+      Restart=on-failure
+      RestartSec=5s
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart knot service

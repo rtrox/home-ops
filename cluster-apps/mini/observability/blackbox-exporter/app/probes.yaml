@@ -20,6 +20,7 @@ spec:
         - pve.rtrox.io
         - runner.rtrox.io # CI runner: PR plans and applies queue when it's down
         - dns-a1.rtrox.io
+        - 172.21.99.5 # knot-primary (hidden Knot primary; by IP, its name is internal-only)
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # Ansible-managed DNS servers (ansible/README.md, inventory/hosts.yaml),
@@ -76,3 +77,20 @@ spec:
     staticConfig:
       static:
         - https://s3.nas.rtrox.io/ # Garage S3 (Traefik on the NAS)
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
+# The hidden Knot primary of the internal rtrox.io zone (ansible/roles/knot):
+# it answers the zone's SOA, nothing else. Failures alert through
+# BlackboxProbeFailed (helmrelease.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: dns-knot-primary
+spec:
+  module: dns_soa_internal
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - 172.21.99.5:53 # knot-primary (apartment, Proxmox VM)

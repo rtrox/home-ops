@@ -66,6 +66,20 @@ tasks:
       vars: [HOST]
     cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} upgrade.yaml --limit {{.HOST}} {{.CLI_ARGS}}"
 
+  # Same as check/apply with HOST fixed to the Knot primary, so a run can't
+  # reach another host by a typo.
+  knot-check:
+    desc: Dry-run the play for the Knot primary (knot-primary.rtrox.io), showing diffs
+    dir: "{{.ANSIBLE_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} site.yaml --limit dns_primary --check --diff {{.CLI_ARGS}}"
+
+  knot-apply:
+    desc: Apply the play for the Knot primary (knot-primary.rtrox.io)
+    dir: "{{.ANSIBLE_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} site.yaml --limit dns_primary {{.CLI_ARGS}}"
+
   proxmox-check:
     desc: Dry-run the Proxmox playbook, showing diffs (extra args after --, e.g. -e proxmox_ssh_harden=true)
     dir: "{{.ANSIBLE_DIR}}"

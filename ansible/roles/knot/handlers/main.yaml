@@ -1,0 +1,16 @@
+---
+# Defined in this order on purpose: handlers run in definition order, so a
+# restart (which loads the zone file) comes before the explicit zone reload.
+- name: restart knot service
+  ansible.builtin.systemd:
+    name: knot
+    state: restarted
+    daemon_reload: true
+  when: not (ansible_check_mode and knot_install is changed)
+
+# Re-reads the zone file and applies the difference (zonefile-load:
+# difference-no-serial), so a change to SOA or NS needs no restart.
+- name: reload knot zone
+  ansible.builtin.command: "knotc zone-reload {{ knot_zone }}"
+  changed_when: true
+  when: knot_mode == 'primary'

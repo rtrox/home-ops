@@ -167,6 +167,55 @@
           - vim
         state: present
 
+# The hidden Knot primary of the internal rtrox.io zone (phase 5), a Proxmox VM
+# (Debian 13). Knot itself is a native package (roles/knot); Docker is here only
+# for the node-exporter role, like dns-a1. Keys come from KNOT_TSIG (Doppler
+# ansible/prd), so run it through task ansible:*.
+- name: Configure the Knot primary
+  hosts: dns_primary:!offline
+  become: true
+
+  pre_tasks:
+    - name: Detect Docker (read-only; see tasks/docker-present.yaml)
+      ansible.builtin.import_tasks: tasks/docker-present.yaml
+
+  roles:
+    - role: admin-user
+    - role: secure-ssh
+      vars:
+        ssh_get_public_keys_from_github: true
+        ssh_github_username: "rtrox"
+    - role: geerlingguy.docker
+      when: not (docker_unchecked | default(false))
+      vars:
+        docker_users:
+          - "{{ ansible_user }}"
+        docker_daemon_options:
+          log-driver: journald
+          log-opts:
+            tag: !unsafe "{{.Name}}"
+    - role: node-exporter
+    - role: knot
+      vars:
+        knot_mode: primary
+
+  tasks:
+    - name: Install qemu-guest-agent (Proxmox reads the VM's IPs, memory use and shuts it down cleanly through it)
+      apt:
+        name: qemu-guest-agent
+        state: present
+        update_cache: true
+      register: qemu_guest_agent_install
+
+    # Debian's unit is static (udev starts it when the VM's virtio port shows
+    # up), so it's started, not enabled.
+    - name: Start qemu-guest-agent
+      systemd:
+        name: qemu-guest-agent
+        state: started
+      # In --check the package may only be simulated, so its unit doesn't exist yet.
+      when: not (ansible_check_mode and qemu_guest_agent_install is changed)
+
 # The self-hosted CI runner, a Proxmox VM (Debian 13). It holds credentials to
 # everything the PR plans read, so it gets no other workloads, and it never
 # manages its own VM.

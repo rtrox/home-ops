@@ -1,0 +1,49 @@
+---
+- name: Check the mode
+  ansible.builtin.assert:
+    that: knot_mode in ['primary', 'secondary']
+    fail_msg: "knot_mode must be primary or secondary"
+    quiet: true
+
+# Read-only, so it runs in --check too. On a fresh VM nothing is written in
+# --check (no apt repo), so the pinned version has no candidate and the install
+# and everything after it can't be checked until a real run (same idea as
+# tasks/docker-present.yaml).
+- name: Look for the Knot binary
+  ansible.builtin.stat:
+    path: /usr/sbin/knotd
+  register: knotd
+  check_mode: false
+
+- name: Work out whether Knot can be checked
+  ansible.builtin.set_fact:
+    knot_unchecked: "{{ ansible_check_mode and not knotd.stat.exists }}"
+
+- name: Say what can't be checked yet
+  ansible.builtin.debug:
+    msg: >-
+      Knot isn't installed yet: an apply would install it from CZ.NIC's repo;
+      the install and the config can't be checked until then
+  when: knot_unchecked
+
+- name: Install and configure Knot
+  when: not knot_unchecked
+  block:
+    - name: Install Knot
+      ansible.builtin.import_tasks: install.yaml
+
+    - name: Configure the primary
+      ansible.builtin.import_tasks: primary.yaml
+      when: knot_mode == 'primary'
+
+    - name: Configure the secondary
+      ansible.builtin.import_tasks: secondary.yaml
+      when: knot_mode == 'secondary'
+
+    - name: Enable and start Knot
+      ansible.builtin.systemd:
+        name: knot
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not (ansible_check_mode and knot_install is changed)
