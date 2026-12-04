@@ -18,7 +18,8 @@
 # apply key (BACKBLAZE_APPLICATION_KEY_ID/_KEY, b2_keys.tf), which replaced the
 # hand-set references to prd's account key: it manages bucket settings and
 # can't create keys. DOPPLER_HOSTS_TOKEN, which the workflow also reads if
-# present, is not created: no stack needs it yet.
+# present, is a read-only token for hosts-at-home/ci-apply, where the proxmox
+# stack's Proxmox API token lives (proxmox_ci_apply.tf).
 
 # Same permissions as the laptop's read/write token, its own token. No
 # prevent_destroy, unlike the laptop's: replacing it only cuts CI off until the

@@ -101,7 +101,8 @@ resource "doppler_secret" "ci_cloudflare_token" {
 
 # The same read-only token under the per-stack keys of the stacks that plan in
 # CI with it (provider_keys), as truenas_ci.tf does for CLOUDFLARE_TRUENAS_TOKEN.
-# The real tokens go to ci-apply (mini_ci_apply.tf, curt_tokens.tf).
+# The real tokens go to ci-apply (mini_ci_apply.tf, curt_tokens.tf,
+# proxmox_ci_apply.tf).
 resource "doppler_secret" "mini_token_ci" {
   project = "tf-at-home"
   config  = "ci"
@@ -113,6 +114,13 @@ resource "doppler_secret" "curt_token_ci" {
   project = "tf-at-home"
   config  = "ci"
   name    = "CLOUDFLARE_CURT_TOKEN"
+  value   = cloudflare_api_token.ci_readonly.value
+}
+
+resource "doppler_secret" "proxmox_token_ci" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "CLOUDFLARE_PROXMOX_TOKEN"
   value   = cloudflare_api_token.ci_readonly.value
 }
 
