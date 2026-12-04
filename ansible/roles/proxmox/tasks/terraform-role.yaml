@@ -13,6 +13,16 @@
       {{ (proxmox_roles.stdout | from_json
           | selectattr('roleid', 'equalto', proxmox_ci_apply_role.name) | list) }}
 
+- name: Report what happens to the {{ proxmox_ci_apply_role.name }} role
+  debug:
+    msg: >-
+      {{ proxmox_ci_apply_role.name }}:
+      {{ 'create' if proxmox_ci_apply_current | length == 0
+         else ('modify privileges'
+               if ((proxmox_ci_apply_current[0].privs | default('', true) | split(',') | map('trim') | reject('equalto', '') | sort | list)
+                   != (proxmox_ci_apply_role.privs | sort | list))
+               else 'no change') }}
+
 - name: Create the {{ proxmox_ci_apply_role.name }} role
   command: >-
     pveum role add {{ proxmox_ci_apply_role.name }}

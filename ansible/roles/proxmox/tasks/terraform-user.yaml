@@ -4,7 +4,8 @@
 # Privilege separation is on, so each token needs its own ACL as well as the
 # user. The apply token gets Administrator on purpose: a token that manages
 # users and ACLs (Permissions.Modify) can grant itself anything, so a narrower
-# role would not add real isolation there. CI's plan token gets PVEAuditor, and CI's apply token a custom role.
+# role would not add real isolation there. CI's plan token gets PVEAuditor, and
+# CI's apply token a custom role.
 #
 # A token's secret is only shown once, when it is created. So the secret goes
 # straight into Doppler from this play (never printed or logged). If either the
