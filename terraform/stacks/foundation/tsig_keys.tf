@@ -1,5 +1,6 @@
 # The TSIG keys of the internal DNS zone (rtrox.io), migration phase 5. The
-# zone's primary is a hidden Knot in mini; this stack makes the keys and writes
+# zone's primary is a hidden Knot on a Proxmox VM (knot-primary.rtrox.io,
+# configured by an Ansible role); this stack makes the keys and writes
 # each one to the Doppler config its consumer reads (only foundation mints
 # credentials). A key is HMAC-SHA256 over 32 random bytes, base64.
 #
@@ -8,21 +9,26 @@
 # transfer         transfer only                               Knot secondaries (Ansible: dns-a1,
 #                                                              ns1, ns2; in mini: from min-ci)
 # tf-apply         update                                      the dns stack's applies
-# tf-plan          none (signed queries only, no AXFR)         the dns stack's CI plans
+# tf-plan          query only (signed reads, no AXFR)          the dns stack's CI plans
 #
-# The rights are Knot's ACLs (a later PR); a key grants nothing by itself.
-# Knot needs all four to verify them.
+# The rights are Knot's ACLs (the Ansible Knot role); a key grants nothing by
+# itself. Knot checks ACLs for every TSIG-signed query, and the hashicorp/dns
+# provider signs its reads, so the primary needs `key: tf-plan, action: query`
+# (from the runner). The primary needs all four keys to verify them.
 #
 # Destinations (Doppler project/config: key):
-#   k8s-at-home/min-ci: KNOT_TSIG, a JSON object keyed by Knot name, each
-#                       {name, algorithm, secret} (all four, for Knot);
-#                       EXTERNAL_DNS_TSIG, {name, algorithm, secret} (external-dns)
-#   ansible/prd:        KNOT_TRANSFER_TSIG, {name, algorithm, secret} (the transfer
-#                       key, for the Ansible secondaries)
+#   ansible/prd:        KNOT_TSIG, a JSON object keyed by Knot name, each
+#                       {name, algorithm, secret} (all four, read by the Knot
+#                       role on the primary VM);
+#                       KNOT_TRANSFER_TSIG, {name, algorithm, secret} (the transfer
+#                       key only, for the Ansible secondaries)
+#   k8s-at-home/min-ci: EXTERNAL_DNS_TSIG, {name, algorithm, secret} (external-dns);
+#                       KNOT_TRANSFER_TSIG, the same transfer key (the in-cluster
+#                       Knot secondary)
 #   tf-at-home/prd and tf-at-home/ci-apply: DNS_UPDATE_KEYNAME, _KEYALGORITHM,
 #                       _KEYSECRET for tf-apply
 #   tf-at-home/ci:      the same three names for tf-plan
-# min-ci is readable by CI plan jobs, like `min`: an accepted gap.
+# min-ci and ansible/prd are readable by CI plan jobs: an accepted gap.
 #
 # The DNS_UPDATE_* names are the environment variables the hashicorp/dns
 # provider reads, so a later `provider_env` row per name exports them from each
@@ -72,8 +78,8 @@ resource "random_bytes" "tsig" {
 }
 
 resource "doppler_secret" "tsig_knot" {
-  project = local.doppler_config_ref["k8s-at-home/min-ci"].project
-  config  = local.doppler_config_ref["k8s-at-home/min-ci"].name
+  project = local.doppler_config_ref["ansible/prd"].project
+  config  = local.doppler_config_ref["ansible/prd"].name
   name    = "KNOT_TSIG"
   value   = jsonencode(local.tsig)
 }
@@ -88,6 +94,13 @@ resource "doppler_secret" "tsig_external_dns" {
 resource "doppler_secret" "tsig_transfer_ansible" {
   project = local.doppler_config_ref["ansible/prd"].project
   config  = local.doppler_config_ref["ansible/prd"].name
+  name    = "KNOT_TRANSFER_TSIG"
+  value   = jsonencode(local.tsig["transfer"])
+}
+
+resource "doppler_secret" "tsig_transfer_min_ci" {
+  project = local.doppler_config_ref["k8s-at-home/min-ci"].project
+  config  = local.doppler_config_ref["k8s-at-home/min-ci"].name
   name    = "KNOT_TRANSFER_TSIG"
   value   = jsonencode(local.tsig["transfer"])
 }

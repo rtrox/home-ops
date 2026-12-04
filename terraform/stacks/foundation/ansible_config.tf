@@ -1,5 +1,5 @@
-# The Doppler config ansible/prd: passwords Terraform generates for the Ansible
-# plays (written by the dns stack). The dns stack is planned and applied in CI,
+# The Doppler config ansible/prd: passwords and keys Terraform generates for the
+# Ansible plays (the dns stack's passwords, foundation's TSIG keys). The dns stack is planned and applied in CI,
 # so CI needs a token for it, as for min-ci. Ansible reads the config through
 # the owner's own Doppler login (task ansible:*), so no token is made for that.
 #
