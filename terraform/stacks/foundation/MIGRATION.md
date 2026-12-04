@@ -654,3 +654,55 @@ The Environment secrets are written last, once the service token exists.
   destroys of the token, secret and service token. Never remove the
   Environments from the code without a `removed` block (`destroy = false`):
   they're imported, and the plain removal would delete them.
+
+# Phase 5: the internal zone's TSIG keys (`tsig_keys.tf`)
+
+The internal zone `rtrox.io` is served by a hidden Knot primary in mini.
+foundation mints four TSIG keys (HMAC-SHA256, 32 random bytes each, from
+`random_bytes`) and writes each to the Doppler config its consumer reads. Only
+this stack makes credentials; the `dns` stack (ci-apply) and the cluster only
+read them.
+
+| Knot key name | Rights (Knot ACL, a later PR) | Written to | Read by |
+| --- | --- | --- | --- |
+| `external-dns` | update + transfer | `k8s-at-home/min-ci`: `KNOT_TSIG` (all four) and `EXTERNAL_DNS_TSIG` | Knot; external-dns (RFC2136, `--rfc2136-axfr`) |
+| `transfer` | transfer only | `k8s-at-home/min-ci`: in `KNOT_TSIG`; `ansible/prd`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini; Ansible on dns-a1, ns1, ns2) |
+| `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's applies (laptop, CI) |
+| `tf-plan` | transfer only | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
+
+- Shapes: `KNOT_TSIG` is one JSON object keyed by Knot name, each
+  `{name, algorithm, secret}`; `EXTERNAL_DNS_TSIG` and `KNOT_TRANSFER_TSIG` are
+  one `{name, algorithm, secret}` object (the house one-JSON-secret-per-consumer
+  pattern; ESO reads them with `dataFrom.extract`). The `tf-at-home` keys are
+  plain strings because the provider reads environment variables.
+- `min-ci` is readable by CI plan jobs (an accepted gap, like `min`), and
+  `KNOT_TSIG` holds all four keys, so a PR plan job can read the `tf-apply` and
+  `external-dns` secrets. Knot's ACLs (a later PR) limit what a key can do, not
+  who can read it; note this gap there.
+- Intended wiring (a later PR, not here): the `dns` stack's hashicorp/dns
+  provider reads `DNS_UPDATE_KEYNAME` (an FQDN, so with a trailing dot),
+  `DNS_UPDATE_KEYALGORITHM` and `DNS_UPDATE_KEYSECRET` from the environment;
+  `DNS_UPDATE_SERVER` is the primary's address, not a secret, so it is set in
+  the stack. `terramate.tm.hcl`'s `provider_env` gets one row per name, the same
+  Doppler key in every config: plans read `ci`, applies `ci-apply`, the laptop
+  `prd`.
+- Expected first plan (laptop, `task tf:plan STACK=foundation`): only creates,
+  16 in all: 4 `random_bytes` and 12 `doppler_secret` (`KNOT_TSIG`,
+  `EXTERNAL_DNS_TSIG`, `KNOT_TRANSFER_TSIG`, and three `DNS_UPDATE_*` in each of
+  prd, ci-apply and ci). Nothing changes or is destroyed. Check that no `ci`
+  secret holds the `tf-apply` key.
+
+## Rotating a TSIG key
+
+No automation yet. From the laptop, plan first, then apply that plan:
+
+```sh
+task tf:plan STACK=foundation -- -replace='random_bytes.tsig["<knot name>"]' -out=<plan file>
+```
+
+The new secret reaches Doppler in the same apply, but nothing picks it up by
+itself, and each consumer fails until it does: the Knot primary and in-cluster
+secondaries (ExternalSecret refresh, then a pod restart if Knot doesn't reload
+its config), external-dns, and the Ansible secondaries (re-run Ansible, for
+`transfer`); `tf-apply` and `tf-plan` are read fresh on the next dns stack run.
+Check an AXFR and an update afterwards.
