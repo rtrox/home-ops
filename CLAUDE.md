@@ -136,6 +136,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
 - Hardware facts: [docs/HARDWARE.md](docs/HARDWARE.md) and `.archive/bitty/clusters/talos/talconfig.yaml` (old talhelper format)
 - **Do not deploy applications to Bitty** - deploy to Mini
 - `flux`/`talos`/`k8s-bootstrap` tasks stay generic on `CLUSTER_NAME`, so a new Bitty built under `clusters/bitty/` works without rewriting them
+- **Before a new Bitty's first volsync backup**, remove the `bitty/` lifecycle rule from the shared B2 volsync bucket in `terraform/stacks/clusters/mini/volsync.tf` (`chongus/` likewise for a new Chongus). Those rules hide every object a day after upload and delete it a day later, so they would silently expire the new cluster's backups within two days (32 with the bucket's 30-day compliance Object Lock). The change is an apply of `clusters/mini`, which is tagged `ci-apply`, so merging it applies it (a rule removal is not a destroy, so it should not wait for gated approval). Merge it and confirm the apply before the first backup runs
 
 ## Repository Structure
 
