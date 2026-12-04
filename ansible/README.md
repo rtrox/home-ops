@@ -43,6 +43,12 @@ task ansible:proxmox-apply
 On a fresh host, connect as root once with `-e proxmox_ssh_harden=false`, confirm the admin user
 can log in by key, then run again with hardening on.
 
+The play also keeps the Terraform PVE user's API tokens (`terraform` Administrator in
+`hosts-at-home/prd`, `ci-plan` PVEAuditor in `hosts-at-home/ci`, `ci-apply` in
+`hosts-at-home/ci-apply`), each stored under `PVE_TERRAFORM_API_TOKEN`. `ci-apply` uses the custom
+role `TerraformCIApply` (privileges listed in `roles/proxmox/defaults/main.yaml`), created or
+updated by `tasks/terraform-role.yaml` and never deleted.
+
 ## Apartment DNS (`dns-a1`)
 
 `dns-a1` is a Proxmox VM (Debian 13) in the `dns_apartment` group, with its own play in `site.yaml`: `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `valkey`, `blocky`, plus `qemu-guest-agent`. It skips the Pi-only roles and keepalived. Its per-site settings are in `inventory/group_vars/dns_apartment.yaml` (Valkey on its own address, the apartment router for client-name lookups). `dns-a2` will be Blocky in mini and connect to the Valkey on dns-a1. The house Pis (`dns`) keep their own Valkey behind the keepalived VIP and are untouched by this play.

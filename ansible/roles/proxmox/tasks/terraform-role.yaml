@@ -1,0 +1,41 @@
+---
+# Custom role for the ci-apply token (proxmox_ci_apply_role). Created if missing,
+# its privileges replaced if they differ, never deleted. A rerun is a no-op.
+- name: List PVE roles
+  command: pveum role list --output-format json
+  register: proxmox_roles
+  changed_when: false
+  check_mode: false # read-only
+
+- name: Work out the current privileges of {{ proxmox_ci_apply_role.name }}
+  set_fact:
+    proxmox_ci_apply_current: >-
+      {{ (proxmox_roles.stdout | from_json
+          | selectattr('roleid', 'equalto', proxmox_ci_apply_role.name) | list) }}
+
+- name: Report what happens to the {{ proxmox_ci_apply_role.name }} role
+  debug:
+    msg: >-
+      {{ proxmox_ci_apply_role.name }}:
+      {{ 'create' if proxmox_ci_apply_current | length == 0
+         else ('modify privileges'
+               if ((proxmox_ci_apply_current[0].privs | default('', true) | split(',') | map('trim') | reject('equalto', '') | sort | list)
+                   != (proxmox_ci_apply_role.privs | sort | list))
+               else 'no change') }}
+
+- name: Create the {{ proxmox_ci_apply_role.name }} role
+  command: >-
+    pveum role add {{ proxmox_ci_apply_role.name }}
+    --privs '{{ proxmox_ci_apply_role.privs | join(",") }}'
+  when: proxmox_ci_apply_current | length == 0
+  changed_when: true
+
+- name: Update the {{ proxmox_ci_apply_role.name }} privileges
+  command: >-
+    pveum role modify {{ proxmox_ci_apply_role.name }}
+    --privs '{{ proxmox_ci_apply_role.privs | join(",") }}'
+  when:
+    - proxmox_ci_apply_current | length > 0
+    - (proxmox_ci_apply_current[0].privs | default('', true) | split(',') | map('trim') | reject('equalto', '') | sort | list)
+      != (proxmox_ci_apply_role.privs | sort | list)
+  changed_when: true

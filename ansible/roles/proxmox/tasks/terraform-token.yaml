@@ -1,6 +1,27 @@
 ---
 # One API token of the Terraform PVE user (see terraform-user.yaml), looped over
 # proxmox_terraform_tokens with loop_var proxmox_tf_token.
+- name: Check that the Doppler config {{ proxmox_tf_token.doppler_config }} exists
+  delegate_to: localhost
+  become: false
+  command: >-
+    doppler configs get {{ proxmox_tf_token.doppler_config }}
+    -p {{ proxmox_doppler_project }}
+  register: proxmox_tf_doppler_config
+  changed_when: false
+  failed_when: false
+  no_log: true # keep any config detail out of the log
+  check_mode: false # read-only
+
+- name: Fail if the Doppler config {{ proxmox_tf_token.doppler_config }} is missing
+  assert:
+    that: proxmox_tf_doppler_config.rc == 0
+    fail_msg: >-
+      Doppler config {{ proxmox_doppler_project }}/{{ proxmox_tf_token.doppler_config }}
+      does not exist (or the Doppler token can't read it). Apply the foundation
+      stack first, which creates it, then rerun. Nothing was created for
+      the {{ proxmox_tf_token.id }} token.
+
 - name: List the Terraform user's tokens ({{ proxmox_tf_token.id }})
   command: "pveum user token list {{ proxmox_terraform_user }} --output-format json"
   register: proxmox_tf_tokens

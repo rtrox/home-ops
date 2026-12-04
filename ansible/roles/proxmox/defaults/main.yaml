@@ -19,10 +19,15 @@ proxmox_ssh_harden: true
 #              under the same key name so the generated provider reads it as is.
 #              On PVE 9 PVEAuditor includes VM.GuestAgent.Audit, which plans of
 #              agent-enabled VMs need.
+#   ci-apply   the custom role below (not Administrator), for CI applies of the
+#              proxmox stack, in hosts-at-home/ci-apply under the same key name.
+#              It also covers the ACME resources (plugin and certificate order),
+#              which need nothing beyond Sys.Audit and Sys.Modify.
 # `pveum acl modify` only adds entries: changing a token's role here later
 # leaves the old one in place, so remove it by hand (pveum acl delete).
-# hosts-at-home/ci must be a root config (a Doppler environment), not a branch
-# of prd, which would inherit prd's PVE_TERRAFORM_API_TOKEN.
+# hosts-at-home/ci and hosts-at-home/ci-apply must be root configs (Doppler
+# environments), not branches of prd, which would inherit prd's
+# PVE_TERRAFORM_API_TOKEN. foundation creates them; the play checks they exist.
 proxmox_terraform_user: terraform@pve
 proxmox_terraform_doppler_secret: PVE_TERRAFORM_API_TOKEN
 proxmox_doppler_project: hosts-at-home
@@ -34,6 +39,49 @@ proxmox_terraform_tokens:
   - id: ci-plan
     role: PVEAuditor
     doppler_config: ci
+  - id: ci-apply
+    role: "{{ proxmox_ci_apply_role.name }}"
+    doppler_config: ci-apply
+
+# Custom role for the ci-apply token (created or updated by
+# tasks/terraform-role.yaml; never deleted). Each privilege and the resource in
+# terraform/stacks/proxmox that needs it. Datastore.Allocate is deliberately
+# left out: it is what deleting a storage's content (the downloaded image file)
+# takes, so replacing or destroying that file is laptop-applied.
+proxmox_ci_apply_role:
+  name: TerraformCIApply
+  privs:
+    # proxmox_virtual_environment_vm (template and clones): create, clone, read
+    - VM.Allocate
+    - VM.Clone
+    - VM.Audit
+    - VM.PowerMgmt # started/on_boot handling, stop on the template
+    - VM.Config.CPU # cpu block
+    - VM.Config.Memory # memory block
+    - VM.Config.Disk # disk block, resize, import_from
+    - VM.Config.Network # network_device
+    - VM.Config.Cloudinit # initialization block
+    - VM.Config.CDROM # a clone re-adds the cloud-init drive, which PVE checks
+      # with both Cloudinit and CDROM (a 403 would leave a tainted VM)
+    - VM.Config.Options # name, description, tags, on_boot, agent
+    - VM.Config.HWType # machine (q35), bios, scsi_hardware, vga, operating_system
+    - VM.GuestAgent.Audit # reading agent-enabled VMs on refresh
+    # disks, cloud-init drive and the imported image on local / local-lvm
+    - Datastore.Audit
+    - Datastore.AllocateSpace
+    - Datastore.AllocateTemplate # proxmox_download_file (import content)
+    # the NIC's bridge (vmbr0); the provider also reads the bridge list
+    - SDN.Use
+    # node reads during plan
+    - Sys.Audit
+    # proxmox_download_file.debian13: the download-url call needs Sys.Audit and
+    # Sys.Modify (bpg/proxmox docs). Owner-accepted: the token is local-only.
+    # Also covers acme.tf: proxmox_acme_dns_plugin (GET and POST
+    # /cluster/acme/plugins need Sys.Modify on /) and proxmox_acme_certificate
+    # (/nodes/{node}/certificates/acme/certificate and the node config write
+    # need Sys.Modify), with nothing else needed. The ACME account itself is
+    # registered by Ansible (root@pam only).
+    - Sys.Modify
 
 # Let's Encrypt account. Only root@pam can create it (see tasks/acme.yaml).
 proxmox_acme_account_name: letsencrypt
