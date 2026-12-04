@@ -145,14 +145,18 @@ write tokens were removed, since nothing used them.
   ```sh
   BACKUP_DIR="$HOME/tofu-backups"; mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
   AGE_KEY="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
+  # Encrypt to the post-quantum identity alone (#2461): keys.txt also holds
+  # the classic one, and age refuses to mix the two kinds of recipient.
+  # Decrypting with keys.txt opens backups made with either.
+  AGE_PQ_KEY="$(dirname "$AGE_KEY")/pq.txt"
   STAMP=$(date +%Y%m%dT%H%M%S)
   doppler secrets download -p tf-at-home -c prd --no-file --format json \
     | jq '{R2_STATE_READONLY, R2_STATE_READWRITE, DOPPLER_TRUENAS_WRITE_TOKEN,
            DOPPLER_MINI_WRITE_TOKEN, DOPPLER_TF_WRITE_TOKEN, DOPPLER_TF_CI_WRITE_TOKEN}' \
-    | age --encrypt -i "$AGE_KEY" -o "$BACKUP_DIR/foundation-prd-$STAMP.json.age"
+    | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-prd-$STAMP.json.age"
   doppler secrets download -p tf-at-home -c ci --no-file --format json \
     | jq '{CLOUDFLARE_TERRAFORM_TOKEN, R2_STATE_READONLY}' \
-    | age --encrypt -i "$AGE_KEY" -o "$BACKUP_DIR/foundation-ci-$STAMP.json.age"
+    | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-ci-$STAMP.json.age"
   # Check: key names only, and none null.
   for f in "$BACKUP_DIR"/foundation-*-"$STAMP".json.age; do
     age -d -i "$AGE_KEY" "$f" | jq -r 'to_entries[] | "\(.key) set=\(.value != null)"'
