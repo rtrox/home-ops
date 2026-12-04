@@ -127,10 +127,13 @@ globals {
   # the Doppler project/key it is read from (config: prd on the laptop, ci or
   # ci-apply in CI, selected by the token).
   provider_env = {
-    # The B2 provider key `terraform-backblaze`, made by hand: every capability
-    # except bypassGovernance, so it can't delete Object Locked files. Its two
-    # rows mean provider_keys can't give a stack its own B2 key yet (it would
-    # put the same Doppler key in both variables).
+    # prd: the B2 provider key `terraform-backblaze`, made by hand: every
+    # capability except bypassGovernance (though its writeKeys could mint a key
+    # with it). ci: the hand-made read-only home-ops-ci-plan-readonly.
+    # ci-apply: foundation's home-ops-ci-apply-<date> (b2_keys.tf), bucket
+    # settings only, no key creation: only foundation (laptop-only) creates B2
+    # keys. Its two rows mean provider_keys can't give a stack its own B2 key
+    # yet (it would put the same Doppler key in both variables).
     backblaze = [
       { env = "B2_APPLICATION_KEY_ID", project = "tf-at-home", key = "BACKBLAZE_APPLICATION_KEY_ID" },
       { env = "B2_APPLICATION_KEY", project = "tf-at-home", key = "BACKBLAZE_APPLICATION_KEY" },

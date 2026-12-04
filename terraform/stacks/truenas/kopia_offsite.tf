@@ -9,9 +9,11 @@
 # days after it was hidden or overwritten, so anything a bad sync hides stays
 # recoverable for 30 days. No Object Lock.
 #
-# The job's key has no deleteFiles (rclone's b2 backend hides rather than
-# deletes unless --b2-hard-delete). A stolen job key can still hide every file;
-# that is recoverable for 30 days from the versions.
+# The B2 keys (the job's, with no deleteFiles: rclone's b2 backend hides rather
+# than deletes unless --b2-hard-delete; and a read-only restore key) are
+# foundation's (b2_keys.tf) since Dec 2026, as is the restore key's Doppler
+# secret: no stack CI applies creates B2 keys. A stolen job key can still hide
+# every file; that is recoverable for 30 days from the versions.
 module "kopia_offsite_store" {
   source = "../../modules/object-store"
 
@@ -24,14 +26,56 @@ module "kopia_offsite_store" {
       days_from_starting_to_canceling_unfinished_large_files = 7
     },
   ]
+}
 
-  keys = {
-    # The nightly job's: list, read and write, never delete.
-    "nas-rtrox-io-kopia-offsite" = { capabilities = ["listBuckets", "listFiles", "readFiles", "writeFiles"] }
-    # Read-only, for restores: nothing reads it day to day. Kept on purpose;
-    # don't remove it as unused.
-    "nas-rtrox-io-kopia-offsite-restore" = { capabilities = ["listBuckets", "listFiles", "readFiles"] }
+# The keys this stack made until Dec 2026, replaced by foundation's:
+# forgotten, not destroyed. The owner deletes `nas-rtrox-io-kopia-offsite` and
+# `nas-rtrox-io-kopia-offsite-restore` in the B2 web UI once the job runs on
+# the new key. A removed block can't name a module's resource instance, and
+# the module's resource block still exists, so each instance moves to a root
+# address first.
+moved {
+  from = module.kopia_offsite_store.b2_application_key.this["nas-rtrox-io-kopia-offsite"]
+  to   = b2_application_key.forget_kopia_offsite
+}
+
+moved {
+  from = module.kopia_offsite_store.b2_application_key.this["nas-rtrox-io-kopia-offsite-restore"]
+  to   = b2_application_key.forget_kopia_offsite_restore
+}
+
+removed {
+  from = b2_application_key.forget_kopia_offsite
+
+  lifecycle {
+    destroy = false
   }
+}
+
+removed {
+  from = b2_application_key.forget_kopia_offsite_restore
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+# KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET (hosts-at-home/prd) is foundation's
+# now (b2_keys.tf).
+removed {
+  from = doppler_secret.kopia_offsite_restore_bucket
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+# The job's B2 key, from foundation's KOPIA_OFFSITE_B2_KEY
+# ({application_key_id, application_key}; the real key in tf-at-home prd, ci
+# and ci-apply, since the plan compares KOPIA_OFFSITE's value, and min-ci,
+# which CI's plan token reads, holds it anyway).
+locals {
+  kopia_offsite_b2_key = jsondecode(var.kopia_offsite_b2_key)
 }
 
 # The job's read-only source key on the repository bucket. garage-store only
@@ -50,23 +94,26 @@ resource "garage_bucket_key" "kopia_offsite" {
 }
 
 # Read by cluster-apps/mini/terraform/kopia-offsite (ExternalSecret
-# kopia-offsite, through the doppler-ci store): the Garage source and the B2 destination, in one key since
-# the ESO Doppler provider ignores remoteRef.property. In min-ci, not min: CI
-# plans and applies this stack and holds no write token for min.
+# kopia-offsite, through the doppler-ci store): the Garage source and the B2
+# destination, in one key since the ESO Doppler provider ignores
+# remoteRef.property. In min-ci, not min: CI plans and applies this stack and
+# holds no write token for min. Written here, not in foundation, because the
+# Garage source key is this stack's; the B2 half comes from foundation.
 resource "doppler_secret" "kopia_offsite" {
   provider = doppler.k8s_at_home_min_ci
 
   lifecycle {
-    # The provider only knows a key's secret from its create (or an import
-    # with the secret): never write an empty key over a live secret.
+    # The garage provider only knows a key's secret from its create (or an
+    # import with the secret): never write an empty key over a live secret.
+    # Likewise a missing or malformed KOPIA_OFFSITE_B2_KEY.
     precondition {
       condition = (
         try(length(garage_key.kopia_offsite.access_key_id), 0) > 0 &&
         try(length(garage_key.kopia_offsite.secret_access_key), 0) > 0 &&
-        try(length(module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite"].application_key_id), 0) > 0 &&
-        try(length(module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite"].application_key), 0) > 0
+        try(length(local.kopia_offsite_b2_key.application_key_id), 0) > 0 &&
+        try(length(local.kopia_offsite_b2_key.application_key), 0) > 0
       )
-      error_message = "The Garage or B2 key for KOPIA_OFFSITE has no ID or secret in state; don't write it to Doppler."
+      error_message = "The Garage key or KOPIA_OFFSITE_B2_KEY has no ID or secret; don't write it to Doppler."
     }
   }
 
@@ -84,26 +131,11 @@ resource "doppler_secret" "kopia_offsite" {
       application_key    = garage_key.kopia_offsite.secret_access_key
     }
     dst = {
-      application_key_id = module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite"].application_key_id
-      application_key    = module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite"].application_key
+      application_key_id = local.kopia_offsite_b2_key.application_key_id
+      application_key    = local.kopia_offsite_b2_key.application_key
       bucket             = module.kopia_offsite_store.bucket.name
     }
   })
 
   depends_on = [garage_bucket_key.kopia_offsite]
-}
-
-# Nothing reads this one day to day; it's there for a restore, by hand.
-resource "doppler_secret" "kopia_offsite_restore_bucket" {
-  provider = doppler.hosts_at_home_prd
-
-  project = "hosts-at-home"
-  config  = "prd"
-  name    = "KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET"
-  value = jsonencode({
-    application_key_id = module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite-restore"].application_key_id
-    application_key    = module.kopia_offsite_store.keys["nas-rtrox-io-kopia-offsite-restore"].application_key
-    endpoint           = module.kopia_offsite_store.bucket.endpoint
-    bucket             = module.kopia_offsite_store.bucket.name
-  })
 }

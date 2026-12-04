@@ -1,5 +1,18 @@
 # Volsync's daily restic backups to B2 (cluster-apps/components/volsync,
 # b2.yaml), one repository per app under <CLUSTER_NAME>/<app>.
+#
+# The key restic uses, and its Doppler secret VOLSYNC_BACKBLAZE_BUCKET, are
+# foundation's (b2_keys.tf) since Dec 2026: no stack CI applies creates B2
+# keys. That key has no deleteFiles, so restic's prune hides rather than
+# deletes, and the mini/ rule below removes hidden versions.
+#
+# Object Lock (compliance, 30 days): no key, the account key included, can
+# remove a version within 30 days of upload, and the lifecycle rules wait for
+# it. The owner turned the lock on by hand in the B2 web UI (Dec 2026): the
+# provider can only turn it on by replacing the bucket, which prevent_destroy
+# refuses, so this config matches what's there. Compliance retention can't be
+# shortened or lifted for files already uploaded, so think twice before
+# raising the period.
 module "volsync_store" {
   source = "../../../modules/object-store"
 
@@ -14,9 +27,10 @@ module "volsync_store" {
   #
   # WARNING: a new cluster named bitty or chongus would back up to bitty/ or
   # chongus/, and these rules would silently expire its backups within two
-  # days. Remove the matching rule BEFORE that cluster's first volsync run.
-  # Likewise, an empty CLUSTER_NAME in Doppler would make Mini write to /<app>,
-  # which the "/" rule expires: don't change CLUSTER_NAME while it exists.
+  # days (32, with the lock). Remove the matching rule BEFORE that cluster's
+  # first volsync run. Likewise, an empty CLUSTER_NAME in Doppler would make
+  # Mini write to /<app>, which the "/" rule expires: don't change CLUSTER_NAME
+  # while it exists.
   #
   # mini/ only gets delete-after-hiding: restic's prune "deletes" by hiding,
   # and without this B2 keeps every pruned chunk forever. Never give mini/ an
@@ -33,28 +47,39 @@ module "volsync_store" {
     { file_name_prefix = "mini/", days_from_hiding_to_deleting = 30, days_from_starting_to_canceling_unfinished_large_files = 7 },
   ]
 
-  # The default capabilities, as before the move (a rotation, not a change of
-  # access). restic needs list, read, write and delete; narrowing the rest is a
-  # follow-up.
-  keys = {
-    "k8s-mini-rtrox-io-volsync-store" = {}
+  file_lock = {
+    default_retention = {
+      mode     = "compliance"
+      duration = 30
+      unit     = "days"
+    }
   }
 }
 
-# Read by every app's ${APP}-volsync-b2 ExternalSecret (components/volsync).
-# The restic password isn't here: it's VOLSYNC_B2_RESTIC_PASSWORD, made by
-# hand in k8s-at-home/min and never in Terraform (migration P2-3), so no
-# apply can change the password every B2 repository is encrypted with.
-resource "doppler_secret" "volsync_bucket" {
-  provider = doppler.k8s_at_home_min
+# The key this stack made until Dec 2026 (the module's default capabilities,
+# deleteFiles included), replaced by foundation's: forgotten, not destroyed.
+# The owner deletes `k8s-mini-rtrox-io-volsync-store` in the B2 web UI once
+# volsync runs on the new key. A removed block can't name a module's resource
+# instance, and the module's resource block still exists, so the instance
+# moves to a root address first.
+moved {
+  from = module.volsync_store.b2_application_key.this["k8s-mini-rtrox-io-volsync-store"]
+  to   = b2_application_key.forget_volsync_store
+}
 
-  project = "k8s-at-home"
-  config  = "min"
-  name    = "VOLSYNC_BACKBLAZE_BUCKET"
-  value = jsonencode({
-    application_key_id = module.volsync_store.keys["k8s-mini-rtrox-io-volsync-store"].application_key_id
-    application_key    = module.volsync_store.keys["k8s-mini-rtrox-io-volsync-store"].application_key
-    endpoint           = module.volsync_store.bucket.endpoint
-    bucket             = module.volsync_store.bucket.name
-  })
+removed {
+  from = b2_application_key.forget_volsync_store
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+# VOLSYNC_BACKBLAZE_BUCKET is foundation's now (b2_keys.tf).
+removed {
+  from = doppler_secret.volsync_bucket
+
+  lifecycle {
+    destroy = false
+  }
 }

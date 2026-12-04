@@ -2,8 +2,10 @@
 
 What the two TrueNAS hosts need from outside themselves: their A records
 (`nas.rtrox.io`, `backup.rtrox.io`, from `inventory/hosts.yaml`) and the main
-TrueNAS's Cloud Sync bucket `nas-rtrox-io-truenas-backup-locked`, with its key in
-Doppler `hosts-at-home/prd` (`TRUENAS_BACKUP_BUCKET`). Moved from
+TrueNAS's Cloud Sync bucket `nas-rtrox-io-truenas-backup-locked` and task.
+The bucket's key, and its copy in Doppler `hosts-at-home/prd`
+(`TRUENAS_BACKUP_BUCKET`), are `foundation`'s since Dec 2026 (see
+"Credentials"), as are the Kopia off-site keys. Moved from
 terraform-record's `cloudflare` and `backblaze` stacks in migration P2-5.
 The hosts' ACME DNS-01 tokens (`TRUENAS_CLOUDFLARE_TOKEN`,
 `TRUENAS_BACKUP_CLOUDFLARE_TOKEN`) live in `foundation`
@@ -21,9 +23,18 @@ drift nightly, with the shared state passphrase (see "In CI" below).
 
 `module.nas_backup_locked_bucket` has Object Lock (governance, 45 days) and a
 Cloud Sync key that can't delete, so a leaked key can't destroy the copy. That's what
-lets this stack's state, which holds the key, be read by CI. `cloud_sync.tf`
-writes the key to TrueNAS and manages task 1 (Remote Encryption stays in the
-UI; see that file).
+lets this stack's state, which holds the key, be read by CI. The key is
+`foundation`'s (`nas-rtrox-io-truenas-backup-locked-2026-12`, `b2_keys.tf`);
+`cloud_sync.tf` reads it from `TRUENAS_BACKUP_B2_KEY`, writes it to TrueNAS
+and manages task 1 (Remote Encryption stays in the UI; see that file).
+
+**Follow-up: compliance.** Governance retention can be lifted by a key with
+`bypassGovernance`, and any key with `writeKeys` can mint one (tested Dec 3,
+2026). The CNPG off-site bucket moved to compliance in Dec 2026 and the
+volsync bucket got compliance; this one stays governance for now. Switching
+is an in-place update of the default retention (new uploads only), once the
+owner is sure 45 days of compliance is what they want: it can't be shortened
+afterwards.
 
 It replaced `nas-rtrox-io-truenas-backup` in phase 4: a server-side copy
 (rclone, B2 to B2), Cloud Sync switched over, then the old key destroyed and
@@ -408,7 +419,9 @@ or under half the size of the copy, and bounds how many files one run may hide
 (about 10% of the copy, at least 100). Doppler `KOPIA_OFFSITE`
 (`k8s-at-home/min-ci`, read through the `doppler-ci` store, since CI applies
 this stack and holds no write token for `min`) holds both sides; a
-healthchecks.io check watches it.
+healthchecks.io check watches it. This stack writes it: the Garage source key
+is its own, the B2 destination key is `foundation`'s
+(`nas-rtrox-io-kopia-offsite-2026-12`, read from `KOPIA_OFFSITE_B2_KEY`).
 
 It is a sync, because Kopia maintenance deletes unused pack files and the copy
 follows. The bucket has no age-based rule (pack files stay live for years), and
@@ -430,7 +443,7 @@ run the job once by hand with a higher limit. A first seed that runs past the
 the missed success ping alerts.
 
 **Restore:** the read-only key is `KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET`
-(`hosts-at-home/prd`). Use `rclone copy` with rclone's native b2 backend (the
+(`hosts-at-home/prd`, written by `foundation`). Use `rclone copy` with rclone's native b2 backend (the
 key ID as `account`, the key as `key`) from the B2 bucket back into the Garage
 `kopia` bucket (or a new bucket), then point Kopia at Garage as usual
 (`repository connect s3`, step 5 above).
@@ -498,12 +511,14 @@ labelled by ID (`--smartctl.scan-device-type=by-id`), so a reboot that swaps
 
 ## Rotating a credential
 
-The Cloud Sync B2 key is written to TrueNAS by this stack (`cloud_sync.tf`):
-to rotate it, add a second key under `module.nas_backup_locked_bucket`'s
-`keys` and point `local.nas_backup_key` at it. One apply replaces the TrueNAS
-credential (the new one is created first, the task moves to it, then the old
-one goes; it's named after the key ID, so names don't clash), and a later one
-removes the old key. Editing the key by hand in TrueNAS isn't noticed: the
+The Cloud Sync B2 key is written to TrueNAS by this stack (`cloud_sync.tf`),
+but made by `foundation`: to rotate it, add a second entry with a new date
+suffix to `foundation`'s `local.b2_consumer_keys` and point the
+`TRUENAS_BACKUP_B2_KEY` and `TRUENAS_BACKUP_BUCKET` entries at it (laptop
+apply). Then this stack's next apply replaces the TrueNAS credential (the new
+one is created first, the task moves to it, then the old one goes; it's named
+after the key ID, so names don't clash). A later `foundation` apply removes
+the old key. Editing the key by hand in TrueNAS isn't noticed: the
 credential is only compared by key ID (`cloud_sync.tf`). The rest of this
 section covers the ACME tokens, which still reach TrueNAS by hand.
 
@@ -534,15 +549,26 @@ blocks can carry them into it.
 | Provider | Key | Can |
 | --- | --- | --- |
 | Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` (foundation's `truenas_token.tf`) | Zone Read and DNS Write on rtrox.io |
-| B2 | the shared provider key | everything but `bypassGovernance`; `writeKeys` is account-wide in B2, so no narrower key can create this bucket's keys |
+| B2 | the shared provider key (the account key `terraform-backblaze`, made by hand) | everything but `bypassGovernance`. Since Dec 2026 this stack only manages its buckets' settings (no keys), so CI applies with a narrower key (below) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN` | read and write `hosts-at-home/prd` |
 | TrueNAS | `TRUENAS_API_KEY`, `TRUENAS_USERNAME` | the full API key (user terraform, Local Administrator) and its username |
 | Garage | `GARAGE_ADMIN_TOKEN` (`tf-at-home/prd`, made by hand) | the `terraform-apply` admin token, scope `*`: every bucket and key |
 
-Not a provider credential: `CLOUDFLARE_KOPIA_ACME_TOKEN` (foundation's
-`kopia_acme_token.tf`, the sensitive variable `kopia_acme_cloudflare_token`),
-the DNS-01 token that goes into the NAS ingress app's compose for Traefik. It
-has Zone Read and DNS Write on rtrox.io.
+Not provider credentials (sensitive variables, `secret_vars` in
+`stack.tm.hcl`, all made by `foundation`):
+
+| Key | Variable | What |
+| --- | --- | --- |
+| `CLOUDFLARE_KOPIA_ACME_TOKEN` (`kopia_acme_token.tf`) | `kopia_acme_cloudflare_token` | the DNS-01 token that goes into the NAS ingress app's compose for Traefik: Zone Read and DNS Write on rtrox.io |
+| `KOPIA_OFFSITE_B2_KEY` (`b2_keys.tf`) | `kopia_offsite_b2_key` | `{application_key_id, application_key}` of `nas-rtrox-io-kopia-offsite-2026-12` (list, read, write; no delete), written into `KOPIA_OFFSITE` |
+| `TRUENAS_BACKUP_B2_KEY` (`b2_keys.tf`) | `truenas_backup_b2_key` | the same shape for `nas-rtrox-io-truenas-backup-locked-2026-12` (list, read, write; no delete; a legacy v1 key), written to TrueNAS |
+
+No stack CI applies creates B2 keys (owner's rule, Dec 2026): a key with
+`writeKeys` can mint keys with any capability it lacks, `bypassGovernance`
+and `deleteFiles` included, so it's as good as the master key. Until Dec 2026
+this stack made these keys itself; they were forgotten (`removed`, never
+destroyed) and replaced (the cutover is in `clusters/mini`'s README, "B2
+keys").
 
 ## Known follow-ups
 
@@ -560,12 +586,28 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 | | Plans (`tf-at-home/ci`) | Applies (`ci-apply`) |
 | --- | --- | --- |
 | TrueNAS | `TRUENAS_API_KEY` and `TRUENAS_USERNAME`: user terraform-ro (Read-Only Administrator); its placeholder secrets don't drift (`cloud_sync.tf`); the Garage app's compose reads back unredacted (checked with `CI_KEYS` after the first apply) | the full key (a Doppler reference to `prd`) |
-| B2 | `home-ops-ci-plan-readonly`: list and read buckets, their settings and keys, no files | the account key (a reference to `prd`) |
+| B2 | `home-ops-ci-plan-readonly`: list and read buckets, their settings and keys, no files | `home-ops-ci-apply-2026-12` (foundation's `b2_keys.tf`, since Dec 2026; the account key before): `listBuckets`, `readBuckets`, `writeBuckets`, read and write bucket retentions and encryption, `listKeys`. No key, file or delete capability. Account-wide (see "B2 apply key") |
+| B2 keys handed on | `KOPIA_OFFSITE_B2_KEY` real (`KOPIA_OFFSITE` is in `min-ci`, which plan jobs read anyway); `TRUENAS_BACKUP_B2_KEY` with the real key ID and a placeholder key (plans compare the credential by key ID only; the real key is still in this stack's state, which PR jobs can decrypt) | both real |
 | Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` = the read-only CI token (foundation's `truenas_ci.tf`) | the real token |
 | Garage | `GARAGE_ADMIN_TOKEN` = `ci-plan-readonly` (`GetBucketInfo`, `GetKeyInfo` only), made by hand | `GARAGE_ADMIN_TOKEN` = a same-project reference to `prd`'s `terraform-apply` token (full scope, made by hand) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN`, read on `hosts-at-home/prd` | read/write |
 | Kopia DNS-01 | `CLOUDFLARE_KOPIA_ACME_TOKEN`: the real token (it's in the compose, so plans must see the applied value) | the real token |
 
+- **B2 apply key:** account-wide, not limited to this stack's and
+  `clusters/mini`'s buckets: B2's capability docs say `writeBuckets` isn't
+  allowed on a bucket-restricted key (its application-key docs say it is;
+  untested), and `listKeys`, which the refresh before the Dec 2026 forgets
+  needed, is account-level only. **Residual risk, accepted:** a stolen copy
+  can, on any bucket in the account, add a lifecycle rule that hides and then
+  deletes every file a day later, or make the bucket public. Object Lock
+  holds in locked buckets (`k8s-rtrox-io-volsync-store` and
+  `k8s-mini-rtrox-io-cnpg-offsite` compliance; this stack's backup bucket,
+  `rtrox-tofu-state-history` and `k8s-mini-rtrox-io-secrets-backup`
+  governance) until each file's retention runs out. Unlocked buckets in
+  home-ops: `nas-rtrox-io-kopia-offsite` (its versions too would go within
+  about two days), plus any bucket outside home-ops. Narrowing it (bucket
+  restriction, dropping `listKeys` now the forgets are done) is a follow-up,
+  to test by creating such a key in the web UI first.
 - **Gate:** `tf-ci.sh`'s `TF_GATE_ON_CREATE` sends a plan that creates
   `truenas_cloud_sync` to `tofu-apply-gated` (a create would be unencrypted;
   see `cloud_sync.tf`). Don't approve one.
@@ -603,7 +645,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 - Test what CI's keys see from the laptop with `task tf:plan STACK=truenas
   CI_KEYS="BACKBLAZE_APPLICATION_KEY_ID BACKBLAZE_APPLICATION_KEY
   TRUENAS_API_KEY TRUENAS_USERNAME GARAGE_ADMIN_TOKEN CLOUDFLARE_TRUENAS_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN
-  CLOUDFLARE_KOPIA_ACME_TOKEN"`.
+  CLOUDFLARE_KOPIA_ACME_TOKEN KOPIA_OFFSITE_B2_KEY TRUENAS_BACKUP_B2_KEY"`.
 
 **The state's re-encryption** (once, before the merge that tagged it
 `ci-apply`), from that branch, where `task tf:*` already picks the shared

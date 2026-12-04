@@ -22,6 +22,14 @@ variable "kopia_acme_cloudflare_token" {
   sensitive = true
   type      = string
 }
+variable "kopia_offsite_b2_key" {
+  sensitive = true
+  type      = string
+}
+variable "truenas_backup_b2_key" {
+  sensitive = true
+  type      = string
+}
 provider "cloudflare" {
 }
 provider "b2" {
