@@ -9,6 +9,12 @@
 # The names and the address are the public records' own locals, so the two
 # zones can't drift. A Knot outage fails this stack's plans (README, "Internal
 # zone").
+#
+# Single writer: a name in the internal zone belongs to exactly one stack.
+# hashicorp/dns 3.6.2's creates are additive (an update inserts and never
+# replaces the RRset), so two stacks writing one name would silently merge their
+# addresses and then flap.
+
 locals {
   internal_zone = "rtrox.io."
   internal_ttl  = 300 # as the dns stack's internal records

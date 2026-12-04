@@ -153,6 +153,7 @@ with read-only credentials from `tf-at-home/ci`, and applies it with
 | B2 | `BACKBLAZE_APPLICATION_KEY_ID`/`_KEY`: the hand-made read-only `home-ops-ci-plan-readonly` (list and read buckets, their settings and keys, no files), which truenas's plans already use | foundation's `home-ops-ci-apply-2026-12` (`b2_keys.tf`): bucket settings only, no key, file or delete capability; done in foundation. This stack makes no B2 keys any more (see "B2 keys") |
 | Doppler | `DOPPLER_MINI_WRITE_TOKEN`, a read token on `k8s-at-home/min`; done in foundation | the same key, a read/write token on `min`; done in foundation |
 | Garage | `GARAGE_ADMIN_TOKEN` in `tf-at-home/ci`: the read-only scoped admin token the `truenas` stack's plans already use (`GetBucketInfo`, `GetKeyInfo`; see that README), and the runner able to reach the admin API through the NAS ingress (#2438) | `GARAGE_ADMIN_TOKEN` in `ci-apply`: a same-project reference to `prd`'s full-scope token (it can create and delete buckets and keys) |
+| Knot (internal zone) | `DNS_UPDATE_KEY*`: the `tf-plan.` TSIG key (`ci`; signed queries only, from the runner), for plans and drift | the `tf-apply.` key (`ci-apply`), for applies |
 
 **Doppler: `k8s-at-home/min`.** This stack writes to `min`, which holds every
 mini app's secrets, so every PR plan job can read them through the read token

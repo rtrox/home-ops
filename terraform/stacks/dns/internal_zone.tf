@@ -12,6 +12,9 @@
 #                   ztnet), the apex, and the names under records_rtrox_io
 #                   (mail, verification, DKIM, DMARC, Bluesky). See the README
 #                   for the list.
+#   truenas         the NAS's service names (*.nas: kopia, s3, garage-admin,
+#                   metrics), truenas/internal_records.tf.
+#   clusters/mini   mini (the API name), clusters/mini/internal_records.tf.
 #   external-dns    every Kubernetes route's hostname and its registry TXT
 #                   records (a later PR), except the apex: the Bluesky route is
 #                   rtrox.io, so the internal external-dns must skip it (the

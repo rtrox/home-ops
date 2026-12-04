@@ -145,7 +145,7 @@ Kopia's bucket is in `kopia.tf`; mini's buckets are in `clusters/mini`.
   is new (or restored from an older snapshot). So: `task tf:apply STACK=truenas
   -- -target=truenas_app.garage`, wait until
   `https://garage-admin.nas.rtrox.io/health` answers (the nas-ingress app must be up), make both tokens again (see
-  above), update the three Doppler entries, then a plain apply. The module
+  above), update the three Doppler entries, then an apply with `-exclude=dns_a_record_set.internal_nas` (or let CI apply). The module
   `depends_on` the app, so within one apply the bucket waits for the app's
   update, but not for the daemon to be listening again: if a bucket call
   fails on a restart, re-run the apply (it's idempotent). With the NAS down,
@@ -611,6 +611,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 | Garage | `GARAGE_ADMIN_TOKEN` = `ci-plan-readonly` (`GetBucketInfo`, `GetKeyInfo` only), made by hand | `GARAGE_ADMIN_TOKEN` = a same-project reference to `prd`'s `terraform-apply` token (full scope, made by hand) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN`, read on `hosts-at-home/prd` | read/write |
 | Kopia DNS-01 | `CLOUDFLARE_KOPIA_ACME_TOKEN`: the real token (it's in the compose, so plans must see the applied value) | the real token |
+| Knot (internal zone) | `DNS_UPDATE_KEY*`: the `tf-plan.` TSIG key (`ci`; signed queries only, from the runner), for plans and drift | the `tf-apply.` key (`ci-apply`), for applies |
 
 - **B2 apply key:** account-wide, not limited to this stack's and
   `clusters/mini`'s buckets: B2's capability docs say `writeBuckets` isn't
@@ -664,7 +665,10 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 - Test what CI's keys see from the laptop with `task tf:plan STACK=truenas
   CI_KEYS="BACKBLAZE_APPLICATION_KEY_ID BACKBLAZE_APPLICATION_KEY
   TRUENAS_API_KEY TRUENAS_USERNAME GARAGE_ADMIN_TOKEN CLOUDFLARE_TRUENAS_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN
-  CLOUDFLARE_KOPIA_ACME_TOKEN KOPIA_OFFSITE_B2_KEY TRUENAS_BACKUP_B2_KEY"`.
+  CLOUDFLARE_KOPIA_ACME_TOKEN KOPIA_OFFSITE_B2_KEY TRUENAS_BACKUP_B2_KEY"
+  -- -exclude=dns_a_record_set.internal_nas`. `DNS_UPDATE_*` can't usefully go in
+  `CI_KEYS`: the laptop isn't in Knot's ACL, so signed queries get NOTAUTH
+  whichever key signs them.
 
 **The state's re-encryption** (once, historical: since the `dns` provider
 joined, each `task tf:*` below would also need
