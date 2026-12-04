@@ -661,8 +661,9 @@ The internal zone `rtrox.io` is served by a hidden Knot primary on a Proxmox VM
 (`knot-primary.rtrox.io`, 172.21.99.5), configured by an Ansible Knot role.
 foundation mints four TSIG keys (HMAC-SHA256, 32 random bytes each, from
 `random_bytes`) and writes each to the Doppler config its consumer reads. Only
-this stack makes credentials; the `dns` stack (ci-apply) and the cluster only
-read them.
+this stack makes credentials; the `dns` stack (ci-apply), Ansible and the
+cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
+(their read/write tokens), as before.
 
 | Knot key name | Rights (Knot ACL, the Ansible Knot role) | Written to | Read by |
 | --- | --- | --- | --- |
