@@ -223,7 +223,7 @@ tf-at-home:
   CLOUDFLARE_TERRAFORM_TOKEN:
     what: "Cloudflare token for stacks without their own (read-only in ci)"
     written_by: "foundation in ci; by hand in prd"
-    read_by: "foundation, proxmox"
+    read_by: "foundation"
   CLOUDFLARE_TRUENAS_TOKEN:
     what: "The truenas stack's Cloudflare token: the real token in prd and ci-apply; the shared read-only CI token in ci"
     written_by: "foundation"

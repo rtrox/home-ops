@@ -4,37 +4,60 @@ name: terraform-apply
 
 # Merging to main re-plans and applies, in stack order. Opt-in per stack: only
 # stacks tagged `ci-apply` in their stack.tm.hcl are applied; `laptop-only`
-# and `ci-skip` stacks never are. Gating is dynamic: a stack applies straight after merge in
-# the `tofu-apply` Environment (no reviewers), unless its post-merge plan has
-# any destroy, replace or forget, in which case its apply job waits for owner
-# approval in `tofu-apply-gated`. The plan job decides (tf_plan_gate, from
-# `tofu show -json` of the saved plan, failing closed) and the apply job
-# re-checks its own re-plan. Shared bash: .github/scripts/tf-ci.sh.
+# and `ci-skip` stacks never are. Gating: a stack applies straight after merge
+# in the `tofu-apply` Environment (no reviewers), unless (a) its post-merge
+# plan has any destroy, replace or forget, or a create of a type in
+# TF_GATE_ON_CREATE (tf_plan_gate, from `tofu show -json` of the saved plan,
+# failing closed), or (b) tf_stack_gated: the stack is tagged `ci-apply-gated`
+# or gets the Proxmox credential (a hosts-at-home row in its
+# _provider_env.json), so ANY change waits (proxmox), in which case its apply job waits for owner
+# approval in `tofu-apply-gated`. The plan jobs decide and the apply job
+# re-checks its own re-plan and tf_stack_gated. The tag is read at the pushed
+# commit AND at `github.event.before`, so a push that removes it is still gated
+# (and the credential rule holds without the tag); an unknown `before` (workflow_dispatch, force-push) gates every stack.
+# Shared bash: .github/scripts/tf-ci.sh, .github/scripts/tf-apply-plan.sh.
+#
+# Runner guard. CI never applies a change to the runner's own VM
+# (proxmox_virtual_environment_vm.vm["runner"]): it would reboot the VM that
+# runs the apply. tf_plan_touches_runner refuses such a plan (or one whose JSON
+# can't be read) in the plan jobs and again in the apply job; apply it from the
+# laptop.
 #
 # home-ops is public, so artifacts and logs are readable. Nothing here uploads
 # or prints a plan: init, plan and apply write to files that are never
 # printed, and the job summary holds only resource headers and counts.
 #
 # Approve what you saw:
-#   1. `plan` (no Environment, read-only credentials) plans each changed
-#      ci-apply stack and shows the headers and counts in its job summary. That
-#      summary is what the approver reviews. It outputs a hash of each stack's
-#      summary lines.
+#   1. Two plan jobs plan every ci-apply stack and show the headers and counts
+#      in their job summaries. That is what the approver reviews. Each outputs a
+#      hash of each stack's summary lines, and `announce` merges their results
+#      (comment lines, and the matrix in stack run order but with the gated
+#      stacks after the ungated ones, so a pending approval, e.g. proxmox's,
+#      doesn't hold up the stacks that apply straight away).
+#        `plan`       read-only credentials, no Environment: the stacks WITHOUT
+#                     ci-plan-exclude.txt.
+#        `plan-full`  the stacks WITH ci-plan-exclude.txt (proxmox: its ACME
+#                     plugin needs Sys.Modify to read, which the read-only
+#                     token must never have). It is bound to the `tofu-apply`
+#                     Environment (no reviewers) to read CI_DOPPLER_TF_APPLY
+#                     and plans the stack IN FULL, no excludes; plan only.
+#      Both are read-only in effect. PR plans (terraform-plan) and nightly
+#      drift keep the excludes, with the read-only tokens.
 #   2. `apply` runs one matrix job per stack, strictly in stack order
 #      (max-parallel 1). Each job waits on its Environment, then
 #      re-plans to a local file with the read-write credentials, recomputes the
 #      hash, and refuses to apply if it differs from step 1's. Otherwise it
 #      applies that saved plan file and prints only success or failure and the
-#      counts. The plan file never leaves the runner.
-# A stack with ci-plan-exclude.txt is not applied (the plan would be partial);
-# the plan job fails for it. Plan and apply such a stack from the laptop.
+#      counts. The plan file never leaves the runner. A job waiting for
+#      approval (proxmox) holds the run (max-parallel 1) and the concurrency
+#      group, so later pushes queue behind it.
 #
 # PR comment. All commenting runs on GitHub-hosted runners (ubuntu-latest),
 # never on the self-hosted ones that hold credentials, so those jobs have no
-# `pull-requests: write`. The plan job only emits the per-stack lines (counts
+# `pull-requests: write`. The plan jobs only emit the per-stack lines (counts
 # only: waiting for approval in `tofu-apply-gated` with the gate reason,
 # applying now in `tofu-apply`, no changes) and a plan outcome. `announce`
-# finds the merged PR and posts them as one sticky comment (header
+# merges both jobs' results, finds the merged PR and posts them as one sticky comment (header
 # `terraform-apply`, separate from terraform-plan's), in parallel with the
 # applies. Each apply job uploads its one outcome line (the `Apply complete!`
 # counts, or failed / refused) as a tiny artifact; `report` then rebuilds the
@@ -52,7 +75,7 @@ name: terraform-apply
 #
 # Credentials. The read-only plan job uses the same tokens as terraform-plan
 # (CI_DOPPLER_TF_READ / CI_DOPPLER_HOSTS_READ, in the runner's environment).
-# The apply jobs read the Doppler config tf-at-home/ci-apply with a service
+# The apply jobs and `plan-full` read the Doppler config tf-at-home/ci-apply with a service
 # token stored as the Environment secret CI_DOPPLER_TF_APPLY on BOTH
 # Environments (never a repo secret). Keys expected there:
 #   R2_STATE_READWRITE        JSON {access_key_id, secret_access_key, endpoint}
@@ -60,8 +83,10 @@ name: terraform-apply
 #   TOFU_STATE_PASSPHRASE     same name as in tf-at-home/ci
 #   DOPPLER_HOSTS_TOKEN       optional: token for hosts-at-home/ci-apply, for
 #                             stacks using the proxmox provider (its API token
-#                             is read from there)
-#   CLOUDFLARE_TERRAFORM_TOKEN, DOPPLER_*_WRITE_TOKEN, ...
+#                             PVE_TERRAFORM_API_TOKEN, role TerraformCIApply,
+#                             is read from there; first used by proxmox's
+#                             move to ci-apply)
+#   DOPPLER_*_WRITE_TOKEN, ...
 #                             per-provider tokens, added as stacks opt in; the
 #                             names match _provider_env.json, generated from
 #                             globals in terraform/terramate.tm.hcl
@@ -75,7 +100,7 @@ name: terraform-apply
 # stacks whose plan has changes are applied. A stack whose plan failed is never
 # applied (it is not in the matrix), but it does not stop the others: one stack's
 # outage (pocket-id, Doppler) must not hold up the rest. The run still ends red
-# (the plan job fails), and a later stack applies even if an earlier one failed
+# (a plan job fails), and a later stack applies even if an earlier one failed
 # or its approval was rejected (fail-fast is off).
 on:
   push:
@@ -86,6 +111,7 @@ on:
       - "cluster-apps/**/infra.yaml"
       - ".github/workflows/terraform-apply.yaml"
       - ".github/scripts/tf-ci.sh"
+      - ".github/scripts/tf-apply-plan.sh"
   workflow_dispatch:
 
 permissions:
@@ -127,120 +153,58 @@ jobs:
 
       - name: Plan changed stacks
         id: plan
+        env:
+          MODE: readonly
+          BEFORE: ${{ github.event.before }}
+        run: .github/scripts/tf-apply-plan.sh
+
+  # Stacks with ci-plan-exclude.txt (proxmox): the read-only token above can't
+  # read the excluded resources, so these are planned IN FULL here, with the
+  # ci-apply credentials, in the tofu-apply Environment (no reviewers) that
+  # holds CI_DOPPLER_TF_APPLY. Plan only (-lock=false); nothing is applied.
+  plan-full:
+    name: Plan changed ci-apply stacks (full, ci-apply credentials)
+    if: ${{ github.repository == 'rtrox/home-ops' }}
+    runs-on: [self-hosted, home-ops, tofu]
+    environment:
+      name: tofu-apply
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      plan_outcome: ${{ steps.plan.outputs.plan_outcome }}
+      lines: ${{ steps.plan.outputs.lines }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false
+          install_args: aqua:astral-sh/uv aqua:opentofu/opentofu aqua:terramate-io/terramate aqua:jqlang/jq
+
+      - name: Read credentials
+        env:
+          CI_DOPPLER_TF_APPLY: ${{ secrets.CI_DOPPLER_TF_APPLY }}
         run: |
-          set -uo pipefail
-          umask 077
-          root=$PWD
-          source "$root/.github/scripts/tf-ci.sh"
-          out=$RUNNER_TEMP/plan
-          mkdir -p "$out"
-          # The saved plan and its JSON never outlive the step, whatever path
-          # leaves the loop.
-          summary=$GITHUB_STEP_SUMMARY
-          lines=$RUNNER_TEMP/apply-lines.md
-          : >"$lines"
-          # On every exit: drop the plan files, then emit the public-safe
-          # outputs (the comment lines, counts only, and the outcome).
-          emit_outputs() {
-            local st=$?
-            rm -rf "$out"
-            {
-              if [ "$st" -eq 0 ]; then echo "plan_outcome=success"; else echo "plan_outcome=failed"; fi
-              echo "lines<<TF_LINES_EOF"
-              if [ -f "$lines" ]; then cat "$lines"; fi
-              echo "TF_LINES_EOF"
-            } >> "$GITHUB_OUTPUT"
-            rm -f "$lines"
-          }
-          trap emit_outputs EXIT
-          failed=false
-          matrix='[]'
+          set -euo pipefail
+          source .github/scripts/tf-ci.sh
+          tf_read_credentials "$CI_DOPPLER_TF_APPLY" R2_STATE_READWRITE -DOPPLER_HOSTS_TOKEN
 
-          # Every ci-apply stack is planned on every push, not just the changed
-          # ones: a skipped run, a failed plan or a rejected approval is
-          # retried by the next push. Only stacks whose plan has changes (exit
-          # code 2) reach the matrix. --run-order gives the apply order.
-          cd terraform
-          tf_list stacks --tags ci-apply --no-tags laptop-only,ci-skip || exit 1
-          # The `gated` tag no longer exists (gating comes from the plan). A
-          # stack still carrying it was written for the old rule: fail loudly.
-          tf_list legacy --tags gated || exit 1
-          if [ ${#legacy[@]} -gt 0 ]; then
-            echo "::error::stack(s) still carry the removed 'gated' tag (gating is now decided from the plan): ${legacy[*]}. Remove the tag."
-            exit 1
-          fi
-          echo "Stacks to plan:"
-          printf '%s\n' "${stacks[@]:-none}"
-
-          {
-            echo "### Terraform apply: plan"
-            echo
-            echo "Commit \`${GITHUB_SHA::7}\`. Resource headers and counts only. Approve the apply jobs only if this is what you expect."
-          } >> "$summary"
-
-          if [ ${#stacks[@]} -eq 0 ]; then
-            printf '\nNo ci-apply stacks.\n' >> "$summary"
-            echo "matrix=[]" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          fail_step() {
-            failed=true
-            tf_comment_line "$1" "plan failed" "not applied; see the run" >> "$lines"
-            printf '\n#### `%s`\n\nFailed at step: **%s**. See the job log (the plan itself is not printed).\n' "$1" "$2" >> "$summary"
-          }
-
-          for stack in "${stacks[@]}"; do
-            echo "::group::$stack"
-            cd "$root/terraform/$stack"
-            if [ -f ci-plan-exclude.txt ]; then
-              fail_step "$stack" "refused: ci-plan-exclude.txt makes the plan partial, so CI will not apply this stack"
-              echo "::endgroup::"; continue
-            fi
-            if ! tf_export_provider_env; then fail_step "$stack" "provider credentials"; echo "::endgroup::"; continue; fi
-            if ! tofu init -input=false -lockfile=readonly -no-color >"$out/init.log" 2>&1; then fail_step "$stack" "tofu init"; echo "::endgroup::"; continue; fi
-            rm -f "$out/tfplan" "$out/plan.json"
-            # The step shell is `bash -e`: a bare plan exiting 2 (changes) would end the step.
-            rc=0
-            tofu plan -lock=false -no-color -input=false -detailed-exitcode -out="$out/tfplan" >"$out/plan.log" 2>&1 || rc=$?
-            case $rc in 0|2) ;; *) fail_step "$stack" "tofu plan"; echo "::endgroup::"; continue ;; esac
-            EXCLUDES=()
-            tf_summary_block "$stack" "$out/plan.log" >> "$summary"
-            if [ $rc -eq 0 ]; then tf_comment_line "$stack" "no changes" >> "$lines"; fi
-            if [ $rc -eq 2 ]; then
-              # A plan with changes must show a totals line, or the summary
-              # and its hash would be blind to what is being applied.
-              if [ -z "$(tf_summary_totals "$out/plan.log")" ]; then fail_step "$stack" "plan has changes but no summary line; refusing"; echo "::endgroup::"; continue; fi
-              # Gate on the plan itself. The JSON goes to a file and is never
-              # printed; a failure to produce it leaves the file empty, which
-              # tf_plan_gate treats as gated (fail closed).
-              tofu show -json -no-color "$out/tfplan" >"$out/plan.json" 2>/dev/null || : >"$out/plan.json"
-              if reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then
-                is_gated=true
-                tf_comment_line "$stack" "waiting for approval" "in tofu-apply-gated: $reason" tofu-apply-gated >> "$lines"
-                printf '\n> [!IMPORTANT]\n> **Waiting for approval** in `tofu-apply-gated`: %s.\n' "$reason" >> "$summary"
-              else
-                is_gated=false
-                tf_comment_line "$stack" "applying now" "in tofu-apply (nothing that needs approval)" tofu-apply >> "$lines"
-                printf '\nNothing that needs approval (no destroys, replaces, forgets or creates of a type in TF_GATE_ON_CREATE): applies straight away in `tofu-apply`.\n' >> "$summary"
-              fi
-              matrix=$(jq -c --arg stack "$stack" --argjson gated "$is_gated" --arg hash "$(tf_summary_hash "$out/plan.log")" \
-                '. + [{stack: $stack, gated: $gated, hash: $hash}]' <<<"$matrix")
-            fi
-            rm -f "$out/plan.log" "$out/init.log" "$out/tfplan" "$out/plan.json"
-            echo "::endgroup::"
-          done
-
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          if [ "$failed" = true ]; then
-            echo "At least one stack failed to plan; it is not applied (the others are applied, if their plans were fine)."
-            exit 1
-          fi
+      - name: Plan changed stacks
+        id: plan
+        env:
+          MODE: full
+          BEFORE: ${{ github.event.before }}
+        run: .github/scripts/tf-apply-plan.sh
 
   announce:
     name: Announce on the PR
-    needs: plan
-    if: ${{ !cancelled() && needs.plan.result != 'skipped' }}
+    needs: [plan, plan-full]
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' && needs['plan-full'].result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -249,7 +213,43 @@ jobs:
     outputs:
       pr_number: ${{ steps.pr.outputs.pr_number }}
       pr_url: ${{ steps.pr.outputs.pr_url }}
+      matrix: ${{ steps.merge.outputs.matrix }}
+      lines: ${{ steps.merge.outputs.lines }}
+      plans_ok: ${{ steps.merge.outputs.plans_ok }}
     steps:
+      # Merge the two plan jobs' results: the apply matrix in stack run order
+      # (idx), the comment lines, and whether both plan jobs fully succeeded.
+      # Not continue-on-error: if this fails, apply is skipped (fail closed).
+      # A plan job that crashed before deciding has an empty matrix output;
+      # its stacks are not applied, and plans_ok is false.
+      - name: Merge the plan results
+        id: merge
+        env:
+          M1: ${{ needs.plan.outputs.matrix }}
+          M2: ${{ needs['plan-full'].outputs.matrix }}
+          L1: ${{ needs.plan.outputs.lines }}
+          L2: ${{ needs['plan-full'].outputs.lines }}
+          O1: ${{ needs.plan.outputs.plan_outcome }}
+          O2: ${{ needs['plan-full'].outputs.plan_outcome }}
+          R1: ${{ needs.plan.result }}
+          R2: ${{ needs['plan-full'].result }}
+        run: |
+          set -euo pipefail
+          matrix=$(jq -cs 'if all(.[]; type == "array") then add | sort_by([.gated, .idx]) else error end' <<<"${M1:-[]}"$'\n'"${M2:-[]}")
+          ok=true
+          for v in "$O1" "$O2" "$R1" "$R2"; do
+            if [ "$v" != success ]; then ok=false; fi
+          done
+          # A crashed plan job leaves no matrix output at all.
+          if [ -z "$M1" ] || [ -z "$M2" ]; then ok=false; fi
+          {
+            echo "matrix=$matrix"
+            echo "plans_ok=$ok"
+            echo "lines<<TF_LINES_EOF"
+            printf '%s\n%s\n' "$L1" "$L2" | sed '/^$/d'
+            echo "TF_LINES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Find the merged PR
         id: pr
         if: ${{ github.event_name == 'push' }}
@@ -274,21 +274,20 @@ jobs:
         id: comment
         if: ${{ steps.pr.outputs.pr_number != '' }}
         env:
-          PLAN_OUTCOME: ${{ needs.plan.outputs.plan_outcome }}
-          PLAN_RESULT: ${{ needs.plan.result }}
-          PLAN_LINES: ${{ needs.plan.outputs.lines }}
+          PLANS_OK: ${{ steps.merge.outputs.plans_ok }}
+          PLAN_LINES: ${{ steps.merge.outputs.lines }}
         run: |
           set -uo pipefail
           body=$RUNNER_TEMP/announce.md
           {
             printf '### Terraform apply\n\nCommit `%s`. Counts and results only; the plan is not printed.\n\n' "${GITHUB_SHA::7}"
-            if [ "$PLAN_OUTCOME" != success ] || [ "$PLAN_RESULT" != success ]; then
-              printf '**At least one stack failed to plan and was not applied** (the others are applied if their plans were fine).\n\n'
+            if [ "$PLANS_OK" != true ]; then
+              printf '**At least one stack failed to plan or was refused and was not applied** (the others are applied if their plans were fine).\n\n'
             fi
             printf '%s\n' "$PLAN_LINES"
           } >"$body"
-          # Nothing to say when the plan succeeded and there are no stacks.
-          if [ "$PLAN_OUTCOME" = success ] && [ "$PLAN_RESULT" = success ] && [ -z "$PLAN_LINES" ]; then
+          # Nothing to say when the plans succeeded and there are no stacks.
+          if [ "$PLANS_OK" = true ] && [ -z "$PLAN_LINES" ]; then
             echo "::notice::no ci-apply stacks; not commenting"
           else
             echo "post=true" >> "$GITHUB_OUTPUT"
@@ -307,12 +306,12 @@ jobs:
 
   apply:
     name: Apply ${{ matrix.stack }}
-    needs: [plan, announce]
+    needs: [plan, plan-full, announce]
     # Runs although the plan job failed: the matrix only holds stacks whose
     # plan succeeded, and a failed plan must not hold up the others. Fail
     # closed: a cancel stops it, and so does a failed announce or a missing
     # matrix (the plan job crashed before deciding).
-    if: ${{ !cancelled() && needs.announce.result == 'success' && needs.plan.outputs.matrix != '' && needs.plan.outputs.matrix != '[]' }}
+    if: ${{ !cancelled() && needs.announce.result == 'success' && needs.announce.outputs.matrix != '' && needs.announce.outputs.matrix != '[]' }}
     # One job per stack, in stack order. Gated stacks wait for approval.
     # `url` makes the deployment's "View deployment" go to the merged PR (the
     # run when announce found none or failed).
@@ -325,11 +324,12 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+        include: ${{ fromJSON(needs.announce.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install tools
@@ -351,6 +351,7 @@ jobs:
           STACK: ${{ matrix.stack }}
           EXPECTED_HASH: ${{ matrix.hash }}
           GATED: ${{ matrix.gated }}
+          BEFORE: ${{ github.event.before }}
           ENVNAME: ${{ matrix.gated && 'tofu-apply-gated' || 'tofu-apply' }}
         run: |
           set -uo pipefail
@@ -373,6 +374,16 @@ jobs:
             outcome "${2:-failed}" "(details in the run)"
             exit 1
           }
+
+          # A stack tagged ci-apply-gated (now or at the previous commit) never
+          # applies from the ungated Environment, whatever the plan job said.
+          # An undecided or failed check counts as gated.
+          cd "$root/terraform"
+          gate_rc=0
+          tf_stack_gated "$STACK" "$BEFORE" || gate_rc=$?
+          if [ "$gate_rc" -ne 1 ] && [ "$GATED" != true ]; then
+            stop "This stack always needs approval but this job ran without it. Not applying; re-run the workflow." refused
+          fi
 
           cd "$root/terraform/$STACK"
           tf_export_provider_env || stop "could not read the provider credentials"
@@ -399,6 +410,11 @@ jobs:
           # Re-check the gate on this plan: a destroy, replace or forget must
           # never apply from the ungated Environment, whatever the plan job said.
           tofu show -json -no-color "$out/tfplan" >"$out/plan.json" 2>/dev/null || : >"$out/plan.json"
+          # CI never applies a change to the runner's own VM: it would reboot
+          # the VM running this job. An unreadable plan counts as a change.
+          if tf_plan_touches_runner "$out/plan.json"; then
+            stop "The plan changes the runner's own VM (or could not be read). CI never applies that; apply it from the laptop." refused
+          fi
           if reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log") && [ "$GATED" != true ]; then
             stop "This plan needs approval ($reason) but this job ran without it. Not applying; re-run the workflow." refused
           fi
@@ -449,7 +465,7 @@ jobs:
 
   report:
     name: Report on the PR
-    needs: [plan, announce, apply]
+    needs: [announce, apply]
     if: ${{ !cancelled() && needs.announce.outputs.pr_number != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -473,10 +489,9 @@ jobs:
       - name: Build the comment
         id: comment
         env:
-          PLAN_OUTCOME: ${{ needs.plan.outputs.plan_outcome }}
-          PLAN_RESULT: ${{ needs.plan.result }}
-          PLAN_LINES: ${{ needs.plan.outputs.lines }}
-          MATRIX: ${{ needs.plan.outputs.matrix }}
+          PLANS_OK: ${{ needs.announce.outputs.plans_ok }}
+          PLAN_LINES: ${{ needs.announce.outputs.lines }}
+          MATRIX: ${{ needs.announce.outputs.matrix }}
           APPLY_RESULT: ${{ needs.apply.result }}
         run: |
           set -uo pipefail
@@ -484,8 +499,8 @@ jobs:
           body=$RUNNER_TEMP/report.md
           {
             printf '### Terraform apply\n\nCommit `%s`. Counts and results only; the plan is not printed.\n\n' "${GITHUB_SHA::7}"
-            if [ "$PLAN_OUTCOME" != success ] || [ "$PLAN_RESULT" != success ]; then
-              printf '**At least one stack failed to plan and was not applied** (the others are applied if their plans were fine).\n\n'
+            if [ "$PLANS_OK" != true ]; then
+              printf '**At least one stack failed to plan or was refused and was not applied** (the others are applied if their plans were fine).\n\n'
             fi
             printf '%s\n' "$PLAN_LINES"
             results=""
@@ -505,7 +520,7 @@ jobs:
             if [ -n "$results" ]; then printf '\n**Results**\n\n%s' "$results"; fi
           } >"$body"
           # Same check as announce: nothing to say with no ci-apply stacks.
-          if [ "$PLAN_OUTCOME" = success ] && [ "$PLAN_RESULT" = success ] && [ -z "$PLAN_LINES" ]; then
+          if [ "$PLANS_OK" = true ] && [ -z "$PLAN_LINES" ]; then
             echo "::notice::no ci-apply stacks; not commenting"
           else
             echo "post=true" >> "$GITHUB_OUTPUT"

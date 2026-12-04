@@ -1,5 +1,5 @@
 # CI's credentials for the clusters/mini stack (terraform/stacks/clusters/mini,
-# README.md "Before tagging this stack ci-apply"). The real Cloudflare token
+# README.md "What CI uses (`ci-apply`)"). The real Cloudflare token
 # goes to ci-apply (the read-only one is in ci, ci_readonly.tf); Doppler gets a
 # token each for plans and applies, under the key the stack's
 # _provider_env.json reads (local.doppler_write_tokens["k8s-at-home/min"]).

@@ -195,6 +195,93 @@ infra_case "already listed, not doubled" "stacks/clusters/mini-services," main s
 rg checkout -q main && rg merge -q --ff-only pr && rg checkout -q -b pr2
 rg rm -q cluster-apps/mini/default/app/infra.yaml && rg commit -qm del
 infra_case "deleted" "stacks/clusters/mini-services," main
+unset -f terramate
+
+# tf_stack_gated: the ci-apply-gated tag at HEAD (stubbed terramate) or at
+# BEFORE (the stack file in the clone) means gated (0); neither means not (1);
+# an unknown BEFORE means gated; a failing list means undecided (2).
+TM_FAIL=0
+TM_TAGGED=stacks/proxmox
+terramate() {
+  [ "$TM_FAIL" = 1 ] && return 1
+  case "$*" in
+    *"--tags ci-apply-gated"*) printf '%s\n' "$TM_TAGGED" ;;
+    *) return 1 ;;
+  esac
+}
+gr=$tmp/gr
+mkdir -p "$gr/terraform/stacks/proxmox" "$gr/terraform/stacks/dns"
+printf 'stack { tags = ["ci-apply", "ci-apply-gated"] }\n' >"$gr/terraform/stacks/proxmox/stack.tm.hcl"
+printf 'stack { tags = ["ci-apply"] }\n' >"$gr/terraform/stacks/dns/stack.tm.hcl"
+rg() { git -C "$gr" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+rg init -q -b main && rg add -A && rg commit -qm tagged
+tagged_sha=$(git -C "$gr" rev-parse HEAD)
+printf 'stack { tags = ["ci-apply"] }\n' >"$gr/terraform/stacks/proxmox/stack.tm.hcl"
+rg add -A && rg commit -qm untagged
+untagged_sha=$(git -C "$gr" rev-parse HEAD)
+mkdir -p "$gr/terraform/stacks/hosts" "$gr/terraform/stacks/new" "$gr/terraform/stacks/broken"
+printf '[{"env":"A","project":"tf-at-home","key":"K"}]' >"$gr/terraform/stacks/proxmox/_provider_env.json"
+printf '[{"env":"A","project":"tf-at-home","key":"K"}]' >"$gr/terraform/stacks/dns/_provider_env.json"
+printf '[{"env":"A","project":"tf-at-home","key":"K"},{"env":"B","project":"hosts-at-home","key":"L"}]' >"$gr/terraform/stacks/hosts/_provider_env.json"
+printf '[]' >"$gr/terraform/stacks/new/_provider_env.json"
+printf 'not json' >"$gr/terraform/stacks/broken/_provider_env.json"
+gate_case() { # NAME EXPECTED-RC STACK BEFORE
+  local rc=0
+  (cd "$gr/terraform" && tf_stack_gated "$3" "$4") || rc=$?
+  if [ "$rc" -eq "$2" ]; then check "stack gate: $1" ok; else check "stack gate: $1 (rc $rc)" no; fi
+}
+gate_case "tagged at HEAD" 0 stacks/proxmox "$untagged_sha"
+TM_TAGGED=
+gate_case "tag removed in this push" 0 stacks/proxmox "$tagged_sha"
+gate_case "untagged at both" 1 stacks/proxmox "$untagged_sha"
+gate_case "plain stack" 1 stacks/dns "$tagged_sha"
+gate_case "stack new in this push" 1 stacks/new "$tagged_sha"
+gate_case "uses the hosts-at-home credential, untagged" 0 stacks/hosts "$untagged_sha"
+gate_case "unreadable _provider_env.json is gated" 0 stacks/broken "$untagged_sha"
+gate_case "missing _provider_env.json is gated" 0 stacks/absent "$untagged_sha"
+gate_case "empty before is unknown" 0 stacks/dns ""
+gate_case "all-zero before is unknown" 0 stacks/dns 0000000000000000000000000000000000000000
+gate_case "before not in the clone is unknown" 0 stacks/dns 1111111111111111111111111111111111111111
+TM_FAIL=1
+gate_case "failing list is undecided (callers gate)" 2 stacks/dns "$tagged_sha"
+TM_FAIL=0
+
+# tf_plan_touches_runner: any change to the runner's VM, or an unreadable
+# plan, is refused; the other VM and no-ops are fine.
+runner_case() { # NAME EXPECT(touches|clear) JSON
+  printf '%s' "$3" >"$tmp/run.json"
+  local got=clear
+  tf_plan_touches_runner "$tmp/run.json" && got=touches
+  if [ "$got" = "$2" ]; then check "runner guard: $1" ok; else check "runner guard: $1 (got $got)" no; fi
+}
+rv() { # ADDRESS ACTIONS [EXTRA]
+  printf '{"format_version":"1.2","resource_changes":[{"address":"%s"%s,"change":{"actions":%s}}]}' "$1" "${3:-}" "$2"
+}
+runner='proxmox_virtual_environment_vm.vm[\"runner\"]'
+runner_case "update" touches "$(rv "$runner" '["update"]')"
+runner_case "replace" touches "$(rv "$runner" '["delete","create"]')"
+runner_case "delete" touches "$(rv "$runner" '["delete"]')"
+runner_case "no-op" clear "$(rv "$runner" '["no-op"]')"
+runner_case "read" clear "$(rv "$runner" '["read"]')"
+runner_case "another VM" clear "$(rv 'proxmox_virtual_environment_vm.vm[\"dns-a1\"]' '["update"]')"
+runner_case "moved from the runner's address" touches "$(rv 'proxmox_virtual_environment_vm.other' '["no-op"]' ",\"previous_address\":\"$runner\"")"
+vmn() { # ADDRESS NAME ACTIONS
+  printf '{"format_version":"1.2","resource_changes":[{"address":"%s","type":"proxmox_virtual_environment_vm","change":{"actions":%s,"before":{"name":"%s"},"after":{"name":"%s"}}}]}' "$1" "$3" "$2" "$2"
+}
+runner_case "runner VM under another address" touches "$(vmn 'proxmox_virtual_environment_vm.vm[\"x\"]' runner '["update"]')"
+runner_case "other VM name under another address" clear "$(vmn 'proxmox_virtual_environment_vm.vm[\"x\"]' dns-a1 '["update"]')"
+runner_case "no changes at all" clear '{"format_version":"1.2"}'
+runner_case "unparsable" touches 'not json'
+runner_case "empty file" touches ''
+runner_case "resource_changes wrong type" touches '{"format_version":"1.2","resource_changes":"x"}'
+runner_case "runner change without actions" touches "{\"format_version\":\"1.2\",\"resource_changes\":[{\"address\":\"$runner\",\"change\":{}}]}"
+rm -f "$tmp/run.json"
+
+# VM names are public (vms.tf): their keys show in the summary headers.
+printf '  # proxmox_virtual_environment_vm.vm["runner"] will be updated in-place\n  # cloudflare_dns_record.vm["dns-a1"] will be created\n  # cloudflare_dns_record.other["secret"] will be created\nPlan: 1 to add, 1 to change, 0 to destroy.\n' >"$tmp/vm.log"
+vmh=$(tf_summary_headers "$tmp/vm.log")
+if grep -qF 'proxmox_virtual_environment_vm.vm["runner"] will be updated' <<<"$vmh" && grep -qF 'cloudflare_dns_record.vm["dns-a1"] will be created' <<<"$vmh" && ! grep -qF secret <<<"$vmh"; then check "summary: VM names show, other keys stay redacted" ok; else check "summary: VM names show, other keys stay redacted" no; fi
+
 unset -f terramate rg
 
 exit "$fails"

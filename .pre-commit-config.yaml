@@ -82,7 +82,7 @@ repos:
         name: tf-ci.sh unit tests
         language: system
         entry: bash -e .github/scripts/test-tf-ci.sh
-        files: ^\.github/scripts/(tf-ci|test-tf-ci)\.sh$
+        files: ^\.github/scripts/(tf-ci|tf-apply-plan|test-tf-ci)\.sh$
         pass_filenames: false
       # Workflow run: steps are bash -e; a bare `rc=$?` after a command that
       # exits non-zero on purpose (tofu plan -detailed-exitcode) never runs.

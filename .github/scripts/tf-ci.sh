@@ -134,12 +134,13 @@ tf_excludes() {
 # for_each keys and indexes become [...] first, so no key value reaches a
 # public place; everything else in the plan is dropped. The one exception is
 # mini-services' clients, keyed by app names that are already public in this
-# repo, so an approver can see which client a delete is for.
+# repo, so an approver can see which client a delete is for; likewise the VM
+# names in proxmox's vms.tf (its VMs and their DNS records).
 tf_summary_headers() {
   sed -E \
-    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode)\["([a-z0-9-]+)"\]/\1<\3>/g' \
+    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm|cloudflare_dns_record\.vm)\["([a-z0-9-]+)"\]/\1<\3>/g' \
     -e 's/\[[^]]*\]/[…]/g' \
-    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode)<([a-z0-9-]+)>/\1["\3"]/g' "$1" \
+    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm|cloudflare_dns_record\.vm)<([a-z0-9-]+)>/\1["\3"]/g' "$1" \
     | grep -E '^  # [^ ]+ (will|must|has) ' || true
 }
 
@@ -182,6 +183,61 @@ tf_infra_changed() {
     if [ "$s" = "$stack" ]; then _tf_arr+=("$stack"); fi
   done
   return 0
+}
+
+# tf_stack_gated STACK BEFORE: run from terraform/, inside the clone. Returns
+# 0 when STACK must wait for approval for ANY change (the plan gate alone would
+# let an update through), 1 when it need not, 2 when that couldn't be decided;
+# callers treat 2 as gated (fail closed). Gated means: the `ci-apply-gated` tag
+# at HEAD (Terramate) or at BEFORE (the push's previous commit, read from the
+# stack file), OR the stack gets the Proxmox credential (a `hosts-at-home` row
+# in its generated _provider_env.json; an unreadable file is gated). The second
+# rule protects the credential and means dropping the tag doesn't ungate such
+# a stack, even in a run that was skipped or rejected. BEFORE empty, all zeros or not in the clone (manual dispatch,
+# force-push) is unknown, hence gated. A stack that did not exist at BEFORE
+# has no tag there.
+tf_stack_gated() {
+  local stack=$1 before=${2:-} tagged s
+  tf_list tagged --tags ci-apply-gated 2>/dev/null || return 2
+  for s in "${tagged[@]}"; do
+    if [ "$s" = "$stack" ]; then return 0; fi
+  done
+  local uses_hosts
+  uses_hosts=$(jq -r 'if type == "array" and all(.[]; (.project | type) == "string")
+    then any(.[]; .project == "hosts-at-home") else error end' "$stack/_provider_env.json" 2>/dev/null) || return 0
+  if [ "$uses_hosts" != false ]; then return 0; fi
+  if [ -z "$before" ] || [[ $before =~ ^0+$ ]] || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+    return 0
+  fi
+  if git cat-file -e "${before}:terraform/${stack}/stack.tm.hcl" 2>/dev/null; then
+    # Any mention of the tag counts: over-gating is the safe direction.
+    if git show "${before}:terraform/${stack}/stack.tm.hcl" 2>/dev/null | grep -q '"ci-apply-gated"'; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# The runner's own VM in the proxmox stack's plan JSON. CI never applies a
+# change to it: that would reboot the VM running the apply.
+TF_RUNNER_ADDRESS='proxmox_virtual_environment_vm.vm["runner"]'
+
+# tf_plan_touches_runner JSON: returns 0 when the plan (`tofu show -json`)
+# changes the runner's VM in any way (any action other than no-op and read, or
+# a non-no-op move from or to its address, or a VM named "runner" under any
+# address), or cannot be read (fail closed); 1 when it provably does not.
+tf_plan_touches_runner() {
+  local out
+  out=$(jq -r --arg a "$TF_RUNNER_ADDRESS" 'if (type == "object") and ((.resource_changes // []) | type) == "array"
+    then [(.resource_changes // [])[]
+      | select(.address == $a or .previous_address == $a
+          or (.type == "proxmox_virtual_environment_vm"
+              and (.change.before.name? == "runner" or .change.after.name? == "runner")))
+      | select(((.change.actions // ["unknown"]) - ["no-op", "read"] | length) > 0
+          or .previous_address == $a or .address != $a)] | length
+    else error end' "$1" 2>/dev/null) || return 0
+  [[ $out =~ ^[0-9]+$ ]] || return 0
+  [ "$out" -gt 0 ]
 }
 
 # tf_summary_hash LOG: a hash of the summary lines. The apply workflow compares
