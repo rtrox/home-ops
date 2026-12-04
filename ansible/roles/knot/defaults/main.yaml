@@ -81,13 +81,17 @@ knot_journal_max_usage: 64M
 knot_journal_db_max_size: 256M
 
 # --- Access (primary) ---
-# Mini's nodes. Pod traffic leaving the cluster is SNATed to the node's address
+# Addresses come from the inventory (`address`, so they follow a host's move);
+# every var can be overridden.
+## Mini's nodes. Pod traffic leaving the cluster is SNATed to the node's address
 # (Cilium: bpf.masquerade, native routing only for the pod CIDR 10.244.0.0/16,
 # cluster-apps/mini/kube-system/cilium/app/values.yaml), so Knot sees these,
 # not pod IPs. They're also where an in-cluster secondary would transfer from.
-knot_mini_nodes: [172.21.31.1, 172.21.31.2, 172.21.31.3]
+knot_mini_nodes: >-
+  {{ groups['unmanaged'] | map('extract', hostvars) | selectattr('subnet', 'defined')
+  | selectattr('subnet', 'equalto', 'mini-nodes') | map(attribute='address') | list }}
 # The CI runner (plans read with tf-plan; applies update with tf-apply).
-knot_runner_addresses: [172.21.1.30]
+knot_runner_addresses: "{{ groups['runners'] | map('extract', hostvars, 'address') | list }}"
 # Who may use the tf-apply key. The laptop path (applying the dns stack by
 # hand) is undecided: add its address here.
 knot_tf_apply_addresses: "{{ knot_runner_addresses }}"
@@ -95,7 +99,10 @@ knot_tf_plan_addresses: "{{ knot_runner_addresses }}"
 # external-dns in mini (RFC 2136 updates and its AXFR listing).
 knot_external_dns_addresses: "{{ knot_mini_nodes }}"
 # Secondaries: dns-a1, ns1, ns2 and mini's nodes (a future in-cluster secondary).
-knot_transfer_addresses: "{{ ['172.21.99.1', '172.30.99.1', '172.30.99.2'] + knot_mini_nodes }}"
+knot_transfer_addresses: >-
+  {{ [hostvars['dns-a1.rtrox.io'].address]
+  + (groups['dns'] | map('extract', hostvars, 'address') | list)
+  + knot_mini_nodes }}
 
 # Secondaries to NOTIFY after each change, as {id, address} (empty until they
 # exist; without NOTIFY they poll at the SOA refresh, 1h). Each secondary's own
@@ -105,4 +112,7 @@ knot_notify_remotes: []
 #   - { id: dns-a1, address: 172.21.99.1 }
 
 # --- Secondary mode (skeleton, not used by any host yet) ---
+# NB: the default knot_listen (the host's address, port 53) would collide with
+# Blocky on dns-a1/ns1/ns2, which already listen on port 53; set knot_listen
+# (another address or port) when wiring a secondary onto them.
 knot_primary_address: 172.21.99.5

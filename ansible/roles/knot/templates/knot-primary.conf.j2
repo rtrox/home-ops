@@ -19,9 +19,12 @@ key:
     secret: "{{ knot_tsig[name].secret }}"
 {% endfor %}
 
-# Knot checks ACLs for every TSIG-signed query, not just updates and
-# transfers, so each key that reads needs `query`. The hashicorp/dns provider
-# signs its reads with the key it updates with (tf-apply) or plans with (tf-plan).
+# A TSIG-signed query is allowed by ANY ACL entry whose key and address match
+# (Knot skips the action check for queries); it gets NOTAUTH only when no entry
+# matches. So tf-plan, which only reads, needs an entry (action: query), while
+# external-dns needs no `query` (it only updates and transfers). `query` on
+# tf-apply is redundant (its entry already matches its signed reads); it is
+# kept to state the intent.
 acl:
   - id: external-dns
     key: external-dns
@@ -45,6 +48,8 @@ remote:
 {% for r in knot_notify_remotes %}
   - id: {{ r.id }}
     address: {{ r.address }}@53
+    # The secondary's notify ACL requires the transfer key on the NOTIFY.
+    key: transfer
 {% endfor %}
 {% endif %}
 

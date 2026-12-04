@@ -83,18 +83,20 @@ Keys: `KNOT_TSIG` (Doppler `ansible/prd`, JSON `{<name>: {name, algorithm, secre
 | Key | Rights | From |
 | --- | --- | --- |
 | `external-dns` | update, transfer | mini's nodes 172.21.31.1-3 (pod traffic leaving the cluster is SNATed to node IPs: Cilium `bpf.masquerade`, native routing only for 10.244.0.0/16) |
-| `tf-apply` | query, update | the CI runner 172.21.1.30 (`knot_tf_apply_addresses`; add the laptop there if the dns stack is applied by hand). `query` because the provider signs its reads |
-| `tf-plan` | query | the runner |
+| `tf-apply` | query, update | the CI runner 172.21.1.30 (`knot_tf_apply_addresses`; add the laptop there if the dns stack is applied by hand). `query` is redundant: a signed query is allowed by any ACL entry whose key and address match (Knot skips the action check for queries), and NOTAUTH comes only when none matches |
+| `tf-plan` | query | the runner (it needs an entry, since it only reads) |
 | `transfer` | transfer | dns-a1 172.21.99.1, ns1 172.30.99.1, ns2 172.30.99.2, mini's nodes |
 
-Unsigned queries are answered (normal Knot); there is no host firewall on the VM (the repo has no input-firewall pattern), so reach is limited by the network. NOTIFY: `knot_notify_remotes` is empty until secondaries exist; their notify ACL must allow 172.21.99.5.
+Unsigned queries are answered (normal Knot); there is no host firewall on the VM (the repo has no input-firewall pattern), so reach is limited by the network. NOTIFY: `knot_notify_remotes` is empty until secondaries exist; their notify ACL must allow 172.21.99.5 (the remotes carry the `transfer` key).
+
+Addresses (mini nodes, runner, dns-a1, ns1, ns2) are derived from the inventory in the role defaults, so a move to the house follows `address`; override the `knot_*_addresses` vars to change them. `knotc` will warn about missing glue for the apex NS names (ns1, ns2, dns-a1): they have no A records until the `dns` stack writes them, which is expected.
 
 ```sh
 task ansible:knot-check   # dry run (limit dns_primary)
 task ansible:knot-apply
 ```
 
-Verify: `kdig @172.21.99.5 SOA rtrox.io` answers; an AXFR without a key is refused (`kdig @172.21.99.5 AXFR rtrox.io`); a signed query with `tf-plan` from the runner answers (without the ACL it gets NOTAUTH). If the primary is rebuilt, re-apply the `dns` stack at once (external-dns refills its records within a minute). A TSIG key rotation: re-run this play.
+Verify: `kdig @172.21.99.5 SOA rtrox.io` answers; an AXFR without a key is refused (`kdig @172.21.99.5 AXFR rtrox.io`); a signed query with `tf-plan` from the runner answers (NOTAUTH if no ACL entry matches its key and address); after the first load the serial is the current unixtime, not 1796000000. If the primary is rebuilt, re-apply the `dns` stack at once (external-dns refills its records within a minute). **Rebuilding the primary:** keep `knot_notify_remotes` empty (or block transfers) until the `dns` stack has re-applied, or the unixtime serial lets the near-empty zone wipe the secondaries. A TSIG key rotation: re-run this play.
 
 ## Running
 
