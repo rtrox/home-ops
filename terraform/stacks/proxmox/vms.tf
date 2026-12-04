@@ -38,6 +38,7 @@ locals {
       cores     = 4
       memory    = 8192
       disk_size = 64
+      dns_name  = true
     }
     dns-a1 = {
       fqdn      = "dns-a1.rtrox.io"
@@ -45,6 +46,18 @@ locals {
       cores     = 2
       memory    = 2048
       disk_size = 16
+      dns_name  = true
+    }
+    # The hidden Knot primary of the internal zone: small, since it only holds
+    # the zone and answers the secondaries' transfers. No public record
+    # (dns_name = false): its name belongs in the internal zone, not Cloudflare.
+    knot-primary = {
+      fqdn      = "knot-primary.rtrox.io"
+      vmid      = 121
+      cores     = 1
+      memory    = 1024
+      disk_size = 10
+      dns_name  = false
     }
   }
 
@@ -265,8 +278,10 @@ resource "proxmox_virtual_environment_vm" "vm" {
 
 # Internal names. They point at private addresses on purpose (same pattern as
 # the other internal records); the zone comes from acme_token.tf's data source.
+# Only VMs with dns_name = true: the Knot primary has none, so it gets no public
+# record (phase 5 takes private names out of Cloudflare).
 resource "cloudflare_dns_record" "vm" {
-  for_each = local.vms
+  for_each = { for name, vm in local.vms : name => vm if vm.dns_name }
 
   zone_id = data.cloudflare_zone.rtrox_io.zone_id
   name    = local.inventory_vm_hosts[each.value.fqdn].dns_name
