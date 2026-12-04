@@ -48,6 +48,8 @@ tasks:
       Check a Doppler export (DIR=<copy of doppler/<date>>) against its manifest:
       size, sha256 and secret count per file, decrypting in a pipe and printing
       only file names and counts (ONLY=pq|classic|all, IDENTITY=<age identities file>)
+    # Relative DIR and IDENTITY resolve from where you run task.
+    dir: "{{.USER_WORKING_DIR}}"
     requires:
       vars: [DIR]
     vars:
@@ -55,10 +57,16 @@ tasks:
       # The sops keys file holds both the classic and the post-quantum identity.
       IDENTITY: '{{.IDENTITY | default (env "SOPS_AGE_KEY_FILE") | default (printf "%s/.config/sops/age/keys.txt" (env "HOME"))}}'
     preconditions:
-      - which age jq sha256sum
-      - sh: test -f "{{.DIR}}/manifest.txt"
+      - which age jq
+      - sh: command -v sha256sum >/dev/null || command -v shasum >/dev/null
+        msg: "needs sha256sum or shasum"
+      # Post-quantum identities need age >= 1.3; older versions can't open the
+      # .pq.age files and would report them as NODECRYPT.
+      - sh: age --version | sed 's/^v//' | awk -F. '{ exit !($1 > 1 || ($1 == 1 && $2 >= 3)) }'
+        msg: "needs age >= 1.3 (age --version)"
+      - sh: test -f {{shellQuote .DIR}}/manifest.txt
         msg: "no manifest.txt in DIR={{.DIR}}"
-      - sh: test -f "{{.IDENTITY}}"
+      - sh: test -f {{shellQuote .IDENTITY}}
         msg: "no age identities file at {{.IDENTITY}} (set IDENTITY=)"
       - sh: case "{{.ONLY}}" in pq|classic|all) ;; *) exit 1 ;; esac
         msg: "ONLY must be pq, classic or all"
@@ -66,7 +74,10 @@ tasks:
       # Plaintext only ever exists inside the age | jq pipe: no file, no output.
       - cmd: |
           set -u
-          cd "{{.DIR}}"
+          identity=$(cd "$(dirname {{shellQuote .IDENTITY}})" && pwd)/$(basename {{shellQuote .IDENTITY}})
+          cd {{shellQuote .DIR}}
+          # sha256sum on Linux, shasum on macOS.
+          sum256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
           checked=0; bad=0
           while read -r file size sum count; do
             case "$file" in ""|"#"*) continue ;; esac
@@ -77,13 +88,13 @@ tasks:
             checked=$((checked + 1))
             if [ ! -f "$file" ]; then echo "MISSING  $file"; bad=$((bad + 1)); continue; fi
             got_size=$(wc -c < "$file" | tr -d ' ')
-            got_sum=$(sha256sum "$file" | cut -d' ' -f1)
+            got_sum=$(sum256 "$file")
             if [ "$got_size" != "$size" ] || [ "$got_sum" != "$sum" ]; then
               echo "CHANGED  $file (size or sha256 differs from the manifest)"; bad=$((bad + 1)); continue
             fi
             # `|| true`: a file that won't decrypt is reported below, and must
             # not end the run (Task's shell stops on a failed pipeline).
-            got=$( { age -d -i "{{.IDENTITY}}" "$file" 2>/dev/null || true; } \
+            got=$( { age -d -i "$identity" "$file" 2>/dev/null || true; } \
               | jq 'del(.DOPPLER_PROJECT, .DOPPLER_CONFIG, .DOPPLER_ENVIRONMENT) | length' 2>/dev/null || true)
             case "$got" in
               "") echo "NODECRYPT $file (no identity in IDENTITY opens it, or it isn't JSON)"; bad=$((bad + 1)) ;;
