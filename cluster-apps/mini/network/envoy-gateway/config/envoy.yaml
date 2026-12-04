@@ -15,11 +15,11 @@ spec:
         replicas: 2
         container:
           # Tracks Envoy Gateway's own default proxy image for the installed EG minor
-          # (EG v1.9.x -> envoy distroless-v1.39.x per the EG compatibility matrix).
+          # (EG v1.10.x -> envoy distroless-v1.40.x per the EG compatibility matrix).
           # Pinned by multi-arch index digest for reproducibility; mirror.gcr.io is a
           # Docker Hub mirror (avoids rate limits). Bump in lockstep with the EG minor
           # (Renovate range guard in .github/renovate/allowedVersions.json5).
-          image: mirror.gcr.io/envoyproxy/envoy:distroless-v1.39.6@sha256:1cac8b3a2f72d5a0918f54d7b49e68aae0b0ba325c2d50c8a9a3fff7a4d1f994
+          image: mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
           resources:
             requests:
               cpu: 100m
