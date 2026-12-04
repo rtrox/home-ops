@@ -60,6 +60,22 @@
       matchPackageNames: ["home-operations/flate", "github:home-operations/flate"],
     },
     {
+      // doppler-export downloads age (and jq) from their GitHub releases and
+      // checks a sha256 pinned next to the URL. The shared preset's
+      // release-URL manager bumps the URL but not the hash, so an automerged
+      // bump breaks the weekly export (#2380). jq's `jq-X.Y.Z` tags don't
+      // match that manager today; it is listed in case that changes. Has to
+      // stay after "Auto merge all patches" to win.
+      description: "Never Automerge doppler-export's pinned binaries",
+      matchFileNames: ["cluster-apps/mini/security/doppler-export/app/helmrelease.yaml"],
+      matchDatasources: ["github-releases"],
+      matchPackageNames: ["FiloSottile/age", "jqlang/jq"],
+      automerge: false,
+      prBodyNotes: [
+        ":warning: **Manual Review Required**: this PR changes the download URL only. Update the sha256 pinned next to it in the same file or the export's `fetch-tools` container fails. jq: copy the linux-amd64 line from the release's `sha256sum.txt`. age: verify the tarball's Sigsum proof first (`sigsum-verify -k age-sigsum-key.pub -P sigsum-generic-2025-1 <tarball>.proof < <tarball>`, keys from age's SIGSUM.md), then pin its `sha256sum`.",
+      ],
+    },
+    {
       // Temporary hold: Gateway API 1.7 stays held until Envoy Gateway and
       // Cilium support it. Drop this rule once they do. Has to stay after
       // "Auto merge all patches" to win. "gateway-api-crd" PRs are covered

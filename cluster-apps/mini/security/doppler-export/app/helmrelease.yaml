@@ -36,14 +36,20 @@ spec:
         initContainers:
           # No official image ships age or jq alongside a shell, so fetch the
           # two static binaries from their GitHub releases into /tools,
-          # verified against sha256 values pinned here (jq's matches the
-          # upstream sha256sum.txt; age publishes none, so its value was
-          # computed from the v1.3.2 release). Renovate does not track
-          # these; bump the version and hash together. amd64 only (mini).
-          # To update: change the version in both the URL and the hash.
+          # verified against sha256 values pinned here. amd64 only (mini).
+          # Renovate (the shared preset's release-URL manager) bumps the age
+          # URL but cannot update its hash, so a bump that keeps the old hash
+          # breaks this container; .github/renovate/autoMerge.json5 keeps
+          # those PRs from automerging. jq's `jq-X.Y.Z` tags don't match that
+          # manager, so jq is bumped by hand. Always change the version in
+          # the URL and the hash together.
           # jq: copy the linux-amd64 line from the release's sha256sum.txt.
-          # age publishes no checksum: download the release tarball and
-          # compute it with `sha256sum age-vX.Y.Z-linux-amd64.tar.gz`.
+          # age publishes no checksum, but signs its releases with Sigsum:
+          # download the tarball and its .proof, verify with
+          # `sigsum-verify -k age-sigsum-key.pub -P sigsum-generic-2025-1
+          #  age-vX.Y.Z-linux-amd64.tar.gz.proof < age-vX.Y.Z-linux-amd64.tar.gz`
+          # (keys from age's SIGSUM.md), then pin
+          # `sha256sum age-vX.Y.Z-linux-amd64.tar.gz`.
           fetch-tools:
             image:
               repository: docker.io/rclone/rclone
@@ -54,7 +60,7 @@ spec:
                 set -eu
                 cd /tmp
                 wget -q -O age.tgz https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
-                echo "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10  age.tgz" | sha256sum -c - >/dev/null
+                echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tgz" | sha256sum -c - >/dev/null
                 tar xzf age.tgz age/age
                 cp age/age /tools/age
                 wget -q -O jq https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
