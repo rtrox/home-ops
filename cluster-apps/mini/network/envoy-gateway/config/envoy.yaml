@@ -81,3 +81,11 @@ spec:
     alpnProtocols:
       - h2
       - http/1.1
+    # Hybrid post-quantum key exchange first (harvest-now-decrypt-later, #2461),
+    # then classic curves for clients without it. Envoy 1.40's default is the
+    # same, but EG leaves the curves to Envoy unless set here, so pin it: a
+    # runtime flag or a future default can't drop the PQ group silently.
+    ecdhCurves:
+      - X25519MLKEM768
+      - X25519
+      - P-256
