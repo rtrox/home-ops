@@ -24,7 +24,7 @@ includes:
   # k8s: .taskfiles/k8s/Taskfile.yaml
   k8s-bootstrap: .taskfiles/k8s-bootstrap/Taskfile.yaml
   # postgres: .taskfiles/postgres/Taskfile.yaml
-  # sops: .taskfiles/sops/Taskfile.yaml
+  sops: .taskfiles/sops/Taskfile.yaml
   talos: .taskfiles/talos/Taskfile.yaml
   tf: .taskfiles/terraform/Taskfile.yaml
   volsync: .taskfiles/volsync/Taskfile.yaml
