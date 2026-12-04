@@ -673,7 +673,7 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
 | --- | --- | --- | --- |
 | `external-dns` | update + transfer | `k8s-at-home/min-ci`: `EXTERNAL_DNS_TSIG`; `ansible/prd`: in `KNOT_TSIG` | Knot (the role on the primary); external-dns (RFC2136, `--rfc2136-axfr`) |
 | `transfer` | transfer only | `ansible/prd`: in `KNOT_TSIG` and `KNOT_TRANSFER_TSIG`; `k8s-at-home/min-ci`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini from min-ci; Ansible on dns-a1, ns1, ns2) |
-| `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's applies (laptop, CI) |
+| `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's CI applies (the laptop only if added to Knot's ACL) |
 | `tf-plan` | query only: a signed query is allowed by ANY ACL entry whose key and address match (Knot skips the action check for queries) and gets NOTAUTH when none does; the provider signs its reads (not AXFR), so `tf-plan` needs its own entry `key: tf-plan, action: query` (from the runner) | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
 
 - Shapes: `KNOT_TSIG` (`ansible/prd`) is one JSON object keyed by Knot name, each

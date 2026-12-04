@@ -46,7 +46,7 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 
 | What | Type | Value | Public equivalent |
 | --- | --- | --- | --- |
-| every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, dns-a1, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | the same private address (host_records.tf, proxmox, truenas) |
+| every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, dns-a1, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | the same private address, where a public record exists (host_records.tf, proxmox, truenas; node01-03.mini have none) |
 | `knot-primary` | A | 172.21.99.5 (looked up by inventory name: it has no `dns_name`, so no public record) | none, on purpose |
 | `ztnet` | A | the droplet's public address (the public record's) | same |
 | `rtrox.io` (apex) | A | envoy-external, 172.19.32.2 (`sites.yaml`) | proxied through Cloudflare Tunnel by external-dns |
@@ -73,7 +73,10 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 - Not mirrored: other zones' records (Knot serves `rtrox.io` only), and records
   that belong to other stacks and are not inventory hosts: the truenas stack's
   `metrics.nas`, `kopia.nas`, `s3.nas` and `garage-admin.nas` (the CI runner
-  and Prometheus use some of them), and Kubernetes route hostnames.
+  and Prometheus use some of them), `mini.rtrox.io` (3 A records, the
+  kubectl/talosctl API name, `clusters/mini/api_records.tf`), and Kubernetes
+  route hostnames. The `*.nas` and `mini.rtrox.io` names must be in Knot before
+  any resolver forwards `rtrox.io` to it.
 - At the move to the house, the host A sets follow the inventory (its
   `address`); the apex's address reads `sites.yaml`'s `apartment` pool, so change
   that site key to `house` then.
@@ -101,6 +104,13 @@ filter), and `min-int`/`min-ext` come from Kubernetes as well.
   records, and any plan that reads them afterwards, can't reach Knot. (The very
   first plan has nothing to read, so it passes.)
 
+### Dependency on Knot
+
+The stack now depends on the primary: if it is down, CI plans, applies and drift
+checks of `dns` fail, Cloudflare changes included, until it is back. Workaround:
+the laptop exclude recipe below. Splitting the internal records into a separate
+`dns-internal` stack is a possible later change.
+
 ### Laptop
 
 The laptop is not in Knot's ACLs (only the runner is), so from the laptop every
@@ -114,6 +124,10 @@ task tf:plan STACK=dns -- \
   -exclude=dns_txt_record_set.internal -exclude=dns_mx_record_set.internal \
   -exclude=dns_cname_record.internal
 ```
+
+Rotating a generated password (`passwords.tf`) from the laptop needs the same
+five flags, plus `-replace=...` and `-out=<absolute scratchpad path>`; apply
+that plan file and delete it.
 
 Never apply from the laptop for the internal records. If that is wanted, the
 laptop's address goes into `knot_tf_apply_addresses` (and the plan key's list,
@@ -133,3 +147,10 @@ meantime.
 
 If a TSIG key is rotated (foundation, `MIGRATION.md`), nothing here changes: the
 next run reads the new values from Doppler.
+
+## Open questions
+
+- Add the laptop to Knot's `knot_tf_apply_addresses` and `knot_tf_plan_addresses`
+  (an Ansible change), so laptop plans of `dns` need no excludes?
+- Who writes the truenas `*.nas` names and `mini.rtrox.io`: this stack, or the
+  stacks that own them (each would need a Knot key)?
