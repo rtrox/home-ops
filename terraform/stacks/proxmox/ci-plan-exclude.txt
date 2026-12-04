@@ -1,8 +1,10 @@
-# Resource addresses CI's PR plans skip (one per line). Dependents are skipped
+# Resource addresses CI's PR plans, post-merge plan job and nightly drift
+# plans skip (one per line). The apply job does not: it plans and applies the
+# full stack with the ci-apply token. Dependents are skipped
 # too, so the certificate is covered by the plugin.
 #
 # Proxmox needs Sys.Modify just to read an ACME plugin's config (it holds the
 # Cloudflare token), and CI's token is read-only (PVEAuditor) on purpose: it
 # must never hold that token or a write privilege. Plan ACME from the laptop
-# (task tf:plan STACK=proxmox).
+# (task tf:plan STACK=proxmox); CI applies it (ci-apply token, full plan).
 proxmox_acme_dns_plugin.cloudflare

@@ -27,12 +27,12 @@ ingress since #2404 phase 2, `http://s3.nas.rtrox.io:3900` before; `region` is
 endpoint change, restart the compactor, store gateway, ruler and Prometheus
 (its sidecar).
 
-The owner applies them from the laptop (`task tf:apply STACK=clusters/mini`;
-the stack is `ci-skip`): the garage provider reaches Garage's admin API
+CI applies them on merge (the stack is `ci-apply`; the owner can still
+`task tf:apply STACK=clusters/mini` from the laptop): the garage provider reaches Garage's admin API
 (`https://garage-admin.nas.rtrox.io`, the NAS ingress) with `GARAGE_ADMIN_TOKEN` from `tf-at-home/prd` (the
 full-scope `terraform-apply` token, made by hand with `garage admin-token
-create`; see the `truenas` README). The stack stays `ci-skip` for now (CI's
-job firewall allows the ingress since #2438, so it could move to CI later). So
+create`; see the `truenas` README). CI's
+job firewall allows the ingress (#2438). So
 every plan of this stack needs Garage up: with the NAS down, plan the rest
 with `-target`. Every consumer reads its
 `*_LOCAL_BUCKET` key since the phase 4 cutovers (Sure, Thanos, CNPG, volsync;
@@ -125,11 +125,11 @@ The keys moved to `foundation` along with the `truenas` stack's (its README,
    `nas-rtrox-io-truenas-backup-locked` (the ones without `-2026-12`). Then
    the `moved` and `removed` blocks can go, in a later PR.
 
-## Before tagging this stack ci-apply
+## What CI uses (`ci-apply`)
 
-The stack is tagged `ci-skip`, which keeps CI off it. The PR that swaps it for `ci-apply` needs
-CI to plan it with read-only credentials, and to apply it with
-`tf-at-home/ci-apply`:
+The stack is tagged `ci-apply` (it was `ci-skip` until Dec 2026). CI plans it
+with read-only credentials from `tf-at-home/ci`, and applies it with
+`tf-at-home/ci-apply`; all of these are in place:
 
 | For CI | Plan (`ci`) | Apply (`ci-apply`) |
 | --- | --- | --- |
@@ -146,13 +146,13 @@ keeps reading them through the existing `doppler` store. `min-ci` stays for
 `infra.yaml` clients (`clusters/mini-services`). Phase 3's split into
 `kubernetes` and `kubernetes-platform` projects can narrow this later.
 
-**State.** This stack's state uses the shared passphrase: `ci-skip`, unlike
-`laptop-only`, doesn't change that. So CI could decrypt it once it exists,
-even while `ci-skip` keeps CI from planning it. A same-repo PR's job on the
+**State.** This stack's state uses the shared passphrase, unlike
+`laptop-only` stacks, so CI decrypts it to plan and apply. A same-repo PR's job on the
 runner has the shared passphrase and the read-only R2 token that reads every
 key. The state holds the tunnel secret. Since Dec 2026 it holds no B2 key
 (foundation's), and it never held the restic password or the controller
 tokens.
 
-**B2 keys.** Done (Dec 2026): the volsync key is narrowed and Object Lock
-protects the bucket; see "B2 keys" above.
+**B2 keys.** Done (Dec 2026): foundation mints the consumer keys, the volsync
+bucket has a 30-day compliance Object Lock and its key has no `deleteFiles`;
+see "B2 keys" above.

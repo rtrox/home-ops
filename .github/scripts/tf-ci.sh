@@ -184,6 +184,39 @@ tf_infra_changed() {
   return 0
 }
 
+# tf_stack_gated STACK: run from terraform/. Returns 0 when STACK must always
+# wait for approval whenever it has any change, 1 when it need not, 2 when
+# that couldn't be decided (callers treat 2 as gated: fail closed). A stack
+# must wait if it carries the `ci-apply-gated` tag (any change, even one the
+# plan gate would let through, e.g. the stack holding the runner's own VM), or
+# has a ci-plan-exclude.txt (its PR and post-merge plans are partial, so the
+# approver can't see all of it).
+tf_stack_gated() {
+  local stack=$1 tagged s
+  tf_list tagged --tags ci-apply-gated 2>/dev/null || return 2
+  for s in "${tagged[@]}"; do
+    if [ "$s" = "$stack" ]; then return 0; fi
+  done
+  if [ -f "$stack/ci-plan-exclude.txt" ]; then return 0; fi
+  return 1
+}
+
+# tf_stack_changed ARRAY BEFORE: run from terraform/. Fills ARRAY with the
+# stacks Terramate calls changed (a file in the stack directory, a `watch`
+# file or a module) between BEFORE and HEAD. BEFORE is the push's previous
+# commit. When it is empty, all zeros or not in the clone (a first push, a
+# force-push, a manual dispatch), every plannable stack counts as changed:
+# fail closed.
+tf_stack_changed() {
+  local -n _tf_chg=$1
+  local before=${2:-}
+  if [ -z "$before" ] || [[ $before =~ ^0+$ ]] || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+    tf_list _tf_chg --no-tags laptop-only,ci-skip || return 1
+    return 0
+  fi
+  tf_list _tf_chg --changed --git-change-base "$before" || return 1
+}
+
 # tf_summary_hash LOG: a hash of the summary lines. The apply workflow compares
 # the hash of the plan that was shown with the one it is about to apply.
 tf_summary_hash() {

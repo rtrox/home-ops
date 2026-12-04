@@ -26,8 +26,29 @@ name: terraform-apply
 #      hash, and refuses to apply if it differs from step 1's. Otherwise it
 #      applies that saved plan file and prints only success or failure and the
 #      counts. The plan file never leaves the runner.
-# A stack with ci-plan-exclude.txt is not applied (the plan would be partial);
-# the plan job fails for it. Plan and apply such a stack from the laptop.
+#
+# Always-gated stacks. A stack tagged `ci-apply-gated` waits for approval in
+# `tofu-apply-gated` for ANY change (proxmox: it holds the runner's own VM).
+# Same for a stack with ci-plan-exclude.txt. Fail closed: tf_stack_gated reads
+# the tag with Terramate in both the plan job (matrix `gated`) and the apply
+# job, which refuses to run a stack from the ungated Environment if the list
+# fails or names it.
+#
+# Stacks with ci-plan-exclude.txt (proxmox's ACME plugin). The plan job's
+# token is read-only and can't read the excluded resources, so it plans the
+# stack partially (the same excludes as PR plans) and the apply job, with the
+# ci-apply token, plans and applies the FULL stack, no excludes. Because the
+# plan job decides the matrix, a change confined to an excluded resource would
+# otherwise be missed: such a stack enters the matrix (always gated) when its
+# partial plan has changes OR Terramate says the stack changed in the pushed
+# range (`github.event.before`..HEAD: files in the stack, its `watch` files; an
+# unknown range, as with workflow_dispatch, counts as changed). The apply job
+# re-runs the same partial plan and compares its hash with the approved one
+# (so what the approver saw is still what is checked), then plans in full: no
+# changes, it exits successfully without applying; changes, it applies that
+# full plan. The approver sees only the partial plan's headers in the plan
+# job's summary; changes to excluded resources show in the apply job's summary
+# after the approval. Nightly drift keeps the excludes (its token is read-only).
 #
 # PR comment. All commenting runs on GitHub-hosted runners (ubuntu-latest),
 # never on the self-hosted ones that hold credentials, so those jobs have no
@@ -60,8 +81,9 @@ name: terraform-apply
 #   TOFU_STATE_PASSPHRASE     same name as in tf-at-home/ci
 #   DOPPLER_HOSTS_TOKEN       optional: token for hosts-at-home/ci-apply, for
 #                             stacks using the proxmox provider (its API token
+#                             PVE_TERRAFORM_API_TOKEN, role TerraformCIApply,
 #                             is read from there)
-#   CLOUDFLARE_TERRAFORM_TOKEN, DOPPLER_*_WRITE_TOKEN, ...
+#   DOPPLER_*_WRITE_TOKEN, ...
 #                             per-provider tokens, added as stacks opt in; the
 #                             names match _provider_env.json, generated from
 #                             globals in terraform/terramate.tm.hcl
@@ -127,6 +149,8 @@ jobs:
 
       - name: Plan changed stacks
         id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           set -uo pipefail
           umask 077
@@ -171,6 +195,9 @@ jobs:
           fi
           echo "Stacks to plan:"
           printf '%s\n' "${stacks[@]:-none}"
+          # Stacks changed in the pushed range (unknown range: all of them).
+          # Only used for stacks with ci-plan-exclude.txt, see the header.
+          tf_stack_changed changed "$BEFORE" || exit 1
 
           {
             echo "### Terraform apply: plan"
@@ -193,20 +220,40 @@ jobs:
           for stack in "${stacks[@]}"; do
             echo "::group::$stack"
             cd "$root/terraform/$stack"
-            if [ -f ci-plan-exclude.txt ]; then
-              fail_step "$stack" "refused: ci-plan-exclude.txt makes the plan partial, so CI will not apply this stack"
-              echo "::endgroup::"; continue
-            fi
+            # Gated stacks (ci-apply-gated tag, or ci-plan-exclude.txt) always
+            # wait for approval. A failed list is treated as gated.
+            always_gated=true
+            gate_rc=0
+            (cd "$root/terraform" && tf_stack_gated "$stack") || gate_rc=$?
+            if [ "$gate_rc" -eq 1 ]; then always_gated=false; fi
+            partial=false
+            if [ -f ci-plan-exclude.txt ]; then partial=true; fi
             if ! tf_export_provider_env; then fail_step "$stack" "provider credentials"; echo "::endgroup::"; continue; fi
             if ! tofu init -input=false -lockfile=readonly -no-color >"$out/init.log" 2>&1; then fail_step "$stack" "tofu init"; echo "::endgroup::"; continue; fi
             rm -f "$out/tfplan" "$out/plan.json"
             # The step shell is `bash -e`: a bare plan exiting 2 (changes) would end the step.
             rc=0
-            tofu plan -lock=false -no-color -input=false -detailed-exitcode -out="$out/tfplan" >"$out/plan.log" 2>&1 || rc=$?
+            # A stack with ci-plan-exclude.txt is planned partially here (this
+            # job's token is read-only); the apply job plans it in full.
+            # No -out for it: the partial plan is never applied, and the
+            # stack is gated whatever the plan says.
+            tf_excludes
+            outarg=(-out="$out/tfplan")
+            if [ "$partial" = true ]; then outarg=(); fi
+            tofu plan -lock=false -no-color -input=false -detailed-exitcode "${EXCLUDES[@]}" "${outarg[@]}" >"$out/plan.log" 2>&1 || rc=$?
             case $rc in 0|2) ;; *) fail_step "$stack" "tofu plan"; echo "::endgroup::"; continue ;; esac
-            EXCLUDES=()
             tf_summary_block "$stack" "$out/plan.log" >> "$summary"
-            if [ $rc -eq 0 ]; then tf_comment_line "$stack" "no changes" >> "$lines"; fi
+            if [ $rc -eq 0 ] && [ "$partial" = true ] && printf '%s\n' "${changed[@]}" | grep -qxF "$stack"; then
+              # The partial plan is empty, but the stack's files changed: the
+              # change may be only in an excluded resource. Let the apply job
+              # (full plan, gated) decide.
+              tf_comment_line "$stack" "waiting for approval" "in tofu-apply-gated: files changed and the partial plan can't rule out an excluded resource; the apply job plans it in full" tofu-apply-gated >> "$lines"
+              printf '\n> [!IMPORTANT]\n> **Waiting for approval** in `tofu-apply-gated`: files in this stack changed and the partial plan cannot rule out a change to an excluded resource. The apply job plans the full stack and applies only if it has changes.\n' >> "$summary"
+              matrix=$(jq -c --arg stack "$stack" --arg hash "$(tf_summary_hash "$out/plan.log")" \
+                '. + [{stack: $stack, gated: true, hash: $hash}]' <<<"$matrix")
+            elif [ $rc -eq 0 ]; then
+              tf_comment_line "$stack" "no changes" >> "$lines"
+            fi
             if [ $rc -eq 2 ]; then
               # A plan with changes must show a totals line, or the summary
               # and its hash would be blind to what is being applied.
@@ -214,8 +261,14 @@ jobs:
               # Gate on the plan itself. The JSON goes to a file and is never
               # printed; a failure to produce it leaves the file empty, which
               # tf_plan_gate treats as gated (fail closed).
-              tofu show -json -no-color "$out/tfplan" >"$out/plan.json" 2>/dev/null || : >"$out/plan.json"
-              if reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then
+              if [ "$partial" = true ]; then : >"$out/plan.json"; else tofu show -json -no-color "$out/tfplan" >"$out/plan.json" 2>/dev/null || : >"$out/plan.json"; fi
+              if [ "$always_gated" = true ]; then
+                reason="this stack always waits for approval (ci-apply-gated or ci-plan-exclude.txt)"
+                if [ "$partial" = true ]; then reason="$reason; the apply job plans it in full"; fi
+                is_gated=true
+                tf_comment_line "$stack" "waiting for approval" "in tofu-apply-gated: $reason" tofu-apply-gated >> "$lines"
+                printf '\n> [!IMPORTANT]\n> **Waiting for approval** in `tofu-apply-gated`: %s.\n' "$reason" >> "$summary"
+              elif reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then
                 is_gated=true
                 tf_comment_line "$stack" "waiting for approval" "in tofu-apply-gated: $reason" tofu-apply-gated >> "$lines"
                 printf '\n> [!IMPORTANT]\n> **Waiting for approval** in `tofu-apply-gated`: %s.\n' "$reason" >> "$summary"
@@ -374,9 +427,39 @@ jobs:
             exit 1
           }
 
+          # A stack that must always wait for approval (ci-apply-gated tag, or
+          # ci-plan-exclude.txt) never applies from the ungated Environment,
+          # whatever the plan job said. A failed list counts as gated.
+          cd "$root/terraform"
+          gate_rc=0
+          tf_stack_gated "$STACK" || gate_rc=$?
+          if [ "$gate_rc" -ne 1 ] && [ "$GATED" != true ]; then
+            stop "This stack always needs approval but this job ran without it. Not applying; re-run the workflow." refused
+          fi
+
           cd "$root/terraform/$STACK"
+          partial=false
+          if [ -f ci-plan-exclude.txt ]; then partial=true; fi
           tf_export_provider_env || stop "could not read the provider credentials"
           tofu init -input=false -lockfile=readonly -no-color >"$out/init.log" 2>&1 || stop "tofu init failed (output is not printed)"
+
+          # A stack with ci-plan-exclude.txt: the plan job showed the approver a
+          # partial plan (its read-only token can't read the excluded
+          # resources). Re-run that same partial plan here and compare its hash,
+          # so the approved summary is still what is checked; the full plan
+          # below (no excludes, this job's token can read everything) is what
+          # applies, and may add changes to the excluded resources only.
+          if [ "$partial" = true ]; then
+            tf_excludes
+            rc=0
+            tofu plan -no-color -input=false -detailed-exitcode "${EXCLUDES[@]}" >"$out/partial.log" 2>&1 || rc=$?
+            case $rc in 0|2) ;; *) stop "partial tofu plan failed (output is not printed)" ;; esac
+            if [ "$(tf_summary_hash "$out/partial.log")" != "$EXPECTED_HASH" ]; then
+              stop "The partial plan changed since the plan job showed it. Not applying; re-run the workflow to see the new plan." refused
+            fi
+            rm -f "$out/partial.log"
+            EXCLUDES=()
+          fi
 
           # Plan to a local file with the read-write credentials. The plan file
           # (encrypted, like state) stays on this runner and is never uploaded.
@@ -393,7 +476,7 @@ jobs:
           if [ -z "$(tf_summary_totals "$out/plan.log")" ]; then
             stop "The plan has changes but no summary line; refusing to apply blind."
           fi
-          if [ "$(tf_summary_hash "$out/plan.log")" != "$EXPECTED_HASH" ]; then
+          if [ "$partial" != true ] && [ "$(tf_summary_hash "$out/plan.log")" != "$EXPECTED_HASH" ]; then
             stop "The plan changed since the plan job showed it. Not applying; re-run the workflow to see the new plan." refused
           fi
           # Re-check the gate on this plan: a destroy, replace or forget must

@@ -2,8 +2,9 @@
 # gateway come from inventory/ (hosts.yaml, sites.yaml); nothing about the network
 # is written here, so renumbering a site is an inventory edit.
 #
-# The runner never manages its own VM: prevent_destroy on all three, and this
-# stack is applied from the laptop, never by the runner.
+# The runner never manages its own VM: prevent_destroy on all three, and every
+# apply of this stack waits for the owner's approval in tofu-apply-gated
+# (the ci-apply-gated tag).
 #
 # TODO: back these VMs up with vzdump to the NAS (issue #2135).
 locals {

@@ -4,8 +4,8 @@ Storage and domains for [curt](https://github.com/rtrox/curt), a URL shortener o
 Workers: its D1 database and KV namespace (both with `prevent_destroy`), and the
 hostnames its Workers answer on. Wrangler declares no routes or domains.
 
-Applied from the laptop (`ci-skip`), after `foundation`, which makes its
-Cloudflare token:
+Applied by CI on merge (`ci-apply`), after `foundation`, which makes its
+Cloudflare token. From the laptop:
 
 ```sh
 task tf:apply STACK=curt

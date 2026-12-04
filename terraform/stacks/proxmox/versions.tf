@@ -18,6 +18,9 @@ terraform {
       source  = "bpg/proxmox"
       version = "0.125.0"
     }
+    # Only for removed.tf's `removed` block of time_rotating.pve_acme_token: an
+    # existing state may still hold it, and init with a readonly lock file
+    # then needs the provider. Drop it once that forget has applied everywhere.
     time = {
       source  = "hashicorp/time"
       version = "0.14.2"

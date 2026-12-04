@@ -3,6 +3,13 @@ stack {
   description = "proxmox"
   id          = "c17753ff-4224-4901-aa83-53af40872024"
 
+  # Applied by CI on merge, and ALWAYS gated: any change waits for the owner's
+  # approval in tofu-apply-gated (ci-apply-gated), which also covers the
+  # runner's own VM. PR and post-merge plans use the read-only ci-plan token
+  # and skip the ACME plugin (ci-plan-exclude.txt); the apply job plans and
+  # applies the full stack with the ci-apply token (see terraform-apply.yaml).
+  tags = ["ci-apply", "ci-apply-gated"]
+
   # vms.tf and records.tf read these; an inventory change must re-plan the stack.
   watch = [
     "/inventory/hosts.yaml",
@@ -14,6 +21,9 @@ stack {
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
   providers = ["cloudflare", "proxmox"]
+
+  # Its own Cloudflare token (foundation): the zone and record permissions.
+  provider_keys = { cloudflare = "CLOUDFLARE_PROXMOX_TOKEN" }
 
   # The ACME plugin's DNS-01 token, made by foundation (pve_acme_token.tf): the
   # real token in prd and ci-apply, a placeholder in ci (plans skip the plugin).

@@ -10,8 +10,10 @@ name: terraform-drift
 # never happens (runner down) is caught by the check's own schedule.
 #
 # Doppler tf-at-home/ci must also hold HEALTHCHECKS_TF_DRIFT_PING_URL, the
-# check's ping URL. Stacks with ci-plan-exclude.txt are planned partially, as
-# in PRs, so drift in an excluded resource is not seen here.
+# check's ping URL. Stacks with ci-plan-exclude.txt (proxmox) are planned
+# partially, as in PRs, because this job's token is read-only; only the apply
+# job (ci-apply token) plans them in full, so drift in an excluded resource is
+# not seen here.
 #
 # Like the other workflows, nothing prints a plan: the job summary holds only
 # resource headers and counts. Runs at 11:30 UTC, 03:30 Pacific (PST; 04:30
