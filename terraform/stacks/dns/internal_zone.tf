@@ -24,10 +24,10 @@
 # public answers for a host agree. (The public zone keeps holding private
 # addresses for them until the later cutover.)
 #
-# Not mirrored (the zone holds rtrox.io only): other zones' records, and
-# records other stacks write for names that aren't an inventory host
-# (truenas: metrics.nas, kopia.nas, s3.nas, garage-admin.nas). See the README's
-# open questions.
+# Not mirrored here: other zones' records, and Kubernetes route hostnames. The
+# names other stacks publish in Cloudflare are written to Knot by those stacks
+# (truenas: metrics.nas, kopia.nas, s3.nas, garage-admin.nas; clusters/mini:
+# mini.rtrox.io), each name by one writer. See the README.
 locals {
   internal_zone = "rtrox.io."
   internal_ttl  = 300 # the zone's own default

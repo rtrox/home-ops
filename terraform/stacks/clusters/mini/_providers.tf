@@ -23,3 +23,8 @@ provider "garage" {
   scheme = "https"
   token  = var.garage_admin_token
 }
+provider "dns" {
+  update {
+    server = "172.21.99.5"
+  }
+}

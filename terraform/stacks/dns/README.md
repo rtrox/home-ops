@@ -70,13 +70,15 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
   internet, but an internal MTA or checker may look them up, and an internal
   split zone answers NXDOMAIN for anything it lacks. No SRV, CAA or other-type
   records exist in the public `rtrox.io` set.
-- Not mirrored: other zones' records (Knot serves `rtrox.io` only), and records
-  that belong to other stacks and are not inventory hosts: the truenas stack's
-  `metrics.nas`, `kopia.nas`, `s3.nas` and `garage-admin.nas` (the CI runner
-  and Prometheus use some of them), `mini.rtrox.io` (3 A records, the
-  kubectl/talosctl API name, `clusters/mini/api_records.tf`), and Kubernetes
-  route hostnames. The `*.nas` and `mini.rtrox.io` names must be in Knot before
-  any resolver forwards `rtrox.io` to it.
+- Not mirrored here: other zones' records (Knot serves `rtrox.io` only) and
+  Kubernetes route hostnames (the internal external-dns's). The names other
+  stacks publish in Cloudflare are written to Knot by those stacks, each name
+  by one writer: the truenas stack's `metrics.nas`, `kopia.nas`, `s3.nas` and
+  `garage-admin.nas` (`truenas/internal_records.tf`) and `mini.rtrox.io`
+  (3 A records, `clusters/mini/internal_records.tf`). Proxmox's `pve` and VM
+  names are inventory hosts, so this stack writes them. Curt's custom domains
+  are other zones. These names must be in Knot before any resolver forwards
+  `rtrox.io` to it.
 - At the move to the house, the host A sets follow the inventory (its
   `address`); the apex's address reads `sites.yaml`'s `apartment` pool, so change
   that site key to `house` then.
@@ -152,5 +154,6 @@ next run reads the new values from Doppler.
 
 - Add the laptop to Knot's `knot_tf_apply_addresses` and `knot_tf_plan_addresses`
   (an Ansible change), so laptop plans of `dns` need no excludes?
-- Who writes the truenas `*.nas` names and `mini.rtrox.io`: this stack, or the
-  stacks that own them (each would need a Knot key)?
+- Decided: each stack writes its own names into Knot (truenas and
+  `clusters/mini`, with the same TSIG keys); a Knot outage blocks those
+  stacks' CI plans as it blocks this one's.

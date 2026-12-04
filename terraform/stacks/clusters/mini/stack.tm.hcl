@@ -16,7 +16,7 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers      = ["backblaze", "cloudflare", "garage"]
+  providers      = ["backblaze", "cloudflare", "dns", "garage"]
   doppler_writes = ["k8s-at-home/min"]
 
   # Its own Cloudflare token (foundation's mini_token.tf): Zone Read and DNS
