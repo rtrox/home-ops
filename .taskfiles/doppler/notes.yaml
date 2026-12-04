@@ -10,6 +10,10 @@ ansible:
     what: "keepalived's VRRP password on ns1 and ns2 (8 characters, all VRRP uses)"
     written_by: "dns"
     read_by: "the keepalived role"
+  KNOT_TRANSFER_TSIG:
+    what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) the Ansible Knot secondaries use for zone transfers (AXFR) of the internal zone; the same key as `transfer` in KNOT_TSIG"
+    written_by: "foundation"
+    read_by: "the Knot role (dns-a1, ns1, ns2)"
   VALKEY_APARTMENT_PASSWORD:
     what: "Valkey password on dns-a1; BLOCKY_APARTMENT in k8s-at-home/min-ci is the same value"
     written_by: "dns"
@@ -91,6 +95,10 @@ k8s-at-home:
     what: "Cloudflare token for DNS records"
     written_by: "foundation"
     read_by: "external-dns"
+  EXTERNAL_DNS_TSIG:
+    what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) external-dns uses to update the internal zone on the Knot primary and to transfer it (min-ci)"
+    written_by: "foundation"
+    read_by: "the internal-zone external-dns (RFC2136)"
   GRAFANA_ADMIN:
     what: "Grafana admin login"
     written_by: "by hand"
@@ -103,6 +111,10 @@ k8s-at-home:
     what: "healthchecks.io ping URLs, one field per check"
     written_by: "by hand (healthchecks.io)"
     read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, tofu-state-copy"
+  KNOT_TSIG:
+    what: "All four TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan (min-ci)"
+    written_by: "foundation"
+    read_by: "the Knot primary and the in-cluster secondaries (readable by CI plan jobs; holds update keys)"
   KOPIA_OFFSITE:
     what: "Kopia off-site copy: read-only Garage source key and the B2 destination key (no delete) (min-ci)"
     written_by: "truenas (the B2 key from foundation's KOPIA_OFFSITE_B2_KEY)"
@@ -244,6 +256,18 @@ tf-at-home:
     what: "Cloudflare analytics read token for curt"
     written_by: "foundation"
     read_by: "copied to curt's admin Worker (AE_TOKEN)"
+  DNS_UPDATE_KEYALGORITHM:
+    what: "TSIG algorithm (hmac-sha256) for the dns stack's RFC2136 updates to the internal zone; the hashicorp/dns provider reads it from the environment"
+    written_by: "foundation"
+    read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+  DNS_UPDATE_KEYNAME:
+    what: "TSIG key name, with a trailing dot, for the dns stack: tf-apply in prd and ci-apply (update right), tf-plan in ci (transfer only)"
+    written_by: "foundation"
+    read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+  DNS_UPDATE_KEYSECRET:
+    what: "TSIG secret (base64) of the key named in DNS_UPDATE_KEYNAME; rotate with foundation `-replace` (MIGRATION.md)"
+    written_by: "foundation"
+    read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DOPPLER_ANSIBLE_WRITE_TOKEN:
     what: "Token for ansible/prd (read-only in ci)"
     written_by: "foundation"
