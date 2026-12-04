@@ -9,7 +9,7 @@ tasks:
       with a new data key (needs an identity that opens the current files)
     vars:
       SECRET_FILES:
-        sh: git ls-files -- '*.sops.yaml' '*.sops.yml' ':!:.sops.yaml'
+        sh: git ls-files -- '*.sops.yaml' '*.sops.yml' ':(exclude,glob)**/.sops.yaml'
     preconditions:
       - mise which sops >/dev/null
       - sh: test -z "$(git status --porcelain -- {{.SECRET_FILES | catLines}})"
