@@ -81,6 +81,9 @@
 - name: Configure DNS Server hosts
   hosts: dns
   become: true
+  # A failing role (Knot, last) must not drop handlers already notified by
+  # blocky or keepalived.
+  force_handlers: true
 
   pre_tasks:
     - name: Detect Docker (read-only; see tasks/docker-present.yaml)
@@ -95,13 +98,6 @@
         - name: Set up Blocky
           include_role:
             name: blocky
-        # A Knot secondary of the internal rtrox.io zone, on port 8053 (Blocky
-        # keeps 53). Never restarts Blocky or keepalived. Key: KNOT_TRANSFER_TSIG.
-        - name: Set up the Knot secondary
-          include_role:
-            name: knot
-          vars:
-            knot_mode: secondary
         - name: Set up Alloy (ships the journal, incl. DNS query logs, to Loki)
           include_role:
             name: alloy
@@ -111,6 +107,14 @@
         - name: Enable Tailscale
           include_role:
             name: tailscaled
+        # Last on purpose: a Knot failure must not skip the roles above. A
+        # secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps
+        # 53); never restarts Blocky or keepalived. Key: KNOT_TRANSFER_TSIG.
+        - name: Set up the Knot secondary
+          include_role:
+            name: knot
+          vars:
+            knot_mode: secondary
 
 # The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the
 # Pis where they apply; the Pi-only ones (journald, armbian, raspberry-pi,
@@ -119,6 +123,8 @@
 - name: Configure the apartment DNS hosts
   hosts: dns_apartment:!offline
   become: true
+  # A failing Knot role (last) must not drop handlers notified by blocky.
+  force_handlers: true
 
   # Its settings are in inventory/group_vars/dns_apartment.yaml.
   pre_tasks:

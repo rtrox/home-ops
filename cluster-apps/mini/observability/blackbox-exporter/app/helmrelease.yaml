@@ -115,11 +115,14 @@ spec:
             summary: |-
               The host {{ $labels.target }} is currently unreachable
         # probe_dns_serial is the SOA serial the DNS prober saw. The primary's
-        # serial is a unixtime that every secondary copies, so a secondary below
-        # it for 30 minutes is not following (NOTIFY and the hourly refresh
-        # should both have fixed it). scalar() is NaN while the primary's probe
-        # is down, so this stays quiet then (BlackboxProbeFailed covers that).
-        # Warning only: nothing here wakes anyone.
+        # serial is a unixtime that every secondary copies. With NOTIFY working a
+        # secondary follows within seconds; without it, it can trail up to the
+        # SOA refresh (1h). So this firing (30m) means NOTIFY isn't getting
+        # through, which is the signal wanted. The gauge is 0, not absent, when a
+        # probe gets a response without an SOA, so a SERVFAILing secondary fires
+        # it too. scalar() is NaN while the primary's own probe has no series, so
+        # this stays quiet then (BlackboxProbeFailed covers that). Warning only:
+        # nothing here wakes anyone.
         - alert: KnotSecondarySerialLag
           expr: |-
             scalar(probe_dns_serial{job="probe/observability/dns-knot-primary"})

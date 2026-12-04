@@ -87,8 +87,9 @@ spec:
           - path: /config/knot.conf
             subPath: knot.conf
             readOnly: true
-      # Timers (the zone's refresh/expiry state). Lost on a restart, which just
-      # means the zone transfers again, so an emptyDir, not a PVC: a PVC would
+      # Timers (the zone's refresh/expiry state). They survive a container restart
+      # and are lost only when the pod is recreated, which just means the zone
+      # transfers again, so an emptyDir, not a PVC: a PVC would
       # add a Ceph dependency and a stale-copy risk for nothing.
       storage:
         type: emptyDir
@@ -110,6 +111,8 @@ spec:
         # ACL in knot.conf). The ClusterIP (knot-secondary.network.svc.cluster.local:53)
         # is the in-cluster path.
         externalTrafficPolicy: Cluster
+        # Cilium's LB-IPAM needs no NodePorts.
+        allocateLoadBalancerNodePorts: false
         annotations:
           # Reserved in inventory/sites.yaml (loadbalancer_pools.mini.reserved.knot-secondary).
           # A hard-coded copy: change it there and here together (phase 8 move checklist).

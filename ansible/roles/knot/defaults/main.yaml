@@ -13,7 +13,7 @@ knot_mode: primary
 knot_version: "3.6.2-cznic.1~{{ ansible_facts['distribution_release'] }}"
 # What the repo builds; install.yaml stops on anything else.
 knot_supported_releases: [bookworm, trixie]
-knot_supported_architectures: [x86_64, aarch64]
+knot_supported_architectures: [amd64, arm64] # dpkg's names
 knot_apt_key_url: https://pkg.labs.nic.cz/gpg
 # Pins the key file's content. Its fingerprint is
 # 9C71 D59C D4CE 8BD2 966A 7A3E AB6A 3031 2401 9B64 (CZ.NIC Labs Packaging).
