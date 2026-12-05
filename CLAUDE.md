@@ -111,7 +111,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
   - 172.19.32.3-.6: assigned automatically (lowest free address) to LoadBalancer Services that don't request one: scrypted-nvr, qbittorrent-gluetun, owncast-rtmp, minecraft-vanilla. Not pinned, so they can change if a Service is recreated
   - 172.19.32.200: loki-lan, Loki's push endpoint for Alloy on the Ansible DNS hosts (source-restricted to ns1/ns2)
   - 172.19.32.201: graphite-exporter, Graphite (2003) from the NAS's reporting exporter
-  - 172.19.32.203: knot-secondary, the in-cluster Knot secondary of the internal `rtrox.io` zone (UDP+TCP 53; `loadBalancerSourceRanges` limit it to the primary 172.21.99.5, mini's nodes and pods)
+  - 172.19.32.203: knot-secondary, the in-cluster Knot secondary of the internal `rtrox.io` zone (UDP+TCP 53; `loadBalancerSourceRanges` limit it to the primary 172.21.99.5, dns-a1 172.21.99.1, mini's nodes and pods; CoreDNS and dns-a2's Blocky forward `rtrox.io` here)
   - **Picking a fixed address:** `kubectl get svc -A | grep LoadBalancer` shows what's actually taken; grepping the repo for `lbipam.cilium.io/ips` misses the automatic ones. Pin new addresses high in the pool (e.g. .200+) so they can't collide with automatic ones
 
 **Storage Classes:**

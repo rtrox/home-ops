@@ -1,7 +1,7 @@
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
 # A secondary of the internal rtrox.io zone (migration phase 5), so the cluster
-# answers it locally: CoreDNS will forward rtrox.io here in a later change. It
+# answers it locally: CoreDNS forwards rtrox.io here (then dns-a1's). It
 # transfers the zone from the hidden primary (ansible/roles/knot, 172.21.99.5)
 # and holds nothing that needs a backup.
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -19,8 +19,9 @@ spec:
         # One replica. NOTIFY reaches the Service through the LoadBalancer IP,
         # which sends it to one backend: with two pods the other would only catch
         # up at the SOA refresh (1h). A restart (node drain, upgrade) means a
-        # short gap and a fresh transfer; clients get a second server later
-        # (dns-a1, ns1, ns2 serve the zone too).
+        # short gap and a fresh transfer (TCP probes: Ready before the zone
+        # is loaded); CoreDNS and dns-a2's Blocky fall back to dns-a1's Knot
+        # meanwhile, on network errors and SERVFAIL.
         replicas: 1
         annotations:
           # A TSIG key rotation (the Secret) restarts Knot.

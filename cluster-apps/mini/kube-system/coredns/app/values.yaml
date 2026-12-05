@@ -45,9 +45,12 @@ servers:
   #                       loadBalancerSourceRanges allow mini's pods); pinned in
   #                       inventory/sites.yaml, a hard-coded copy like the others
   #   172.21.99.1:8053    dns-a1's Knot secondary
-  # sequential: the in-cluster one first; forward's health checks move to dns-a1
-  # while it's down (a restart transfers the zone again). No fallback to a
-  # public resolver: a name missing from Knot is NXDOMAIN, as at every Blocky.
+  # sequential: the in-cluster one first. health_check only marks an upstream
+  # down on network errors; a SERVFAIL or REFUSED answer counts as healthy, so
+  # `failover` sends those to dns-a1 instead (a recreated knot-secondary is
+  # Ready before its zone transfer succeeds, and SERVFAILs until then). No
+  # fallback to a public resolver: a name missing from Knot is NXDOMAIN, as at
+  # every Blocky.
   # CNAMEs here must point inside rtrox.io (forward doesn't chase them).
   - zones:
       - zone: rtrox.io.
@@ -65,6 +68,7 @@ servers:
         configBlock: |-
           policy sequential
           health_check 5s
+          failover SERVFAIL REFUSED
       - name: cache
         parameters: 30
       - name: loop
