@@ -116,23 +116,27 @@ spec:
         # Cluster, like every other LoadBalancer here: Cilium runs in DSR mode,
         # so the pod sees the real client address (the primary's, for the notify
         # ACL in knot.conf). The ClusterIP (knot-secondary.network.svc.cluster.local:53)
-        # is the in-cluster path.
+        # also works in-cluster, but dns-a2's Blocky uses the LB IP (below).
         externalTrafficPolicy: Cluster
         # Cilium's LB-IPAM needs no NodePorts.
         allocateLoadBalancerNodePorts: false
         annotations:
           # Reserved in inventory/sites.yaml (loadbalancer_pools.mini.reserved.knot-secondary).
           # A hard-coded copy: change it there and here together (phase 8 move checklist).
+          # Another copy: cluster-apps/mini/network/blocky/app/externalsecret.yaml
+          # (dns-a2's Blocky) and inventory/group_vars/dns_apartment.yaml (dns-a1's Blocky).
           lbipam.cilium.io/ips: 172.19.32.203
-        # Only the primary (NOTIFY) and mini itself (nodes; pods, for the blackbox
-        # SOA probe, in case Cilium also checks in-cluster sources) may reach the
-        # LB IP. In-cluster clients use the ClusterIP.
+        # Only the primary (NOTIFY), mini itself and the apartment's Blocky resolvers
+        # may reach the LB IP. mini's pods (10.244.0.0/16) are load-bearing: dns-a2's
+        # Blocky and the blackbox SOA probe reach the LB IP from a pod. dns-a1 uses it
+        # as Blocky's second upstream.
         loadBalancerSourceRanges:
           - 172.21.99.5/32 # knot-primary
           - 172.21.31.1/32 # mini nodes
           - 172.21.31.2/32
           - 172.21.31.3/32
           - 10.244.0.0/16 # mini's pods
+          - 172.21.99.1/32 # dns-a1 (Blocky's second upstream)
         ports:
           dns-udp:
             port: 53

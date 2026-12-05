@@ -32,8 +32,8 @@ clientLookup:
 # public resolver. Conditional answers are not cached by Blocky.
 conditional:
   mapping:
-{% for zone, target in blocky_conditional_mapping.items() %}
-    {{ zone }}: {{ target }}
+{% for zone, targets in blocky_conditional_mapping.items() %}
+    {{ zone | to_json }}: {{ targets | join(',') | to_json }}
 {% endfor %}
 
 {% endif %}

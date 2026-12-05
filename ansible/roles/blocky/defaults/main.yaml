@@ -21,8 +21,8 @@ blocky_dhclient_supersede: true
 # Keep a site's own upstreams instead of the shared DoH ones (see
 # inventory/group_vars/dns.yaml): emits the pre-shared-config upstreams.
 blocky_legacy_upstreams: false
-# Zone -> upstream (host:port) forwards, rendered as Blocky's conditional.mapping
-# in 10-host.yaml. Empty renders nothing. The hosts that run the Knot secondary set
+# Zone -> list of upstreams (host:port, the same site only), rendered comma-joined
+# as Blocky's conditional.mapping in 10-host.yaml. Empty renders nothing. The hosts that run the Knot secondary set
 # the internal zone to it in inventory/group_vars (dns.yaml, dns_apartment.yaml);
 # reverse zones (e.g. 99.21.172.in-addr.arpa) are added the same way when they
 # follow the cutover.
