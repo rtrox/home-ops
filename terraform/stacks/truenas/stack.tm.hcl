@@ -19,13 +19,13 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
+  # TODO: drop "cloudflare" and provider_keys once the destroys are applied
+  # (#2531 follow-up), with foundation's CLOUDFLARE_TRUENAS_TOKEN. Until then
+  # state still holds the cloudflare_dns_record resources, so the provider
+  # must stay configured.
   providers      = ["backblaze", "cloudflare", "dns", "garage", "truenas"]
+  provider_keys  = { cloudflare = "CLOUDFLARE_TRUENAS_TOKEN" }
   doppler_writes = ["hosts-at-home/prd", "k8s-at-home/min-ci"]
-
-  # Its own Cloudflare token (foundation's truenas_token.tf): Zone Read and DNS
-  # Write on rtrox.io, nothing else. The TrueNAS ACME tokens are foundation's
-  # (truenas_acme_tokens.tf), so this stack can't mint tokens.
-  provider_keys = { cloudflare = "CLOUDFLARE_TRUENAS_TOKEN" }
 
   # The NAS ingress Traefik's DNS-01 token (nas_ingress.tf; Kopia's name is
   # historical), made by foundation (kopia_acme_token.tf) and written to

@@ -59,7 +59,9 @@ spec:
     extraArgs:
       # Complement of the public instance's zone!=internal: objects labelled
       # dns.rtrox.io/zone=public (Bluesky's apex route, the tunnel CNAME) are
-      # the public instance's alone; unlabelled objects go to both zones.
+      # the public instance's alone. Unlabelled envoy-external routes go to both
+      # zones; envoy-internal routes and Services only land here (the public
+      # instance takes envoy-external routes only).
       - --label-filter=dns.rtrox.io/zone!=public
       - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
       - --crd-source-kind=DNSEndpoint
