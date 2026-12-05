@@ -55,31 +55,3 @@ module "volsync_store" {
     }
   }
 }
-
-# The key this stack made until Dec 2026 (the module's default capabilities,
-# deleteFiles included), replaced by foundation's: forgotten, not destroyed.
-# The owner deletes `k8s-mini-rtrox-io-volsync-store` in the B2 web UI once
-# volsync runs on the new key. A removed block can't name a module's resource
-# instance, and the module's resource block still exists, so the instance
-# moves to a root address first.
-moved {
-  from = module.volsync_store.b2_application_key.this["k8s-mini-rtrox-io-volsync-store"]
-  to   = b2_application_key.forget_volsync_store
-}
-
-removed {
-  from = b2_application_key.forget_volsync_store
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-# VOLSYNC_BACKBLAZE_BUCKET is foundation's now (b2_keys.tf).
-removed {
-  from = doppler_secret.volsync_bucket
-
-  lifecycle {
-    destroy = false
-  }
-}

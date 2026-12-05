@@ -90,14 +90,19 @@ only the laptop-only `foundation` holds one.
 - The old keys (`k8s-mini-rtrox-io-volsync-store`,
   `k8s-mini-rtrox-io-cnpg-offsite`, `k8s-mini-rtrox-io-cnpg-offsite-restore`)
   and the three Doppler secrets were forgotten here (`removed` with
-  `destroy = false`), never destroyed. The owner deletes the old keys in the
-  B2 web UI once the new ones are proven.
+  `destroy = false`), never destroyed. The owner deleted the old keys on
+  Dec 4, 2026, and the `moved`/`removed` blocks were dropped after that.
+- The B2 web console's Application Keys list may leave out foundation's
+  bucket-limited keys (they use B2's v4 API): check a key with a v4
+  `b2_authorize_account` before treating it as deleted.
 - **Rotating one:** a new entry in `foundation`'s `local.b2_consumer_keys`
   with a new date suffix, its Doppler secret pointed at it (the same apply),
   the consumer checked, then the old entry removed (that apply deletes the
   old key).
 
-### The cutover (Dec 2026)
+### The cutover (Dec 2026, done)
+
+Kept as a record; the `moved`/`removed` blocks it mentions are gone.
 
 The keys moved to `foundation` along with the `truenas` stack's (its README,
 "Credentials"). In order:
@@ -138,8 +143,8 @@ The keys moved to `foundation` along with the `truenas` stack's (its README,
 6. **Owner, B2 web UI:** delete the old keys: `k8s-mini-rtrox-io-volsync-store`,
    `k8s-mini-rtrox-io-cnpg-offsite`, `k8s-mini-rtrox-io-cnpg-offsite-restore`,
    `nas-rtrox-io-kopia-offsite`, `nas-rtrox-io-kopia-offsite-restore`,
-   `nas-rtrox-io-truenas-backup-locked` (the ones without `-2026-12`). Then
-   the `moved` and `removed` blocks can go, in a later PR.
+   `nas-rtrox-io-truenas-backup-locked` (the ones without `-2026-12`); done
+   Dec 4, 2026. The `moved` and `removed` blocks were dropped afterwards (#2521).
 
 ## What CI uses (`ci-apply`)
 
