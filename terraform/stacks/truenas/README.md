@@ -620,10 +620,10 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
   needed, is account-level only. **Residual risk, accepted:** a stolen copy
   can, on any bucket in the account, add a lifecycle rule that hides and then
   deletes every file a day later, or make the bucket public. Object Lock
-  holds in locked buckets (`k8s-rtrox-io-volsync-store` and
-  `k8s-mini-rtrox-io-cnpg-offsite` and this stack's backup bucket
-  compliance; `rtrox-tofu-state-history` and `k8s-mini-rtrox-io-secrets-backup`
-  governance) until each file's retention runs out. Unlocked buckets in
+  holds in locked buckets (all compliance: `k8s-rtrox-io-volsync-store`,
+  `k8s-mini-rtrox-io-cnpg-offsite`, this stack's backup bucket,
+  `rtrox-tofu-state-history` and `k8s-mini-rtrox-io-secrets-backup`) until each
+  file's retention runs out. Unlocked buckets in
   home-ops: `nas-rtrox-io-kopia-offsite` (its versions too would go within
   about two days), plus any bucket outside home-ops. Narrowing it (bucket
   restriction, dropping `listKeys` now the forgets are done) is a follow-up,
