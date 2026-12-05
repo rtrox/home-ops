@@ -11,7 +11,7 @@ stack {
   # apply job plan the full stack with the ci-apply token (terraform-apply.yaml).
   tags = ["ci-apply", "ci-apply-gated"]
 
-  # vms.tf and records.tf read these; an inventory change must re-plan the stack.
+  # vms.tf reads these; an inventory change must re-plan the stack.
   watch = [
     "/inventory/hosts.yaml",
     "/inventory/sites.yaml",
@@ -21,10 +21,7 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers = ["cloudflare", "proxmox"]
-
-  # Its own Cloudflare token (foundation): the zone and record permissions.
-  provider_keys = { cloudflare = "CLOUDFLARE_PROXMOX_TOKEN" }
+  providers = ["proxmox"]
 
   # The ACME plugin's DNS-01 token, made by foundation (pve_acme_token.tf): the
   # real token in prd and ci-apply, a placeholder in ci (plans skip the plugin).

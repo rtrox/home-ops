@@ -19,13 +19,8 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers      = ["backblaze", "cloudflare", "dns", "garage", "truenas"]
+  providers      = ["backblaze", "dns", "garage", "truenas"]
   doppler_writes = ["hosts-at-home/prd", "k8s-at-home/min-ci"]
-
-  # Its own Cloudflare token (foundation's truenas_token.tf): Zone Read and DNS
-  # Write on rtrox.io, nothing else. The TrueNAS ACME tokens are foundation's
-  # (truenas_acme_tokens.tf), so this stack can't mint tokens.
-  provider_keys = { cloudflare = "CLOUDFLARE_TRUENAS_TOKEN" }
 
   # The NAS ingress Traefik's DNS-01 token (nas_ingress.tf; Kopia's name is
   # historical), made by foundation (kopia_acme_token.tf) and written to

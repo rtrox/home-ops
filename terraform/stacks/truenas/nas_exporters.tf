@@ -125,26 +125,3 @@ resource "truenas_app" "nas_exporters" {
   }
 
 }
-
-# metrics.nas.rtrox.io -> the NAS's apps address, for the two scrapes. A name
-# of its own rather than kopia.nas.rtrox.io, so Kopia's name keeps meaning
-# Kopia. DNS-only; from inventory, as kopia.tf's record.
-resource "cloudflare_dns_record" "nas_metrics" {
-  zone_id = local.zone_id
-  name    = local.nas_metrics_hostname
-  type    = "A"
-  content = local.nas_app_address
-  comment = "Prometheus exporters (smartctl, node) on the NAS"
-  proxied = false
-  ttl     = 1
-
-  lifecycle {
-    precondition {
-      condition = (
-        can(cidrhost("${local.nas_app_address}/32", 0)) &&
-        !strcontains(coalesce(local.nas_app_address, ":"), ":")
-      )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
-    }
-  }
-}

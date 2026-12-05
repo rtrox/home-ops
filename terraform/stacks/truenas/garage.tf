@@ -138,29 +138,6 @@ resource "truenas_app" "garage" {
   ]
 }
 
-# The S3 endpoint's name: s3.nas.rtrox.io -> the NAS's apps address
-# (inventory app_address, so the NAS's move back to the house is an inventory
-# edit, as in records.tf), where the ingress app (nas_ingress.tf) serves
-# https://s3.nas.rtrox.io. Garage publishes no ports of its own.
-resource "cloudflare_dns_record" "garage_s3" {
-  zone_id = local.zone_id
-  name    = local.nas_ingress_garage_s3_hostname
-  type    = "A"
-  content = local.nas_app_address
-  comment = "Garage S3 API on the NAS"
-  proxied = false
-  ttl     = 1
-
-  lifecycle {
-    precondition {
-      condition = (
-        can(cidrhost("${local.nas_app_address}/32", 0)) &&
-        !strcontains(coalesce(local.nas_app_address, ":"), ":")
-      )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
-    }
-  }
-}
 
 resource "doppler_secret" "garage_rpc_secret" {
   provider = doppler.hosts_at_home_prd

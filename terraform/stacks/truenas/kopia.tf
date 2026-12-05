@@ -221,28 +221,6 @@ resource "truenas_app" "kopia" {
   ]
 }
 
-# kopia.nas.rtrox.io -> the NAS's apps address (not its UI address), where
-# the ingress app's Traefik serves it. DNS-only. From inventory, so the NAS's
-# move is an inventory edit (records.tf).
-resource "cloudflare_dns_record" "kopia" {
-  zone_id = local.zone_id
-  name    = local.kopia_hostname
-  type    = "A"
-  content = local.nas_app_address
-  comment = "Kopia repository server on the NAS (Traefik)"
-  proxied = false
-  ttl     = 1
-
-  lifecycle {
-    precondition {
-      condition = (
-        can(cidrhost("${local.nas_app_address}/32", 0)) &&
-        !strcontains(coalesce(local.nas_app_address, ":"), ":")
-      )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
-    }
-  }
-}
 
 # {repository_password, server_username, server_password,
 # server_control_password}. The repository password is the one to keep safe.

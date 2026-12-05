@@ -1,1 +1,1 @@
-[{"env":"CLOUDFLARE_API_TOKEN","key":"CLOUDFLARE_PROXMOX_TOKEN","project":"tf-at-home"},{"env":"PROXMOX_VE_API_TOKEN","key":"PVE_TERRAFORM_API_TOKEN","project":"hosts-at-home"},{"env":"TF_VAR_pve_acme_cloudflare_token","key":"CLOUDFLARE_PVE_ACME_TOKEN","project":"tf-at-home"}]
+[{"env":"PROXMOX_VE_API_TOKEN","key":"PVE_TERRAFORM_API_TOKEN","project":"hosts-at-home"},{"env":"TF_VAR_pve_acme_cloudflare_token","key":"CLOUDFLARE_PVE_ACME_TOKEN","project":"tf-at-home"}]

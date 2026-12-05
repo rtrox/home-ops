@@ -30,8 +30,6 @@ variable "truenas_backup_b2_key" {
   sensitive = true
   type      = string
 }
-provider "cloudflare" {
-}
 provider "b2" {
 }
 provider "truenas" {

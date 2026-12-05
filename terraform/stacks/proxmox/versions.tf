@@ -2,10 +2,6 @@
 # The generated _providers.tf configures them; _backend.tf sets required_version.
 terraform {
   required_providers {
-    cloudflare = {
-      source  = "cloudflare/cloudflare"
-      version = "5.29.0"
-    }
     doppler = {
       source  = "DopplerHQ/doppler"
       version = "1.24.0"

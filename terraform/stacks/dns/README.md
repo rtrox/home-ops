@@ -1,7 +1,7 @@
 # dns
 
 The public Cloudflare zones (zones, WAF rulesets, zone settings, mail and
-verification records, five parked host records), the generated Ansible host
+verification records, the ZTNet droplet's record), the generated Ansible host
 passwords (`passwords.tf`), and, since migration phase 5, the static records of
 the internal `rtrox.io` zone in the hidden Knot primary.
 
@@ -12,7 +12,7 @@ waits for the owner's approval in `tofu-apply-gated`.
 
 Split horizon: internal clients get `rtrox.io` from Knot (a hidden primary,
 `knot-primary.rtrox.io`, 172.21.99.5, with secondaries in front of it), the
-internet gets Cloudflare's. This stack writes the zone's static records into
+internet gets Cloudflare's, which holds no private-address names. This stack writes the zone's static records into
 Knot with the `hashicorp/dns` provider (RFC 2136 dynamic updates, TSIG-signed).
 The primary itself is Ansible's (`ansible/roles/knot`); the keys are
 foundation's (`tsig_keys.tf`).
@@ -44,11 +44,11 @@ foundation's (`tsig_keys.tf`).
 
 All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 
-| What | Type | Value | Public equivalent |
+| What | Type | Value | Public record |
 | --- | --- | --- | --- |
-| every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, dns-a1, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | the same private address, where a public record exists (host_records.tf, proxmox, truenas; node01-03.mini have none) |
-| `knot-primary` | A | 172.21.99.5 (looked up by inventory name: it has no `dns_name`, so no public record) | none, on purpose |
-| `ztnet` | A | the droplet's public address (the public record's) | same |
+| every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, dns-a1, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | none: private names are not in Cloudflare (removed in the phase 5 public cleanup, #2531) |
+| `knot-primary` | A | 172.21.99.5 (looked up by inventory name: it has no `dns_name`) | none |
+| `ztnet` | A | the droplet's public address (`host_records.tf`) | same |
 | `rtrox.io` (apex) | A | envoy-external, 172.19.32.2 (`sites.yaml`) | proxied through Cloudflare Tunnel by external-dns |
 | `rtrox.io` | MX (2), TXT (SPF, Proton verification) | as `records_rtrox_io` in `records.tf` | same |
 | `send.rtrox.io` | MX, TXT | same | same |
@@ -72,7 +72,7 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
   records exist in the public `rtrox.io` set.
 - Not mirrored here: other zones' records (Knot serves `rtrox.io` only) and
   Kubernetes route hostnames (the internal external-dns's). The names other
-  stacks publish in Cloudflare are written to Knot by those stacks, each name
+  stacks own (they have no public record any more) are written to Knot by those stacks, each name
   by one writer: the truenas stack's `metrics.nas`, `kopia.nas`, `s3.nas` and
   `garage-admin.nas` (`truenas/internal_records.tf`) and `mini.rtrox.io`
   (3 A records, `clusters/mini/internal_records.tf`). Proxmox's `pve` and VM
