@@ -14,11 +14,12 @@
 # 2026-12-03; rclone 1.73 is said to accept them).
 #
 # Object Lock (compliance, 45 days; governance until Dec 2026), as the CNPG
-# off-site bucket: no key (not even the account's) and no lifecycle rule can
-# remove a version within 45 days of upload. Cloud Sync's deletes become hides (its rclone doesn't hard-delete),
-# which the key can do without deleteFiles; the lifecycle rule removes hidden
-# versions 30 days later, once they're out of the lock. A stolen key can hide
-# files, but every version stays recoverable for at least 30 days.
+# off-site bucket has: for files uploaded since the switch, no key (not even
+# the account's) and no lifecycle rule can remove a version within 45 days of
+# upload. Cloud Sync's deletes become hides (its rclone doesn't
+# hard-delete), which the key can do without deleteFiles; the lifecycle rule
+# removes hidden versions 30 days later, once they're out of the lock. A stolen
+# key can hide files, but every version stays recoverable for at least 30 days.
 # Compliance can't be lifted or shortened by anyone, unlike governance, which a
 # key with bypassGovernance (or one that can mint such a key) could bypass.
 # Files uploaded before the switch keep their governance retention until it
