@@ -236,7 +236,9 @@ def check_record(server, name, rtype, recs):
         have = {host(r) for _, t, r in ans if t == "CNAME"}
         if st != "NOERROR" or not {host(r["content"]) for r in recs} <= have:
             return "FAIL", f"CNAME lookup {st}, target missing"
-        if "_" in name:
+        # Only names with an underscore label (e.g. _domainkey), which TXT
+        # consumers look up, not hostnames.
+        if re.search(r"(^|\.)_", name):
             return "WARN", "CNAME target outside rtrox.io, not chased by Blocky"
         return "FAIL", "CNAME target outside rtrox.io: Blocky doesn't chase it"
     if rtype in ("A", "AAAA", "CNAME"):
@@ -337,6 +339,12 @@ def main():
         "summary: " + " ".join(f"{k}={v}" for k, v in counts.items())
         + f" (servers {', '.join(label(s) for s in servers)})"
     )
+    if "172.19.32.203:53" not in [label(s) for s in servers]:
+        print(
+            "note: mini's knot-secondary (172.19.32.203:53) not checked: its "
+            "loadBalancerSourceRanges refuse the laptop; check it with "
+            "--server 172.19.32.203:53 from an allowed host"
+        )
     if counts["PASS"] == 0:
         print("error: nothing passed", file=sys.stderr)
         sys.exit(1)
