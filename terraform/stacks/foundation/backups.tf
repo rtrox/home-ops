@@ -65,7 +65,8 @@ resource "doppler_secret" "tofu_state_r2_source" {
 # uploaded since the switch, no key (not even the account's) and no lifecycle
 # rule can remove a version within 90 days of upload, so a stolen R2 read-write
 # token, a bad sync or a stolen B2 key still leaves 90 days of history.
-# Compliance can't be lifted or shortened, and the bucket can't be deleted until
+# Retention counts from upload, so a state file unchanged for 90+ days has no
+# locked version; only the no-delete key protects it. Compliance can't be lifted or shortened, and the bucket can't be deleted until
 # its last file's retention ends.
 module "tofu_state_history" {
   source = "../../modules/object-store"
@@ -117,9 +118,9 @@ resource "doppler_secret" "tofu_state_history_bucket" {
 #
 # Object Lock (compliance, 90 days; governance until Dec 2026): for files
 # uploaded since the switch, no key (not even the account's) and no lifecycle
-# rule can remove a version within 90 days of upload. The key (no deleteFiles) can still
-# hide files, so a stolen key can still cause loss: each hidden version goes at
-# the later of 30 days after hiding and 90 days after upload.
+# rule can remove a version within 90 days of upload. The key (no deleteFiles)
+# can still hide files, so a stolen key can still cause loss: each hidden
+# version goes at the later of 30 days after hiding and 90 days after upload.
 module "mini_secrets_backup" {
   source = "../../modules/object-store"
 
