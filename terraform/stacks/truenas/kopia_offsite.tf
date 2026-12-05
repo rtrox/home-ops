@@ -28,48 +28,6 @@ module "kopia_offsite_store" {
   ]
 }
 
-# The keys this stack made until Dec 2026, replaced by foundation's:
-# forgotten, not destroyed. The owner deletes `nas-rtrox-io-kopia-offsite` and
-# `nas-rtrox-io-kopia-offsite-restore` in the B2 web UI once the job runs on
-# the new key. A removed block can't name a module's resource instance, and
-# the module's resource block still exists, so each instance moves to a root
-# address first.
-moved {
-  from = module.kopia_offsite_store.b2_application_key.this["nas-rtrox-io-kopia-offsite"]
-  to   = b2_application_key.forget_kopia_offsite
-}
-
-moved {
-  from = module.kopia_offsite_store.b2_application_key.this["nas-rtrox-io-kopia-offsite-restore"]
-  to   = b2_application_key.forget_kopia_offsite_restore
-}
-
-removed {
-  from = b2_application_key.forget_kopia_offsite
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = b2_application_key.forget_kopia_offsite_restore
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-# KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET (hosts-at-home/prd) is foundation's
-# now (b2_keys.tf).
-removed {
-  from = doppler_secret.kopia_offsite_restore_bucket
-
-  lifecycle {
-    destroy = false
-  }
-}
-
 # The job's B2 key, from foundation's KOPIA_OFFSITE_B2_KEY
 # ({application_key_id, application_key}; the real key in tf-at-home prd, ci
 # and ci-apply, since the plan compares KOPIA_OFFSITE's value, and min-ci,

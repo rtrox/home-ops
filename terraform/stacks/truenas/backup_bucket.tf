@@ -43,30 +43,3 @@ module "nas_backup_locked_bucket" {
     },
   ]
 }
-
-# The key this stack made until Dec 2026, replaced by foundation's
-# `nas-rtrox-io-truenas-backup-locked-2026-12`: forgotten, not destroyed. The
-# owner deletes `nas-rtrox-io-truenas-backup-locked` in the B2 web UI once a
-# Cloud Sync run on the new key has succeeded. Moved to a root address first,
-# since a removed block can't name a module's resource instance.
-moved {
-  from = module.nas_backup_locked_bucket.b2_application_key.this["nas-rtrox-io-truenas-backup-locked"]
-  to   = b2_application_key.forget_nas_backup_locked
-}
-
-removed {
-  from = b2_application_key.forget_nas_backup_locked
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-# TRUENAS_BACKUP_BUCKET (hosts-at-home/prd) is foundation's now (b2_keys.tf).
-removed {
-  from = doppler_secret.nas_backup_bucket
-
-  lifecycle {
-    destroy = false
-  }
-}
