@@ -150,6 +150,8 @@
     - role: node-exporter
     - role: valkey
     - role: blocky
+    # Ships the journal (Blocky's query log included) to Loki, like ns1/ns2.
+    - role: alloy
     # A Knot secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps 53).
     - role: knot
       vars:

@@ -26,3 +26,11 @@ blocky_conditional_mapping:
   rtrox.io:
     - "127.0.0.1:{{ knot_secondary_port | default(8053) }}"
     - "172.19.32.203"
+
+# Alloy reads the journal from both places: this VM has no journald role, so
+# Debian keeps it on disk (/var/log/journal) if that directory exists, else in
+# /run/log/journal. Its Loki push needs this host in the loki-lan Service's
+# loadBalancerSourceRanges (cluster-apps/base/loki/app/service-lan.yaml).
+alloy_journal_dirs:
+  - /run/log/journal
+  - /var/log/journal

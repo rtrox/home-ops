@@ -13,7 +13,9 @@ ExecStart=/usr/bin/docker run --name alloy \
     --memory {{ alloy_memory_limit }} \
     --tmpfs /var/lib/alloy/data:size=32m \
     -v /etc/alloy/config.alloy:/etc/alloy/config.alloy:ro \
-    -v /run/log/journal:/run/log/journal:ro \
+{% for d in alloy_journal_dirs %}
+    -v {{ d }}:{{ d }}:ro \
+{% endfor %}
     -v /etc/machine-id:/etc/machine-id:ro \
     {{ alloy_image }} \
     run \

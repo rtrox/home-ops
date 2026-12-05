@@ -10,6 +10,12 @@ alloy_image: "grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c1
 # inventory (loki_lan_address in inventory/group_vars/all.yaml); override this
 # variable to point somewhere else.
 alloy_loki_push_url: "http://{{ loki_lan_address }}:3100/loki/api/v1/push"
+# Host directories the journal is read from, mounted read-only. The Pis keep it
+# in RAM (roles/journald, /run/log/journal). A host without that role may
+# keep it on disk instead (Debian's default when /var/log/journal exists):
+# add /var/log/journal there (inventory/group_vars/dns_apartment.yaml).
+alloy_journal_dirs:
+  - /run/log/journal
 # On (re)start, ship at most this much journal history.
 alloy_journal_max_age: 12h
 # If Loki is unreachable: retry each batch with exponential backoff between
