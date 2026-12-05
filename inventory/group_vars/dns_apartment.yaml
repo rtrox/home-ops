@@ -15,10 +15,11 @@ blocky_dhclient_supersede: false # static netplan addressing, no dhclient
 valkey_password: "{{ lookup('env', 'VALKEY_APARTMENT_PASSWORD') }}"
 
 # Blocky forwards the internal zone to Knot secondaries, a list per zone:
-# this host's own (loopback) first, then mini's in-cluster secondary (LB IP, a hard-coded copy of
-# inventory/sites.yaml loadbalancer_pools.mini.reserved.knot-secondary).
-# The second upstream stays at the same site, never across sites. Blocky skips
-# an upstream that answers SERVFAIL, but a stale secondary can briefly answer
+# this host's own (loopback) and mini's in-cluster secondary (LB IP, a
+# hard-coded copy of inventory/sites.yaml loadbalancer_pools.mini.reserved.knot-secondary).
+# Blocky queries both in parallel and takes the first answer that isn't a
+# SERVFAIL. The extra upstream stays at the same site, never across sites; a
+# stale secondary can briefly answer
 # NXDOMAIN for a new name (the KnotSecondarySerialLag alert covers that).
 # Reverse zones are added here later.
 blocky_conditional_mapping:

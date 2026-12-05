@@ -33,6 +33,7 @@ clientLookup:
 conditional:
   mapping:
 {% for zone, targets in blocky_conditional_mapping.items() %}
+{% set targets = [targets] if targets is string else targets %}
     {{ zone | to_json }}: {{ targets | join(',') | to_json }}
 {% endfor %}
 
