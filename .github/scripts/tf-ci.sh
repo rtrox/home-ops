@@ -104,7 +104,11 @@ tf_export_provider_env() {
     if [ -z "${cache[$project]:-}" ]; then
       cache[$project]=$(tf_doppler_secrets "$token") || { echo "::error::could not read $project"; return 1; }
     fi
-    value=$(jq -er --arg k "$key" '.[$k] | strings' <<<"${cache[$project]}" 2>/dev/null) || { echo "::error::could not read a provider credential from $project"; return 1; }
+    # A missing, non-string, empty or whitespace-only value all fail: an empty
+    # DNS_UPDATE_KEY* would otherwise make the dns provider run unsigned. The
+    # message names the key and project (not secret), never a value.
+    value=$(jq -er --arg k "$key" '.[$k] | strings | select(test("[^[:space:]]"))' <<<"${cache[$project]}" 2>/dev/null) \
+      || { echo "::error::Doppler key $key in $project (the config its CI token reads) is missing or empty"; return 1; }
     # Mask every line: a multi-line value is otherwise only masked per line.
     while IFS= read -r line; do
       if [ -n "$line" ]; then echo "::add-mask::$line"; fi
