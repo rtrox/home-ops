@@ -6,6 +6,10 @@ terraform {
       source  = "Backblaze/b2"
       version = "0.15.0"
     }
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "5.29.0"
+    }
     dns = {
       source  = "hashicorp/dns"
       version = "3.6.2"

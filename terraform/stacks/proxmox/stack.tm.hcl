@@ -21,7 +21,12 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers = ["proxmox"]
+  # TODO: drop "cloudflare" and provider_keys once the destroys are applied
+  # (#2531 follow-up), with foundation's CLOUDFLARE_PROXMOX_TOKEN. Until then
+  # state still holds the cloudflare_dns_record resources, so the provider
+  # must stay configured.
+  providers     = ["cloudflare", "proxmox"]
+  provider_keys = { cloudflare = "CLOUDFLARE_PROXMOX_TOKEN" }
 
   # The ACME plugin's DNS-01 token, made by foundation (pve_acme_token.tf): the
   # real token in prd and ci-apply, a placeholder in ci (plans skip the plugin).
