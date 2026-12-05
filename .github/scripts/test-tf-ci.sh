@@ -91,13 +91,18 @@ printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"},{"env":"H_ENV","pr
   ! tf_export_provider_env >/dev/null || exit 4
   # An empty or whitespace-only value fails like a missing one, naming the key
   # but never printing a value.
-  tf_doppler_secrets() { echo '{"E_KEY":"","W_KEY":"  "}'; }
-  for k in E_KEY W_KEY; do
+  tf_doppler_secrets() { echo '{"E_KEY":"","W_KEY":"  ","N_KEY":5,"S_KEY":"  a b  "}'; }
+  for k in E_KEY W_KEY N_KEY; do
     printf '[{"env":"X","project":"tf-at-home","key":"%s"}]\n' "$k" >_provider_env.json
     ! tf_export_provider_env >"$tmp/empty.out" || exit 10
     grep -q "$k" "$tmp/empty.out" || exit 11
+    ! grep -q add-mask "$tmp/empty.out" || exit 13
   done
   [ -z "${X:-}" ] || exit 12
+  # A valid value with surrounding spaces is exported as is, not trimmed.
+  printf '[{"env":"S","project":"tf-at-home","key":"S_KEY"}]\n' >_provider_env.json
+  tf_export_provider_env >/dev/null || exit 14
+  [ "$S" = "  a b  " ] || exit 15
   # A key with jq metacharacters is looked up literally, not spliced in.
   printf '[{"env":"Q","project":"tf-at-home","key":"A_KEY\\"] | error"}]\n' >_provider_env.json
   ! tf_export_provider_env >/dev/null || exit 5
