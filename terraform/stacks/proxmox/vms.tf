@@ -32,11 +32,12 @@ locals {
   # (a VM in this stack, from the inventory) and dns-a2 (Blocky in mini, its
   # LoadBalancer address in inventory/sites.yaml). No public fallback on
   # purpose: a public resolver answers NXDOMAIN for internal-only names, and
-  # Blocky's rtrox.io forward has none either. At the move to the house,
-  # change the site key here (and in the github-runner role's defaults).
+  # Blocky's rtrox.io forward has none either. dns-a2's pool is looked up at the
+  # runner's own site; dns-a1 is named (the only one), so a move to the house
+  # needs it renamed or re-pointed here and in the github-runner role's defaults.
   vm_dns_internal = [
     local.inventory_vm_hosts["dns-a1.rtrox.io"].address,
-    local.inventory_sites.sites.apartment.loadbalancer_pools.mini.reserved["dns-a2"].address,
+    local.inventory_sites.sites[local.inventory_vm_hosts["runner.rtrox.io"].site].loadbalancer_pools.mini.reserved["dns-a2"].address,
   ]
 
   template_vmid = 9000
@@ -280,9 +281,12 @@ resource "proxmox_virtual_environment_vm" "vm" {
     # derives the cloud-init instance-id from the user-data, re-run cloud-init
     # as a new instance (new SSH host keys). Ansible manages keys after boot.
     # ip_config and dns stay managed, so renumbering via the inventory works.
-    # Either change updates the VM in place, but the provider reboots it to
-    # apply it (and Proxmox gives cloud-init a new instance-id, so it re-renders
-    # the network config on that boot). Apply from the laptop for the runner.
+    # Either change updates the VM in place, but the provider stops and starts
+    # it to apply it. Proxmox's instance-id is sha1(user-data + network-config),
+    # so the new network config makes the next boot a new instance: cloud-init
+    # re-runs host-key generation, package_upgrade (ciupgrade defaults to 1)
+    # and ssh_authorized_keys, not just the network config. Apply from the
+    # laptop for the runner.
     ignore_changes = [initialization[0].user_account]
 
     precondition {

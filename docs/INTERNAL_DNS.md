@@ -13,13 +13,19 @@ any of these hosts (phase 8), find every copy with:
 git grep -nE '172\.(21\.99\.(1|5)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -- . ':!.archive'
 ```
 
+The runner's resolvers are derived, not literal: `vm_dns_internal` in
+`terraform/stacks/proxmox/vms.tf` and `github_runner_dns_servers` in
+`ansible/roles/github-runner/defaults/main.yaml` name dns-a1 and look dns-a2
+up in the runner's own site's `loadbalancer_pools`. At the move, rename or
+re-point dns-a1 in both files.
+
 Router and DHCP settings that hand these addresses to clients are outside the
 repo.
 
 ## Cold start after a full power loss
 
 Blocky and CoreDNS have no public fallback for `rtrox.io`: until a Knot server
-holds the zone, internal names fail there (NXDOMAIN or SERVFAIL). Two
+holds the zone, internal names fail there (NXDOMAIN or SERVFAIL). One
 exception resolves publicly: the Talos nodes use dns-a1, then 1.1.1.1, so they
 fall back to it while dns-a1 is down. That gives the public record, or
 NXDOMAIN for a name that is internal only (after the public cleanup, most of
