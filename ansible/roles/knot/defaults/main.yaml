@@ -125,9 +125,10 @@ knot_mini_secondary_address: 172.19.32.203
 
 # --- Secondary mode (dns-a1, ns1, ns2) ---
 # Port 53 is Blocky's on all three, so Knot listens on 8053 (the host's own
-# address and loopback; Blocky forwards rtrox.io to 127.0.0.1:8053 in a later
-# change). 8053, not 5353: that is mDNS, which avahi-daemon or systemd-resolved
-# may hold on 0.0.0.0, and a unicast authoritative server there is confusing.
+# address and loopback; Blocky forwards rtrox.io to 127.0.0.1:8053, see
+# roles/blocky blocky_conditional_mapping). 8053, not 5353: that is mDNS,
+# which avahi-daemon or systemd-resolved may hold on 0.0.0.0, and a unicast
+# authoritative server there is confusing.
 # Nothing else may hold 8053: secondary.yaml checks before it writes the config.
 knot_secondary_port: 8053
 knot_secondary_listen:

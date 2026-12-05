@@ -24,6 +24,20 @@ clientLookup:
     - 2
     - 1
 
+{% if blocky_conditional_mapping %}
+# Zones this site's Knot secondary serves (roles/knot, secondary mode): Blocky
+# forwards them there instead of to the public upstreams. Knot is authoritative,
+# so there is no `fallbackUpstream` (it only applies with `rewrite`, which isn't
+# used): a name missing from the zone answers NXDOMAIN and never leaks to a
+# public resolver. Conditional answers are not cached by Blocky.
+conditional:
+  mapping:
+{% for zone, targets in blocky_conditional_mapping.items() %}
+{% set targets = [targets] if targets is string else targets %}
+    {{ zone | to_json }}: {{ targets | join(',') | to_json }}
+{% endfor %}
+
+{% endif %}
 # Shared with the site's other resolver through Valkey (see roles/valkey).
 # Not required: if Valkey is unreachable, Blocky keeps resolving on its own cache.
 redis:
