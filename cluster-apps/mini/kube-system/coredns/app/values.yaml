@@ -47,8 +47,8 @@ servers:
   #   172.21.99.1:8053    dns-a1's Knot secondary
   # sequential: the in-cluster one first. health_check only marks an upstream
   # down on network errors; a SERVFAIL or REFUSED answer counts as healthy, so
-  # `failover` sends those to dns-a1 instead (a recreated knot-secondary is
-  # Ready before its zone transfer succeeds, and SERVFAILs until then). No
+  # `failover` sends those to dns-a1 instead (knot-secondary's readiness waits
+  # for the zone, so this covers an expired zone or a crash between probes). No
   # fallback to a public resolver: a name missing from Knot is NXDOMAIN, as at
   # every Blocky.
   # CNAMEs here must point inside rtrox.io (forward doesn't chase them).
