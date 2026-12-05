@@ -1,0 +1,117 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: stash
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: stash
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      stash:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: stashapp/stash
+              tag: v0.32.0@sha256:1099ffd7cc53f165916a07644874448011308a46eadbcd4edd328786e59b5eb9
+            env:
+              TZ: America/Los_Angeles
+              # Stash reads any STASH_<key> variable as a config override.
+              # Config and database live on the volsync PVC; setting both
+              # database and generated paths here initialises the system
+              # from the environment, so the setup wizard is skipped.
+              STASH_CONFIG_FILE: /config/config.yml
+              STASH_DATABASE: /config/stash-go.sqlite
+              STASH_STASH: /data/library/
+              STASH_GENERATED: /data/generated/
+              STASH_METADATA: /data/metadata/
+              STASH_BLOBS_STORAGE: FILESYSTEM
+              STASH_BLOBS: /data/blobs/
+              STASH_CACHE: /cache/
+              # The image's HOME is /root, which UID 568 can't write.
+              HOME: /config
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 9999
+                  initialDelaySeconds: 10
+                  periodSeconds: 10
+                  timeoutSeconds: 2
+                  failureThreshold: 5
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 9999
+                  periodSeconds: 10
+                  timeoutSeconds: 2
+                  failureThreshold: 30
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: false
+              capabilities:
+                drop:
+                  - ALL
+            resources:
+              requests:
+                cpu: 100m
+                memory: 1Gi
+              limits:
+                memory: 8Gi
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 568
+        runAsGroup: 568
+        fsGroup: 568
+        fsGroupChangePolicy: OnRootMismatch
+        supplementalGroups:
+          - 100
+    service:
+      app:
+        controller: stash
+        ports:
+          http:
+            port: 9999
+    route:
+      app:
+        hostnames:
+          - stash.rtrox.io
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+            sectionName: https
+    persistence:
+      config:
+        existingClaim: stash
+        globalMounts:
+          - path: /config
+      data:
+        type: nfs
+        server: nas.rtrox.io
+        path: /mnt/rusty/media/.homework
+        globalMounts:
+          - path: /data
+      cache:
+        type: emptyDir
+        globalMounts:
+          - path: /cache
