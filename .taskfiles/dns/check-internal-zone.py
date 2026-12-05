@@ -1,9 +1,12 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = []
+# dependencies = ["dnspython>=2.7"]
 # ///
 """Completeness gate for the internal rtrox.io zone (migration phase 5).
+
+Rerun it before each forwarding change: a Cloudflare record added later and
+missing from Knot becomes NXDOMAIN for every client once Blocky forwards.
 
 Once Blocky forwards rtrox.io to Knot, any name Knot lacks is NXDOMAIN for every
 client, so this is strict: a record of the public Cloudflare zone that Knot
@@ -13,15 +16,21 @@ Read-only: GETs the Cloudflare API with the read-only CI token (Doppler
 tf-at-home/ci, key CLOUDFLARE_DNS_TOKEN) and sends unsigned queries to Knot.
 Prints names and types only, never record values or the token.
 
+Servers: every --server host:port (repeatable) must answer authoritatively (aa)
+and agree on the SOA serial with each other and with the primary
+172.21.99.5:53 when that answers an unsigned SOA query (if it refuses, a note
+is printed and nothing fails). Every record is checked against every server.
+
 Rules per (name, type) in Cloudflare:
-  A / AAAA / CNAME   Knot must answer A or AAAA for the name with an address
-                     (a CNAME chain must end in one within the same response).
-                     WARN if an internal CNAME points outside rtrox.io (Blocky's
-                     conditional forward doesn't chase it). An unproxied CNAME
-                     to another zone (DKIM) is checked as that CNAME instead,
-                     and is always a WARN when it passes.
-  everything else    Knot must return that type with every rdata Cloudflare has
-                     (compared normalized). Extra rdata in Knot is a WARN.
+  A      needs an A answer (an in-zone CNAME chain in the same response counts).
+  AAAA   needs an AAAA, unless the content is a 100:: placeholder or the record
+         is proxied, where an A is enough.
+  CNAME  accepts an A or an AAAA. A CNAME to another zone, unproxied: Knot must
+         hold that CNAME; WARN if the name has an underscore label (DKIM and the
+         like, only TXT-style consumers look them up), otherwise FAIL, because
+         Blocky doesn't chase it and stub resolvers fail.
+  other  Knot must return that type with every rdata Cloudflare has (compared
+         normalized). Extra rdata in Knot is a WARN.
 """
 import argparse
 import json
@@ -34,8 +43,21 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import dns.flags
+import dns.message
+import dns.query
+import dns.rcode
+import dns.rdatatype
+
 ZONE = "rtrox.io"
 TOKEN_PROJECT, TOKEN_CONFIG, TOKEN_KEY = "tf-at-home", "ci", "CLOUDFLARE_DNS_TOKEN"
+
+# Default secondaries (addresses from inventory/hosts.yaml): dns-a1, ns1, ns2.
+# Mini's knot-secondary (172.19.32.203:53) is left out: its
+# loadBalancerSourceRanges block the laptop. Add it with --server from a host
+# it allows.
+DEFAULT_SERVERS = ["172.21.99.1:8053", "172.30.99.1:8053", "172.30.99.2:8053"]
+PRIMARY = ("172.21.99.5", 53)
 
 # Explicit skips: (reason, predicate(name, type, [contents])). Printed as SKIP.
 SKIPS = [
@@ -55,6 +77,14 @@ SKIPS = [
 ]
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def die(msg):
     print(f"error: {msg}", file=sys.stderr)
     sys.exit(2)
@@ -66,7 +96,7 @@ def cf_get(path, token, params=None):
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with OPENER.open(req, timeout=30) as r:
             body = json.load(r)
     except urllib.error.HTTPError as e:
         die(f"Cloudflare API {path}: HTTP {e.code}")
@@ -89,6 +119,8 @@ def cf_records(token):
         )
         out += body["result"]
         if page >= body["result_info"]["total_pages"]:
+            if len(out) != body["result_info"]["total_count"]:
+                die("Cloudflare listing is incomplete (count mismatch)")
             return out
         page += 1
 
@@ -99,9 +131,14 @@ def unq(s):
     return re.sub(r"\\(.)", r"\1", s)
 
 
+QSTR = r'"(?:[^"\\]|\\.)*"'
+
+
 def txt_norm(s):
-    parts = re.findall(r'"((?:[^"\\]|\\.)*)"', s)
-    return "".join(unq(p) for p in parts) if parts else s
+    # Quoted only if the whole value is one or more quoted strings; else raw.
+    if not re.fullmatch(rf"\s*{QSTR}(?:\s+{QSTR})*\s*", s):
+        return s
+    return "".join(unq(p) for p in re.findall(r'"((?:[^"\\]|\\.)*)"', s))
 
 
 def host(s):
@@ -145,24 +182,37 @@ def knot_rdata(t, r):
     return " ".join(r.lower().split())
 
 
-def query(server, port, name, rtype):
-    """Returns (status, [(owner, type, rdata)]); status is dig's rcode or ERROR."""
-    p = subprocess.run(
-        ["dig", f"@{server}", "-p", str(port), "+norecurse", "+time=3", "+tries=2",
-         "+noall", "+comments", "+answer", name, rtype],
-        capture_output=True, text=True,
-    )
-    m = re.search(r"status: (\w+)", p.stdout)
-    if p.returncode != 0 or not m:
-        return "ERROR", []
+def split_server(s):
+    h, _, p = s.rpartition(":")
+    return (h, int(p)) if h else (s, 53)
+
+
+def query(server, name, rtype):
+    """Returns (rcode text or ERROR, aa flag, [(owner, type, rdata)])."""
+    try:
+        q = dns.message.make_query(name, rtype)
+        q.flags &= ~dns.flags.RD
+        r = dns.query.udp(q, server[0], port=server[1], timeout=3)
+        if r.flags & dns.flags.TC:
+            r = dns.query.tcp(q, server[0], port=server[1], timeout=5)
+    except Exception:
+        return "ERROR", False, []
     ans = []
-    for line in p.stdout.splitlines():
-        if line.startswith(";") or not line.strip():
-            continue
-        f = line.split(None, 4)
-        if len(f) == 5:
-            ans.append((host(f[0]), f[3].upper(), f[4]))
-    return m.group(1), ans
+    for rrset in r.answer:
+        for rd in rrset:
+            ans.append(
+                (host(rrset.name.to_text()), dns.rdatatype.to_text(rrset.rdtype), rd.to_text())
+            )
+    return dns.rcode.to_text(r.rcode()), bool(r.flags & dns.flags.AA), ans
+
+
+def serial(server):
+    """SOA serial if the answer is authoritative, else the rcode or None."""
+    st, aa, ans = query(server, ZONE, "SOA")
+    soa = [r for _, t, r in ans if t == "SOA"]
+    if st == "NOERROR" and aa and soa:
+        return int(soa[0].split()[2])
+    return st
 
 
 def probe_name(name):
@@ -172,15 +222,85 @@ def probe_name(name):
     return name
 
 
+def check_record(server, name, rtype, recs):
+    """Returns (level, note) for one record set against one server."""
+    q = probe_name(name)
+    proxied = any(r.get("proxied") for r in recs)
+    notes = ["proxied"] if proxied else []
+    if (
+        rtype == "CNAME"
+        and not proxied
+        and any(not in_zone(host(r["content"])) for r in recs)
+    ):
+        st, _, ans = query(server, q, "CNAME")
+        have = {host(r) for _, t, r in ans if t == "CNAME"}
+        if st != "NOERROR" or not {host(r["content"]) for r in recs} <= have:
+            return "FAIL", f"CNAME lookup {st}, target missing"
+        if "_" in name:
+            return "WARN", "CNAME target outside rtrox.io, not chased by Blocky"
+        return "FAIL", "CNAME target outside rtrox.io: Blocky doesn't chase it"
+    if rtype in ("A", "AAAA", "CNAME"):
+        placeholder = any(re.fullmatch(r"0*100::0*", r["content"]) for r in recs)
+        if placeholder:
+            notes.append("placeholder content")
+        if rtype == "A":
+            need = ["A"]
+        elif rtype == "AAAA":
+            need = ["A", "AAAA"] if (placeholder or proxied) else ["AAAA"]
+        else:
+            need = ["A", "AAAA"]
+        found = {}
+        for qt in ("A", "AAAA"):
+            st, _, ans = query(server, q, qt)
+            if st != "NOERROR":
+                return "FAIL", f"{qt} lookup {st}"
+            found[qt] = any(t == qt for _, t, _ in ans)
+        if not any(found[t] for t in need):
+            return "FAIL", f"no {'/'.join(need)} answer"
+        return "PASS", "; ".join(notes)
+    st, _, ans = query(server, q, rtype)
+    if st != "NOERROR":
+        return "FAIL", f"lookup {st}"
+    have = {knot_rdata(rtype, r) for _, t, r in ans if t == rtype}
+    want = {cf_rdata(r) for r in recs}
+    if not want <= have:
+        return "FAIL", f"{len(want - have)} of {len(want)} rdata missing"
+    if have - want:
+        return "WARN", "Knot has extra rdata"
+    return "PASS", "; ".join(notes)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--server", default="172.21.99.1")
-    ap.add_argument("--port", default="8053")
+    ap.add_argument("--server", action="append", metavar="HOST[:PORT]",
+                    help="repeatable; replaces the defaults")
     a = ap.parse_args()
+    servers = [split_server(s) for s in (a.server or DEFAULT_SERVERS)]
 
-    st, ans = query(a.server, a.port, ZONE, "SOA")
-    if st != "NOERROR" or not ans:
-        die(f"{a.server}:{a.port} doesn't serve {ZONE} (SOA lookup: {st})")
+    def label(sv):
+        return f"{sv[0]}:{sv[1]}"
+
+    counts = {"PASS": 0, "FAIL": 0, "WARN": 0, "SKIP": 0}
+
+    def emit(level, name, rtype, note=""):
+        counts[level] += 1
+        print(f"{level:4} {name} {rtype}" + (f"  ({note})" if note else ""))
+
+    # Preflight: an authoritative (aa) SOA from each server, serials agreeing.
+    serials = {}
+    for sv in servers:
+        v = serial(sv)
+        if not isinstance(v, int):
+            die(f"{label(sv)} doesn't answer authoritatively for {ZONE} (SOA: {v})")
+        serials[label(sv)] = v
+    ps = serial(PRIMARY)
+    if isinstance(ps, int):
+        serials[label(PRIMARY)] = ps
+    else:
+        print(f"note: primary {label(PRIMARY)} gave no authoritative SOA ({ps}); serial not compared")
+    if len(set(serials.values())) > 1:
+        for k in serials:
+            emit("FAIL", k, "SOA", "serial differs between servers")
 
     tok = subprocess.run(
         ["doppler", "secrets", "get", TOKEN_KEY, "-p", TOKEN_PROJECT,
@@ -197,75 +317,29 @@ def main():
     if not groups:
         die("Cloudflare returned no records")
 
-    counts = {"PASS": 0, "FAIL": 0, "WARN": 0, "SKIP": 0}
-
-    def emit(level, name, rtype, note=""):
-        counts[level] += 1
-        print(f"{level:4} {name} {rtype}" + (f"  ({note})" if note else ""))
-
+    rank = {"PASS": 0, "WARN": 1, "FAIL": 2}
     for (name, rtype), recs in sorted(groups.items()):
         contents = [r["content"] for r in recs]
         skip = next((why for why, pred in SKIPS if pred(name, rtype, contents)), None)
         if skip:
             emit("SKIP", name, rtype, skip)
             continue
-        q = probe_name(name)
-        notes = []
-        if any(r.get("proxied") for r in recs):
-            notes.append("proxied")
-        ext_cname = (
-            rtype == "CNAME"
-            and not any(r.get("proxied") for r in recs)
-            and any(not in_zone(host(r["content"])) for r in recs)
-        )
-        if ext_cname:
-            # An unproxied CNAME to another zone (DKIM keys and the like) is
-            # never resolved to an address here: Knot must hold the same CNAME.
-            st, ans = query(a.server, a.port, q, "CNAME")
-            have = {host(r) for _, t, r in ans if t == "CNAME"}
-            want = {host(r["content"]) for r in recs}
-            if st != "NOERROR" or not want <= have:
-                emit("FAIL", name, rtype, f"CNAME lookup {st}, target missing in Knot")
-            else:
-                emit("WARN", name, rtype, "CNAME target outside rtrox.io, not chased by Blocky")
-            continue
-        if rtype in ("A", "AAAA", "CNAME"):
-            if any(re.fullmatch(r"0*100::0*", r["content"]) for r in recs):
-                notes.append("placeholder content, any internal address suffices")
-            addr, level, why = False, "PASS", ""
-            for qt in ("A", "AAAA"):
-                st, ans = query(a.server, a.port, q, qt)
-                if st != "NOERROR":
-                    level, why = "FAIL", f"{qt} lookup {st}"
-                    break
-                if any(t == qt for _, t, _ in ans):
-                    addr = True
-                out = [host(r) for _, t, r in ans if t == "CNAME"]
-                if any(not in_zone(x) for x in out):
-                    if "internal CNAME target outside rtrox.io" not in notes:
-                        notes.append("internal CNAME target outside rtrox.io")
-                    level = "WARN" if level == "PASS" else level
-            if level != "FAIL" and not addr:
-                level, why = "FAIL", "no address answer"
-            emit(level, name, rtype, "; ".join(([why] if why else []) + notes))
-            continue
-        st, ans = query(a.server, a.port, q, rtype)
-        if st != "NOERROR":
-            emit("FAIL", name, rtype, f"lookup {st}")
-            continue
-        have = {knot_rdata(rtype, r) for _, t, r in ans if t == rtype}
-        want = {cf_rdata(r) for r in recs}
-        if not want <= have:
-            emit("FAIL", name, rtype, f"{len(want - have)} of {len(want)} rdata missing in Knot")
-        elif have - want:
-            emit("WARN", name, rtype, "; ".join(["Knot has extra rdata"] + notes))
-        else:
-            emit("PASS", name, rtype, "; ".join(notes))
+        worst, notes = "PASS", []
+        for sv in servers:
+            level, note = check_record(sv, name, rtype, recs)
+            if rank[level] > rank[worst]:
+                worst = level
+            if note:
+                notes.append(note if len(servers) == 1 else f"{label(sv)}: {note}")
+        emit(worst, name, rtype, "; ".join(dict.fromkeys(notes)))
 
     print(
         "summary: " + " ".join(f"{k}={v}" for k, v in counts.items())
-        + f" (server {a.server}:{a.port})"
+        + f" (servers {', '.join(label(s) for s in servers)})"
     )
+    if counts["PASS"] == 0:
+        print("error: nothing passed", file=sys.stderr)
+        sys.exit(1)
     sys.exit(1 if counts["FAIL"] else 0)
 
 

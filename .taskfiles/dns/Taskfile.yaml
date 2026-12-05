@@ -4,22 +4,18 @@ version: "3"
 
 tasks:
   check-internal-zone:
-    desc: Fail unless Knot answers every record of the public Cloudflare rtrox.io zone (gate before Blocky forwards rtrox.io; SERVER=, PORT=)
+    desc: Fail unless Knot answers every record of the public Cloudflare rtrox.io zone (gate before Blocky forwards rtrox.io; SERVER=host:port replaces the default secondaries)
     summary: |
       Lists the Cloudflare rtrox.io zone with the read-only CI token
-      (CLOUDFLARE_DNS_TOKEN in Doppler tf-at-home/ci, GET only) and asks a Knot
-      server for each name. Prints one PASS/FAIL/WARN/SKIP line per name and
-      type, never a value. Exits non-zero on any FAIL.
-      Defaults to the dns-a1 secondary, 172.21.99.1 port 8053.
-      The skip list and rules are at the top of check-internal-zone.py.
-    vars:
-      SERVER: '{{.SERVER | default "172.21.99.1"}}'
-      PORT: '{{.PORT | default "8053"}}'
+      (CLOUDFLARE_DNS_TOKEN in Doppler tf-at-home/ci, GET only) and asks the
+      Knot secondaries for each name. Prints one PASS/FAIL/WARN/SKIP line per
+      name and type, never a value. Exits non-zero on any FAIL.
+      The default servers, the skip list and the rules are in
+      check-internal-zone.py. SERVER=host:port replaces the defaults (one
+      server; run the script with --server repeated for several).
     preconditions:
       - sh: test -n "$(doppler configure get token --plain)"
         msg: "doppler isn't logged in (run: doppler login)"
-      - sh: command -v dig
-        msg: "dig not found (install bind/dnsutils)"
     cmd: >-
       mise exec -- uv run --script {{.TASKFILE_DIR}}/check-internal-zone.py
-      --server {{.SERVER}} --port {{.PORT}}
+      {{if .SERVER}}--server {{.SERVER}}{{end}}
