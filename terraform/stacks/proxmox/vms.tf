@@ -25,8 +25,20 @@ locals {
 
   pve_node  = "pve"
   vm_bridge = "vmbr0"
-  # Until the apartment resolvers exist (#9); then dns-a1 and dns-a2.
-  vm_dns_server = "1.1.1.1"
+  # Public resolver for the VMs that resolve nothing internal (dns-a1 is itself
+  # a resolver; the Knot primary only serves the zone).
+  vm_dns_public = ["1.1.1.1"]
+  # The runner resolves through the apartment's internal resolvers: dns-a1
+  # (a VM in this stack, from the inventory) and dns-a2 (Blocky in mini, its
+  # LoadBalancer address in inventory/sites.yaml). No public fallback on
+  # purpose: a public resolver answers NXDOMAIN for internal-only names, and
+  # Blocky's rtrox.io forward has none either. dns-a2's pool is looked up at the
+  # runner's own site; dns-a1 is named (the only one), so a move to the house
+  # needs it renamed or re-pointed here and in the github-runner role's defaults.
+  vm_dns_internal = [
+    local.inventory_vm_hosts["dns-a1.rtrox.io"].address,
+    local.inventory_sites.sites[local.inventory_vm_hosts["runner.rtrox.io"].site].loadbalancer_pools.mini.reserved["dns-a2"].address,
+  ]
 
   template_vmid = 9000
 
@@ -39,6 +51,7 @@ locals {
       memory    = 8192
       disk_size = 64
       dns_name  = true
+      dns       = local.vm_dns_internal
     }
     dns-a1 = {
       fqdn      = "dns-a1.rtrox.io"
@@ -47,6 +60,7 @@ locals {
       memory    = 2048
       disk_size = 16
       dns_name  = true
+      dns       = local.vm_dns_public
     }
     # The hidden Knot primary of the internal zone: small, since it only holds
     # the zone and answers the secondaries' transfers. No public record
@@ -58,6 +72,7 @@ locals {
       memory    = 1024
       disk_size = 10
       dns_name  = false
+      dns       = local.vm_dns_public
     }
   }
 
@@ -243,7 +258,7 @@ resource "proxmox_virtual_environment_vm" "vm" {
     datastore_id = "local-lvm"
 
     dns {
-      servers = [local.vm_dns_server]
+      servers = each.value.dns
     }
 
     ip_config {
@@ -266,6 +281,12 @@ resource "proxmox_virtual_environment_vm" "vm" {
     # derives the cloud-init instance-id from the user-data, re-run cloud-init
     # as a new instance (new SSH host keys). Ansible manages keys after boot.
     # ip_config and dns stay managed, so renumbering via the inventory works.
+    # Either change updates the VM in place, but the provider stops and starts
+    # it to apply it. Proxmox's instance-id is sha1(user-data + network-config),
+    # so the new network config makes the next boot a new instance: cloud-init
+    # re-runs host-key generation, package_upgrade (ciupgrade defaults to 1)
+    # and ssh_authorized_keys, not just the network config. Apply from the
+    # laptop for the runner.
     ignore_changes = [initialization[0].user_account]
 
     precondition {
