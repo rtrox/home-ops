@@ -1,0 +1,100 @@
+# Internal DNS: cold start
+
+The internal `rtrox.io` zone has a hidden Knot primary (`knot-primary`,
+172.21.99.5) and four Knot secondaries: dns-a1 (172.21.99.1:8053), ns1 and ns2
+(172.30.99.1/.2:8053), and `knot-secondary` in mini (LoadBalancer
+172.19.32.203). This page is the power-up order after a full power loss.
+
+The resolver addresses are hard-coded in several places (Talos, CoreDNS,
+Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving
+any of these hosts (phase 8), find every copy with:
+
+```bash
+git grep -nE '172\.(21\.99\.(1|5)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -- . ':!.archive'
+```
+
+Router and DHCP settings that hand these addresses to clients are outside the
+repo.
+
+## Cold start after a full power loss
+
+Blocky and CoreDNS have no public fallback for `rtrox.io`: until a Knot server
+holds the zone, internal names fail there (NXDOMAIN or SERVFAIL). Two
+exceptions resolve publicly: the Talos nodes use dns-a1, then 1.1.1.1, so they
+fall back to it while dns-a1 is down, and the CI runner VM uses only 1.1.1.1
+(`vm_dns_server` in the proxmox stack). That gives the
+public record, or NXDOMAIN for a name that is internal only (after the public
+cleanup, most of them). Node-level lookups such as the NFS mounts of
+`nas.rtrox.io` depend on it.
+
+### What depends on what
+
+- knot-primary and dns-a1 are Proxmox VMs (`on_boot`), so they come back with
+  the Proxmox host. The host has no UPS and doesn't power on by itself after a
+  power cut: press its power button.
+- The primary keeps the zone in its journal, so it serves the zone as soon as
+  Knot starts. It needs no other host.
+- dns-a1, ns1 and ns2 keep their own copy of the zone in Knot's journal
+  (`journal-content: all`, `zonefile-load: none`, no zone file; see
+  `ansible/roles/knot/templates/knot-secondary.conf.j2`). After a restart they
+  load it from the journal and serve it, even with the primary down. They
+  refresh from the primary when it is back (SOA refresh 1h, or at once on
+  NOTIFY).
+- The SOA expire is 2419200 s (4 weeks, `knot_zone_expire`). If a secondary
+  can't reach the primary for that long, the zone expires there and it answers
+  SERVFAIL for `rtrox.io` until a transfer succeeds. ns1 and ns2 are at a remote
+  site, so a power loss at the apartment doesn't touch them, and they ride out a
+  primary outage of up to 4 weeks.
+- `knot-secondary` in mini uses an emptyDir. After a pod restart it has no zone
+  until its first AXFR from knot-primary succeeds, and its readiness probe keeps
+  it out of the LoadBalancer until then. If the primary isn't answering yet,
+  the transfer is retried on the SOA retry timer (600 s), so expect up to about
+  10 minutes.
+- mini's CoreDNS forwards `rtrox.io` to knot-secondary (172.19.32.203), then
+  dns-a1 (172.21.99.1:8053), in that order. It fails over on SERVFAIL or
+  REFUSED. So pods get internal names once either one has the zone.
+- dns-a2 (Blocky in mini) forwards `rtrox.io` to knot-secondary and dns-a1's
+  Knot, and keeps its blocking state in dns-a1's Valkey.
+- The Talos nodes use dns-a1, then 1.1.1.1.
+- `external-dns-internal` and CI plans and applies of `dns`, `truenas` and
+  `clusters/mini` (the `dns` provider) need the primary. They block while it is
+  down.
+
+### Power-up order
+
+1. Network gear and the router.
+2. The Proxmox host, by hand (see above). Wait for the `knot-primary` and `dns-a1` VMs to boot.
+3. knot-primary serves the zone from its journal. dns-a1's Knot serves its own
+   journal copy, then transfers any newer serial.
+4. The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
+   DNS. Start mini once dns-a1 answers, or the nodes resolve through 1.1.1.1
+   (see above).
+5. In mini, knot-secondary starts and transfers the zone from the primary (up
+   to about 10 minutes, see above). Until it does, CoreDNS and dns-a2 fall back
+   to dns-a1.
+6. `external-dns-internal` and the apps that need internal names catch up on
+   their own. Restart a pod only if it cached a failed lookup.
+
+ns1 and ns2 don't depend on this order.
+
+### What still works meanwhile
+
+- Names outside `rtrox.io`, through Blocky's DoH upstreams (and 1.1.1.1 for
+  the nodes).
+- `cluster.local` names, served by CoreDNS.
+- Access by IP.
+
+### Check that the zone is loaded
+
+```bash
+kdig @172.21.99.5 rtrox.io SOA            # the primary
+kdig @172.21.99.1 -p 8053 rtrox.io SOA    # dns-a1
+kdig @172.30.99.1 -p 8053 rtrox.io SOA    # ns1 (and .2 for ns2)
+kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
+task dns:check-internal-zone              # every name and type of the public zone is present
+```
+
+The serials should match the primary's. The `KnotSecondarySerialLag` alert fires
+when one trails by 30 minutes.
+
+Open: a fallback is not decided (#2520).
