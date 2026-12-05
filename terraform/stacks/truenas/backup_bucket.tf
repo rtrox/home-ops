@@ -13,15 +13,16 @@
 # bucket-limited key (1.67 on 25.04, still 1.70.2 on 25.10.8, checked
 # 2026-12-03; rclone 1.73 is said to accept them).
 #
-# Object Lock (governance, 45 days), as the CNPG off-site bucket was: neither
-# the key nor the lifecycle rule can remove a version within 45 days of
-# upload. Cloud Sync's deletes become hides (its rclone doesn't hard-delete),
+# Object Lock (compliance, 45 days; governance until Dec 2026), as the CNPG
+# off-site bucket: no key (not even the account's) and no lifecycle rule can
+# remove a version within 45 days of upload. Cloud Sync's deletes become hides (its rclone doesn't hard-delete),
 # which the key can do without deleteFiles; the lifecycle rule removes hidden
 # versions 30 days later, once they're out of the lock. A stolen key can hide
 # files, but every version stays recoverable for at least 30 days.
-# Governance can be bypassed by a key with bypassGovernance (or one that can
-# mint such a key); compliance is the follow-up (README.md), as the CNPG
-# off-site bucket got in Dec 2026.
+# Compliance can't be lifted or shortened by anyone, unlike governance, which a
+# key with bypassGovernance (or one that can mint such a key) could bypass.
+# Files uploaded before the switch keep their governance retention until it
+# runs out (45 days).
 module "nas_backup_locked_bucket" {
   source = "../../modules/object-store"
 
@@ -29,7 +30,7 @@ module "nas_backup_locked_bucket" {
 
   file_lock = {
     default_retention = {
-      mode     = "governance"
+      mode     = "compliance"
       duration = 45
       unit     = "days"
     }
