@@ -1,7 +1,8 @@
 ---
-# Ships this host's in-RAM journal (roles/journald) to Loki on Mini, including
-# Blocky's per-query JSON lines. Nothing is written to disk: Alloy reads the
-# journal from /run, keeps its read positions on a tmpfs, and buffers unsent
+# Ships this host's journal to Loki on Mini (in RAM on the Pis, roles/journald;
+# on disk on dns-a1, read-only), including Blocky's per-query JSON lines.
+# Alloy writes nothing to disk: it reads the journal from alloy_journal_dirs,
+# keeps its read positions on a tmpfs, and buffers unsent
 # logs only in memory.
 # renovate: datasource=docker
 alloy_image: "grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189"
