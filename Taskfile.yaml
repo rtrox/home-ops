@@ -18,6 +18,7 @@ vars:
 
 includes:
   ansible: .taskfiles/ansible/Taskfile.yaml
+  dns: .taskfiles/dns/Taskfile.yaml
   doppler: .taskfiles/doppler/Taskfile.yaml
   flux: .taskfiles/flux/Taskfile.yaml
   inventory: .taskfiles/inventory/Taskfile.yaml
