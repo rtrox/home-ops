@@ -60,3 +60,12 @@ github_runner_allowed_lan:
   - name: Knot primary, DNS over tcp (dns stack, RFC 2136 + TSIG)
     address: "{{ hostvars['knot-primary.rtrox.io'].address }}"
     port: 53
+
+# The resolvers the VM's cloud-init hands it (vm_dns_internal in
+# terraform/stacks/proxmox/vms.tf): dns-a1 and dns-a2, no public fallback. The
+# firewall allows them explicitly as well as whatever resolv.conf lists, so job
+# DNS doesn't depend on when the script last ran. At the move, change the site
+# key to house, as for loki_lan_address.
+github_runner_dns_servers:
+  - "{{ hostvars['dns-a1.rtrox.io'].address }}"
+  - "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['dns-a2'].address }}"

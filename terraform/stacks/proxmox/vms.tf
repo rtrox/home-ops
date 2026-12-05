@@ -25,8 +25,19 @@ locals {
 
   pve_node  = "pve"
   vm_bridge = "vmbr0"
-  # Until the apartment resolvers exist (#9); then dns-a1 and dns-a2.
-  vm_dns_server = "1.1.1.1"
+  # Public resolver for the VMs that resolve nothing internal (dns-a1 is itself
+  # a resolver; the Knot primary only serves the zone).
+  vm_dns_public = ["1.1.1.1"]
+  # The runner resolves through the apartment's internal resolvers: dns-a1
+  # (a VM in this stack, from the inventory) and dns-a2 (Blocky in mini, its
+  # LoadBalancer address in inventory/sites.yaml). No public fallback on
+  # purpose: a public resolver answers NXDOMAIN for internal-only names, and
+  # Blocky's rtrox.io forward has none either. At the move to the house,
+  # change the site key here (and in the github-runner role's defaults).
+  vm_dns_internal = [
+    local.inventory_vm_hosts["dns-a1.rtrox.io"].address,
+    local.inventory_sites.sites.apartment.loadbalancer_pools.mini.reserved["dns-a2"].address,
+  ]
 
   template_vmid = 9000
 
@@ -39,6 +50,7 @@ locals {
       memory    = 8192
       disk_size = 64
       dns_name  = true
+      dns       = local.vm_dns_internal
     }
     dns-a1 = {
       fqdn      = "dns-a1.rtrox.io"
@@ -47,6 +59,7 @@ locals {
       memory    = 2048
       disk_size = 16
       dns_name  = true
+      dns       = local.vm_dns_public
     }
     # The hidden Knot primary of the internal zone: small, since it only holds
     # the zone and answers the secondaries' transfers. No public record
@@ -58,6 +71,7 @@ locals {
       memory    = 1024
       disk_size = 10
       dns_name  = false
+      dns       = local.vm_dns_public
     }
   }
 
@@ -243,7 +257,7 @@ resource "proxmox_virtual_environment_vm" "vm" {
     datastore_id = "local-lvm"
 
     dns {
-      servers = [local.vm_dns_server]
+      servers = each.value.dns
     }
 
     ip_config {
@@ -266,6 +280,9 @@ resource "proxmox_virtual_environment_vm" "vm" {
     # derives the cloud-init instance-id from the user-data, re-run cloud-init
     # as a new instance (new SSH host keys). Ansible manages keys after boot.
     # ip_config and dns stay managed, so renumbering via the inventory works.
+    # Either change updates the VM in place, but the provider reboots it to
+    # apply it (and Proxmox gives cloud-init a new instance-id, so it re-renders
+    # the network config on that boot). Apply from the laptop for the runner.
     ignore_changes = [initialization[0].user_account]
 
     precondition {
