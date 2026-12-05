@@ -19,8 +19,8 @@ spec:
         # One replica. NOTIFY reaches the Service through the LoadBalancer IP,
         # which sends it to one backend: with two pods the other would only catch
         # up at the SOA refresh (1h). A restart (node drain, upgrade) means a
-        # short gap and a fresh transfer (TCP probes: Ready before the zone
-        # is loaded); CoreDNS and dns-a2's Blocky fall back to dns-a1's Knot
+        # short gap and a fresh transfer (readiness waits for the zone's SOA,
+        # so the pod joins the LoadBalancer only once it answers); CoreDNS and dns-a2's Blocky fall back to dns-a1's Knot
         # meanwhile, on network errors and SERVFAIL.
         replicas: 1
         annotations:
@@ -49,7 +49,9 @@ spec:
               - --config
               - /config/knot.conf
             probes:
-              liveness: &probes
+              # Liveness stays a TCP check: knotd listens while the first transfer
+              # is still running, and a restart would only restart that transfer.
+              liveness:
                 enabled: true
                 custom: true
                 spec:
@@ -58,7 +60,30 @@ spec:
                   periodSeconds: 10
                   timeoutSeconds: 1
                   failureThreshold: 3
-              readiness: *probes
+              # Ready (and in the LoadBalancer) only once the zone is loaded: an
+              # authoritative NOERROR answer with an SOA for rtrox.io. over the
+              # pod's own port. Until the first AXFR succeeds, knotd answers
+              # SERVFAIL (or REFUSED), so the probe fails. kdig ships in the
+              # image (/usr/bin/kdig); the probe only reads, so the read-only
+              # root filesystem is no problem. A zone that later expires
+              # (primary unreachable past the SOA expire) also turns the pod
+              # unready, which is wanted.
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - sh
+                      - -c
+                      - |
+                        out=$(kdig @127.0.0.1 -p 5353 +norecurse +tries=1 +time=2 +noall +comments +answer SOA rtrox.io.) || exit 1
+                        echo "$out" | grep -q 'status: NOERROR' &&
+                        echo "$out" | grep -Eq 'Flags:[^;]* aa' &&
+                        echo "$out" | grep -Eq 'IN[[:space:]]+SOA'
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
               startup:
                 enabled: true
                 custom: true
