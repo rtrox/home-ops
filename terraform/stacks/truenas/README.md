@@ -40,20 +40,20 @@ and address as the public records, from the same locals. `nas.rtrox.io` and
 
 ## The off-site bucket
 
-`module.nas_backup_locked_bucket` has Object Lock (governance, 45 days) and a
+`module.nas_backup_locked_bucket` has Object Lock (compliance, 45 days) and a
 Cloud Sync key that can't delete, so a leaked key can't destroy the copy. That's what
 lets this stack's state, which holds the key, be read by CI. The key is
 `foundation`'s (`nas-rtrox-io-truenas-backup-locked-2026-12`, `b2_keys.tf`);
 `cloud_sync.tf` reads it from `TRUENAS_BACKUP_B2_KEY`, writes it to TrueNAS
 and manages task 1 (Remote Encryption stays in the UI; see that file).
 
-**Follow-up: compliance.** Governance retention can be lifted by a key with
-`bypassGovernance`, and any key with `writeKeys` can mint one (tested Dec 3,
-2026). The CNPG off-site bucket moved to compliance in Dec 2026 and the
-volsync bucket got compliance; this one stays governance for now. Switching
-is an in-place update of the default retention (new uploads only), once the
-owner is sure 45 days of compliance is what they want: it can't be shortened
-afterwards.
+**Compliance since Dec 2026.** It was governance (45 days) until then, and
+governance retention can be lifted by a key with `bypassGovernance`, which any
+key with `writeKeys` can mint (tested Dec 3, 2026). The switch was an in-place
+update of the default retention: new uploads get compliance, which nobody can
+lift or shorten; files uploaded before keep governance until it runs out. Like
+the CNPG off-site and volsync buckets, the bucket can't be deleted until its
+last file's retention ends.
 
 It replaced `nas-rtrox-io-truenas-backup` in phase 4: a server-side copy
 (rclone, B2 to B2), Cloud Sync switched over, then the old key destroyed and
@@ -621,8 +621,8 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
   can, on any bucket in the account, add a lifecycle rule that hides and then
   deletes every file a day later, or make the bucket public. Object Lock
   holds in locked buckets (`k8s-rtrox-io-volsync-store` and
-  `k8s-mini-rtrox-io-cnpg-offsite` compliance; this stack's backup bucket,
-  `rtrox-tofu-state-history` and `k8s-mini-rtrox-io-secrets-backup`
+  `k8s-mini-rtrox-io-cnpg-offsite` and this stack's backup bucket
+  compliance; `rtrox-tofu-state-history` and `k8s-mini-rtrox-io-secrets-backup`
   governance) until each file's retention runs out. Unlocked buckets in
   home-ops: `nas-rtrox-io-kopia-offsite` (its versions too would go within
   about two days), plus any bucket outside home-ops. Narrowing it (bucket
