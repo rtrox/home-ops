@@ -20,8 +20,9 @@ spec:
         # which sends it to one backend: with two pods the other would only catch
         # up at the SOA refresh (1h). A restart (node drain, upgrade) means a
         # short gap and a fresh transfer (readiness waits for the zone's SOA,
-        # so the pod joins the LoadBalancer only once it answers); CoreDNS and dns-a2's Blocky fall back to dns-a1's Knot
-        # meanwhile, on network errors and SERVFAIL.
+        # so the pod joins the LoadBalancer only once it answers). CoreDNS and
+        # dns-a2's Blocky fall back to dns-a1's Knot meanwhile, on network
+        # errors and SERVFAIL.
         replicas: 1
         annotations:
           # A TSIG key rotation (the Secret) restarts Knot.
