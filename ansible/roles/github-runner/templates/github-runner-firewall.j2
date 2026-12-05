@@ -26,8 +26,11 @@ ipt -F "$CHAIN"
 ipt -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 ipt -A "$CHAIN" -o "$BRIDGE" -j ACCEPT
 
-# DNS: the resolvers Docker hands to containers (systemd-resolved's upstreams).
-for ns in $(awk '$1 == "nameserver" && $2 ~ /^[0-9.]+$/ {print $2}' /run/systemd/resolve/resolv.conf); do
+# DNS: the internal resolvers (dns-a1, dns-a2; the latter sits in 172.16.0.0/12,
+# so these accepts must stay above the private-range rejects) plus whatever
+# systemd-resolved lists, which is what Docker hands to containers.
+for ns in $( { printf '%s\n' {{ github_runner_dns_servers | join(' ') }}; \
+    awk '$1 == "nameserver" && $2 ~ /^[0-9.]+$/ {print $2}' /run/systemd/resolve/resolv.conf; } | sort -u); do
   ipt -A "$CHAIN" -d "$ns" -p udp --dport 53 -j ACCEPT
   ipt -A "$CHAIN" -d "$ns" -p tcp --dport 53 -j ACCEPT
 done
