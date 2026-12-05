@@ -143,8 +143,8 @@ The keys moved to `foundation` along with the `truenas` stack's (its README,
 6. **Owner, B2 web UI:** delete the old keys: `k8s-mini-rtrox-io-volsync-store`,
    `k8s-mini-rtrox-io-cnpg-offsite`, `k8s-mini-rtrox-io-cnpg-offsite-restore`,
    `nas-rtrox-io-kopia-offsite`, `nas-rtrox-io-kopia-offsite-restore`,
-   `nas-rtrox-io-truenas-backup-locked` (the ones without `-2026-12`). Then
-   the `moved` and `removed` blocks can go, in a later PR.
+   `nas-rtrox-io-truenas-backup-locked` (the ones without `-2026-12`); done
+   Dec 4, 2026. The `moved` and `removed` blocks were dropped afterwards (#2521).
 
 ## What CI uses (`ci-apply`)
 
