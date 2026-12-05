@@ -124,7 +124,8 @@ spec:
           # Reserved in inventory/sites.yaml (loadbalancer_pools.mini.reserved.knot-secondary).
           # A hard-coded copy: change it there and here together (phase 8 move checklist).
           # Another copy: cluster-apps/mini/network/blocky/app/externalsecret.yaml
-          # (dns-a2's Blocky) and inventory/group_vars/dns_apartment.yaml (dns-a1's Blocky).
+          # (dns-a2's Blocky), inventory/group_vars/dns_apartment.yaml (dns-a1's Blocky)
+          # and cluster-apps/mini/kube-system/coredns/app/values.yaml (CoreDNS).
           lbipam.cilium.io/ips: 172.19.32.203
         # Only the primary (NOTIFY), mini itself and the apartment's Blocky resolvers
         # may reach the LB IP. mini's pods (10.244.0.0/16) are load-bearing: dns-a2's

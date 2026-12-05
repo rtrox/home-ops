@@ -180,7 +180,7 @@ sites:
             { address: 172.19.32.200, moves_to: 172.30.32.200 }
           dns-a2: # cluster-apps/mini/network/blocky/app/helmrelease.yaml
             { address: 172.19.32.53, moves_to: 172.30.32.53 }
-          knot-secondary: # cluster-apps/mini/network/knot-secondary/app/helmrelease.yaml; the primary's NOTIFY target (ansible/roles/knot, knot_mini_secondary_address); also Blocky's rtrox.io upstream: cluster-apps/mini/network/blocky/app/externalsecret.yaml (dns-a2) and inventory/group_vars/dns_apartment.yaml (dns-a1)
+          knot-secondary: # cluster-apps/mini/network/knot-secondary/app/helmrelease.yaml; the primary's NOTIFY target (ansible/roles/knot, knot_mini_secondary_address); also Blocky's rtrox.io upstream: cluster-apps/mini/network/blocky/app/externalsecret.yaml (dns-a2) and inventory/group_vars/dns_apartment.yaml (dns-a1); CoreDNS's rtrox.io upstream: cluster-apps/mini/kube-system/coredns/app/values.yaml
             { address: 172.19.32.203, moves_to: 172.30.32.203 }
 
   # Free blocks, recorded so nothing else claims them.

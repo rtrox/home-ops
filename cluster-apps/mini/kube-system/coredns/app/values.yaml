@@ -36,6 +36,39 @@ servers:
       - name: loop
       - name: reload
       - name: loadbalance
+  # The internal rtrox.io zone (migration phase 5): answered by the Knot
+  # secondaries, never the public zone. Pods would otherwise go through
+  # /etc/resolv.conf (the nodes' [dns-a1 Blocky, 1.1.1.1], at random), and
+  # 1.1.1.1 gives the public answers, or NXDOMAIN for internal-only names once
+  # the public cleanup lands. Same-site upstreams only (the apartment):
+  #   172.19.32.203       the in-cluster knot-secondary's LoadBalancer IP (its
+  #                       loadBalancerSourceRanges allow mini's pods); pinned in
+  #                       inventory/sites.yaml, a hard-coded copy like the others
+  #   172.21.99.1:8053    dns-a1's Knot secondary
+  # sequential: the in-cluster one first; forward's health checks move to dns-a1
+  # while it's down (a restart transfers the zone again). No fallback to a
+  # public resolver: a name missing from Knot is NXDOMAIN, as at every Blocky.
+  # CNAMEs here must point inside rtrox.io (forward doesn't chase them).
+  - zones:
+      - zone: rtrox.io.
+        scheme: dns://
+    port: 53
+    plugins:
+      - name: errors
+      - name: log
+        configBlock: |-
+          class error
+      - name: prometheus
+        parameters: 0.0.0.0:9153
+      - name: forward
+        parameters: . 172.19.32.203 172.21.99.1:8053
+        configBlock: |-
+          policy sequential
+          health_check 5s
+      - name: cache
+        parameters: 30
+      - name: loop
+      - name: reload
 affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
