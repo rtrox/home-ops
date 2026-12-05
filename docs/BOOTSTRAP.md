@@ -34,6 +34,10 @@ task k8s-bootstrap:apps
 5. Volsync will restore PVCs from B2/Garage
 6. CloudNative-PG will restore databases from WAL
 
+## Internal DNS after a power loss
+
+There is no public fallback for `rtrox.io`: see [Internal DNS](INTERNAL_DNS.md) for the power-up order.
+
 ## Troubleshooting Bootstrap
 
 ### Talos Issues
