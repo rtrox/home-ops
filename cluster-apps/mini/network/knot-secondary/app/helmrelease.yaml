@@ -68,6 +68,9 @@ spec:
               # root filesystem is no problem. A zone that later expires
               # (primary unreachable past the SOA expire) also turns the pod
               # unready, which is wanted.
+              # Tested in the live pod (Dec 5): OK for rtrox.io., fails on REFUSED.
+              # kdig has no +tries (use +retry), and +noall +comments drops the
+              # header, so +header is what prints status and flags.
               readiness:
                 enabled: true
                 custom: true
@@ -77,7 +80,7 @@ spec:
                       - sh
                       - -c
                       - |
-                        out=$(kdig @127.0.0.1 -p 5353 +norecurse +tries=1 +time=2 +noall +comments +answer SOA rtrox.io.) || exit 1
+                        out=$(kdig @127.0.0.1 -p 5353 +norecurse +retry=0 +time=2 +noall +header +answer SOA rtrox.io.) || exit 1
                         echo "$out" | grep -q 'status: NOERROR' &&
                         echo "$out" | grep -Eq 'Flags:[^;]* aa' &&
                         echo "$out" | grep -Eq 'IN[[:space:]]+SOA'
