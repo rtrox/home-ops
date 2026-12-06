@@ -1,0 +1,34 @@
+# Static host entries for the names the nodes themselves need, so they never
+# depend on a resolver for them (#2531). The nodes resolve through dns-a1, then
+# 1.1.1.1 (03-dns.yaml); once the public Cloudflare zone drops internal names,
+# 1.1.1.1 answers NXDOMAIN for these, and dns-a1 is down whenever the Proxmox
+# host is. kubelet mounts NFS from nas.rtrox.io, and mini.rtrox.io is the
+# cluster endpoint (topf.yaml). The node names need no entry: hostDNS's
+# resolveMemberNames answers them.
+#
+# Addresses from inventory/hosts.yaml (nas.rtrox.io, node01-03.mini.rtrox.io):
+# change them there and here together (phase 8 move checklist,
+# docs/INTERNAL_DNS.md).
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: 172.21.1.12
+hostnames:
+  - nas.rtrox.io
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: 172.21.31.1
+hostnames:
+  - mini.rtrox.io
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: 172.21.31.2
+hostnames:
+  - mini.rtrox.io
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: 172.21.31.3
+hostnames:
+  - mini.rtrox.io

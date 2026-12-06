@@ -19,6 +19,11 @@ The runner's resolvers are derived, not literal: `vm_dns_internal` in
 up in the runner's own site's `loadbalancer_pools`. At the move, rename or
 re-point dns-a1 in both files.
 
+The Talos static host entries
+(`clusters/mini/talos/control-plane/16-static-hosts.yaml`) hard-code the NAS's
+and the nodes' addresses, which the grep above doesn't match: update them when
+either moves.
+
 Router and DHCP settings that hand these addresses to clients are outside the
 repo.
 
@@ -29,8 +34,12 @@ holds the zone, internal names fail there (NXDOMAIN or SERVFAIL). One
 exception resolves publicly: the Talos nodes use dns-a1, then 1.1.1.1, so they
 fall back to it while dns-a1 is down. That gives the public record, or
 NXDOMAIN for a name that is internal only (after the public cleanup, most of
-them). Node-level lookups such as the NFS mounts of `nas.rtrox.io` depend on
-it.
+them). The names the nodes themselves need don't depend on either: static host
+entries (`clusters/mini/talos/control-plane/16-static-hosts.yaml`) answer
+`nas.rtrox.io` (the NFS mounts) and the cluster endpoint `mini.rtrox.io`, and
+hostDNS's `resolveMemberNames` answers the node names. The laptop's kubeconfig
+also uses `mini.rtrox.io`: with mini and the Proxmox host both down, use a
+node address (talosctl already does).
 
 The CI runner VM uses dns-a1 and dns-a2 only (`vm_dns_internal` in the proxmox
 stack, `github_runner_dns_servers` in the `github-runner` role), with no public
@@ -67,7 +76,8 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
   REFUSED. So pods get internal names once either one has the zone.
 - dns-a2 (Blocky in mini) forwards `rtrox.io` to knot-secondary and dns-a1's
   Knot, and keeps its blocking state in dns-a1's Valkey.
-- The Talos nodes use dns-a1, then 1.1.1.1.
+- The Talos nodes use dns-a1, then 1.1.1.1, with static entries for
+  `nas.rtrox.io` and `mini.rtrox.io`.
 - `external-dns-internal` and CI plans and applies of `dns`, `truenas` and
   `clusters/mini` (the `dns` provider) need the primary. They block while it is
   down.
@@ -79,8 +89,8 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
 3. knot-primary serves the zone from its journal. dns-a1's Knot serves its own
    journal copy, then transfers any newer serial.
 4. The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
-   DNS. Start mini once dns-a1 answers, or the nodes resolve through 1.1.1.1
-   (see above).
+   DNS: the nodes find it and the cluster endpoint through static host
+   entries, but pods need internal names from step 5 or dns-a1.
 5. In mini, knot-secondary starts and transfers the zone from the primary (up
    to about 10 minutes, see above). Until it does, CoreDNS and dns-a2 fall back
    to dns-a1.
