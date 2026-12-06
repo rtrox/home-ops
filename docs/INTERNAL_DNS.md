@@ -37,7 +37,8 @@ NXDOMAIN for a name that is internal only (after the public cleanup, most of
 them). The names the nodes themselves need don't depend on either: static host
 entries (`clusters/mini/talos/control-plane/16-static-hosts.yaml`) answer
 `nas.rtrox.io` (the NFS mounts) and the cluster endpoint `mini.rtrox.io`, and
-hostDNS's `resolveMemberNames` answers the node names. The laptop's kubeconfig
+hostDNS's `resolveMemberNames` answers the node names (once discovery, via
+discovery.talos.dev, has members; nothing on the nodes needs them by name). The laptop's kubeconfig
 also uses `mini.rtrox.io`: with mini and the Proxmox host both down, use a
 node address (talosctl already does).
 

@@ -3,8 +3,10 @@
 # 1.1.1.1 (03-dns.yaml); once the public Cloudflare zone drops internal names,
 # 1.1.1.1 answers NXDOMAIN for these, and dns-a1 is down whenever the Proxmox
 # host is. kubelet mounts NFS from nas.rtrox.io, and mini.rtrox.io is the
-# cluster endpoint (topf.yaml). The node names need no entry: hostDNS's
-# resolveMemberNames answers them.
+# cluster endpoint (topf.yaml). The node names get no entry: hostDNS's
+# resolveMemberNames answers them once discovery (discovery.talos.dev) has
+# members; nothing on the nodes needs them by name (etcd, KubePrism and
+# kubelet use addresses).
 #
 # Addresses from inventory/hosts.yaml (nas.rtrox.io, node01-03.mini.rtrox.io):
 # change them there and here together (phase 8 move checklist,
