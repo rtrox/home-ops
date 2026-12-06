@@ -163,6 +163,10 @@ k8s-at-home:
     what: "Radarr API key"
     written_by: "by hand"
     read_by: "downloads/radarr"
+  RECYCLARR:
+    what: "Recyclarr server API key (32+ characters), used by the recyclarr CLI in its pod"
+    written_by: "by hand (any random string of 32+ characters, e.g. openssl rand -hex 32)"
+    read_by: "downloads/recyclarr"
   RESTIC_PASSWORD:
     what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
     written_by: "by hand"

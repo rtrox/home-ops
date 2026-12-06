@@ -1,0 +1,70 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: recyclarr
+spec:
+  interval: 1h
+  # Above the default 5m: the startup probe alone allows 5 minutes for the
+  # first guide download, before image pull time.
+  timeout: 10m
+  chartRef:
+    kind: OCIRepository
+    name: recyclarr
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    image:
+      repository: ghcr.io/recyclarr/recyclarr
+      tag: 9.0.0@sha256:4973d11b18b5ef09fb226f4161eecb16434ff7e6b43c56d50fceb52fb22c66c7
+    # The chart mounts this key as a file (RECYCLARR_API_KEY_FILE); the CLI in
+    # the pod uses it too: kubectl exec deploy/recyclarr -- recyclarr sync
+    apiKey:
+      existingSecret: recyclarr-secret
+      existingSecretKey: RECYCLARR_API_KEY
+    # ConfigMaps from this app's configMapGenerator. Config files mount at
+    # /config/configs/ and are reloaded live; settings.yml is read only at
+    # startup, so Reloader restarts the pod when it changes.
+    configs:
+      existingConfigMap: recyclarr-configmap
+    settings:
+      existingConfigMap: recyclarr-settings
+    deploymentAnnotations:
+      reloader.stakater.com/auto: "true"
+    env:
+      - name: TZ
+        value: America/Los_Angeles
+    # API keys read by !env_var in recyclarr.yml.
+    envFrom:
+      - secretRef:
+          name: sonarr-secret
+      - secretRef:
+          name: radarr-secret
+    # State (sync mappings, job history) persists, so delete_old_custom_formats
+    # can delete a custom format removed from the config: Reloader restarts the
+    # pod on every config edit, which would wipe an emptyDir first. No Volsync:
+    # if the claim is lost, sync re-adopts existing resources by name. The chart
+    # keeps the claim on uninstall. Data (guide clones) is an emptyDir by chart
+    # default.
+    persistence:
+      state:
+        enabled: true
+        storageClass: ceph-block
+        size: 1Gi
+    # The chart's documented starting point; no CPU limit, since one would slow
+    # the first guide download against the 5-minute startup probe.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+    serviceMonitor:
+      enabled: true
+      interval: 1m
