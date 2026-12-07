@@ -75,9 +75,12 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
   primary outage of up to 4 weeks.
 - `knot-secondary` in mini uses an emptyDir. After a pod restart it has no zone
   until its first AXFR from knot-primary succeeds, and its readiness probe keeps
-  it out of the LoadBalancer until then. If the primary isn't answering yet,
-  the transfer is retried on the SOA retry timer (600 s), so expect up to about
-  10 minutes.
+  it out of the LoadBalancer until then. The transfer itself takes well under a
+  second, so the pod is normally Ready within seconds of Knot starting. If the
+  primary isn't answering yet (a full power loss), the pod has no SOA to take a
+  retry timer from, so Knot retries the bootstrap with a growing backoff. Once
+  the primary is back it can take a while to catch up; restarting the pod
+  retries at once.
 - mini's CoreDNS forwards `rtrox.io` to knot-secondary (172.19.32.203), then
   dns-a1 (172.21.99.1:8053), in that order. It fails over on SERVFAIL or
   REFUSED. So pods get internal names once either one has the zone.
@@ -98,9 +101,9 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
 4. The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
    DNS: the nodes find it and the cluster endpoint through static host
    entries, but pods need internal names from step 5 or dns-a1.
-5. In mini, knot-secondary starts and transfers the zone from the primary (up
-   to about 10 minutes, see above). Until it does, CoreDNS and dns-a2 fall back
-   to dns-a1.
+5. In mini, knot-secondary starts and transfers the zone from the primary
+   (seconds if the primary is up; longer if it isn't yet, see above). Until it
+   does, CoreDNS and dns-a2 fall back to dns-a1.
 6. `external-dns-internal` and the apps that need internal names catch up on
    their own. Restart a pod only if it cached a failed lookup.
 
