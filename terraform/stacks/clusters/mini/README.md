@@ -1,5 +1,5 @@
 # clusters/mini
-What mini needs from outside the cluster to boot and run: its API DNS
+
 What mini needs from outside the cluster to boot and run: its API DNS
 records, its Cloudflare Tunnel and the tunnel's credentials, the B2
 buckets for volsync and the CNPG off-site copy (their keys are

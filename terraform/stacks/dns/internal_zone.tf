@@ -42,10 +42,10 @@ locals {
     if try(endswith(h.dns_name, ".rtrox.io") && h.dns_name != "rtrox.io", false) && try(h.address != null, false)
   }
 
-  # Added by hand: knot-primary has no dns_name on purpose (the proxmox stack
-  # keeps it out of Cloudflare), so it's looked up by inventory name; ztnet is
-  # not in the inventory (a DigitalOcean droplet), its address is the public
-  # record's.
+  # Added by hand: knot-primary has no dns_name, so it's looked up by
+  # inventory name; ztnet is not in the inventory (a DigitalOcean droplet), its
+  # address matches its public record (a public address, so it stays in
+  # Cloudflare).
   internal_extra_hosts = {
     "knot-primary.rtrox.io" = local.inventory_all_hosts["knot-primary.rtrox.io"].address
     "ztnet.rtrox.io"        = cloudflare_dns_record.ztnet.content

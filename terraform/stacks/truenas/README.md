@@ -567,7 +567,7 @@ blocks can carry them into it.
 
 | Provider | Key | Can |
 | --- | --- | --- |
-| Cloudflare | none: since the public cleanup the stack has no Cloudflare provider. `CLOUDFLARE_TRUENAS_TOKEN` (foundation's `truenas_token.tf`) is unused here | |
+| Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` (foundation's `truenas_token.tf`) | Zone Read and DNS Write on rtrox.io. Kept only until the public cleanup's destroys apply (#2531); the follow-up removes the provider and this token |
 | B2 | the shared provider key (the account key `terraform-backblaze`, made by hand) | everything but `bypassGovernance`. Since Dec 2026 this stack only manages its buckets' settings (no keys), so CI applies with a narrower key (below) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN` | read and write `hosts-at-home/prd` |
 | TrueNAS | `TRUENAS_API_KEY`, `TRUENAS_USERNAME` | the full API key (user terraform, Local Administrator) and its username |
@@ -607,6 +607,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 | TrueNAS | `TRUENAS_API_KEY` and `TRUENAS_USERNAME`: user terraform-ro (Read-Only Administrator); its placeholder secrets don't drift (`cloud_sync.tf`); the Garage app's compose reads back unredacted (checked with `CI_KEYS` after the first apply) | the full key (a Doppler reference to `prd`) |
 | B2 | `home-ops-ci-plan-readonly`: list and read buckets, their settings and keys, no files | `home-ops-ci-apply-2026-12` (foundation's `b2_keys.tf`, since Dec 2026; the account key before): `listBuckets`, `readBuckets`, `writeBuckets`, read and write bucket retentions and encryption, `listKeys`. No key, file or delete capability. Account-wide (see "B2 apply key") |
 | B2 keys handed on | `KOPIA_OFFSITE_B2_KEY` real (`KOPIA_OFFSITE` is in `min-ci`, which plan jobs read anyway); `TRUENAS_BACKUP_B2_KEY` with the real key ID and a placeholder key (plans compare the credential by key ID only; the real key is still in this stack's state, which PR jobs can decrypt) | both real |
+| Cloudflare | `CLOUDFLARE_TRUENAS_TOKEN` = the read-only CI token (foundation's `truenas_ci.tf`); kept until the #2531 follow-up removes the provider | the real token |
 | Garage | `GARAGE_ADMIN_TOKEN` = `ci-plan-readonly` (`GetBucketInfo`, `GetKeyInfo` only), made by hand | `GARAGE_ADMIN_TOKEN` = a same-project reference to `prd`'s `terraform-apply` token (full scope, made by hand) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN`, read on `hosts-at-home/prd` | read/write |
 | Kopia DNS-01 | `CLOUDFLARE_KOPIA_ACME_TOKEN`: the real token (it's in the compose, so plans must see the applied value) | the real token |
@@ -663,7 +664,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
   protects against someone who has Garage's data and not this state.
 - Test what CI's keys see from the laptop with `task tf:plan STACK=truenas
   CI_KEYS="BACKBLAZE_APPLICATION_KEY_ID BACKBLAZE_APPLICATION_KEY
-  TRUENAS_API_KEY TRUENAS_USERNAME GARAGE_ADMIN_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN
+  TRUENAS_API_KEY TRUENAS_USERNAME GARAGE_ADMIN_TOKEN CLOUDFLARE_TRUENAS_TOKEN DOPPLER_TRUENAS_WRITE_TOKEN
   CLOUDFLARE_KOPIA_ACME_TOKEN KOPIA_OFFSITE_B2_KEY TRUENAS_BACKUP_B2_KEY"
   -- -exclude=dns_a_record_set.internal_nas`. `DNS_UPDATE_*` can't usefully go in
   `CI_KEYS`: the laptop isn't in Knot's ACL, so signed queries get NOTAUTH

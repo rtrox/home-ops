@@ -9,9 +9,9 @@ stack {
   # Laptop-only until Nov 2026 (README.md, "In CI").
   tags = ["ci-apply"]
 
-  # records.tf builds both A records from it (each host's dns_name and
-  # address). An address edit, such as the NAS's renumber at its move
-  # (`moves_to`), changes the live record at the next apply.
+  # The NAS's address comes from it (the internal `*.nas` names in
+  # internal_records.tf). An address edit, such as the NAS's renumber at its
+  # move (`moves_to`), changes those records at the next apply.
   watch = [
     "/inventory/hosts.yaml",
   ]
