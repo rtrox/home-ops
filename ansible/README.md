@@ -41,6 +41,8 @@ task ansible:proxmox-check -- -e proxmox_ssh_harden=true   # dry run
 task ansible:proxmox-apply
 ```
 
+The role also pins `nas.rtrox.io` in `/etc/hosts` (`proxmox_static_hosts`, address from the inventory): the `truenas-nfs` storage mounts from it, and the host resolves only through 1.1.1.1 (`task ansible:proxmox-apply -- --tags static-hosts` runs just that, plus the config check).
+
 On a fresh host, connect as root once with `-e proxmox_ssh_harden=false`, confirm the admin user
 can log in by key, then run again with hardening on.
 

@@ -23,6 +23,9 @@ The Talos static host entries
 (`clusters/mini/talos/control-plane/16-static-hosts.yaml`) hard-code the NAS's
 and the nodes' addresses, which the grep above doesn't match: update them when
 either moves.
+The Proxmox host pins `nas.rtrox.io` the same way, but from the inventory
+(`proxmox_static_hosts` in the Ansible `proxmox` role), so a re-run picks up a
+new address.
 
 Router and DHCP settings that hand these addresses to clients are outside the
 repo.
@@ -51,6 +54,9 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
 
 ### What depends on what
 
+- The Proxmox host resolves through 1.1.1.1 and finds the NAS (its
+  `truenas-nfs` backup storage) through a static `/etc/hosts` entry, so it needs
+  no internal DNS.
 - knot-primary and dns-a1 are Proxmox VMs (`on_boot`), so they come back with
   the Proxmox host. The host has no UPS and doesn't power on by itself after a
   power cut: press its power button.

@@ -1,0 +1,14 @@
+---
+# Names the host needs whatever DNS is doing (#2531). The host resolves through
+# 1.1.1.1 only, which won't answer internal names once the public Cloudflare
+# zone drops them, and pointing it at dns-a1 would be circular: dns-a1 is a VM
+# on this host, so at boot the NFS storage would race it. Addresses come from
+# the inventory, so a renumbering there is picked up on the next run.
+- name: Pin internal names in /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED: internal names (roles/proxmox)"
+    block: |
+      {% for name in proxmox_static_hosts %}
+      {{ hostvars[name].address }} {{ name }}
+      {% endfor %}
