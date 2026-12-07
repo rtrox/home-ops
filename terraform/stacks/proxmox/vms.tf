@@ -50,7 +50,6 @@ locals {
       cores     = 4
       memory    = 8192
       disk_size = 64
-      dns_name  = true
       dns       = local.vm_dns_internal
     }
     dns-a1 = {
@@ -59,19 +58,16 @@ locals {
       cores     = 2
       memory    = 2048
       disk_size = 16
-      dns_name  = true
       dns       = local.vm_dns_public
     }
     # The hidden Knot primary of the internal zone: small, since it only holds
-    # the zone and answers the secondaries' transfers. No public record
-    # (dns_name = false): its name belongs in the internal zone, not Cloudflare.
+    # the zone and answers the secondaries' transfers.
     knot-primary = {
       fqdn      = "knot-primary.rtrox.io"
       vmid      = 121
       cores     = 1
       memory    = 1024
       disk_size = 10
-      dns_name  = false
       dns       = local.vm_dns_public
     }
   }
@@ -295,20 +291,4 @@ resource "proxmox_virtual_environment_vm" "vm" {
       error_message = "ansible_user in inventory/group_vars/all.yaml is empty."
     }
   }
-}
-
-# Internal names. They point at private addresses on purpose (same pattern as
-# the other internal records); the zone comes from acme_token.tf's data source.
-# Only VMs with dns_name = true: the Knot primary has none, so it gets no public
-# record (phase 5 takes private names out of Cloudflare).
-resource "cloudflare_dns_record" "vm" {
-  for_each = { for name, vm in local.vms : name => vm if vm.dns_name }
-
-  zone_id = data.cloudflare_zone.rtrox_io.zone_id
-  name    = local.inventory_vm_hosts[each.value.fqdn].dns_name
-  type    = "A"
-  content = local.vm_network[each.key].address
-  ttl     = 1
-  proxied = false
-  comment = "Proxmox VM, managed by OpenTofu (terraform/stacks/proxmox)"
 }

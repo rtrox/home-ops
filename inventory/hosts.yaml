@@ -120,8 +120,8 @@ all:
     # The hidden Knot primary of the internal rtrox.io zone (phase 5): a Proxmox
     # VM, configured by the `knot` role (the `dns_primary` play in site.yaml).
     # In phase 8 the primary moves to ns1. Its name lives in the internal
-    # zone, never in public Cloudflare: the proxmox stack's own `dns_name =
-    # false` (vms.tf) keeps it out, even if an inventory `dns_name` is added.
+    # zone, never in public Cloudflare (since #2531 no stack writes a
+    # private address there).
     dns_primary:
       hosts:
         knot-primary.rtrox.io:
