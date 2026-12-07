@@ -9,40 +9,55 @@
 # first, then sntrup761 (8.5+; both names, so older clients still match).
 # Every client we use (laptops, desktop, work laptop) supports at least one.
 # Needs the importing role to define a "Reload SSH service" handler.
-- name: List the key exchange methods this OpenSSH supports
-  ansible.builtin.command: ssh -Q kex
-  register: sshd_kex_supported
-  changed_when: false
-  check_mode: false # read-only
-
-- name: Pick the post-quantum methods to offer
-  ansible.builtin.set_fact:
-    sshd_pq_kex: >-
-      {{ ['mlkem768x25519-sha256', 'sntrup761x25519-sha512', 'sntrup761x25519-sha512@openssh.com']
-         | select('in', sshd_kex_supported.stdout_lines) | list }}
-
-# An empty KexAlgorithms would lock every client out.
-- name: Refuse to continue without a post-quantum method
-  ansible.builtin.assert:
-    that: sshd_pq_kex | length > 0
-    fail_msg: "This OpenSSH supports no post-quantum key exchange; not restricting KexAlgorithms."
-    quiet: true
-
-# 01- sorts before every other drop-in, and sshd keeps the first value it
-# reads, so nothing later can add a classic method back.
-- name: Post-quantum key exchange drop-in
-  ansible.builtin.copy:
-    dest: /etc/ssh/sshd_config.d/01-pq-kex.conf
-    content: |
-      # Managed by Ansible (tasks/sshd-pq-kex.yaml): post-quantum hybrid key
-      # exchange only (#2461).
-      KexAlgorithms {{ sshd_pq_kex | join(',') }}
-    owner: root
-    group: root
-    mode: "0644"
-    validate: /usr/sbin/sshd -t -f %s
+#
+# Rollback: set sshd_pq_kex_enabled: false (group_vars or -e) and re-run the
+# play; it removes the drop-in and sshd falls back to OpenSSH's defaults.
+# Removing this import alone would leave the drop-in on every host.
+- name: Remove the post-quantum key exchange drop-in (rollback)
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d/01-pq-kex.conf
+    state: absent
   notify: Reload SSH service
+  when: not (sshd_pq_kex_enabled | default(true) | bool)
 
+- name: Post-quantum key exchange only
+  when: sshd_pq_kex_enabled | default(true) | bool
+  block:
+    - name: List the key exchange methods this OpenSSH supports
+      ansible.builtin.command: ssh -Q kex
+      register: sshd_kex_supported
+      changed_when: false
+      check_mode: false # read-only
+
+    - name: Pick the post-quantum methods to offer
+      ansible.builtin.set_fact:
+        sshd_pq_kex: >-
+          {{ ['mlkem768x25519-sha256', 'sntrup761x25519-sha512', 'sntrup761x25519-sha512@openssh.com']
+             | select('in', sshd_kex_supported.stdout_lines) | list }}
+
+    # An empty KexAlgorithms would lock every client out.
+    - name: Refuse to continue without a post-quantum method
+      ansible.builtin.assert:
+        that: sshd_pq_kex | length > 0
+        fail_msg: "This OpenSSH supports no post-quantum key exchange; not restricting KexAlgorithms."
+        quiet: true
+
+    # 01- sorts before every other drop-in, and sshd keeps the first value it
+    # reads, so nothing later can add a classic method back.
+    - name: Post-quantum key exchange drop-in
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/01-pq-kex.conf
+        content: |
+          # Managed by Ansible (tasks/sshd-pq-kex.yaml): post-quantum hybrid key
+          # exchange only (#2461).
+          KexAlgorithms {{ sshd_pq_kex | join(',') }}
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH service
+
+# Outside the block: flush_handlers ignores conditions.
 - name: Reload sshd now, so the check below sees the new config
   ansible.builtin.meta: flush_handlers
 
@@ -51,11 +66,15 @@
   register: sshd_kex_effective
   changed_when: false
   check_mode: false # read-only
-  when: not ansible_check_mode
+  when:
+    - not ansible_check_mode
+    - sshd_pq_kex_enabled | default(true) | bool
 
 - name: Check sshd offers exactly the post-quantum methods
   ansible.builtin.assert:
     that: sshd_kex_effective.stdout.split()[1] == sshd_pq_kex | join(',')
     fail_msg: "sshd -T reports {{ sshd_kex_effective.stdout }}, expected {{ sshd_pq_kex | join(',') }}"
     quiet: true
-  when: not ansible_check_mode
+  when:
+    - not ansible_check_mode
+    - sshd_pq_kex_enabled | default(true) | bool
