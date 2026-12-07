@@ -1,0 +1,151 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: stash
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: stash
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      stash:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        initContainers:
+          # The PVC is restored from the old deployment's repository, whose
+          # config.yml still points at /root/.stash. Rewrite those paths and
+          # drop an option v0.32.0 removed. Idempotent, and prints nothing:
+          # the file holds API keys.
+          migrate-config:
+            image: &image
+              repository: stashapp/stash
+              tag: v0.32.0@sha256:1099ffd7cc53f165916a07644874448011308a46eadbcd4edd328786e59b5eb9
+            command:
+              - /bin/sh
+              - -c
+              - |
+                set -eu
+                if [ -f /config/config.yml ]; then
+                  sed -i \
+                    -e 's|/root/\.stash|/config|g' \
+                    -e '/^dangerous_allow_public_without_auth:/d' \
+                    /config/config.yml
+                fi
+            securityContext: &securityContext
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: false
+              capabilities:
+                drop:
+                  - ALL
+            resources:
+              requests:
+                cpu: 10m
+                memory: 16Mi
+              limits:
+                memory: 64Mi
+        containers:
+          app:
+            image: *image
+            env:
+              TZ: America/Los_Angeles
+              # Stash v0.32.0 only reads the STASH_ variables listed in
+              # envBinds (internal/manager/config/init.go); anything else,
+              # including the database path and blob storage type, comes from
+              # config.yml. These override config.yml, except STASH_STASH,
+              # which applies only if config.yml lists no library. The mount
+              # paths are the old deployment's, since the database stores them.
+              STASH_CONFIG_FILE: /config/config.yml
+              STASH_STASH: /media/
+              STASH_GENERATED: /generated/
+              STASH_METADATA: /metadata/
+              STASH_BLOBS: /blobs/
+              STASH_CACHE: /cache/
+              # The image's HOME is /root, which UID 568 can't write.
+              HOME: /config
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 9999
+                  initialDelaySeconds: 10
+                  periodSeconds: 10
+                  timeoutSeconds: 2
+                  failureThreshold: 5
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 9999
+                  periodSeconds: 10
+                  timeoutSeconds: 2
+                  failureThreshold: 30
+            securityContext: *securityContext
+            resources:
+              requests:
+                cpu: 100m
+                memory: 1Gi
+              limits:
+                memory: 8Gi
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 568
+        runAsGroup: 568
+        fsGroup: 568
+        fsGroupChangePolicy: OnRootMismatch
+        supplementalGroups:
+          - 100
+    service:
+      app:
+        controller: stash
+        ports:
+          http:
+            port: 9999
+    route:
+      app:
+        hostnames:
+          - stash.rtrox.io
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+            sectionName: https
+    persistence:
+      config:
+        existingClaim: stash
+        globalMounts:
+          - path: /config
+      data:
+        type: nfs
+        server: nas.rtrox.io
+        path: /mnt/rusty/media/.homework
+        advancedMounts:
+          stash:
+            app:
+              - path: /media
+                subPath: library
+              - path: /generated
+                subPath: generated
+              - path: /metadata
+                subPath: metadata
+              - path: /blobs
+                subPath: blobs
+      cache:
+        type: emptyDir
+        globalMounts:
+          - path: /cache
