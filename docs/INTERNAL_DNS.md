@@ -102,8 +102,8 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
    DNS: the nodes find it and the cluster endpoint through static host
    entries, but pods need internal names from step 5 or dns-a1.
 5. In mini, knot-secondary starts and transfers the zone from the primary
-   (seconds if the primary is up; longer if it isn't yet, see above). Until it does, CoreDNS and dns-a2 fall back
-   to dns-a1.
+   (seconds if the primary is up; longer if it isn't yet, see above). Until it
+   does, CoreDNS and dns-a2 fall back to dns-a1.
 6. `external-dns-internal` and the apps that need internal names catch up on
    their own. Restart a pod only if it cached a failed lookup.
 
