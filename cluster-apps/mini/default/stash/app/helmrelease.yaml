@@ -72,6 +72,8 @@ spec:
               STASH_CACHE: /cache/
               # The image's HOME is /root, which UID 568 can't write.
               HOME: /config
+              # UID 568 is not in the image's /etc/passwd, so Go needs USER or Stash panics.
+              USER: stash
             probes:
               liveness: &probes
                 enabled: true
