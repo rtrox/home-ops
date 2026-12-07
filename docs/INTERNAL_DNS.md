@@ -13,22 +13,50 @@ any of these hosts (phase 8), find every copy with:
 git grep -nE '172\.(21\.99\.(1|5)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -- . ':!.archive'
 ```
 
+The runner's resolvers are derived, not literal: `vm_dns_internal` in
+`terraform/stacks/proxmox/vms.tf` and `github_runner_dns_servers` in
+`ansible/roles/github-runner/defaults/main.yaml` name dns-a1 and look dns-a2
+up in the runner's own site's `loadbalancer_pools`. At the move, rename or
+re-point dns-a1 in both files.
+
+The Talos static host entries
+(`clusters/mini/talos/control-plane/16-static-hosts.yaml`) hard-code the NAS's
+and the nodes' addresses, which the grep above doesn't match: update them when
+either moves.
+The Proxmox host pins `nas.rtrox.io` the same way, but from the inventory
+(`proxmox_static_hosts` in the Ansible `proxmox` role), so a re-run picks up a
+new address.
+
 Router and DHCP settings that hand these addresses to clients are outside the
 repo.
 
 ## Cold start after a full power loss
 
 Blocky and CoreDNS have no public fallback for `rtrox.io`: until a Knot server
-holds the zone, internal names fail there (NXDOMAIN or SERVFAIL). Two
-exceptions resolve publicly: the Talos nodes use dns-a1, then 1.1.1.1, so they
-fall back to it while dns-a1 is down, and the CI runner VM uses only 1.1.1.1
-(`vm_dns_server` in the proxmox stack). That gives the
-public record, or NXDOMAIN for a name that is internal only (after the public
-cleanup, most of them). Node-level lookups such as the NFS mounts of
-`nas.rtrox.io` depend on it.
+holds the zone, internal names fail there (NXDOMAIN or SERVFAIL). One
+exception resolves publicly: the Talos nodes use dns-a1, then 1.1.1.1, so they
+fall back to it while dns-a1 is down. That gives the public record, or
+NXDOMAIN for a name that is internal only (after the public cleanup, most of
+them). The names the nodes themselves need don't depend on either: static host
+entries (`clusters/mini/talos/control-plane/16-static-hosts.yaml`) answer
+`nas.rtrox.io` (the NFS mounts) and the cluster endpoint `mini.rtrox.io`, and
+hostDNS's `resolveMemberNames` answers the node names (once discovery, via
+discovery.talos.dev, has members; nothing on the nodes needs them by name). The laptop's kubeconfig
+also uses `mini.rtrox.io`: with mini and the Proxmox host both down, use a
+node address (talosctl already does).
+
+The CI runner VM uses dns-a1 and dns-a2 only (`vm_dns_internal` in the proxmox
+stack, `github_runner_dns_servers` in the `github-runner` role), with no public
+fallback, since a public answer for an internal name is NXDOMAIN. CI plans of
+`clusters/mini-services`, `truenas`, `clusters/mini` and `proxmox` need one of
+them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
+`garage-admin.nas`.
 
 ### What depends on what
 
+- The Proxmox host resolves through 1.1.1.1 and finds the NAS (its
+  `truenas-nfs` backup storage) through a static `/etc/hosts` entry, so it needs
+  no internal DNS.
 - knot-primary and dns-a1 are Proxmox VMs (`on_boot`), so they come back with
   the Proxmox host. The host has no UPS and doesn't power on by itself after a
   power cut: press its power button.
@@ -47,15 +75,19 @@ cleanup, most of them). Node-level lookups such as the NFS mounts of
   primary outage of up to 4 weeks.
 - `knot-secondary` in mini uses an emptyDir. After a pod restart it has no zone
   until its first AXFR from knot-primary succeeds, and its readiness probe keeps
-  it out of the LoadBalancer until then. If the primary isn't answering yet,
-  the transfer is retried on the SOA retry timer (600 s), so expect up to about
-  10 minutes.
+  it out of the LoadBalancer until then. The transfer itself takes well under a
+  second, so the pod is normally Ready within seconds of Knot starting. If the
+  primary isn't answering yet (a full power loss), the pod has no SOA to take a
+  retry timer from, so Knot retries the bootstrap with a growing backoff. Once
+  the primary is back it can take a while to catch up; restarting the pod
+  retries at once.
 - mini's CoreDNS forwards `rtrox.io` to knot-secondary (172.19.32.203), then
   dns-a1 (172.21.99.1:8053), in that order. It fails over on SERVFAIL or
   REFUSED. So pods get internal names once either one has the zone.
 - dns-a2 (Blocky in mini) forwards `rtrox.io` to knot-secondary and dns-a1's
   Knot, and keeps its blocking state in dns-a1's Valkey.
-- The Talos nodes use dns-a1, then 1.1.1.1.
+- The Talos nodes use dns-a1, then 1.1.1.1, with static entries for
+  `nas.rtrox.io` and `mini.rtrox.io`.
 - `external-dns-internal` and CI plans and applies of `dns`, `truenas` and
   `clusters/mini` (the `dns` provider) need the primary. They block while it is
   down.
@@ -67,11 +99,11 @@ cleanup, most of them). Node-level lookups such as the NFS mounts of
 3. knot-primary serves the zone from its journal. dns-a1's Knot serves its own
    journal copy, then transfers any newer serial.
 4. The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
-   DNS. Start mini once dns-a1 answers, or the nodes resolve through 1.1.1.1
-   (see above).
-5. In mini, knot-secondary starts and transfers the zone from the primary (up
-   to about 10 minutes, see above). Until it does, CoreDNS and dns-a2 fall back
-   to dns-a1.
+   DNS: the nodes find it and the cluster endpoint through static host
+   entries, but pods need internal names from step 5 or dns-a1.
+5. In mini, knot-secondary starts and transfers the zone from the primary
+   (seconds if the primary is up; longer if it isn't yet, see above). Until it
+   does, CoreDNS and dns-a2 fall back to dns-a1.
 6. `external-dns-internal` and the apps that need internal names catch up on
    their own. Restart a pod only if it cached a failed lookup.
 

@@ -11,6 +11,10 @@
   import_tasks: access.yaml
   tags: [access]
 
+- name: Static host entries for internal names
+  import_tasks: static-hosts.yaml
+  tags: [static-hosts]
+
 - name: Apt repositories and plugin cleanup
   import_tasks: apt.yaml
   tags: [apt]

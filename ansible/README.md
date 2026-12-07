@@ -41,6 +41,8 @@ task ansible:proxmox-check -- -e proxmox_ssh_harden=true   # dry run
 task ansible:proxmox-apply
 ```
 
+The role also pins `nas.rtrox.io` in `/etc/hosts` (`proxmox_static_hosts`, address from the inventory): the `truenas-nfs` storage mounts from it, and the host resolves only through 1.1.1.1 (`task ansible:proxmox-apply -- --tags static-hosts` runs just that, plus the config check).
+
 On a fresh host, connect as root once with `-e proxmox_ssh_harden=false`, confirm the admin user
 can log in by key, then run again with hardening on.
 
@@ -165,7 +167,7 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 | `tailscaled`     | yes            | Tailscale daemon container (pinned by digest; Renovate updates it)                                 |
 | `vlans`          | yes            | 802.1q VLAN interfaces via NetworkManager                                                          |
 | `avahi`          | yes            | Avahi mDNS reflector container (masks the host's own avahi-daemon)                                 |
-| `github-runner`  | yes (`runners`) | Ephemeral just-in-time GitHub Actions runner for home-ops. A systemd service loops: mint a JIT config through the `rtrox-home-ops-runner` GitHub App, `docker run --rm` the pinned official runner image for exactly one job, repeat. The App key (`/etc/github-runner/app.json`) stays on the host; only the read-only Doppler CI tokens (`job.env`) enter job containers. Both files are root-only 0600. Jobs run on their own Docker network (`github-runner-jobs`), firewalled in `DOCKER-USER`: DNS, pve.rtrox.io:8006, mini's envoy-internal:443 (pocket-id; every app on that gateway), nas.rtrox.io:443 (the TrueNAS API), the NAS ingress on its app address:443 (Garage's admin API for the garage provider; also s3.nas and kopia.nas), the Knot primary on port 53 (udp and tcp; the dns stack's RFC 2136 writes and signed reads) and HTTPS to the internet only, the rest of the private ranges rejected. Each job container is capped at 3h, and the loop backs off (up to 10 min) on GitHub failures |
+| `github-runner`  | yes (`runners`) | Ephemeral just-in-time GitHub Actions runner for home-ops. A systemd service loops: mint a JIT config through the `rtrox-home-ops-runner` GitHub App, `docker run --rm` the pinned official runner image for exactly one job, repeat. The App key (`/etc/github-runner/app.json`) stays on the host; only the read-only Doppler CI tokens (`job.env`) enter job containers. Both files are root-only 0600. Jobs run on their own Docker network (`github-runner-jobs`), firewalled in `DOCKER-USER`: DNS (the runner's resolvers, dns-a1 and dns-a2 from the inventory, plus whatever `resolv.conf` lists; Blocky's default `ads` blocking and 30m negative cache now apply to the runner, so a CI connection to 0.0.0.0 means the host is on a blocklist), pve.rtrox.io:8006, mini's envoy-internal:443 (pocket-id; every app on that gateway), nas.rtrox.io:443 (the TrueNAS API), the NAS ingress on its app address:443 (Garage's admin API for the garage provider; also s3.nas and kopia.nas), the Knot primary on port 53 (udp and tcp; the dns stack's RFC 2136 writes and signed reads) and HTTPS to the internet only, the rest of the private ranges rejected. Each job container is capped at 3h, and the loop backs off (up to 10 min) on GitHub failures |
 
 Role variables and their defaults live in each role's `defaults/main.yaml`.
 
