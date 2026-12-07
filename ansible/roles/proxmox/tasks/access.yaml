@@ -70,3 +70,9 @@
         mode: "0644"
         validate: /usr/sbin/sshd -t -f %s
       notify: Reload SSH service
+
+# Post-quantum key exchange only, whatever proxmox_ssh_harden says: it doesn't
+# depend on keys, and Proxmox's own SSH use (pvecm on a single node) runs the
+# same OpenSSH. Shared with roles/secure-ssh.
+- name: Post-quantum key exchange (see tasks/sshd-pq-kex.yaml)
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/sshd-pq-kex.yaml"
