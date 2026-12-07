@@ -4,7 +4,7 @@ terraform {
   required_providers {
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "5.29.0"
+      version = "5.30.0"
     }
     doppler = {
       source  = "DopplerHQ/doppler"
@@ -16,7 +16,7 @@ terraform {
     }
     proxmox = {
       source  = "bpg/proxmox"
-      version = "0.125.0"
+      version = "0.125.1"
     }
   }
 }
