@@ -12,4 +12,3 @@
       {% for name in proxmox_static_hosts %}
       {{ hostvars[name].address }} {{ name }}
       {% endfor %}
-    backup: true
