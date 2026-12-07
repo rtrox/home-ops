@@ -133,7 +133,7 @@ spec:
       data:
         type: nfs
         server: nas.rtrox.io
-        path: /mnt/rusty/media/.homework
+        path: /mnt/rusty/media/homework
         advancedMounts:
           stash:
             app:
