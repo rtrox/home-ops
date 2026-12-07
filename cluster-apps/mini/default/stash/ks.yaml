@@ -14,6 +14,10 @@ spec:
   dependsOn:
     - name: rook-ceph-cluster
       namespace: rook-ceph
+    - name: external-secrets-store-doppler
+      namespace: external-secrets
+    - name: volsync
+      namespace: system
   interval: 1h
   path: ./cluster-apps/mini/default/stash/app
   postBuild:

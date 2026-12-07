@@ -21,24 +21,54 @@ spec:
       stash:
         annotations:
           reloader.stakater.com/auto: "true"
-        containers:
-          app:
-            image:
+        initContainers:
+          # The PVC is restored from the old deployment's repository, whose
+          # config.yml still points at /root/.stash. Rewrite those paths and
+          # drop an option v0.32.0 removed. Idempotent, and prints nothing:
+          # the file holds API keys.
+          migrate-config:
+            image: &image
               repository: stashapp/stash
               tag: v0.32.0@sha256:1099ffd7cc53f165916a07644874448011308a46eadbcd4edd328786e59b5eb9
+            command:
+              - /bin/sh
+              - -c
+              - |
+                set -eu
+                if [ -f /config/config.yml ]; then
+                  sed -i \
+                    -e 's|/root/\.stash|/config|g' \
+                    -e '/^dangerous_allow_public_without_auth:/d' \
+                    /config/config.yml
+                fi
+            securityContext: &securityContext
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: false
+              capabilities:
+                drop:
+                  - ALL
+            resources:
+              requests:
+                cpu: 10m
+                memory: 16Mi
+              limits:
+                memory: 64Mi
+        containers:
+          app:
+            image: *image
             env:
               TZ: America/Los_Angeles
-              # Stash reads any STASH_<key> variable as a config override.
-              # Config and database live on the volsync PVC; setting both
-              # database and generated paths here initialises the system
-              # from the environment, so the setup wizard is skipped.
+              # Stash v0.32.0 only reads the STASH_ variables listed in
+              # envBinds (internal/manager/config/init.go); anything else,
+              # including the database path and blob storage type, comes from
+              # config.yml. These override config.yml, except STASH_STASH,
+              # which applies only if config.yml lists no library. The mount
+              # paths are the old deployment's, since the database stores them.
               STASH_CONFIG_FILE: /config/config.yml
-              STASH_DATABASE: /config/stash-go.sqlite
-              STASH_STASH: /data/library/
-              STASH_GENERATED: /data/generated/
-              STASH_METADATA: /data/metadata/
-              STASH_BLOBS_STORAGE: FILESYSTEM
-              STASH_BLOBS: /data/blobs/
+              STASH_STASH: /media/
+              STASH_GENERATED: /generated/
+              STASH_METADATA: /metadata/
+              STASH_BLOBS: /blobs/
               STASH_CACHE: /cache/
               # The image's HOME is /root, which UID 568 can't write.
               HOME: /config
@@ -65,12 +95,7 @@ spec:
                   periodSeconds: 10
                   timeoutSeconds: 2
                   failureThreshold: 30
-            securityContext:
-              allowPrivilegeEscalation: false
-              readOnlyRootFilesystem: false
-              capabilities:
-                drop:
-                  - ALL
+            securityContext: *securityContext
             resources:
               requests:
                 cpu: 100m
@@ -109,8 +134,17 @@ spec:
         type: nfs
         server: nas.rtrox.io
         path: /mnt/rusty/media/.homework
-        globalMounts:
-          - path: /data
+        advancedMounts:
+          stash:
+            app:
+              - path: /media
+                subPath: library
+              - path: /generated
+                subPath: generated
+              - path: /metadata
+                subPath: metadata
+              - path: /blobs
+                subPath: blobs
       cache:
         type: emptyDir
         globalMounts:
