@@ -1,6 +1,6 @@
 ---
 # primary: the zone's hidden primary (knot-primary). secondary: transfers the
-# zone from it (dns-a1, ns1, ns2).
+# zone from it (dns-a1, ns1, ns2, ns3, ns4).
 knot_mode: primary
 
 # Knot comes from CZ.NIC's apt repo, not Debian: Debian 13 ships 3.4.6, which
@@ -103,14 +103,16 @@ knot_tf_apply_addresses: "{{ knot_runner_addresses }}"
 knot_tf_plan_addresses: "{{ knot_runner_addresses }}"
 # external-dns in mini (RFC 2136 updates and its AXFR listing).
 knot_external_dns_addresses: "{{ knot_mini_nodes }}"
-# Secondaries: dns-a1, ns1, ns2 and mini's nodes (a future in-cluster secondary).
+# Secondaries: dns-a1, ns1, ns2, ns3, ns4 and mini's nodes (the in-cluster
+# secondary). groups.get, so a missing group adds nothing instead of failing.
 knot_transfer_addresses: >-
   {{ [hostvars['dns-a1.rtrox.io'].address]
-  + (groups['dns'] | map('extract', hostvars, 'address') | list)
+  + (groups.get('dns', []) | map('extract', hostvars, 'address') | list)
+  + (groups.get('dns_apartment_pis', []) | map('extract', hostvars, 'address') | list)
   + knot_mini_nodes }}
 
-# Secondaries to NOTIFY after each change, as {id, address, port}: dns-a1, ns1
-# and ns2 from the inventory (port knot_secondary_port: Blocky owns 53 there),
+# Secondaries to NOTIFY after each change, as {id, address, port}: dns-a1, ns1,
+# ns2, ns3 and ns4 from the inventory (port knot_secondary_port: Blocky owns 53 there),
 # and the in-cluster secondary behind its LoadBalancer IP (port 53). Each
 # secondary's notify ACL allows this host's address (the primary's, 172.21.99.5)
 # and the `transfer` key the remotes carry. Without NOTIFY a secondary polls at
@@ -118,13 +120,13 @@ knot_transfer_addresses: >-
 # stack has re-applied** (the unixtime serial would otherwise let a near-empty
 # zone replace the secondaries' copies).
 knot_notify_remotes: >-
-  {% set r = [] %}{% for h in groups['dns_apartment'] + groups['dns'] %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53}] }}
+  {% set r = [] %}{% for h in groups.get('dns_apartment', []) + groups.get('dns', []) + groups.get('dns_apartment_pis', []) %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53}] }}
 # The in-cluster secondary's LoadBalancer IP (cluster-apps/mini/network/knot-secondary;
 # inventory/sites.yaml reserved.knot-secondary).
 knot_mini_secondary_address: 172.19.32.203
 
-# --- Secondary mode (dns-a1, ns1, ns2) ---
-# Port 53 is Blocky's on all three, so Knot listens on 8053 (the host's own
+# --- Secondary mode (dns-a1, ns1, ns2, ns3, ns4) ---
+# Port 53 is Blocky's on all of them, so Knot listens on 8053 (the host's own
 # address and loopback; Blocky forwards rtrox.io to 127.0.0.1:8053, see
 # roles/blocky blocky_conditional_mapping). 8053, not 5353: that is mDNS,
 # which avahi-daemon or systemd-resolved may hold on 0.0.0.0, and a unicast

@@ -6,6 +6,10 @@
 # keys. Not Terraform: one resource per note would add several Doppler reads each
 # to every foundation plan, past the free plan's rate limit.
 ansible:
+  KEEPALIVED_APARTMENT_PASSWORD:
+    what: "keepalived's VRRP password on ns3 and ns4 (8 characters, all VRRP uses)"
+    written_by: "dns"
+    read_by: "the keepalived role"
   KEEPALIVED_HOUSE_PASSWORD:
     what: "keepalived's VRRP password on ns1 and ns2 (8 characters, all VRRP uses)"
     written_by: "dns"
@@ -13,13 +17,17 @@ ansible:
   KNOT_TRANSFER_TSIG:
     what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) the Ansible Knot secondaries use for zone transfers (AXFR) of the internal zone; the same key as `transfer` in KNOT_TSIG"
     written_by: "foundation"
-    read_by: "the Knot role's secondary mode (dns-a1, ns1, ns2)"
+    read_by: "the Knot role's secondary mode (dns-a1, ns1, ns2, ns3, ns4)"
   KNOT_TSIG:
     what: "All four TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan. Holds update keys; readable by CI plan jobs"
     written_by: "foundation"
     read_by: "the Knot role's primary mode (knot-primary)"
   VALKEY_APARTMENT_PASSWORD:
     what: "Valkey password on dns-a1; BLOCKY_APARTMENT in k8s-at-home/min-ci is the same value"
+    written_by: "dns"
+    read_by: "the valkey and blocky roles"
+  VALKEY_APARTMENT_PIS_PASSWORD:
+    what: "Valkey password on ns3 and ns4"
     written_by: "dns"
     read_by: "the valkey and blocky roles"
   VALKEY_HOUSE_PASSWORD:

@@ -123,14 +123,16 @@ all:
     # now; ns4 moves to an Orange Pi 5 Max (Armbian trixie, vendor kernel, eMMC)
     # so the pair runs two OSes, as ns1/ns2 do. A child of `pis`, so the common play
     # (and `task ansible:upgrade`) covers them, plus the `low-write` role that
-    # only they get. Kept apart from `dns` and `dns_apartment`: their Knot,
-    # Blocky and Kea roles come later (issue #2556). Static addresses on the
-    # hosts (a DHCP server must not depend on DHCP); the shared address .10 is
-    # added with Blocky/keepalived.
+    # only they get, and their own play in site.yaml (Valkey, Blocky,
+    # keepalived, the Knot secondary; Kea comes later, issue #2556). Kept apart
+    # from `dns` and `dns_apartment`. Static addresses on the hosts (a DHCP
+    # server must not depend on DHCP). keepalived holds the shared address
+    # 172.21.99.10 (dns-vip-apartment under `unmanaged`).
     dns_apartment_pis:
       hosts:
         ns3.rtrox.io:
           ansible_host: 172.21.99.3
+          keepalived_state: MASTER
           site: apartment
           vlan: trusted
           subnet: network-services
@@ -139,6 +141,7 @@ all:
           purpose: DNS and DHCP (Raspberry Pi 4B)
         ns4.rtrox.io:
           ansible_host: 172.21.99.4
+          keepalived_state: BACKUP
           site: apartment
           vlan: trusted
           subnet: network-services
@@ -206,6 +209,14 @@ all:
           dns_name: node03.mini.rtrox.io
           purpose: Kubernetes (mini)
           moves_to: { site: house, vlan: trusted, address: 172.30.31.3 }
+
+        # --- Apartment: network services ---
+        dns-vip-apartment:
+          site: apartment
+          vlan: trusted
+          subnet: network-services
+          address: 172.21.99.10
+          purpose: Virtual IP for DNS (keepalived on ns3/ns4)
 
         # --- House: management VLAN ---
         # TODO confirm: iLO of the primary NAS, which currently sits in the

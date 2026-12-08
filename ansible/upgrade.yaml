@@ -14,8 +14,13 @@
 
   vars:
     upgrade_dns_probe: cloudflare.com
-    upgrade_is_dns: "{{ inventory_hostname in groups.get('dns', []) }}"
-    upgrade_dns_peers: "{{ groups.get('dns', []) | difference([inventory_hostname]) }}"
+    # The resolver pairs (dns_pair_groups, inventory/group_vars/all.yaml): a
+    # host's peers are the other members of its own pair, never another site's.
+    upgrade_dns_groups: "{{ dns_pair_groups | intersect(group_names) }}"
+    upgrade_is_dns: "{{ upgrade_dns_groups | length > 0 }}"
+    upgrade_dns_peers: >-
+      {{ upgrade_dns_groups | map('extract', groups) | flatten | unique
+         | difference([inventory_hostname]) }}
 
   tasks:
     - name: Make sure the other DNS servers are answering before taking this one down

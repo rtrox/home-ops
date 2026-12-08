@@ -39,10 +39,6 @@
     # exports the eMMC wear metric through node-exporter's textfile directory.
     - role: low-write
       when: inventory_hostname in groups['dns_apartment_pis']
-    # Ships their journal (in RAM) to Loki, like ns1/ns2 and dns-a1. Here
-    # because their own play comes with Blocky/Knot (issue #2556).
-    - role: alloy
-      when: inventory_hostname in groups['dns_apartment_pis']
 
   tasks:
     - name: Ensure /etc/hosts has an entry for the hostname
@@ -123,6 +119,35 @@
             name: knot
           vars:
             knot_mode: secondary
+
+# The apartment's resolver Pis (ns3, ns4), the apartment's counterpart to the
+# `dns` play: Valkey, Blocky, keepalived (the VIP 172.21.99.10) and the Knot
+# secondary. No Tailscale. The common `pis` play above gives them the base
+# roles and Docker. Their settings are in
+# inventory/group_vars/dns_apartment_pis.yaml.
+- name: Configure the apartment resolver Pis
+  hosts: dns_apartment_pis:!offline
+  become: true
+  # A failing role (Knot, last) must not drop handlers already notified by
+  # blocky or keepalived.
+  force_handlers: true
+
+  pre_tasks:
+    - name: Detect Docker (read-only; see tasks/docker-present.yaml)
+      ansible.builtin.import_tasks: tasks/docker-present.yaml
+
+  roles:
+    - role: valkey
+    - role: blocky
+    # Ships the journal (in RAM), Blocky's query log included, to Loki.
+    - role: alloy
+    - role: keepalived
+    # Last on purpose: a Knot failure must not skip the roles above. A
+    # secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps 53);
+    # never restarts Blocky or keepalived. Key: KNOT_TRANSFER_TSIG.
+    - role: knot
+      vars:
+        knot_mode: secondary
 
 # The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the
 # Pis where they apply; the Pi-only ones (journald, armbian, raspberry-pi,

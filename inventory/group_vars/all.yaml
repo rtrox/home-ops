@@ -11,3 +11,12 @@ ansible_user: rtrox
 # change the site key to house (or use the reserved address's moves_to): this
 # doesn't follow moves_to on its own.
 loki_lan_address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['loki-lan'].address }}"
+
+# The DNS resolver pairs, one inventory group per site: ns1/ns2 (dns) at the
+# house, ns3/ns4 (dns_apartment_pis) in the apartment. A host in one of these
+# is a DNS host whose peers are the other members of its own group, never
+# another site's. Read by the auto-upgrade role's nightly peer check and by
+# upgrade.yaml.
+dns_pair_groups:
+  - dns
+  - dns_apartment_pis
