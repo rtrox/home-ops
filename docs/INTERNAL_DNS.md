@@ -1,16 +1,16 @@
 # Internal DNS: cold start
 
 The internal `rtrox.io` zone has a hidden Knot primary (`knot-primary`,
-172.21.99.5) and four Knot secondaries: dns-a1 (172.21.99.1:8053), ns1 and ns2
-(172.30.99.1/.2:8053), and `knot-secondary` in mini (LoadBalancer
-172.19.32.203). This page is the power-up order after a full power loss.
+172.21.99.5) and six Knot secondaries: dns-a1 (172.21.99.1:8053), ns1 and ns2
+(172.30.99.1/.2:8053), ns3 and ns4 (172.21.99.3/.4:8053), and
+`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page is the power-up order after a full power loss.
 
 The resolver addresses are hard-coded in several places (Talos, CoreDNS,
 Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving
 any of these hosts (phase 8), find every copy with:
 
 ```bash
-git grep -nE '172\.(21\.99\.(1|5)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -- . ':!.archive'
+git grep -nE '172\.(21\.99\.(1|3|4|5|10)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -- . ':!.archive'
 ```
 
 The runner's resolvers are derived, not literal: `vm_dns_internal` in
@@ -62,7 +62,7 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
   power cut: press its power button.
 - The primary keeps the zone in its journal, so it serves the zone as soon as
   Knot starts. It needs no other host.
-- dns-a1, ns1 and ns2 keep their own copy of the zone in Knot's journal
+- dns-a1, ns1, ns2, ns3 and ns4 keep their own copy of the zone in Knot's journal
   (`journal-content: all`, `zonefile-load: none`, no zone file; see
   `ansible/roles/knot/templates/knot-secondary.conf.j2`). After a restart they
   load it from the journal and serve it, even with the primary down. They
@@ -73,6 +73,10 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
   SERVFAIL for `rtrox.io` until a transfer succeeds. ns1 and ns2 are at a remote
   site, so a power loss at the apartment doesn't touch them, and they ride out a
   primary outage of up to 4 weeks.
+- ns3 and ns4 (apartment Pis) depend on neither Proxmox nor mini: they serve
+  their journal copy as soon as Knot starts, and Blocky on each forwards
+  `rtrox.io` to its own Knot and the other's. They share ns3's Valkey, and
+  keepalived moves the apartment VIP 172.21.99.10 between them.
 - `knot-secondary` in mini uses an emptyDir. After a pod restart it has no zone
   until its first AXFR from knot-primary succeeds, and its readiness probe keeps
   it out of the LoadBalancer until then. The transfer itself takes well under a
@@ -107,7 +111,8 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
 6. `external-dns-internal` and the apps that need internal names catch up on
    their own. Restart a pod only if it cached a failed lookup.
 
-ns1 and ns2 don't depend on this order.
+ns1, ns2, ns3 and ns4 don't depend on this order (ns3 and ns4 only need the
+network gear).
 
 ### What still works meanwhile
 
@@ -122,6 +127,7 @@ ns1 and ns2 don't depend on this order.
 kdig @172.21.99.5 rtrox.io SOA            # the primary
 kdig @172.21.99.1 -p 8053 rtrox.io SOA    # dns-a1
 kdig @172.30.99.1 -p 8053 rtrox.io SOA    # ns1 (and .2 for ns2)
+kdig @172.21.99.3 -p 8053 rtrox.io SOA    # ns3 (and .4 for ns4)
 kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
 task dns:check-internal-zone              # every name and type of the public zone is present
 ```

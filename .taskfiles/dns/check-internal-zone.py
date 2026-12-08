@@ -52,11 +52,18 @@ import dns.rdatatype
 ZONE = "rtrox.io"
 TOKEN_PROJECT, TOKEN_CONFIG, TOKEN_KEY = "tf-at-home", "ci", "CLOUDFLARE_DNS_TOKEN"
 
-# Default secondaries (addresses from inventory/hosts.yaml): dns-a1, ns1, ns2.
+# Default secondaries (addresses from inventory/hosts.yaml): dns-a1, ns1, ns2,
+# ns3, ns4.
 # Mini's knot-secondary (172.19.32.203:53) is left out: its
 # loadBalancerSourceRanges block the laptop. Add it with --server from a host
 # it allows.
-DEFAULT_SERVERS = ["172.21.99.1:8053", "172.30.99.1:8053", "172.30.99.2:8053"]
+DEFAULT_SERVERS = [
+    "172.21.99.1:8053",
+    "172.30.99.1:8053",
+    "172.30.99.2:8053",
+    "172.21.99.3:8053",
+    "172.21.99.4:8053",
+]
 PRIMARY = ("172.21.99.5", 53)
 
 # Explicit skips: (reason, predicate(name, type, [contents])). Printed as SKIP.

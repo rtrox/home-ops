@@ -33,11 +33,19 @@ auto_upgrade_origins_raspberry_pi:
 auto_upgrade_origins_armbian:
   - "origin=Armbian"
 
-# DNS hosts skip the night's upgrade unless every other DNS server answers, so
-# one name server that didn't come back from its upgrade can't take the other
-# down with it. Peers default to the other `dns` hosts' addresses.
-auto_upgrade_dns_peer_check: "{{ inventory_hostname in groups.get('dns', []) }}"
+# DNS hosts skip the night's upgrade unless every other DNS server of their
+# pair answers, so one name server that didn't come back from its upgrade can't
+# take the other down with it. The pairs are the groups in
+# auto_upgrade_dns_groups (ns1/ns2 at the house, ns3/ns4 in the apartment);
+# peers default to the addresses of the other members of the host's own
+# group(s), never another site's.
+auto_upgrade_dns_groups:
+  - dns
+  - dns_apartment_pis
+auto_upgrade_dns_peer_check: "{{ auto_upgrade_dns_groups | intersect(group_names) | length > 0 }}"
 auto_upgrade_dns_peers: >-
-  {{ groups.get('dns', []) | difference([inventory_hostname])
+  {{ auto_upgrade_dns_groups | intersect(group_names)
+     | map('extract', groups) | flatten | unique
+     | difference([inventory_hostname])
      | map('extract', hostvars, 'ansible_host') | list }}
 auto_upgrade_dns_probe: cloudflare.com
