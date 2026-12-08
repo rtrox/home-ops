@@ -29,9 +29,24 @@ locals {
 #     password goes to whoever answers on that address. Not the default; flip it
 #     only as a temporary, reviewed step while the certificates are being made.
 variable "routeros_ca_certificate" {
-  description = "Path to the PEM that signed the routers' www-ssl certificates."
+  description = "Path to the PEM that signed the routers' www-ssl certificates. Null means routeros-ca.pem next to this file (public, so committed)."
   type        = string
   default     = null
+}
+
+locals {
+  routeros_ca_path = coalesce(var.routeros_ca_certificate, "${path.module}/routeros-ca.pem")
+  # Null with insecure: the file is then not needed.
+  routeros_ca = var.routeros_insecure ? null : local.routeros_ca_path
+}
+
+# A clear warning at plan time while the CA PEM is missing (the provider then
+# fails reading it).
+check "routeros_ca_present" {
+  assert {
+    condition     = var.routeros_insecure || fileexists(local.routeros_ca_path)
+    error_message = "The routers' CA certificate ${local.routeros_ca_path} is missing: commit the public CA PEM as terraform/stacks/network/routeros-ca.pem (README, TLS to the routers), or set routeros_insecure."
+  }
 }
 
 variable "routeros_insecure" {
@@ -47,7 +62,7 @@ provider "routeros" {
   hosturl        = local.router_urls["apartment"]
   username       = local.router_logins["apartment"].username
   password       = local.router_logins["apartment"].password
-  ca_certificate = var.routeros_ca_certificate
+  ca_certificate = local.routeros_ca
   insecure       = var.routeros_insecure
 }
 
@@ -58,6 +73,6 @@ provider "routeros" {
   hosturl        = local.router_urls["house"]
   username       = local.router_logins["house"].username
   password       = local.router_logins["house"].password
-  ca_certificate = var.routeros_ca_certificate
+  ca_certificate = local.routeros_ca
   insecure       = var.routeros_insecure
 }

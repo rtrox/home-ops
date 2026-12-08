@@ -49,16 +49,19 @@ nothing can apply it from CI.
 HTTPS is required. The `www-ssl` certificates are self-signed or from a
 private CA, so there is a choice, both exposed as variables:
 
-- `routeros_ca_certificate` (preferred): the PEM that signed them. Verification
-  stays on, so a rogue device at the router's address can't harvest the admin
-  login. Cost: the PEM must exist on the laptop and the runner, and change with
-  the certificate. The certificate needs the router's address (or name) in its
-  SANs.
+- `routeros_ca_certificate` (the default is `routeros-ca.pem` in this
+  directory): the PEM that signed the routers' certificates. The CA is public,
+  so the file is committed (CI can't be handed a file path any other way). No
+  placeholder is committed, so until the owner adds it a `check` block
+  (`routeros_ca_present`) warns and the provider fails with a missing-file
+  error. Verification stays on, so a rogue device at the router's address can't
+  harvest the admin login. The certificate needs an **IP SAN** for the
+  `hosturl` address (the hosturl is an IP, which also rules out Let's
+  Encrypt). Make one self-made CA and sign both routers' certificates with it,
+  so one PEM serves both.
 - `routeros_insecure = true`: no verification and nothing to distribute, but the
-  login goes to whoever answers. Use it only as a temporary, reviewed step.
-
-Neither is set by default (`insecure = false`, no CA), so a plan fails until the
-owner picks one.
+  login goes to whoever answers. Use it only as a temporary, reviewed step; the
+  CA file is then ignored.
 
 ## Owner's prep checklist (before the first import)
 
@@ -66,27 +69,30 @@ owner picks one.
    binary backup (`/system/backup/save`), copied off the router. They are the
    restore point and the reference for the import.
 2. Enable the REST API: certificate on `www-ssl` (`/ip/service`, `disabled=no`),
-   and `www` (plain HTTP) left disabled.
+   and `www` (plain HTTP) left disabled. Check the device mode (apartment is
+   `home`, see below) and that the house router runs RouterOS 7.9 or later
+   (apartment is 7.24).
 3. API users, in separate groups:
-   - **write** user (`prd`, `ci-apply`): a group with `read,write,api,rest-api`
-     and `test`, `sensitive`, `policy` only if an import needs them (the
-     provider reads sensitive fields, e.g. PPP or WireGuard secrets, with
-     `sensitive`).
-   - **read-only** user (`ci`): `read,api,rest-api` (add `sensitive` only if a
-     plan needs it, and accept that a read-only key then sees secrets).
-   - Confirm the minimum on a spare user first: the `rest-api` policy exists on
-     RouterOS 7.9+; apartment is 7.24.
+   - **write** user (`prd`, `ci-apply`): policies `rest-api`, `read`, `write`
+     (`rest-api` needs RouterOS 7.9+). Never `policy` on it: user management is
+     done from the laptop only.
+   - **read-only** user (`ci`): `rest-api`, `read`.
+   - Avoid `sensitive` unless a later layer needs it. If it does, WireGuard,
+     PPP and HE tunnel secrets end up in state, which CI's PR plan job can
+     decrypt.
+   - Confirm the minimum on a spare user first.
 4. Restrict access to the runner (172.21.1.30) and the laptop: the user's
    `address` list and `/ip/service` `address=` for `www-ssl`, plus a firewall
    input rule. Keep the router's own admin login separate from these users.
 5. Put the logins in Doppler: `ROUTEROS_APARTMENT` and `ROUTEROS_HOUSE` in
    `tf-at-home` `prd`, `ci` and `ci-apply` (write user in `prd`/`ci-apply`,
    read-only in `ci`).
-6. DigitalOcean: a custom-scope personal access token. Write in `prd` and
-   `ci-apply` (droplet, firewall, volume and tag permissions for the ZTNet
-   droplet only: `droplet` create/read/update/delete, `tag`, `firewall`,
-   `ssh_key:read`, `image:read`, `regions`/`sizes` read as the provider needs);
-   read-only in `ci`.
+6. DigitalOcean: a custom-scope personal access token. Custom scopes are
+   account-wide, not per droplet. Write in `prd` and `ci-apply` (`droplet`
+   create/read/update/delete, `tag`, `firewall`, `ssh_key:read`, `image:read`,
+   `regions`/`sizes` read; `actions:read` and `vpc:read` may also be needed,
+   unverified); read-only in `ci`. Give it an expiry (for example 1 year) and
+   rotate it in all three configs before then.
 
 ## Import layers
 
@@ -126,4 +132,7 @@ still written by the `dns` stack (`host_records.tf`,
 from = cloudflare_dns_record.ztnet, lifecycle { destroy = false } }` in `dns`,
 and in this stack a `cloudflare_dns_record` with an `import` block using
 `<zone_id>/<record_id>`, its `content` then taken from the droplet's
-`ipv4_address`. Do not do that before the droplet itself is imported.
+`ipv4_address`. `dns/internal_zone.tf` mirrors `cloudflare_dns_record.ztnet.content` into the
+internal zone, so the move must also rewrite that mirror. `network` then needs
+the `cloudflare` provider and its own scoped key from foundation. Do not do
+that before the droplet itself is imported.

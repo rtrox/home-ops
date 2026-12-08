@@ -21,6 +21,11 @@ stack {
   ]
 }
 
+assert {
+  assertion = !tm_contains(terramate.stack.tags, "ci-apply") || tm_contains(terramate.stack.tags, "ci-apply-gated")
+  message   = "network must be ci-apply-gated whenever it is ci-apply"
+}
+
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
   providers = ["digitalocean"]
