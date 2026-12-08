@@ -1,0 +1,1 @@
+[{"env":"DIGITALOCEAN_TOKEN","key":"DIGITALOCEAN_TOKEN","project":"tf-at-home"},{"env":"TF_VAR_routeros_apartment","key":"ROUTEROS_APARTMENT","project":"tf-at-home"},{"env":"TF_VAR_routeros_house","key":"ROUTEROS_HOUSE","project":"tf-at-home"}]

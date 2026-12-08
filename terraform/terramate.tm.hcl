@@ -179,6 +179,12 @@ globals {
     garage = [
       { env = "TF_VAR_garage_admin_token", project = "tf-at-home", key = "GARAGE_ADMIN_TOKEN" },
     ]
+    # The DigitalOcean API token (network stack: the ZTNet droplet), made by
+    # hand: a custom-scope token, read-only in ci, write in prd and ci-apply
+    # (network README). The provider reads DIGITALOCEAN_TOKEN itself.
+    digitalocean = [
+      { env = "DIGITALOCEAN_TOKEN", project = "tf-at-home", key = "DIGITALOCEAN_TOKEN" },
+    ]
     # The token is written to hosts-at-home by the Ansible proxmox role.
     proxmox = [
       { env = "PROXMOX_VE_API_TOKEN", project = "hosts-at-home", key = "PVE_TERRAFORM_API_TOKEN" },
@@ -348,6 +354,13 @@ generate_hcl "_providers.tf" {
           server = global.dns_primary_address
         }
       }
+    }
+
+    # The digitalocean provider reads DIGITALOCEAN_TOKEN itself.
+    tm_dynamic "provider" {
+      for_each = tm_contains(global.providers, "digitalocean") ? [1] : []
+      labels   = ["digitalocean"]
+      content {}
     }
 
     # The proxmox provider reads PROXMOX_VE_API_TOKEN itself.
