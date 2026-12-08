@@ -1,0 +1,54 @@
+---
+# OpenSSH from Debian backports on bookworm hosts, so sshd can offer ML-KEM.
+# Backports are pinned at priority 100 by Debian, so adding the suite installs
+# nothing else from it; packages installed from it keep following it (apt
+# upgrades, and unattended-upgrades via auto-upgrade's backports origin).
+# Installing restarts sshd; existing sessions stay up.
+- name: OpenSSH from backports
+  when: openssh_backports_enabled | bool
+  block:
+    # Armbian's sources.list already has the suite; Raspberry Pi OS's doesn't.
+    # Adding it twice makes apt warn on every run.
+    - name: Look for an existing backports source
+      ansible.builtin.shell: >-
+        grep -rlsE '^[^#]*\b{{ openssh_backports_suite }}\b'
+        /etc/apt/sources.list /etc/apt/sources.list.d/
+      register: openssh_backports_source
+      changed_when: false
+      failed_when: openssh_backports_source.rc > 1
+      check_mode: false # read-only
+
+    - name: Add the Debian backports suite
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/debian-backports.sources
+        content: |
+          # Managed by Ansible (roles/openssh-backports)
+          Types: deb
+          URIs: http://deb.debian.org/debian
+          Suites: {{ openssh_backports_suite }}
+          Components: main
+        owner: root
+        group: root
+        mode: "0644"
+      when: openssh_backports_source.rc == 1
+
+    - name: Install OpenSSH from backports
+      ansible.builtin.apt:
+        name: "{{ openssh_backports_packages }}"
+        default_release: "{{ openssh_backports_suite }}"
+        state: latest
+        update_cache: true
+
+    - name: Read the installed OpenSSH version
+      ansible.builtin.command: ssh -V
+      register: openssh_backports_version
+      changed_when: false
+      check_mode: false # read-only
+      when: not ansible_check_mode
+
+    - name: Check OpenSSH is 10.x or later
+      ansible.builtin.assert:
+        that: (openssh_backports_version.stderr | regex_search('OpenSSH_(\d+)', '\1') | first | int) >= 10
+        fail_msg: "Expected OpenSSH 10+ from {{ openssh_backports_suite }}, got: {{ openssh_backports_version.stderr }}"
+        quiet: true
+      when: not ansible_check_mode

@@ -1,0 +1,12 @@
+---
+# Debian 12 (bookworm) ships OpenSSH 9.2, which has no ML-KEM key exchange.
+# bookworm-backports has 10.0, which does (#2461). On by default on bookworm
+# hosts only: trixie and later ship 10.0+ themselves. ns1/ns2 drop this when
+# they're rebuilt on trixie (#2550).
+openssh_backports_enabled: "{{ ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_release'] == 'bookworm' }}"
+openssh_backports_suite: "{{ ansible_facts['distribution_release'] }}-backports"
+# Installed together: client, server and sftp-server must be the same version.
+openssh_backports_packages:
+  - openssh-server
+  - openssh-client
+  - openssh-sftp-server

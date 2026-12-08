@@ -19,6 +19,8 @@
     - role: armbian
     - role: raspberry-pi
     - role: auto-upgrade
+    # Before secure-ssh, so its post-quantum key exchange drop-in sees 10.x.
+    - role: openssh-backports
     - role: secure-ssh
       vars:
         ssh_get_public_keys_from_github: true

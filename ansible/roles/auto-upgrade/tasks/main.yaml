@@ -29,7 +29,8 @@
         auto_upgrade_host_origins: >-
           {{ auto_upgrade_origins
              + (auto_upgrade_origins_raspberry_pi if 'Raspberry Pi' in (auto_upgrade_board_model.content | default('') | b64decode) else [])
-             + (auto_upgrade_origins_armbian if auto_upgrade_armbian.stat.exists else []) }}
+             + (auto_upgrade_origins_armbian if auto_upgrade_armbian.stat.exists else [])
+             + (auto_upgrade_origins_debian_backports if ansible_facts['distribution'] == 'Debian' else []) }}
 
     - name: Configure allowed origins and automatic reboot
       ansible.builtin.template:
