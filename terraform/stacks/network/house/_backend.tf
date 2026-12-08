@@ -4,7 +4,7 @@ terraform {
   required_version = "~> 1.13"
   backend "s3" {
     bucket                      = "tofu-state"
-    key                         = "stacks/network/terraform.tfstate"
+    key                         = "stacks/network/house/terraform.tfstate"
     region                      = "auto"
     skip_credentials_validation = true
     skip_metadata_api_check     = true

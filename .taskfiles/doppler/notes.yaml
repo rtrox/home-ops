@@ -261,9 +261,9 @@ tf-at-home:
     written_by: "foundation"
     read_by: "copied to curt's admin Worker (AE_TOKEN)"
   DIGITALOCEAN_TOKEN:
-    what: "DigitalOcean API token for the ZTNet droplet: a custom-scope write token in prd and ci-apply, a read-only one in ci (network README)"
+    what: "DigitalOcean API token for the ZTNet droplet: a custom-scope write token in prd and ci-apply, a read-only one in ci (ztnet README)"
     written_by: "by hand (DigitalOcean control panel)"
-    read_by: "network (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+    read_by: "ztnet (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DNS_UPDATE_KEYALGORITHM:
     what: "TSIG algorithm (hmac-sha256) for the dns stack's RFC2136 updates to the internal zone; the hashicorp/dns provider reads it from the environment"
     written_by: "foundation"
@@ -331,11 +331,11 @@ tf-at-home:
   ROUTEROS_APARTMENT:
     what: "JSON {username, password} of the apartment MikroTik's REST API user: the write user in prd and ci-apply, a read-only user in ci"
     written_by: "by hand (a RouterOS user on the router)"
-    read_by: "network (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+    read_by: "network/apartment (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   ROUTEROS_HOUSE:
     what: "JSON {username, password} of the house MikroTik's REST API user: the write user in prd and ci-apply, a read-only user in ci"
     written_by: "by hand (a RouterOS user on the router)"
-    read_by: "network (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+    read_by: "network/house (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   TOFU_STATE_PASSPHRASE:
     what: "Encrypts every stack's state except laptop-only ones; changing it makes them unreadable"
     written_by: "by hand"

@@ -179,9 +179,9 @@ globals {
     garage = [
       { env = "TF_VAR_garage_admin_token", project = "tf-at-home", key = "GARAGE_ADMIN_TOKEN" },
     ]
-    # The DigitalOcean API token (network stack: the ZTNet droplet), made by
+    # The DigitalOcean API token (ztnet stack: the ZTNet droplet), made by
     # hand: a custom-scope token, read-only in ci, write in prd and ci-apply
-    # (network README). The provider reads DIGITALOCEAN_TOKEN itself.
+    # (ztnet README). The provider reads DIGITALOCEAN_TOKEN itself.
     digitalocean = [
       { env = "DIGITALOCEAN_TOKEN", project = "tf-at-home", key = "DIGITALOCEAN_TOKEN" },
     ]
