@@ -16,6 +16,7 @@
     - armbian-zram-config.service
   register: low_write_units
   changed_when: false
+  check_mode: false
   failed_when: false
   when: low_write_armbian.stat.exists
 
@@ -36,6 +37,7 @@
   ansible.builtin.command: swapon --noheadings --raw --show=NAME
   register: low_write_swap
   changed_when: false
+  check_mode: false
 
 - name: Assert swap is zram only
   ansible.builtin.assert:
@@ -50,6 +52,7 @@
   ansible.builtin.command: findmnt --noheadings --output FSTYPE --target /tmp
   register: low_write_tmp
   changed_when: false
+  check_mode: false
 
 # Enabled, not started: starting tmp.mount over a live /tmp hides its contents.
 # It takes effect at the next boot (auto-upgrade or `task ansible:upgrade`).
@@ -64,6 +67,7 @@
   ansible.builtin.command: findmnt --noheadings --output FSTYPE,OPTIONS --mountpoint /
   register: low_write_root
   changed_when: false
+  check_mode: false
 
 - name: Assert root is ext4 with noatime and commit=600
   vars:
@@ -85,6 +89,7 @@
     name: mmc-utils
     state: present
     update_cache: true
+    cache_valid_time: 86400
 
 - name: Install the eMMC wear script
   ansible.builtin.copy:

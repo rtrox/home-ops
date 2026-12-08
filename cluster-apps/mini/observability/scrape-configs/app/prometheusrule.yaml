@@ -246,3 +246,13 @@ spec:
               The eMMC on {{ $labels.instance }} has used more than 50% of its estimated life
             description: |-
               Life-time estimate {{ $value }} of 11 (6 = 50-60% used, 11 = exceeded). Check daily writes (node_disk_written_bytes_total) against the budget.
+        # The script keeps the old file when mmc fails, so the values alone
+        # wouldn't show it; the timer runs daily, so two days is a real miss.
+        - alert: EMMCWearMetricStale
+          expr: time() - emmc_wear_metrics_last_success_timestamp_seconds > 2 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The eMMC wear metric on {{ $labels.instance }} hasn't been refreshed for over 2 days; check emmc-wear-metrics.service (journalctl -u emmc-wear-metrics)
