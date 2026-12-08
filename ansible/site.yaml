@@ -35,6 +35,14 @@
             tag: !unsafe "{{.Name}}"
     - role: raspi-monitor
     - role: node-exporter
+    # The apartment resolver Pis only (ns3, ns4): low-write settings, and
+    # exports the eMMC wear metric through node-exporter's textfile directory.
+    - role: low-write
+      when: inventory_hostname in groups['dns_apartment_pis']
+    # Ships their journal (in RAM) to Loki, like ns1/ns2 and dns-a1. Here
+    # because their own play comes with Blocky/Knot (issue #2556).
+    - role: alloy
+      when: inventory_hostname in groups['dns_apartment_pis']
 
   tasks:
     - name: Ensure /etc/hosts has an entry for the hostname
