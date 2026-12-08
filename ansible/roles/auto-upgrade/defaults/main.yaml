@@ -35,13 +35,11 @@ auto_upgrade_origins_armbian:
 
 # DNS hosts skip the night's upgrade unless every other DNS server of their
 # pair answers, so one name server that didn't come back from its upgrade can't
-# take the other down with it. The pairs are the groups in
-# auto_upgrade_dns_groups (ns1/ns2 at the house, ns3/ns4 in the apartment);
-# peers default to the addresses of the other members of the host's own
-# group(s), never another site's.
-auto_upgrade_dns_groups:
-  - dns
-  - dns_apartment_pis
+# take the other down with it. The pairs are dns_pair_groups
+# (inventory/group_vars/all.yaml: ns1/ns2 at the house, ns3/ns4 in the
+# apartment); peers default to the addresses of the other members of the
+# host's own group(s), never another site's.
+auto_upgrade_dns_groups: "{{ dns_pair_groups }}"
 auto_upgrade_dns_peer_check: "{{ auto_upgrade_dns_groups | intersect(group_names) | length > 0 }}"
 auto_upgrade_dns_peers: >-
   {{ auto_upgrade_dns_groups | intersect(group_names)

@@ -115,11 +115,11 @@ Verify: `kdig @172.21.99.5 SOA rtrox.io` answers; an AXFR without a key is refus
 In mini, `cluster-apps/mini/network/knot-secondary` is the sixth secondary: the same config shape from an ExternalSecret (`KNOT_TRANSFER_TSIG` in `k8s-at-home/min-ci`, rendering fails on a bad key instead of writing an empty one), port 5353 in the pod, an emptyDir (it re-transfers on a restart; no PVC), LoadBalancer 172.19.32.203:53 limited to the primary, mini's nodes and pods, and a ClusterIP for in-cluster clients. Its transfers leave the cluster SNATed to a node IP (in the primary's transfer ACL); the primary's NOTIFY arrives with its own address (Cilium DSR keeps the source), which is what its notify ACL allows.
 
 ```sh
-task ansible:check HOST=dns-a1.rtrox.io   # then apply, then ns1, then ns2; one at a time
+task ansible:check HOST=dns-a1.rtrox.io   # then apply, then ns1, ns2, ns3, ns4; one at a time
 task ansible:apply HOST=dns-a1.rtrox.io
 ```
 
-**Order**: (1) apply `knot-primary` first (`task ansible:knot-check`, `task ansible:knot-apply`; it gets the notify list and its restart is the only change), (2) dns-a1, then ns1, then ns2 (each: check, apply), (3) merge the Flux change for mini's secondary. Applying a secondary before the primary lists it is fine (it transfers on its first start); applying the primary first only sends NOTIFYs to hosts that don't listen yet (they log a refused NOTIFY).
+**Order**: (1) apply `knot-primary` first (`task ansible:knot-check`, `task ansible:knot-apply`; it gets the transfer ACL and notify list, and its restart is the only change), (2) dns-a1, then ns1, then ns2, then ns3, then ns4 (each: check, apply), (3) merge the Flux change for mini's secondary. A new secondary (ns3 and ns4 when they were added) can only transfer once the primary's ACL lists it, so run `task ansible:knot-apply` before it; until then its Knot has no zone and Blocky answers SERVFAIL for `rtrox.io` there. Applying the primary first only sends NOTIFYs to hosts that don't listen yet (they log a refused NOTIFY).
 
 Verify on each secondary: `kdig @<host address> -p 8053 SOA rtrox.io` has the primary's serial (`kdig @172.21.99.5 SOA rtrox.io`); `kdig @<host> -p 8053 AXFR rtrox.io` without a key, or signed with a wrong key, is refused (a secondary has no transfer ACL); after a test change on the primary the serial moves on all of them within seconds (NOTIFY), not an hour. Blackbox probes the six secondaries' SOAs and `KnotSecondarySerialLag` (warning) fires when one trails the primary for 30 minutes.
 

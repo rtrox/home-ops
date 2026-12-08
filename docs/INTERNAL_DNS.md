@@ -3,7 +3,8 @@
 The internal `rtrox.io` zone has a hidden Knot primary (`knot-primary`,
 172.21.99.5) and six Knot secondaries: dns-a1 (172.21.99.1:8053), ns1 and ns2
 (172.30.99.1/.2:8053), ns3 and ns4 (172.21.99.3/.4:8053), and
-`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page is the power-up order after a full power loss.
+`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page is the
+power-up order after a full power loss.
 
 The resolver addresses are hard-coded in several places (Talos, CoreDNS,
 Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving
@@ -131,6 +132,10 @@ kdig @172.21.99.3 -p 8053 rtrox.io SOA    # ns3 (and .4 for ns4)
 kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
 task dns:check-internal-zone              # every name and type of the public zone is present
 ```
+
+`task dns:check-internal-zone` checks ns3 and ns4 by default, so it fails
+until both have been applied (`task ansible:knot-apply` first, then each
+host); until then, pass `SERVER=` to check the others.
 
 The serials should match the primary's. The `KnotSecondarySerialLag` alert fires
 when one trails by 30 minutes.
