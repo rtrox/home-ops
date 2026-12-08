@@ -35,6 +35,10 @@
             tag: !unsafe "{{.Name}}"
     - role: raspi-monitor
     - role: node-exporter
+    # eMMC hosts only (the Rock Pis): asserts the low-write settings and
+    # exports the eMMC wear metric through node-exporter's textfile directory.
+    - role: low-write
+      when: inventory_hostname in groups['dns_apartment_pis']
 
   tasks:
     - name: Ensure /etc/hosts has an entry for the hostname

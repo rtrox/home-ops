@@ -1,0 +1,114 @@
+---
+# Keeping eMMC writes low (issue #2556). Already handled elsewhere, not repeated
+# here: journald volatile (roles/journald), Docker's journald log driver
+# (site.yaml), Valkey without persistence and Alloy's in-memory buffers (their
+# roles). This role asserts what Armbian provides and adds the wear metric.
+- name: Check whether this is an Armbian host
+  ansible.builtin.stat:
+    path: /etc/armbian-release
+  register: low_write_armbian
+
+# --- Armbian's ramlog (/var/log in RAM, synced to disk occasionally) and zram ---
+- name: Read the state of Armbian's ramlog and zram units
+  ansible.builtin.command: systemctl is-enabled {{ item }}
+  loop:
+    - armbian-ramlog.service
+    - armbian-zram-config.service
+  register: low_write_units
+  changed_when: false
+  failed_when: false
+  when: low_write_armbian.stat.exists
+
+- name: Assert ramlog and zram are enabled
+  ansible.builtin.assert:
+    that: item.stdout in ['enabled', 'static', 'alias']
+    fail_msg: >-
+      {{ item.item }} is "{{ item.stdout | default('missing') }}", not enabled. It keeps
+      /var/log in RAM and swap in zram: re-enable it (systemctl enable {{ item.item }}).
+    quiet: true
+  loop: "{{ low_write_units.results | default([]) | selectattr('stdout', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: low_write_armbian.stat.exists
+
+# --- Swap: zram only, no swap file or partition ---
+- name: List the active swap devices
+  ansible.builtin.command: swapon --noheadings --raw --show=NAME
+  register: low_write_swap
+  changed_when: false
+
+- name: Assert swap is zram only
+  ansible.builtin.assert:
+    that: low_write_swap.stdout_lines | reject('match', '^/dev/zram[0-9]+$') | list | length == 0
+    fail_msg: >-
+      Swap on flash: {{ low_write_swap.stdout_lines | reject('match', '^/dev/zram[0-9]+$') | join(', ') }}.
+      Run swapoff on it and remove it from /etc/fstab; swap should be zram only.
+    quiet: true
+
+# --- /tmp as tmpfs ---
+- name: Read what /tmp is mounted on
+  ansible.builtin.command: findmnt --noheadings --output FSTYPE --target /tmp
+  register: low_write_tmp
+  changed_when: false
+
+# Enabled, not started: starting tmp.mount over a live /tmp hides its contents.
+# It takes effect at the next boot (auto-upgrade or `task ansible:upgrade`).
+- name: Enable tmp.mount when /tmp isn't tmpfs
+  ansible.builtin.systemd:
+    name: tmp.mount
+    enabled: true
+  when: low_write_tmp.stdout | trim != 'tmpfs'
+
+# --- Root filesystem: ext4 noatime,commit=600 (Armbian's default) ---
+- name: Read the root filesystem's mount options
+  ansible.builtin.command: findmnt --noheadings --output FSTYPE,OPTIONS --mountpoint /
+  register: low_write_root
+  changed_when: false
+
+- name: Assert root is ext4 with noatime and commit=600
+  vars:
+    low_write_root_fields: "{{ low_write_root.stdout.split() }}"
+    low_write_root_opts: "{{ (low_write_root_fields[1] | default('')).split(',') }}"
+  ansible.builtin.assert:
+    that:
+      - low_write_root_fields[0] == 'ext4'
+      - "'noatime' in low_write_root_opts"
+      - "'commit=600' in low_write_root_opts"
+    fail_msg: >-
+      Root is mounted "{{ low_write_root.stdout }}", expected ext4 with noatime,commit=600.
+      Set those options on / in /etc/fstab and reboot.
+    quiet: true
+
+# --- eMMC wear metric ---
+- name: Install mmc-utils
+  ansible.builtin.apt:
+    name: mmc-utils
+    state: present
+    update_cache: true
+
+- name: Install the eMMC wear script
+  ansible.builtin.copy:
+    src: emmc-wear-metrics
+    dest: /usr/local/bin/emmc-wear-metrics
+    mode: "0755"
+
+- name: Install the eMMC wear service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - emmc-wear-metrics.service
+    - emmc-wear-metrics.timer
+  notify: reload systemd (low-write)
+
+- name: Reload systemd now, so the timer below finds its units
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the eMMC wear timer
+  ansible.builtin.systemd:
+    name: emmc-wear-metrics.timer
+    enabled: true
+    state: started
+  # In --check the units may not exist yet.
+  when: not ansible_check_mode

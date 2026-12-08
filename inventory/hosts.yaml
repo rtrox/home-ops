@@ -59,6 +59,7 @@ all:
       children:
         dns:
         avahi:
+        dns_apartment_pis:
 
     # Hosts that are down: they stay in the inventory (their addresses and
     # names stay reserved) but every play skips them. avahi's Pi is broken
@@ -116,6 +117,32 @@ all:
           address: 172.21.99.1
           dns_name: dns-a1.rtrox.io
           purpose: DNS (Proxmox VM)
+
+    # The apartment's Rock Pi 4Bs (ns3, ns4; Armbian trixie on eMMC), the
+    # apartment's counterpart to ns1/ns2. A child of `pis`, so the common play
+    # (and `task ansible:upgrade`) covers them, plus the `low-write` role that
+    # only they get. Kept apart from `dns` and `dns_apartment`: their Knot,
+    # Blocky and Kea roles come later (issue #2556). Static addresses on the
+    # hosts (a DHCP server must not depend on DHCP); the shared address .10 is
+    # added with Blocky/keepalived.
+    dns_apartment_pis:
+      hosts:
+        ns3.rtrox.io:
+          ansible_host: 172.21.99.3
+          site: apartment
+          vlan: trusted
+          subnet: network-services
+          address: 172.21.99.3
+          dns_name: ns3.rtrox.io
+          purpose: DNS and DHCP (Rock Pi 4B)
+        ns4.rtrox.io:
+          ansible_host: 172.21.99.4
+          site: apartment
+          vlan: trusted
+          subnet: network-services
+          address: 172.21.99.4
+          dns_name: ns4.rtrox.io
+          purpose: DNS and DHCP (Rock Pi 4B)
 
     # The hidden Knot primary of the internal rtrox.io zone (phase 5): a Proxmox
     # VM, configured by the `knot` role (the `dns_primary` play in site.yaml).

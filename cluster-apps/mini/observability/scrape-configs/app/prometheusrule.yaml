@@ -212,3 +212,37 @@ spec:
           annotations:
             summary: |-
               curt click counts are estimates, because Analytics Engine sampled the data
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: emmc-wear
+spec:
+  groups:
+    - name: emmc-wear
+      rules:
+        # The emmc_* metrics come from roles/low-write on the Rock Pis (a daily
+        # timer reads the eMMC's EXT_CSD into a node-exporter textfile).
+        # Life estimates: 1 = 0-10% used ... 6 = 50-60% ... 11 = exceeded.
+        # warning only: Discord, never the phone.
+        - alert: EMMCPreEOL
+          expr: emmc_pre_eol_info >= 2
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The eMMC on {{ $labels.instance }} reports pre-EOL info {{ $value }} (2 = warning, 3 = urgent); plan to replace it
+        - alert: EMMCLifeTimeOverHalf
+          expr: |-
+            emmc_life_time_est_typ_a >= 6
+            or emmc_life_time_est_typ_b >= 6
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The eMMC on {{ $labels.instance }} has used more than 50% of its estimated life
+            description: |-
+              Life-time estimate {{ $value }} of 11 (6 = 50-60% used, 11 = exceeded). Check daily writes (node_disk_written_bytes_total) against the budget.
