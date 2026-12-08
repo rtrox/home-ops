@@ -1,0 +1,7 @@
+# Managed by Ansible (roles/low-write).
+[Unit]
+Description=Write the eMMC wear metric for node-exporter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/emmc-wear-metrics {{ low_write_textfile_dir }}

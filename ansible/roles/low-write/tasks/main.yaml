@@ -1,0 +1,175 @@
+---
+# Keeping eMMC writes low (issue #2556). Already handled elsewhere, not repeated
+# here: journald volatile (roles/journald), Docker's journald log driver
+# (site.yaml), Valkey without persistence and Alloy's in-memory buffers (their
+# roles). This role asserts what the OS provides, sets the root mount options
+# and adds the wear metric.
+- name: Check whether this is an Armbian host
+  ansible.builtin.stat:
+    path: /etc/armbian-release
+  register: low_write_armbian
+
+# --- Armbian's ramlog (/var/log in RAM, synced to disk occasionally) and zram ---
+- name: Read the state of Armbian's ramlog and zram units
+  ansible.builtin.command: systemctl is-enabled {{ item }}
+  loop:
+    - armbian-ramlog.service
+    - armbian-zram-config.service
+  register: low_write_units
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: low_write_armbian.stat.exists
+
+- name: Assert ramlog and zram are enabled
+  ansible.builtin.assert:
+    that: item.stdout in ['enabled', 'static', 'alias']
+    fail_msg: >-
+      {{ item.item }} is "{{ item.stdout | default('missing') }}", not enabled. It keeps
+      /var/log in RAM and swap in zram: re-enable it (systemctl enable {{ item.item }}).
+    quiet: true
+  loop: "{{ low_write_units.results | default([]) | selectattr('stdout', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: low_write_armbian.stat.exists
+
+# --- Raspberry Pi OS: zram without a writeback file ---
+# rpi-swap (trixie) defaults to "zram+file": zram writes idle pages to a 2 GB
+# /var/swap on the SD card, which the swapon check below can't see (it isn't a
+# swap device). Plain zram uses no file; rpi-swap's generator applies it at the
+# next boot and deletes /var/swap then.
+- name: Check for Raspberry Pi OS's swap config
+  ansible.builtin.stat:
+    path: /etc/rpi/swap.conf
+  register: low_write_rpi_swap
+
+- name: Create rpi-swap's drop-in directory
+  ansible.builtin.file:
+    path: /etc/rpi/swap.conf.d
+    state: directory
+    mode: "0755"
+  when: low_write_rpi_swap.stat.exists
+
+- name: Raspberry Pi OS swap is zram only (from the next boot)
+  ansible.builtin.copy:
+    dest: /etc/rpi/swap.conf.d/90-low-write.conf
+    content: |
+      # Managed by Ansible (roles/low-write): no writeback file on the SD card.
+      [Main]
+      Mechanism=zram
+    mode: "0644"
+  when: low_write_rpi_swap.stat.exists
+
+# --- Swap: zram only, no swap file or partition ---
+- name: List the active swap devices
+  ansible.builtin.command: swapon --noheadings --raw --show=NAME
+  register: low_write_swap
+  changed_when: false
+  check_mode: false
+
+- name: Assert swap is zram only
+  ansible.builtin.assert:
+    that: low_write_swap.stdout_lines | reject('match', '^/dev/zram[0-9]+$') | list | length == 0
+    fail_msg: >-
+      Swap on flash: {{ low_write_swap.stdout_lines | reject('match', '^/dev/zram[0-9]+$') | join(', ') }}.
+      Run swapoff on it and remove it from /etc/fstab; swap should be zram only.
+    quiet: true
+
+# --- /tmp as tmpfs ---
+- name: Read what /tmp is mounted on
+  ansible.builtin.command: findmnt --noheadings --output FSTYPE --target /tmp
+  register: low_write_tmp
+  changed_when: false
+  check_mode: false
+
+# Enabled, not started: starting tmp.mount over a live /tmp hides its contents.
+# It takes effect at the next boot (auto-upgrade or `task ansible:upgrade`).
+- name: Enable tmp.mount when /tmp isn't tmpfs
+  ansible.builtin.systemd:
+    name: tmp.mount
+    enabled: true
+  when: low_write_tmp.stdout | trim != 'tmpfs'
+
+# --- Root filesystem: ext4 noatime,commit=600 ---
+# Armbian's default; Raspberry Pi OS has noatime only. commit=600 lets ext4
+# batch metadata writes for up to 10 minutes: a power cut loses at most that
+# much, and these hosts keep nothing on disk that isn't rebuilt from elsewhere.
+# Set in fstab, then remounted live (both options change on a mounted ext4).
+- name: Read the root filesystem's fstab entry
+  ansible.builtin.command: findmnt --fstab --noheadings --raw --output FSTYPE,OPTIONS --mountpoint /
+  register: low_write_root_fstab
+  changed_when: false
+  check_mode: false
+
+- name: Assert root has one ext4 fstab entry
+  ansible.builtin.assert:
+    that:
+      - low_write_root_fstab.stdout_lines | length == 1
+      - low_write_root_fstab.stdout.split()[0] == 'ext4'
+    fail_msg: >-
+      Expected one ext4 entry for / in /etc/fstab, found "{{ low_write_root_fstab.stdout }}".
+    quiet: true
+
+- name: Add noatime and commit=600 to the root fstab entry
+  vars:
+    low_write_fstab_opts: "{{ low_write_root_fstab.stdout.split()[1] }}"
+    low_write_fstab_new: >-
+      {{ (low_write_fstab_opts.split(',')
+          | reject('match', '^(atime|relatime|strictatime|commit=.*)$') | list
+          + ['noatime', 'commit=600']) | unique | join(',') }}
+  ansible.builtin.replace:
+    path: /etc/fstab
+    # Only the line whose mount point is "/" and whose options match what
+    # findmnt read; the source and the fields after the options are kept.
+    regexp: '^(\S+\s+/\s+ext4\s+){{ low_write_fstab_opts | regex_escape }}(\s.*)?$'
+    replace: '\g<1>{{ low_write_fstab_new }}\g<2>'
+  when: >-
+    'noatime' not in low_write_root_fstab.stdout.split()[1].split(',')
+    or 'commit=600' not in low_write_root_fstab.stdout.split()[1].split(',')
+
+- name: Read the root filesystem's live mount options
+  ansible.builtin.command: findmnt --noheadings --raw --output OPTIONS --mountpoint /
+  register: low_write_root
+  changed_when: false
+  check_mode: false
+
+- name: Remount root with noatime and commit=600
+  ansible.builtin.command: mount -o remount,noatime,commit=600 /
+  when: >-
+    'noatime' not in low_write_root.stdout.split(',')
+    or 'commit=600' not in low_write_root.stdout.split(',')
+
+# --- eMMC wear metric ---
+- name: Install mmc-utils
+  ansible.builtin.apt:
+    name: mmc-utils
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Install the eMMC wear script
+  ansible.builtin.copy:
+    src: emmc-wear-metrics
+    dest: /usr/local/bin/emmc-wear-metrics
+    mode: "0755"
+
+- name: Install the eMMC wear service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - emmc-wear-metrics.service
+    - emmc-wear-metrics.timer
+  notify: reload systemd (low-write)
+
+- name: Reload systemd now, so the timer below finds its units
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the eMMC wear timer
+  ansible.builtin.systemd:
+    name: emmc-wear-metrics.timer
+    enabled: true
+    state: started
+  # In --check the units may not exist yet.
+  when: not ansible_check_mode

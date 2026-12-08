@@ -10,6 +10,8 @@ spec:
         # avahi.rtrox.io:9100 is offline until about May 2027; add it back then.
         - ns1.rtrox.io:9100
         - ns2.rtrox.io:9100
+        - ns3.rtrox.io:9100
+        - ns4.rtrox.io:9100
 ---
 # Blocky's own metrics (queries, blocks, cache, per-client counts) on the
 # Ansible-managed DNS hosts. Served on Blocky's HTTP port.
