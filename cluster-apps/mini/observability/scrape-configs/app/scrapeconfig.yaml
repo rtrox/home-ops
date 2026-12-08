@@ -26,8 +26,6 @@ spec:
     - targets:
         - ns1.rtrox.io:80
         - ns2.rtrox.io:80
-        - ns3.rtrox.io:80
-        - ns4.rtrox.io:80
 ---
 # Kopia repository server on the NAS (terraform/stacks/truenas/kopia.tf):
 # server internals only (uploads, cache, errors, Go runtime), plain HTTP on
