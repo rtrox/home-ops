@@ -1,8 +1,9 @@
 ---
-# Low-write settings for hosts that boot from eMMC (the apartment Rock Pis,
-# group dns_apartment_pis). Most of the work is done by other roles and by
-# Armbian's own defaults; this role asserts them (so a drift fails the play
-# instead of quietly wearing the flash) and adds the eMMC wear metric.
+# Low-write settings for the apartment resolver Pis (group dns_apartment_pis),
+# which boot from flash (SD card or eMMC). Most of the work is done by other
+# roles and the OS's own defaults; this role sets the root mount options,
+# asserts the rest (so a drift fails the play instead of quietly wearing the
+# flash) and adds the eMMC wear metric (a no-op without an eMMC).
 #
 # Where node-exporter's textfile collector reads (roles/node-exporter). On
 # tmpfs: the metric is rewritten at boot and daily, so nothing is lost.

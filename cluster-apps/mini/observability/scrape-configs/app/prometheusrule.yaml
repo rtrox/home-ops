@@ -222,7 +222,7 @@ spec:
   groups:
     - name: emmc-wear
       rules:
-        # The emmc_* metrics come from roles/low-write on the Rock Pis (a daily
+        # The emmc_* metrics come from roles/low-write on the apartment resolver Pis with an eMMC (a daily
         # timer reads the eMMC's EXT_CSD into a node-exporter textfile).
         # Life estimates: 1 = 0-10% used ... 6 = 50-60% ... 11 = exceeded.
         # warning only: Discord, never the phone.

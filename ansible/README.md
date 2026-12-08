@@ -140,7 +140,7 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 
 ## Playbook layout (`site.yaml`)
 
-1. **All hosts**: `journald`, `armbian`, `raspberry-pi`, `auto-upgrade`, `secure-ssh`, `geerlingguy.docker`, `raspi-monitor`, `node-exporter`, then hostname, UTC timezone and common packages. `dns_apartment_pis` (ns3, ns4: Rock Pi 4B, Armbian trixie on eMMC, children of `pis`) also gets `low-write`, after `node-exporter`.
+1. **All hosts**: `journald`, `armbian`, `raspberry-pi`, `auto-upgrade`, `secure-ssh`, `geerlingguy.docker`, `raspi-monitor`, `node-exporter`, then hostname, UTC timezone and common packages. `dns_apartment_pis` (ns3, ns4: Raspberry Pi 4B on Raspberry Pi OS trixie for now, ns4 later an Orange Pi 5 Max on Armbian with eMMC; children of `pis`) also gets `low-write`, after `node-exporter`.
 2. **`dns`**: `valkey`, `blocky`, `alloy`, `keepalived`, `tailscaled`, `knot` (secondary, last, with `force_handlers`: a Knot failure skips nothing and drops no pending Blocky or keepalived handler).
    dns-a1 (`dns_apartment` play) runs `alloy` too, so its Blocky query log reaches Loki as `{host="dns-a1"}`; its address is in the `loki-lan` Service source ranges.
 3. **`dns_apartment`** (dns-a1): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `valkey`, `blocky`, `knot` (secondary), then `qemu-guest-agent` and a few packages.

@@ -118,8 +118,10 @@ all:
           dns_name: dns-a1.rtrox.io
           purpose: DNS (Proxmox VM)
 
-    # The apartment's Rock Pi 4Bs (ns3, ns4; Armbian trixie on eMMC), the
-    # apartment's counterpart to ns1/ns2. A child of `pis`, so the common play
+    # The apartment's resolver Pis (ns3, ns4), the apartment's counterpart to
+    # ns1/ns2: Raspberry Pi 4Bs on Raspberry Pi OS Lite trixie (SD card) for
+    # now; ns4 moves to an Orange Pi 5 Max (Armbian trixie, vendor kernel, eMMC)
+    # so the pair runs two OSes, as ns1/ns2 do. A child of `pis`, so the common play
     # (and `task ansible:upgrade`) covers them, plus the `low-write` role that
     # only they get. Kept apart from `dns` and `dns_apartment`: their Knot,
     # Blocky and Kea roles come later (issue #2556). Static addresses on the
@@ -134,7 +136,7 @@ all:
           subnet: network-services
           address: 172.21.99.3
           dns_name: ns3.rtrox.io
-          purpose: DNS and DHCP (Rock Pi 4B)
+          purpose: DNS and DHCP (Raspberry Pi 4B)
         ns4.rtrox.io:
           ansible_host: 172.21.99.4
           site: apartment
@@ -142,7 +144,7 @@ all:
           subnet: network-services
           address: 172.21.99.4
           dns_name: ns4.rtrox.io
-          purpose: DNS and DHCP (Rock Pi 4B)
+          purpose: DNS and DHCP (Raspberry Pi 4B)
 
     # The hidden Knot primary of the internal rtrox.io zone (phase 5): a Proxmox
     # VM, configured by the `knot` role (the `dns_primary` play in site.yaml).
