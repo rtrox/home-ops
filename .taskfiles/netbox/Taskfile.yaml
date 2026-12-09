@@ -56,3 +56,13 @@ tasks:
     env:
       ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
     cmd: "{{.NETBOX_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i localhost, sync.yaml {{.CLI_ARGS}}"
+
+  import-macs:
+    desc: Fill empty interface MACs from a MikroTik lease export [FILE=required; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs
+    dir: "{{.NETBOX_DIR}}"
+    requires:
+      vars: [FILE]
+    preconditions:
+      - sh: test -f "{{.FILE}}"
+        msg: "FILE not found"
+    cmd: "{{.NETBOX_DOPPLER_RUN}} python3 -I import_macs.py {{.FILE | q}} {{if eq .APPLY \"true\"}}--apply{{end}}"
