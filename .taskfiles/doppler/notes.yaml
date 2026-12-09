@@ -120,9 +120,9 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "default/grimmory"
   HEALTHCHECKS:
-    what: "healthchecks.io ping URLs, one field per check"
+    what: "healthchecks.io ping URLs, one field per check (watchdog_ping_url, doppler_export_ping_url, netbox_export_ping_url, ...)"
     written_by: "by hand (healthchecks.io)"
-    read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, tofu-state-copy"
+    read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, netbox-export, tofu-state-copy"
   KNOT_TRANSFER_TSIG:
     what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) for zone transfers of the internal zone, the same key as `transfer` in ansible/prd's KNOT_TSIG (min-ci)"
     written_by: "foundation"
@@ -143,6 +143,14 @@ k8s-at-home:
     what: "NetBox's Postgres password, Django secret key (changing it logs everyone out), API token pepper (changing it invalidates v2 API tokens), and the bootstrap admin's password (a `superuser_api_token` field may remain but nothing reads it; create API tokens by hand in NetBox)"
     written_by: "by hand (random values)"
     read_by: "network/netbox, database/cloudnative-pg"
+  NETBOX_EXPORT_BACKBLAZE:
+    what: "B2 key (application_key_id, application_key, endpoint, bucket) for the nightly NetBox export: the netbox/ prefix of the secrets-backup bucket only, list, read and write, no delete"
+    written_by: "foundation"
+    read_by: "network/netbox-export"
+  NETBOX_EXPORT_TOKEN:
+    what: "Read-only NetBox API token (a plain string) the nightly export uses to list the inventory objects for its break-glass bundle"
+    written_by: "by hand (the owner creates the token in the NetBox UI, read-only)"
+    read_by: "network/netbox-export"
   PAPERLESS_ADMIN_PASSWORD:
     what: "Paperless admin password"
     written_by: "by hand"

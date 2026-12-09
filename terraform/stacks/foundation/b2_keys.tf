@@ -28,6 +28,7 @@ data "b2_bucket" "consumer" {
     "k8s-mini-rtrox-io-cnpg-offsite",
     "nas-rtrox-io-kopia-offsite",
     "nas-rtrox-io-truenas-backup-locked",
+    "k8s-mini-rtrox-io-secrets-backup",
   ])
 
   bucket_name = each.key
@@ -68,6 +69,15 @@ locals {
       bucket       = "nas-rtrox-io-kopia-offsite"
       capabilities = ["listBuckets", "listFiles", "readFiles"]
     }
+    # The nightly network/netbox-export job: list, read and write under the
+    # `netbox/` prefix of the secrets-backup bucket, never delete. rclone needs
+    # listBuckets to find the bucket. The bucket's Object Lock (compliance, 90
+    # days) holds every upload, so nothing here can remove one.
+    "k8s-mini-rtrox-io-netbox-export-2026-12" = {
+      bucket       = "k8s-mini-rtrox-io-secrets-backup"
+      capabilities = ["listBuckets", "listFiles", "readFiles", "writeFiles"]
+      name_prefix  = "netbox/"
+    }
     # The main TrueNAS's Cloud Sync task (the truenas stack's cloud_sync.tf):
     # uploads and hides, never delete or bypass the lock. legacy_api: TrueNAS's
     # rclone (1.70.2 on 25.10.8) logs in with B2's v1 API, which refuses a v4
@@ -101,6 +111,9 @@ resource "b2_application_key" "consumer" {
   # object-store module).
   bucket_id  = try(each.value.legacy_api, false) ? data.b2_bucket.consumer[each.value.bucket].bucket_id : null
   bucket_ids = try(each.value.legacy_api, false) ? null : [data.b2_bucket.consumer[each.value.bucket].bucket_id]
+
+  # Limits the key to one prefix of its bucket (null: the whole bucket).
+  name_prefix = try(each.value.name_prefix, null)
 }
 
 # The consumers' Doppler secrets, written by clusters/mini and truenas until
@@ -119,6 +132,8 @@ locals {
     "k8s-at-home/min/CNPG_OFFSITE_RESTORE_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-cnpg-offsite-restore-2026-12"
     # Nothing reads it day to day; it's there for a restore, by hand.
     "hosts-at-home/prd/KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET" = "nas-rtrox-io-kopia-offsite-restore-2026-12"
+    # network/netbox-export (ExternalSecret netbox-export).
+    "k8s-at-home/min/NETBOX_EXPORT_BACKBLAZE" = "k8s-mini-rtrox-io-netbox-export-2026-12"
     # A copy for the owner: the truenas stack writes the key to TrueNAS itself,
     # from TRUENAS_BACKUP_B2_KEY below.
     "hosts-at-home/prd/TRUENAS_BACKUP_BUCKET" = "nas-rtrox-io-truenas-backup-locked-2026-12"

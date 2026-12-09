@@ -1,0 +1,265 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: netbox-export
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: netbox-export
+  values:
+    defaultPodOptions:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        # backups:backups on TrueNAS; the share maps all writes to this user.
+        runAsUser: 3010
+        runAsGroup: 3010
+        fsGroup: 3010
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      netbox-export:
+        type: cronjob
+        cronjob:
+          schedule: "30 9 * * *"
+          timeZone: Etc/UTC
+          concurrencyPolicy: Forbid
+          startingDeadlineSeconds: 3600
+          backoffLimit: 1
+          activeDeadlineSeconds: 1800
+          ttlSecondsAfterFinished: 604800
+          successfulJobsHistory: 3
+          failedJobsHistory: 3
+        initContainers:
+          # Same tool fetch as security/doppler-export (see its comments for how
+          # to bump the pinned hashes): age and jq as static binaries verified
+          # against sha256 values pinned here, plus rclone copied from its own
+          # image, since the postgres image below has none of them.
+          fetch-tools:
+            image:
+              repository: docker.io/rclone/rclone
+              tag: 1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+            command: ["/bin/sh", "-c"]
+            args:
+              - |
+                set -eu
+                cd /tmp
+                wget -q -O age.tgz https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+                echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tgz" | sha256sum -c - >/dev/null
+                tar xzf age.tgz age/age
+                cp age/age /tools/age
+                wget -q -O jq https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
+                echo "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f  jq" | sha256sum -c - >/dev/null
+                cp jq /tools/jq
+                cp /usr/local/bin/rclone /tools/rclone
+                chmod 0555 /tools/age /tools/jq /tools/rclone
+                echo "tools ready"
+            env:
+              HOME: /tmp
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 128Mi
+        containers:
+          app:
+            # Client major version matches the cluster's (postgres17).
+            image:
+              repository: docker.io/library/postgres
+              tag: 17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+            command: ["/bin/sh", "-c"]
+            args:
+              - |
+                set -u
+                PATH=/tools:$PATH
+                umask 077
+                # Pings are silent: wget echoes the URL (a secret) on errors.
+                ping() { wget -q -O /dev/null -T 10 -t 3 "$HC_PING_URL$1" >/dev/null 2>&1 || true; }
+                die() { echo "FAILED: $1" >&2; ping /fail; exit 1; }
+                # Input validation: print only the variable name, never a
+                # value, and exit without pinging.
+                bad() { echo "FAILED: invalid input $1" >&2; exit 1; }
+
+                case "${HC_PING_URL:-}" in https://hc-ping.com/*) ;; *) bad HC_PING_URL ;; esac
+                case "${B2_BUCKET:-}" in ""|*[!a-zA-Z0-9-]*) bad B2_BUCKET ;; esac
+                for v in RCLONE_CONFIG_B2_ACCOUNT RCLONE_CONFIG_B2_KEY PGPASSWORD NETBOX_TOKEN; do
+                  eval "val=\${$v:-}"
+                  case "$val" in ""|"{"*|*[[:space:]]*) bad "$v" ;; esac
+                done
+                # Post-quantum recipients only (#2461): a classic age1… key
+                # here would make age refuse the whole list.
+                case "${AGE_PQ_RECIPIENTS:-}" in "") bad AGE_PQ_RECIPIENTS ;; esac
+                for r in $AGE_PQ_RECIPIENTS; do
+                  case "$r" in age1pq1*[!a-z0-9]*|age1pq1) bad AGE_PQ_RECIPIENTS ;; age1pq1*) ;; *) bad AGE_PQ_RECIPIENTS ;; esac
+                done
+                [ -x /tools/age ] && [ -x /tools/jq ] && [ -x /tools/rclone ] || bad TOOLS
+
+                pqargs=""
+                for r in $AGE_PQ_RECIPIENTS; do pqargs="$pqargs -r $r"; done
+                date=$(date -u +%Y-%m-%d)
+                out=/work/netbox/$date
+                mkdir -p "$out" || die "cannot create output directory"
+                mem=/mem
+                trap 'rm -rf "${mem:?}"/* 2>/dev/null' EXIT
+
+                ping /start
+
+                # NetBox v2 API tokens (nbt_...) take Bearer, v1 tokens Token.
+                case "$NETBOX_TOKEN" in nbt_*) auth="Bearer $NETBOX_TOKEN" ;; *) auth="Token $NETBOX_TOKEN" ;; esac
+                api() {
+                  wget -q -O "$2" -T 60 -t 2 --header "Authorization: $auth" \
+                    --header "Accept: application/json" \
+                    "$NETBOX_URL$1" >/dev/null 2>&1
+                }
+
+                # ---- Artifact 1: pg_dump of the netbox database only ----
+                pg_dump -Fc -h "$PGHOST" -p 5432 -U netbox -d netbox -f "$mem/netbox.dump" \
+                  >/dev/null 2>&1 || die "pg_dump failed"
+                [ -s "$mem/netbox.dump" ] || die "pg_dump produced an empty file"
+                # A custom-format archive must list cleanly and hold the
+                # NetBox tables.
+                pg_restore -l "$mem/netbox.dump" > "$mem/toc.txt" 2>/dev/null || die "pg_dump archive is unreadable"
+                grep -q 'TABLE public dcim_device ' "$mem/toc.txt" || die "pg_dump archive has no dcim_device table"
+                rm -f "$mem/toc.txt"
+
+                # ---- Artifact 2: the break-glass inventory (JSON bundle) ----
+                api /api/status/ "$mem/status.json" || die "NetBox status request failed"
+                version=$(jq -r '."netbox-version" // empty' "$mem/status.json") || die "bad NetBox status"
+                case "$version" in ""|*[!0-9A-Za-z._-]*) die "bad NetBox version" ;; esac
+                rm -f "$mem/status.json"
+
+                kinds="sites:dcim/sites regions:dcim/regions vlans:ipam/vlans vlan-groups:ipam/vlan-groups \
+                  prefixes:ipam/prefixes ip-ranges:ipam/ip-ranges ip-addresses:ipam/ip-addresses \
+                  devices:dcim/devices device-roles:dcim/device-roles interfaces:dcim/interfaces \
+                  mac-addresses:dcim/mac-addresses virtual-machines:virtualization/virtual-machines \
+                  vm-interfaces:virtualization/interfaces clusters:virtualization/clusters tags:extras/tags"
+                echo '{}' > "$mem/data.json"
+                echo "# kind object_count" > "$mem/counts.txt"
+                for kv in $kinds; do
+                  kind=${kv%%:*}
+                  path=${kv#*:}
+                  api "/api/$path/?limit=0" "$mem/page.json" || die "NetBox $kind request failed"
+                  # Everything must come back in one response: no next page,
+                  # and the count must match what arrived.
+                  jq -e '.next == null and (.count | type) == "number" and .count == (.results | length)' \
+                    "$mem/page.json" >/dev/null 2>&1 || die "NetBox $kind listing is incomplete"
+                  n=$(jq '.count' "$mem/page.json")
+                  jq '.results' "$mem/page.json" > "$mem/results.json" || die "NetBox $kind parse failed"
+                  jq --arg k "$kind" --slurpfile r "$mem/results.json" '.[$k] = $r[0]' "$mem/data.json" > "$mem/data.new" \
+                    || die "bundle assembly failed"
+                  mv "$mem/data.new" "$mem/data.json"
+                  echo "$kind $n" >> "$mem/counts.txt"
+                done
+                rm -f "$mem/page.json" "$mem/results.json"
+                jq -n --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg v "$version" --slurpfile d "$mem/data.json" \
+                  '{meta: {exported_at: $t, netbox_version: $v}} + $d[0]' > "$mem/inventory.json" \
+                  || die "bundle assembly failed"
+                rm -f "$mem/data.json"
+                # Sanity: every kind present, and the core ones not empty (a
+                # NetBox that lost its data must fail here, not back up nothing).
+                jq -e '(.sites | length) > 0 and (.devices | length) > 0 and (.["ip-addresses"] | length) > 0' \
+                  "$mem/inventory.json" >/dev/null 2>&1 || die "inventory bundle is implausibly empty"
+
+                # ---- Encrypt both, then write the manifest ----
+                echo "# file size_bytes sha256" > "$out/manifest.txt"
+                for pair in "netbox.dump:netbox.dump.pq.age" "inventory.json:netbox-inventory.json.pq.age"; do
+                  src=${pair%%:*}
+                  dst=${pair#*:}
+                  # shellcheck disable=SC2086
+                  age $pqargs -o "$out/$dst" "$mem/$src" >/dev/null 2>&1 || die "encryption of $dst failed"
+                  rm -f "$mem/$src"
+                  [ -s "$out/$dst" ] || die "encrypted $dst is empty"
+                  echo "$dst $(wc -c < "$out/$dst") $(sha256sum "$out/$dst" | cut -d' ' -f1)" >> "$out/manifest.txt"
+                done
+                # Object counts per kind, no values.
+                cat "$mem/counts.txt" >> "$out/manifest.txt"
+                echo "# netbox_version $version" >> "$out/manifest.txt"
+                rm -rf "${mem:?}"/*
+                echo "exported 2 artifacts"
+
+                # The B2 key can list, read and write the netbox/ prefix (no
+                # delete): there is no --b2-hard-delete.
+                rclone copy "$out" "B2:$B2_BUCKET/netbox/$date" \
+                  --stats-one-line -v \
+                  || die "upload to B2 failed"
+                rclone check "$out" "B2:$B2_BUCKET/netbox/$date" --one-way \
+                  || die "B2 verification failed"
+                # /nas is the share's netbox/ subdirectory.
+                mkdir -p "/nas/$date" || die "cannot create NAS directory"
+                rclone copy "$out" "/nas/$date" --stats-one-line -v \
+                  || die "copy to NAS failed"
+                rclone check "$out" "/nas/$date" --one-way \
+                  || die "NAS verification failed"
+
+                ping ""
+                echo "done"
+            env:
+              HOME: /tmp
+              XDG_CONFIG_HOME: /tmp
+              XDG_CACHE_HOME: /tmp
+              PGHOST: postgres17-rw.database.svc.cluster.local
+              NETBOX_URL: http://netbox.network.svc.cluster.local
+              # Post-quantum (ML-KEM-768 + X25519) age recipients, one per
+              # device (#2461); not secret. The same list as
+              # security/doppler-export, so one identity opens both.
+              AGE_PQ_RECIPIENTS: >-
+                age1pq1d2cms52xqndszmf22qn0ttrp4ss3pp7s23unq2vfga0uk76he4sszh3gpgrpnn3jzcg2gv3858s8k6zcndju3d6dmdgs7nxpveq3q9h9jt6erwqn3xc5y5y50lgeysg9zcc2sgrytq27dlp2e54h323s5ga2pxnux379m25dzgs26z29fdalcwh6p2kdfe4q0lq6qk0spptedsawgq8rj5mzuqtsee4zsgxtdj4r4x2ecnxff9qkc20qvlqgjuqfts85evrue29sxnm9jfww28eaq2w9d5xznm53993ef3fmpfma694mwakqv9uvd94xxpkdxclhfsk38qewqvjf0yyyqrmz834w2eegfwmaa4dzmjsjxk0rcp75hycrj89r4nwvdesqd69cw0tukwqh5fmjg3eutmtfzzskdsfjlq9mlv4tzws26j4rdytucm0kmjkqhe5fnhg8wu395vexwhksqqn543479tftlh2sdkpjttwmvdp9v5tg0pqh5pkuxf6yy4dq9dqwtx9f7g2tpwlp343qzmz29gw3ypzv93ppvtem0w30wfhgfgjsrx93873cezjkz4w32tz7fnye2znya5zsw022zm7qze65yjtv8qkd87ry4az5h2vm0fq6gqly2zu4lxtm87jcszl4gnn4xkgk8wpjqnr2vyenydq94gu6sudczqmxgg5uea3e4kx2e8xwu3txfuzvnv9fpqftq2kw40p54v79resksur8uewqxk5un0s5y5mgmgtpk53sfasyevjav5660v65xq9c7nskvyeg9a8yrtpf2cv9y5utwqqjlm8qqa94w2yqsv8xt3d6d3vxx9m2v8wsylzpsu8rr2wzeqzjmd99k9s45d0ca29xegqp4cppnhaj3pujvl82p3l04dgts6e60r5epk9qv8pau7vawyvz4fsqz5nshdnutj6znskr3gadkzqgdfl2dhmws568z6uqqwcmrm936q8zdet78vhxvae7qdy5pkprcckxk4gnkf47ce2ad3cxw3up833jj8z2gzshvk96e4fkywy32zmeq5u7t9t4ds66mx4386zvtxmp8eewxrfwqs0c4dvnh9zjr0dqrx5lw4lalych4vgh9wgv79v5h4xfgvkz8gggaazq3avmmq9ern0jqeausqc0yfjufc7f4cpyrwrmgv5jzm892y6zq0evaea44xzefvmjk88mlxaj7tvxssd9dh7pznv6g7s6v26cvm9z8jpg8a9hj053wj2nfyg470xqk7ns5gnu5scp4fnhw6cfat78cwcjgsuwswryvvekw4su0wsn8j2k9k7mq3g9arr0z2xfpqsf2x0vgej6f3x8d2kx4yecdv35lr76knzqvpay42079gnt6drcmtemyks6n0krcp7waryg4y4mtmhcsrentf7v4ywg7pfxtrs59cff4jg4ft7p2e6s626jrhe6j0rkd9eqngtka2n90zp8hytpkh9snk7dxdw92zgcjsyaz39nfwp3veqwxhlu597qfa78vtyc6re5twagkkeemr8ju090fzjqx5csd22x5ulf9t9awl9te4rudleu0020evsamzdsjye2rjfs8lhxy42awy0mw7y0vu7xprv8ehvxeclvtqgxetqj8ddcmsdn6lkg8hqt4xj8ujfjuwzpvddz7uxqwu4dyy5h56e774p6a9gxfdcuwze8xkercj388gugnfujl4tyknpp2rrlkdgtcyehf2zfgddgkuuw99nppp8fgzw2cdueyn4j4g965985pfmgqydjgvgszqwz3khlkv667sehk6eet4zm977fxh959pq4kd9p20dv9hp35e48stz64jsd6v5a63pt9nxc2h8g0g80tcmfrxc8ccv3cy2wwzgu25xje8qpms28qfghc68ygk6ayrnqyh6zfnvcyc84vvyqtqlu
+                age1pq128xtlgqvsd2wcx8cpz8mv9nfsepquwn95hu4rwe48qz85cqmtdqjqlphxm2zd82zawls95qyy5xrn5amvw99dpsuv74a4hq0m5puessezyfcc068jcanftr6alt3dswkxyss9xpk5jecv655nnspgf3yrl8mpy7c5qxpsx40txf82ng9g2y8pgx5vyylyjef34tc70a80mltgnqckkkq8kjaddzu62rfj88vgwgkku39c7zsnxzjycdzdmwzxgz00p3pplz9t8z2le5ppegr5t9q0y0a4yxtyp6hnydj2ermqx4redyg96mntdtxhemkdkxpxauduge4nw58469vqve956ezk7lv8zq89eds4pjerfcjpkk4fx2nsdvrmxvf7xahq4mnqv604wtspjj3ze2erssncjxeh6zu084vnzjz5uf9n8ufwaj4tpv0rnl6w0qzclznxhfngllqx88h4fvg9ve5snqmt4q5f2u6gcm6s67au5ycvaaxwlfsldyrf0mxxz4j26ge9yqlkwfzmt0xka3wjxspfsfr9ytwuv99498pfhe9cegn66nlt4zh72srtdaz5fen9nff2dqlmj9mf4qjvyum8rxvyhew644uzv60zet8hw843lc2d95e5lywsxa7napu6xcf5vjqxqzp5ywgz9y6t6fgr60yrk6cr897r2ewwxfp6pvfy8pyvx6wfgw0zvn3qauqgz7xa7t8020dwepq5ssdapyh3qjfavqusfzf58kvaz2xc7tm2y9gk63f3kapqa0pjxxayse6mnq692dp5yu6waqs6frz29cjg92vnqtq44j20vfh643p99sn87yrfpu2yfwzrnc6j3zzrps6wpntq2cq4q4dvdw9wy2vn4sc3mega9dzct9zsnhexjk023d2gksnswau38739sj9zc9433fzkckpzxcytv3gyaxp00rmmeuzl22qy93xcudqs8esfv325qgzekxg054qj4ux0w6a7p5f0j5dqgynz6xjt4pmvhlz28zldzu3r7amkrcr2dmlzw2s2p7ct3k8uestchfnqt3hd8ve2fu2t3stfs38lnq84cxn5s5ted7rdae5mgrudsmmgrxpndnswys5yxv3ggtgrjt4ps4e43gku5mu0wpxgjxp3yrejqazngvhuey8twg7n4me7t4pf569jukm2p7z4nyg5zfynnrtjaezdyzvguk4azme7dt9wq7r84n5smhmexlhkc4aj8am3gnj8ww2rdpmug75yf3tfx4mh8y4jn20ghknvz9p274dvdzvktyugqxu5s8edxnncay2gln2pnt2zaptnxujj2k8pyu8zpvvjt7zgvt6zvsjy37ww4cdtv5g5t5fze9r8w2nkp8sm64acpynqt06yzk72vvzm88q8ayl0z2hle6ztka80pxr8zn9qy44wfp389djfjyftn052t9pynrl58vkz2mqsr5d4s6kkwxs4pj0el79glgpsu2uc9f5dy3s2vyj7pum75uyjfav5qk8wgly0jg6gf36q75np9r5tpztppshlxyp7xuteku6w6qljg0tx4mtu9ghhraykntj9ytxxltujhxhk22hfcmczg7q53pgpf7exv2clvu99py43qktd8cssgztu7u4amprk29ggq7rnunqc2cu7cqgyjxp5d9ty2zsyzn4jkfdcwas39s3n2yj9j0540wzjs4q7pl66fzd6um28tugcc89wp9d0pgs73zwd5tkmxcqq9y50jm8wyfcpdgajfmfs3nncvfwcujv6d5xngg7v2f45phsppvvww8ewu0548yg4que20nuj8uk0guu8xzfyx93amxnkyp89x3jp2ushfxmtqp28zy74jnujfckn2xmqpx80n7x9avcr6mtjrr7tl883hz4mx3eawzujff40khu2kxmw9lsvwyq8qe6vjam
+                age1pq172wvwdhvzcyn0y8kx6l4whq6m6gru0wjew9sylfp27l4qqxfj3qfmu08yf2qj203z527t5x2enzv5g03zy00qlkt622zlc3dh3p2kkcfyys4ex2jcj55huuntj24n4fx5agxfp4zgekt37cnwja3l6re29qlq2ucz4ftwfymg9g3sd2nh8dcq0xsnz84px42z4vyvvlg8dypsrd724wqs3mkxsxvzlwtq82qg8dwxs2jv5s34k6zl2cncer3564pfp59e363ne5h2yzyjscudfmrepvyv74xchg4ew3j83s5qxfk6a0fe6tsl3mv8vlyxltr3jznz6nhlxj6h5gklzhrxdx4prnxwyvn3vccexrz8u3sktp8gvn3za3grw70g3suxxesscpzq9nn7ystajdwneem8jwsfcyq4p7zcul6h3z7khepwq8dpq2vjlumf23xhcu5l35nzl468jksd3hrzws5g7gw46uys9zyzpe6cuektzuespzne4sz98wu4tv0xs56z29cgx52mm5f880nd9wsxqvlspvraxkx3lrgsq9djm9fnvtduj8aqxtas4t2w629963uv8uzv3pc9kesxyqctq0v85r9j459x6gt6qn99g44k04zz84serk0k6ag7y369t42sl7s39uc02jk80xmxsayhqv2jhxeh3u65a9wmpvxqzu658cuf7595wf9xq8ff88dg73lyxvy9wmuf9uedgz26krvc5p6yvcxka5z5qvywl93p3j93dpcp4kf22gqxu73sjs7jy32qsm4u73rpd7xrutdccackea4g3fkkheemsl2y22x8qj53zql9nz4kk35ylhhkz2p5vwdhtqdqj553aam88g5x3xshph6qtp4aanksar24l5utnau50rcjgt7mcpd6rgeslxf4za33zgyv3lza5s7m0pr0l68cgmwnvhh4zvjxfxwsmjrffn9xqehc2umsv2eg6e0tqgf5a3egz5we0z0gd5e8kzl8g9r5fggfdwqzt97f3dejfudtt4n88f5yey4pg8jgyagwdm5jc4sv8cjsxkyyewwtj3j7wgtc2tvgclgj7cyyqcju5wsw4pz42g9sl3te0dp99p5qec6avrvyxypqvg8de03nf928ga6kzr473n2xuajv9zywy45mwvef8z9cwepdcmf8umm2d0q73x6yqqzxzfva8sv5w50rpd7jzxk62pjumf40rpkvjacxrl3zf5hawuxekcmawm3c0lar2v6m2vd5aset23fq98385r3xu7ldryt48znl0r5rxjg3u4uwaf7sx7k5fe8vk4q5q4kf8j82ywhjdkcf97dccvx0mzydgacsv2tx5c5p9q867rua3sm0yusjne62ffms998ft7f4fqhpjrwkwss9p8vj5uye7v5y58hwvgljyefjapulhpsqzxhnu7fez4ecp3rwku0s4e4vlssuqqj890he02swqnzusj67mnqs5t8rhtmnr3pesyv3sp9c36z4e45ctr3k7s88qqzpx4vxn6qkt9t0ks9h8vd3jc6juczn0tyrjmckqnt9gm4pp4ew439dvm8p2xsq3p52mlrc0rmu750keyh5wj8cshrg4xsunz2lzyqafsucegh2p3wspxxdzcjfzs6utd39mztwvweh9xxgxqmp09qp6pyuprcjz9y56dd2wvjxgsgy33pdpzuptk8e0fm4qgu56mwp3excfteqzmgsprmpjhgtk2ftvmyg70tshdk4zn5ltynnaxfdrtrufxxdl0a206nhqhuyusn97nxe5hnwa89hyfsvcjggdz69csz83zs0xu6jv0waq93xujjsj77fjzcc78ek8j7r8qchyruyaheyx65typtwr4mn63qt98fh5x2vlxzeh9wghfvrf42tfktq3wxavqqhkng9fwjsfhk4g0azglx5le6
+            envFrom:
+              - secretRef:
+                  name: netbox-export-secret
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+    persistence:
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
+      tools:
+        type: emptyDir
+        globalMounts:
+          - path: /tools
+      # Ciphertext and manifest only.
+      work:
+        type: emptyDir
+        advancedMounts:
+          netbox-export:
+            app:
+              - path: /work
+      # The only place plaintext ever exists.
+      mem:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 256Mi
+        advancedMounts:
+          netbox-export:
+            app:
+              - path: /mem
+      nas:
+        type: nfs
+        server: nas.rtrox.io
+        path: /mnt/rusty/backups
+        advancedMounts:
+          netbox-export:
+            app:
+              - path: /nas
+                subPath: netbox
