@@ -6,8 +6,8 @@
 # priority -999, DHCP): modifying that is fragile across reboots, so the role
 # leaves it alone and adds a second profile with a much higher priority.
 #
-# What happens on apply: `nmcli connection add` (community.general.nmcli
-# state=present) stores the profile; the running connection, link and address
+# What happens on apply: the role writes the keyfile and runs `nmcli connection
+# load` on it, which registers the profile; the running connection, link and address
 # are untouched, so applying over SSH can't drop the host. NetworkManager keeps
 # the active connection across a service restart, so the profile wins only at the
 # next reboot or `nmcli connection up static-<interface>`. The live-match check
@@ -15,7 +15,7 @@
 # so that activation changes nothing but the address source.
 #
 # The profile matches the NIC by its MAC address (read from facts at run time,
-# never written to the repo) and leaves the interface name as a wildcard. A
+# never written to the repo) and sets no interface name at all. A
 # rename (eth0 to end0) then can't silently skip the profile and fall back to
 # DHCP, which would be a lockout once Kea is the DHCP server.
 #
@@ -76,12 +76,14 @@
   ansible.builtin.assert:
     that:
       - static_network_device.stdout_lines | length >= 2
-      - static_network_device.stdout_lines[0] is match('^100')
+      # Exactly "connected": "connected (externally)" would let NetworkManager
+      # autoconnect the new profile on top of it.
+      - static_network_device.stdout_lines[0] | trim == '100 (connected)'
       - static_network_device.stdout_lines[1] | trim | length > 0
       - static_network_device.stdout_lines[1] | trim != '--'
     fail_msg: >-
       {{ inventory_hostname }}: {{ static_network_interface }} isn't managed and connected by
-      NetworkManager (GENERAL.STATE starts with 100, GENERAL.CONNECTION is set); fix it by
+      NetworkManager (GENERAL.STATE "100 (connected)", GENERAL.CONNECTION set); fix it by
       hand first. Nothing was written.
     quiet: true
 
@@ -107,41 +109,73 @@
     quiet: true
   when: static_network_require_live_match
 
-# Never add `dns4`, `dns6` or `mtu` here: community.general.nmcli then activates
-# the profile on create (create_connection_up), which would drop the keepalived
-# VIP. no_log keeps the MAC out of the output and the --diff.
-- name: Static network - Add the static profile (stored in /etc, not activated)
-  community.general.nmcli:
-    conn_name: "{{ static_network_profile }}"
-    ifname: "*" # not bound by name; the MAC below binds it to the NIC
-    mac: "{{ ansible_facts[static_network_interface].macaddress }}"
-    type: ethernet
-    state: present
-    method4: manual
-    ip4: "{{ static_network_address }}/{{ static_network_prefix }}"
-    gw4: "{{ static_network_gateway }}"
-    # Host resolvers are pinned in /etc/resolv.conf by the blocky role
-    # (NetworkManager dns=none). Ignore DHCP's anyway. IPv6 is left as it is.
-    dns4_ignore_auto: true
-    autoconnect: true
-    autoconnect_priority: "{{ static_network_priority }}"
+# The keyfile is written directly rather than with community.general.nmcli:
+# that module stores `ifname: '*'` as a literal interface name `*` (matching no
+# device) and doesn't set `ethernet.mac-address` for type ethernet, and it
+# activates a new profile on create when dns4/dns6/mtu are set. A keyfile gives
+# exactly: no interface-name, the MAC, the address, gateway and priority.
+# `nmcli connection load` registers it without activating it: the device is
+# already connected (checked above), and NetworkManager only autoconnects a
+# disconnected device. no_log and diff: false keep the MAC out of the output.
+#
+# The UUID must never change under an existing profile: `load` of a file whose
+# UUID differs removes the old connection, and if that is the active one (after
+# the first reboot it is), NetworkManager deactivates it and the link drops,
+# taking the keepalived VIP with it. So reuse the UUID of whatever profile is
+# already loaded from our file (e.g. one recreated by hand at the console), and
+# derive a stable one only for a brand-new file.
+- name: Static network - Read the UUID of the profile already loaded from our file
+  ansible.builtin.shell: |
+    nmcli -t -f UUID,FILENAME connection show \
+      | awk -F: -v f="/etc/NetworkManager/system-connections/{{ static_network_profile }}.nmconnection" \
+          'substr($0, length($1) + 2) == f { print $1 }'
+  register: static_network_existing_uuid
+  changed_when: false
+  check_mode: false # read-only
+
+- name: Static network - Write the static profile (stored in /etc, not activated)
+  ansible.builtin.template:
+    src: static.nmconnection.j2
+    dest: "/etc/NetworkManager/system-connections/{{ static_network_profile }}.nmconnection"
+    owner: root
+    group: root
+    mode: "0600" # NetworkManager ignores keyfiles readable by others
+  vars:
+    static_network_uuid: >-
+      {{ (static_network_existing_uuid.stdout_lines | first | default('', true))
+         or ((inventory_hostname ~ ':' ~ static_network_profile) | to_uuid) }}
+  register: static_network_keyfile
+  no_log: true
+  diff: false
+
+- name: Static network - Load the profile into NetworkManager (doesn't activate it)
+  ansible.builtin.command: >-
+    nmcli connection load
+    /etc/NetworkManager/system-connections/{{ static_network_profile }}.nmconnection
+  when: static_network_keyfile is changed
   no_log: true
 
 # Read-only: the profile must be a file under /etc (survives reboots) and
 # outrank the auto-default (-999) and any other persistent ethernet profile that
 # could apply to this interface. Skipped in check mode, when it isn't there yet.
-# One line per /etc profile: name|interface-name|priority|type|file (no MACs).
+# One line per /etc profile: name|interface-name|priority|type|file|has-mac,
+# where has-mac is yes/no (the MAC itself is never printed).
 - name: Static network - Read the persistent profiles
   ansible.builtin.shell: |
     nmcli -t -f UUID,FILENAME connection show | while IFS= read -r line; do
       uuid=${line%%:*}; file=${line#*:}
       case "$file" in /etc/NetworkManager/system-connections/*) ;; *) continue ;; esac
-      printf '%s|%s|%s|%s|%s\n' \
+      if [ -n "$(nmcli -g 802-3-ethernet.mac-address connection show uuid "$uuid" 2>/dev/null)" ]; then
+        mac=yes
+      else
+        mac=no
+      fi
+      printf '%s|%s|%s|%s|%s|%s\n' \
         "$(nmcli -g connection.id connection show uuid "$uuid")" \
         "$(nmcli -g connection.interface-name connection show uuid "$uuid")" \
         "$(nmcli -g connection.autoconnect-priority connection show uuid "$uuid")" \
         "$(nmcli -g connection.type connection show uuid "$uuid")" \
-        "$file"
+        "$file" "$mac"
     done
   args:
     executable: /bin/bash
@@ -166,12 +200,41 @@
     that:
       - static_network_ours | length == 1
       - static_network_ours[0][2] | int > -999
+      # Bound by MAC, not by name: no interface-name, a MAC present.
+      - static_network_ours[0][1] == ''
+      - static_network_ours[0][5] == 'yes'
       - static_network_rivals | length == 0
     fail_msg: >-
-      {{ inventory_hostname }}: profile {{ static_network_profile }} isn't stored under
-      /etc/NetworkManager/system-connections/, or another persistent ethernet profile for
+      {{ inventory_hostname }}: profile {{ static_network_profile }} isn't loaded from
+      /etc/NetworkManager/system-connections/ (wrong permissions?), isn't bound by MAC
+      with no interface name, or another persistent ethernet profile for
       {{ static_network_interface }} has an autoconnect priority at or above
       {{ static_network_priority }}.
+    quiet: true
+  when: not ansible_check_mode
+
+# NetworkManager's own verdict that the profile applies to this NIC (its MAC
+# matches): the profile's UUID must be in the device's available connections.
+# The #2577 profile (interface-name `*`) would have failed here. Prints UUIDs
+# and names only.
+- name: Static network - Read the profile's UUID and the device's available connections
+  ansible.builtin.shell: |
+    nmcli -g connection.uuid connection show {{ static_network_profile | quote }}
+    nmcli -g CONNECTIONS.AVAILABLE-CONNECTIONS device show {{ static_network_interface }}
+  register: static_network_available
+  changed_when: false
+  check_mode: false # read-only
+  when: not ansible_check_mode
+
+- name: Static network - Check NetworkManager can use the profile on this NIC
+  ansible.builtin.assert:
+    that:
+      - static_network_available.stdout_lines | length >= 2
+      - static_network_available.stdout_lines[0] | length > 0
+      - static_network_available.stdout_lines[0] in (static_network_available.stdout_lines[1:] | join(' '))
+    fail_msg: >-
+      {{ inventory_hostname }}: NetworkManager doesn't list {{ static_network_profile }} as
+      available on {{ static_network_interface }} (MAC mismatch?), so it would never be used.
     quiet: true
   when: not ansible_check_mode
 
