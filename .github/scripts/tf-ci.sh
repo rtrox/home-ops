@@ -76,26 +76,49 @@ tf_read_credentials() {
   tf_set_env TM_DISABLE_CHECKPOINT 1
 }
 
+# tf_add_mask LINE: register one line with ::add-mask::, escaped the way
+# @actions/core escapes command data (% and CR; the runner unescapes them and
+# splits lines on a bare CR). Whitespace-only lines are skipped: they carry no
+# secret and would blank every space in the log.
+tf_add_mask() {
+  local line=$1
+  [[ $line =~ [^[:space:]] ]] || return 0
+  line=${line//%/%25}
+  line=${line//$'\r'/%0D}
+  echo "::add-mask::$line"
+}
+
 # tf_mask_value VALUE: register VALUE with ::add-mask:: line by line (a
-# multi-line value is otherwise only masked per line). If VALUE is a JSON
-# object or array, its string leaves are masked too: GitHub masks only the
-# exact registered string, so a provider error printing just a decoded
-# password, or its JSON-escaped form, would otherwise leak. Each string leaf of
-# 8 or more characters is masked raw and JSON-escaped. Shorter leaves, numbers
-# and booleans are left alone: masking "true", a port or a short username
-# would blank that text everywhere in the log, and secrets are longer. Empty
-# and whitespace-only lines are skipped (an empty mask is an error). Prints
-# only ::add-mask:: lines, never an error that carries a value, and returns 0
-# for a non-JSON value.
+# multi-line value is otherwise only masked per line). If VALUE is JSON (an
+# object, array or string), its string leaves are masked too: GitHub masks only
+# the exact registered string, so a provider error printing just a decoded
+# password would otherwise leak. Each leaf is masked raw, JSON-escaped as jq
+# writes it, and as Go writes it (<, > and & as <, >, &).
+# Masked leaves: any of 8 or more characters, and any under a key naming a
+# secret (pass, secret, token, key) whatever its length. Other short leaves,
+# numbers and booleans are left alone: masking "true", a port or a username
+# would blank that text everywhere in the log. For a JSON object or array, the
+# line loop skips lines under 8 characters (braces of pretty-printed JSON; the
+# leaves are covered). Prints only ::add-mask:: lines, never an error that
+# carries a value, and returns 0.
 tf_mask_value() {
-  local value=$1 line
+  local value=$1 line json=0
+  jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1 && json=1
   while IFS= read -r line; do
-    if [[ $line =~ [^[:space:]] ]]; then echo "::add-mask::$line"; fi
+    if [ "$json" = 1 ] && [ ${#line} -lt 8 ]; then continue; fi
+    tf_add_mask "$line"
   done <<<"$value"
-  jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1 || return 0
+  jq -e 'type == "object" or type == "array" or type == "string"' <<<"$value" >/dev/null 2>&1 || return 0
   while IFS= read -r line; do
-    if [[ $line =~ [^[:space:]] ]]; then echo "::add-mask::$line"; fi
-  done < <(jq -r '[.. | strings | select(length >= 8) | ., (tojson | .[1:-1])] | unique | .[]' <<<"$value" 2>/dev/null)
+    tf_add_mask "$line"
+  done < <(jq -r '
+    def forms: ., (tojson | .[1:-1]),
+      (tojson | .[1:-1] | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("&"; "\\u0026"));
+    [ if type == "string" then forms
+      else paths(strings) as $p | getpath($p) as $v
+        | select(($v | length) >= 8 or (($p[-1] | tostring) | test("(?i)pass|secret|token|key")))
+        | $v | forms
+      end ] | unique | .[]' <<<"$value" 2>/dev/null)
   return 0
 }
 
