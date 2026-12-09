@@ -10,6 +10,7 @@ resources:
   - ./cloudflared/ks.yaml
   - ./blocky/ks.yaml
   - ./knot-secondary/ks.yaml
+  - ./netbox/ks.yaml
 components:
   - ../../components/namespace
   - ../../components/flux/alerts
