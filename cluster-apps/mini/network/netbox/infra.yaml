@@ -3,5 +3,7 @@
 oidc:
   # python-social-auth's OIDC backend is named `oidc`
   callback: https://netbox.rtrox.io/oauth/complete/oidc/
-  groups: [admins]
+  # family can sign in (no permissions) so a user removed from admins still
+  # reaches the pipeline, which revokes superuser at that login.
+  groups: [admins, family]
   name: NetBox

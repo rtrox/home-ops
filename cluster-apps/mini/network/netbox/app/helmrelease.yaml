@@ -56,9 +56,12 @@ spec:
     # `groups` scope; set_superuser in config/netbox_oidc_groups.py, a ConfigMap
     # mounted into web and worker, run by SOCIAL_AUTH_PIPELINE). A login with no
     # groups claim leaves the flags alone. The local `admin` is unaffected
-    # (break-glass). SOCIAL_AUTH_PIPELINE is NetBox v4.7.6's default
-    # (netbox/settings.py) plus that step after user_details: recheck it on
-    # every NetBox upgrade.
+    # (break-glass). Grant and revoke happen only at an SSO login; the pocket-id
+    # client admits `admins` and `family`, so a removed admin can still sign in
+    # and be demoted. Until they next log in they keep their sessions and API
+    # tokens: revoke those by hand if it's urgent. SOCIAL_AUTH_PIPELINE is
+    # NetBox v4.7.6's default (netbox/settings.py) plus that step after
+    # user_details: re-check it against NetBox's default on every NetBox upgrade.
     remoteAuth:
       backends:
         - social_core.backends.open_id_connect.OpenIdConnectAuth

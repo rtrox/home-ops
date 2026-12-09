@@ -33,6 +33,13 @@ def set_superuser(backend, user, response, *args, **kwargs):
         return
     if isinstance(groups, str):
         groups = [groups]
+    if not isinstance(groups, (list, tuple, set)):
+        logger.warning(
+            "OIDC login for %s: 'groups' claim has unexpected type %s; superuser flags unchanged",
+            user.username,
+            type(groups).__name__,
+        )
+        return
 
     wanted = backend.setting('SUPERUSER_GROUP', 'admins') in groups
     if user.is_superuser == wanted and user.is_staff == wanted:
