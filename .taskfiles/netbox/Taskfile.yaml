@@ -7,9 +7,9 @@ vars:
   # Laptop-only: CI never reads tf-at-home/prd. NETBOX_WRITE_TOKEN is a NetBox
   # API token with write access (see ansible/netbox/README.md); the playbook
   # reads it from the environment, and nothing else from Doppler reaches it.
-  DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_WRITE_TOKEN --
-  UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
-  COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
+  NETBOX_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_WRITE_TOKEN --
+  NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
+  NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
 
 tasks:
   _preconditions:
@@ -27,9 +27,9 @@ tasks:
     status:
       - |
         want=$(sed -n 's/^ *version: *//p' requirements.yaml)
-        have=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["collection_info"]["version"])' {{.COLLECTIONS}}/ansible_collections/netbox/netbox/MANIFEST.json 2>/dev/null)
+        have=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["collection_info"]["version"])' {{.NETBOX_COLLECTIONS}}/ansible_collections/netbox/netbox/MANIFEST.json 2>/dev/null)
         test -n "$want" && test "$want" = "$have"
-    cmd: "{{.UV_RUN}} ansible-galaxy collection install --force -r requirements.yaml -p {{.COLLECTIONS}}"
+    cmd: "{{.NETBOX_UV_RUN}} ansible-galaxy collection install --force -r requirements.yaml -p {{.NETBOX_COLLECTIONS}}"
 
   render:
     desc: Print the NetBox desired state rendered from inventory/*.yaml (JSON, nothing secret)
@@ -46,13 +46,13 @@ tasks:
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions, _collections]
     env:
-      ANSIBLE_COLLECTIONS_PATH: "{{.COLLECTIONS}}"
-    cmd: "{{.DOPPLER_RUN}} {{.UV_RUN}} ansible-playbook -i localhost, sync.yaml --check --diff {{.CLI_ARGS}}"
+      ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
+    cmd: "{{.NETBOX_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i localhost, sync.yaml --check --diff {{.CLI_ARGS}}"
 
   sync:
     desc: Seed NetBox from inventory/*.yaml (creates missing objects, never modifies or deletes)
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions, _collections]
     env:
-      ANSIBLE_COLLECTIONS_PATH: "{{.COLLECTIONS}}"
-    cmd: "{{.DOPPLER_RUN}} {{.UV_RUN}} ansible-playbook -i localhost, sync.yaml {{.CLI_ARGS}}"
+      ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
+    cmd: "{{.NETBOX_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i localhost, sync.yaml {{.CLI_ARGS}}"
