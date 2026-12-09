@@ -66,8 +66,10 @@ wrote an object.
 4. **Add its MAC in NetBox:** on the interface, add a MAC address and make it
    primary. Or let `task netbox:import-macs` (below) or the Ansible fact play
    (later) fill it in.
-5. **Build the host** with a static address: the `static-network` role does it on
-   Raspberry Pi OS. Then bootstrap once:
+5. **Build the host** with a static address. On Raspberry Pi OS the
+   `static-network` role does it, but today only the `dns_apartment_pis` play
+   (`ansible/site.yaml`) includes it, so add the role to the new host's play.
+   Then bootstrap once:
    `task ansible:apply HOST=<host> -- -e ansible_user=<its original user>`, then
    normal applies (`task ansible:check` first).
 
@@ -131,7 +133,9 @@ MAC drives DHCP reservations.
 **Today:**
 1. **Remove the host from `inventory/hosts.yaml`** (and `vms.tf` for a VM), then
    open a PR. The merge removes its DNS records (the `dns` stack plans the
-   deletes; a destroy waits for approval).
+   deletes; a destroy waits for approval). For a VM, removing it from `vms.tf`
+   **deletes the VM and its disks** when that gated apply is approved, so check
+   that the plan names only that VM.
 2. **In NetBox,** set the device's status to `decommissioning`, or delete it. The
    sync never deletes. Its next run lists the host under "no longer in the YAML"
    until you do.
