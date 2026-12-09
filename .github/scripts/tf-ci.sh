@@ -76,6 +76,29 @@ tf_read_credentials() {
   tf_set_env TM_DISABLE_CHECKPOINT 1
 }
 
+# tf_mask_value VALUE: register VALUE with ::add-mask:: line by line (a
+# multi-line value is otherwise only masked per line). If VALUE is a JSON
+# object or array, its string leaves are masked too: GitHub masks only the
+# exact registered string, so a provider error printing just a decoded
+# password, or its JSON-escaped form, would otherwise leak. Each string leaf of
+# 8 or more characters is masked raw and JSON-escaped. Shorter leaves, numbers
+# and booleans are left alone: masking "true", a port or a short username
+# would blank that text everywhere in the log, and secrets are longer. Empty
+# and whitespace-only lines are skipped (an empty mask is an error). Prints
+# only ::add-mask:: lines, never an error that carries a value, and returns 0
+# for a non-JSON value.
+tf_mask_value() {
+  local value=$1 line
+  while IFS= read -r line; do
+    if [[ $line =~ [^[:space:]] ]]; then echo "::add-mask::$line"; fi
+  done <<<"$value"
+  jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1 || return 0
+  while IFS= read -r line; do
+    if [[ $line =~ [^[:space:]] ]]; then echo "::add-mask::$line"; fi
+  done < <(jq -r '[.. | strings | select(length >= 8) | ., (tojson | .[1:-1])] | unique | .[]' <<<"$value" 2>/dev/null)
+  return 0
+}
+
 # tf_export_provider_env: run in a stack's directory. Reads the stack's
 # generated _provider_env.json ([{env, project, key}]) and exports each named
 # variable into THIS shell (not GITHUB_ENV). Each value comes from the config
@@ -85,7 +108,7 @@ tf_read_credentials() {
 # and a failure is a generic message and return 1.
 TF_PROVIDER_ENV_NAMES=()
 tf_export_provider_env() {
-  local n name project key token value rows line
+  local n name project key token value rows
   local -A cache=()
   for n in "${TF_PROVIDER_ENV_NAMES[@]}"; do unset "$n"; done
   TF_PROVIDER_ENV_NAMES=()
@@ -109,10 +132,7 @@ tf_export_provider_env() {
     # message names the key and project (not secret), never a value.
     value=$(jq -er --arg k "$key" '.[$k] | strings | select(test("[^[:space:]]"))' <<<"${cache[$project]}" 2>/dev/null) \
       || { echo "::error::Doppler key $key in $project (the config its CI token reads) is missing or empty"; return 1; }
-    # Mask every line: a multi-line value is otherwise only masked per line.
-    while IFS= read -r line; do
-      if [ -n "$line" ]; then echo "::add-mask::$line"; fi
-    done <<<"$value"
+    tf_mask_value "$value"
     export "$name=$value"
     TF_PROVIDER_ENV_NAMES+=("$name")
   done <<<"$rows"
