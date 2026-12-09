@@ -38,7 +38,7 @@ instead.
 | VM | Terraform (`proxmox` stack) | **Terraform:** name, vCPUs, memory, disk, image, IP (allocated from NetBox's subnet), MAC (assigned by Proxmox). In NetBox these are tagged `managed-by-terraform`, and a UI edit is reverted on the next apply: change `vms.tf` instead. **The owner, in NetBox:** role (which sets the Ansible groups), tags such as `ansible-managed`, status, config context (host variables). **The fact play:** OS and kernel. |
 | Physical host | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
 | DHCP-only device (IoT, printers) | The owner, in NetBox | **The owner:** everything. **The MAC importer:** fill-only. |
-| DNS records | Derived | The `dns` stack writes them from NetBox's names and IPs. Nothing else does. |
+| DNS names (internal `rtrox.io`) | Derived, by name space | **The `dns` stack:** static host names and their PTRs, from the inventory today and NetBox later. **external-dns:** Kubernetes route hostnames (its `k8s.*` registry). **Kea DDNS:** only names under `apt.rtrox.io` and the PTRs of the DHCP pool ranges, enforced by Knot's `update-owner` (#2556 section D). The name spaces never overlap. |
 | Kea reservations, router config | Derived | Their Terraform stacks and Ansible roles, reading NetBox. |
 
 **Enforcement:** each writer has its own NetBox user, with permissions limited
@@ -144,6 +144,6 @@ MAC drives DHCP reservations.
 
 - **NetBox's database** is backed up by CNPG, like every database in
   `postgres17`.
-- **A nightly encrypted export (#2601)** writes a `pg_dump` and a JSON bundle of
+- **A nightly encrypted export (`network/netbox-export`, suspended until its prerequisites are done)** writes a `pg_dump` and a JSON bundle of
   the inventory, MACs included, to the NAS and B2. The bundle is the break-glass
   inventory when NetBox is down. Restore steps are in `ansible/netbox/README.md`.
