@@ -140,7 +140,7 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "default/n8n, database/cloudnative-pg"
   NETBOX:
-    what: "NetBox's Postgres password, Django secret key (changing it logs everyone out), API token pepper (changing it invalidates v2 API tokens), and the bootstrap admin's password and API token"
+    what: "NetBox's Postgres password, Django secret key (changing it logs everyone out), API token pepper (changing it invalidates v2 API tokens), and the bootstrap admin's password (a `superuser_api_token` field may remain but nothing reads it; create API tokens by hand in NetBox)"
     written_by: "by hand (random values)"
     read_by: "network/netbox, database/cloudnative-pg"
   PAPERLESS_ADMIN_PASSWORD:

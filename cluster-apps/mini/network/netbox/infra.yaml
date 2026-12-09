@@ -1,7 +1,0 @@
-# pocket-id client, made by the clusters/mini-services stack (its README).
-# Writes NETBOX_POCKETID_CLIENT to Doppler k8s-at-home/min-ci.
-oidc:
-  # python-social-auth's OIDC backend is named `oidc`
-  callback: https://netbox.rtrox.io/oauth/complete/oidc/
-  groups: [admins]
-  name: NetBox

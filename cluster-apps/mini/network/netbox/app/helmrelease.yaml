@@ -14,6 +14,7 @@ spec:
     commonAnnotations:
       secret.reloader.stakater.com/reload: netbox-secret,netbox-oidc-secret
     image:
+      registry: ghcr.io
       repository: netbox-community/netbox
       tag: v4.7.6@sha256:3e315db3ce2ad16def89aabcd1a7cad75d17d36b91d502b18633ee616c355477
     # Shared Postgres (database/postgres17) and Valkey (database/valkey)
@@ -59,6 +60,8 @@ spec:
             - profile
             - email
           SOCIAL_AUTH_REDIRECT_IS_HTTPS: true
+          # The pocket-id client requires PKCE; the backend defaults it off.
+          SOCIAL_AUTH_OIDC_USE_PKCE: true
       # Holds SOCIAL_AUTH_OIDC_KEY and _SECRET (../externalsecret.yaml).
       - secret:
           secretName: netbox-oidc-secret
@@ -66,13 +69,24 @@ spec:
             - key: oidc.yaml
               path: oidc.yaml
     # Media lives on the Volsync-backed claim (the component's PVC, `netbox`).
-    # It is RWO, so the web pod is replaced rather than rolled and the worker
-    # and housekeeping pods are pinned to its node.
+    # It is RWO, so web and worker are replaced rather than rolled, the worker
+    # and housekeeping pods must run on the web pod's node, and the web pod
+    # prefers the worker's node (so a restart of both can't split them).
     persistence:
       enabled: true
       existingClaim: netbox
     updateStrategy:
       type: Recreate
+    affinity:
+      podAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: netbox
+                  app.kubernetes.io/component: worker
     resources:
       requests:
         cpu: 100m
@@ -81,6 +95,8 @@ spec:
         memory: 1Gi
     init:
       image:
+        registry: docker.io
+        repository: busybox
         tag: 1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
       resources:
         requests:
@@ -90,6 +106,8 @@ spec:
           memory: 64Mi
     worker:
       enabled: true
+      updateStrategy:
+        type: Recreate
       resources:
         requests:
           cpu: 100m
@@ -106,6 +124,8 @@ spec:
                   app.kubernetes.io/component: netbox
       waitForBackend:
         image:
+          registry: docker.io
+          repository: rancher/kubectl
           tag: v1.36.2@sha256:06c7a7a9772737494ae1e0c3af90f1b5385630c147e47c1c7cea92f4bed55fbe
         resources:
           requests:
