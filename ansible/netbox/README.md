@@ -36,14 +36,14 @@ task netbox:facts         # writes them
 
 ## Inventory from NetBox (not in use yet)
 
-`inventory.netbox.yaml` is an `nb_inventory` config that rebuilds `inventory/hosts.yaml`'s groups and host vars from NetBox, read with the view-only `NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`). Nothing uses it yet; `ansible.cfg` still points at hosts.yaml.
+[`inventory/netbox.yaml`](../../inventory/netbox.yaml) is an `nb_inventory` config that rebuilds `inventory/hosts.yaml`'s groups and host vars from NetBox, read with the view-only `NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`). Nothing uses it yet; `ansible.cfg` still points at hosts.yaml.
 
 ```sh
 task netbox:inventory-test   # the config through the real plugin, against a fake NetBox (no network)
-task netbox:inventory-diff   # NetBox against hosts.yaml: hosts, groups, the host vars Ansible reads; exit 1 on differences
+task netbox:inventory-diff   # NetBox against hosts.yaml: hosts, groups, every host var incl. group_vars; exit 1 on differences
 ```
 
-`inventory_diff.py` is the comparer (standard library; `tests/test_inventory_diff.py`). The mapping, the cache, and the data NetBox still needs are in [docs/NETBOX.md](../../docs/NETBOX.md), "Ansible inventory from NetBox".
+`inventory_diff.py` is the comparer (standard library; `tests/test_inventory_diff.py`). The mapping, the comparer's rules and the data NetBox still needs are in [docs/NETBOX.md](../../docs/NETBOX.md), "Ansible inventory from NetBox".
 
 ## Backup and restore
 

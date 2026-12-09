@@ -1,10 +1,12 @@
-"""Runs inventory.netbox.yaml through the real netbox.netbox.nb_inventory plugin
+"""Runs inventory/netbox.yaml through the real netbox.netbox.nb_inventory plugin
 against a fake NetBox (made-up objects, fake serials, no MACs): no network.
 
 Needs ansible-core, the pinned collection and pytz, so it is skipped by the
 stdlib-only `task netbox:test` and CI; `task netbox:inventory-test` runs it.
 """
 
+import importlib.util
+import json
 import os
 import pathlib
 import tempfile
@@ -12,7 +14,10 @@ import unittest
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
-CONFIG = HERE.parent / "inventory.netbox.yaml"
+_spec = importlib.util.spec_from_file_location("inventory_diff", HERE.parent / "inventory_diff.py")
+idiff = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(idiff)
+CONFIG = HERE.parents[2] / "inventory" / "netbox.yaml"
 COLLECTIONS = pathlib.Path(os.environ.get("ANSIBLE_COLLECTIONS_PATH", HERE.parent / ".collections"))
 
 try:
@@ -22,7 +27,9 @@ try:
     from ansible.plugins.loader import init_plugin_loader
 
     init_plugin_loader([str(COLLECTIONS)])
+    from ansible.cli.inventory import InventoryCLI
     from ansible.inventory.manager import InventoryManager
+    from ansible.vars.manager import VariableManager
     from ansible_collections.netbox.netbox.plugins.inventory import nb_inventory as nb
     from packaging import version
 
@@ -87,7 +94,9 @@ def device(i, name, role, site, ip, status="active", tags=MANAGED, ctx=None, vir
 PVE = {"id": 1, "name": "pve", "type": {"id": 1}, "group": None, "site": SITES[1]}
 
 DEVICES = [
-    device(1, "ns1.rtrox.io", "dns", 2, "172.30.99.1", ctx={"keepalived_state": "MASTER"}),
+    # ansible_user stands for a key from a site- or role-wide context: not
+    # in the allowlist, so it must stay inside netbox_config_context.
+    device(1, "ns1.rtrox.io", "dns", 2, "172.30.99.1", ctx={"keepalived_state": "MASTER", "ansible_user": "root"}),
     device(
         2, "avahi.rtrox.io", "avahi", 2, "172.30.99.3", status="offline",
         ctx={"vlan_interfaces": [{"interface": "eth0", "vlan_id": 200}]},
@@ -100,6 +109,8 @@ DEVICES = [
     device(7, "new-pi.rtrox.io", "dns", 1, "172.21.99.9", tags=[]),
     # Offline but unmanaged: not in `offline` (that group is managed hosts only).
     device(8, "backup.rtrox.io", "unmanaged", 2, "172.30.1.22", status="offline", tags=[]),
+    # Tagged but planned: offline, no role group, not in pis.
+    device(9, "planned-pi.rtrox.io", "dns", 1, "172.21.99.8", status="planned"),
 ]
 VMS = [
     device(101, "runner.rtrox.io", "runners", 1, "172.21.1.30", virtual=True, cluster=PVE),
@@ -163,16 +174,44 @@ class NetboxInventoryConfigTest(unittest.TestCase):
             plugin.allowed_vm_query_parameters = params
 
         cfg = yaml.safe_load(CONFIG.read_text())
-        cfg["cache"] = False  # never touch ~/.cache from a test
         with tempfile.TemporaryDirectory() as d:
+            # Next to the real group_vars, as inventory/netbox.yaml is.
             path = pathlib.Path(d, "test.netbox.yaml")
             path.write_text(yaml.safe_dump(cfg))
+            pathlib.Path(d, "group_vars").symlink_to(CONFIG.parent / "group_vars")
+            loader = DataLoader()
             with (
                 mock.patch.object(nb.InventoryModule, "_fetch_information", fake_fetch),
                 mock.patch.object(nb.InventoryModule, "fetch_api_docs", fake_docs),
                 mock.patch.dict(os.environ, {"NETBOX_INVENTORY_TOKEN": TOKEN}),
             ):
-                cls.inv = InventoryManager(loader=DataLoader(), sources=[str(path)])
+                cls.inv = InventoryManager(loader=loader, sources=[str(path)])
+                # What `task netbox:inventory-diff` feeds the comparer.
+                out = pathlib.Path(d, "list.json")
+                try:
+                    InventoryCLI(["ansible-inventory", "-i", str(path), "--list", "--output", str(out)]).run()
+                except SystemExit:
+                    pass
+                cls.listing = json.loads(out.read_text())
+            vm = VariableManager(loader=loader, inventory=cls.inv)
+            cls.all_vars = {
+                h: vm.get_vars(host=cls.inv.get_host(h), include_hostvars=False)
+                for h in ("ns1.rtrox.io", "ns3.rtrox.io")
+            }
+
+    def test_list_output_through_the_comparer(self):
+        inv = idiff.Inventory(self.listing)
+        self.assertEqual(inv.var("ns3.rtrox.io", "address"), "172.21.99.3")  # unsafe marker unwrapped
+        self.assertEqual(inv.var("ns3.rtrox.io", "ansible_user"), "rtrox")  # group_vars/all.yaml
+        self.assertEqual(inv.var("ns1.rtrox.io", "ansible_user"), "rtrox")  # not the context's root
+        self.assertEqual(inv.members["pis"], {"ns1.rtrox.io", "ns3.rtrox.io"})
+        self.assertNotIn("netbox_serial", json.dumps(idiff.compare(inv, inv)))
+
+    def test_group_vars_load_and_context_cannot_override_them(self):
+        # ns1's context has ansible_user: root; group_vars/all.yaml says rtrox.
+        self.assertEqual(self.all_vars["ns1.rtrox.io"]["ansible_user"], "rtrox")
+        self.assertIn("blocky_redis_address", self.all_vars["ns1.rtrox.io"])  # group_vars/dns.yaml
+        self.assertEqual(self.all_vars["ns3.rtrox.io"]["blocky_upstream"], "172.21.254.1")
 
     def test_parsed(self):
         # A plugin failure only warns and leaves an empty inventory.
@@ -196,6 +235,21 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         for skipped in ("/api/dcim/interfaces/", "/api/ipam/services/", "/api/dcim/racks/", "/api/ipam/prefixes"):
             self.assertFalse([u for u in self.urls if skipped in u], skipped)
 
+    def test_no_cache(self):
+        self.assertFalse(yaml.safe_load(CONFIG.read_text())["cache"])
+
+    def test_only_active_tagged_hosts_get_role_groups(self):
+        for g in ("dns", "pis", "unmanaged", "avahi"):
+            self.assertNotIn("planned-pi.rtrox.io", self.members(g), g)
+            self.assertNotIn("avahi.rtrox.io", self.members(g) if g != "unmanaged" else [], g)
+        self.assertIn("planned-pi.rtrox.io", self.members("offline"))
+
+    def test_context_keys_outside_the_allowlist_stay_nested(self):
+        v = self.hv("ns1.rtrox.io")
+        self.assertNotIn("ansible_user", v)
+        self.assertEqual(v["netbox_config_context"]["ansible_user"], "root")
+        self.assertNotIn("vlan", v)  # not in ns1's context: nothing set
+
     def test_role_groups_only_for_tagged_hosts(self):
         self.assertEqual(self.members("dns"), ["ns1.rtrox.io"])
         self.assertEqual(self.members("dns_apartment_pis"), ["ns3.rtrox.io"])
@@ -207,8 +261,8 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         )
 
     def test_meta_groups(self):
-        self.assertEqual(self.members("pis"), ["avahi.rtrox.io", "ns1.rtrox.io", "ns3.rtrox.io"])
-        self.assertEqual(self.members("offline"), ["avahi.rtrox.io"])
+        self.assertEqual(self.members("pis"), ["ns1.rtrox.io", "ns3.rtrox.io"])
+        self.assertEqual(self.members("offline"), ["avahi.rtrox.io", "planned-pi.rtrox.io"])
         self.assertEqual(self.members("vms"), ["dns-a1.rtrox.io", "knot-primary.rtrox.io", "runner.rtrox.io"])
 
     def test_composed_vars(self):
