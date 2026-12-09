@@ -187,6 +187,51 @@ class RealInventory(unittest.TestCase):
 
 
 class Keys(unittest.TestCase):
+    def test_tags_and_device_types_keyed_by_slug(self):
+        self.assertEqual(
+            k.desired_key("tags", {"name": "Gateway", "slug": "gateway"}), "gateway"
+        )
+        self.assertEqual(k.existing_key("tags", {"name": "Other", "slug": "gateway"}), "gateway")
+        self.assertEqual(
+            k.desired_key("device_types", {"slug": "generic", "manufacturer": "generic"}),
+            k.existing_key(
+                "device_types", {"slug": "generic", "manufacturer": {"slug": "acme"}}
+            ),
+        )
+
+    def test_truncated_listing_raises(self):
+        for body in (
+            {"count": 3, "next": None, "results": [{}, {}]},
+            {"count": 2, "next": "http://x/?offset=2", "results": [{}, {}]},
+        ):
+            with self.assertRaises(k.TruncatedListing):
+                k.check_page("devices", body)
+            with self.assertRaises(k.TruncatedListing):
+                k.missing(
+                    {kind: [] for kind in k.ENDPOINTS} | {"primary_ips": []},
+                    [{"kind": "devices", "objects": k.check_page("devices", body)}],
+                )
+        self.assertEqual(
+            k.check_page("devices", {"count": 1, "next": None, "results": [{"a": 1}]}),
+            [{"a": 1}],
+        )
+
+    def test_filter_wrapper_rejects_truncated(self):
+        sys.path.insert(0, str(HERE.parent / "filter_plugins"))
+        import netbox_sync as f
+
+        with self.assertRaises(k.TruncatedListing):
+            f.nb_report(
+                {kind: [] for kind in k.ENDPOINTS},
+                [{"item": {"kind": "sites"}, "json": {"count": 2, "next": None, "results": [{}]}}],
+                "inventory-sync",
+            )
+
+    def test_names_lists_keys(self):
+        m = {kind: [] for kind in k.ENDPOINTS}
+        m["sites"] = [{"slug": "x"}]
+        self.assertEqual(k.names({}, m), ["sites x"])
+
     def test_missing_creates_only_what_is_absent(self):
         want = {kind: [] for kind in k.ENDPOINTS}
         want["primary_ips"] = [

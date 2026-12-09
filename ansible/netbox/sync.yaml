@@ -76,6 +76,17 @@
           vm_interfaces: virtualization/interfaces
           ip_addresses: ipam/ip-addresses
 
+    # A paginated or short listing would make existing objects look missing.
+    - name: Require complete listings
+      ansible.builtin.assert:
+        that:
+          - item.json.next is none
+          - item.json.count == item.json.results | length
+        fail_msg: "{{ item.item.kind }}: NetBox's listing is truncated"
+        quiet: true
+      loop: "{{ found.results }}"
+      loop_control: { label: "{{ item.item.kind }}" }
+
     - name: Work out what is missing
       ansible.builtin.set_fact:
         missing: "{{ want | nb_missing(found.results) }}"
@@ -85,6 +96,12 @@
         msg: "{{ item.key }}: {{ item.value | length }} to create"
       loop: "{{ missing | dict2items | selectattr('value', 'ne', []) | list }}"
       loop_control: { label: "{{ item.key }}" }
+
+    - name: List what will be created (names only)
+      ansible.builtin.debug:
+        msg: "would create {{ item }}"
+      loop: "{{ missing | nb_names(want) }}"
+      when: ansible_check_mode
 
     - name: Tags
       netbox.netbox.netbox_tag:
@@ -360,6 +377,16 @@
       loop_control: { label: "{{ item.kind }}" }
       check_mode: false
       no_log: true
+
+    - name: Require complete listings (after)
+      ansible.builtin.assert:
+        that:
+          - item.json.next is none
+          - item.json.count == item.json.results | length
+        fail_msg: "{{ item.item.kind }}: NetBox's listing is truncated"
+        quiet: true
+      loop: "{{ after.results }}"
+      loop_control: { label: "{{ item.item.kind }}" }
 
     - name: Warn about synced objects that differ from the YAML or left it
       ansible.builtin.debug:

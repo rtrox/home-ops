@@ -9,7 +9,13 @@ import netbox_keys  # noqa: E402
 
 
 def _found(results):
-    return [{"kind": r["item"]["kind"], "objects": r["json"]["results"]} for r in results]
+    return [
+        {
+            "kind": r["item"]["kind"],
+            "objects": netbox_keys.check_page(r["item"]["kind"], r["json"]),
+        }
+        for r in results
+    ]
 
 
 def nb_missing(want, results):
@@ -22,6 +28,11 @@ def nb_report(want, results, sync_tag):
     return netbox_keys.report(want, _found(results), sync_tag)
 
 
+def nb_names(missing_by_kind, want):
+    """Names only: one '<kind> <key>' per object that would be created."""
+    return netbox_keys.names(want, missing_by_kind)
+
+
 class FilterModule:
     def filters(self):
-        return {"nb_missing": nb_missing, "nb_report": nb_report}
+        return {"nb_missing": nb_missing, "nb_report": nb_report, "nb_names": nb_names}

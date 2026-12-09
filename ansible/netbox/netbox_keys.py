@@ -55,12 +55,12 @@ def _name(v):
 
 
 def desired_key(kind: str, o: dict) -> str:
-    if kind in ("tags", "clusters", "devices", "virtual_machines"):
+    if kind in ("clusters", "devices", "virtual_machines"):
         return o["name"]
-    if kind in ("rirs", "sites", "manufacturers", "device_roles", "cluster_types"):
+    if kind in ("tags", "rirs", "sites", "manufacturers", "device_roles", "cluster_types"):
         return o["slug"]
     if kind == "device_types":
-        return f"{o['manufacturer']}/{o['slug']}"
+        return o["slug"]
     if kind in ("aggregates", "prefixes"):
         return o["prefix"]
     if kind == "vlans":
@@ -78,12 +78,12 @@ def desired_key(kind: str, o: dict) -> str:
 
 def existing_key(kind: str, o: dict) -> str:
     """The same key from a REST API object."""
-    if kind in ("tags", "clusters", "devices", "virtual_machines"):
+    if kind in ("clusters", "devices", "virtual_machines"):
         return o["name"]
-    if kind in ("rirs", "sites", "manufacturers", "device_roles", "cluster_types"):
+    if kind in ("tags", "rirs", "sites", "manufacturers", "device_roles", "cluster_types"):
         return o["slug"]
     if kind == "device_types":
-        return f"{o['manufacturer']['slug']}/{o['slug']}"
+        return o["slug"]
     if kind in ("aggregates", "prefixes"):
         return o["prefix"]
     if kind == "vlans":
@@ -110,9 +110,34 @@ def _has_tag(o: dict, tag: str) -> bool:
     return any(t.get("slug") == tag or t.get("name") == tag for t in o.get("tags") or [])
 
 
+class TruncatedListing(Exception):
+    """A listing is paginated or short: absent from it would not mean missing."""
+
+
+def check_page(kind: str, body: dict) -> list[dict]:
+    """The results of a REST list response, or raise if it is not the whole list."""
+    results = body.get("results") or []
+    if body.get("next") or body.get("count") != len(results):
+        raise TruncatedListing(
+            f"{kind}: listing is truncated (count {body.get('count')}, "
+            f"got {len(results)}, next {'set' if body.get('next') else 'null'})"
+        )
+    return results
+
+
 def _gather(want: dict, found: list[dict]) -> dict[str, list[dict]]:
     """found: [{'kind': ..., 'objects': [...]}] -> objects per kind."""
     return {f["kind"]: f["objects"] for f in found}
+
+
+def names(want: dict, missing_by_kind: dict[str, list]) -> list[str]:
+    """"<kind> <key>" per object to create, for the check-mode listing."""
+    return [
+        f"{kind} {desired_key(kind, o)}"
+        for kind, objs in missing_by_kind.items()
+        if kind in ENDPOINTS
+        for o in objs
+    ]
 
 
 def missing(want: dict, found: list[dict]) -> dict[str, list]:
