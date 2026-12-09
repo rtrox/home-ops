@@ -43,7 +43,7 @@ def set_superuser(backend, user, response, *args, **kwargs):
         return
 
     wanted = backend.setting('SUPERUSER_GROUP', 'admins') in groups
-    # NetBox 4.7's User model has no is_staff (earlier versions did), so set
+    # NetBox 4.5+ User models have no is_staff (earlier versions did), so set
     # only the flags this NetBox's model actually has.
     fields = [f for f in ('is_superuser', 'is_staff') if hasattr(user, f)]
     if all(getattr(user, f) == wanted for f in fields):
