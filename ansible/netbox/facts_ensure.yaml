@@ -25,13 +25,15 @@
       check_mode: false
 
     - name: Report platforms that would be created
-      ansible.builtin.debug:
-        msg: "would create platform {{ item.item.slug }}"
-      loop: "{{ ens_plat_got.results | selectattr('json.count', 'eq', 0) | list }}"
-      loop_control: { label: "platform {{ item.item.slug }}" }
       when: ansible_check_mode
-      changed_when: true
-      no_log: false
+      block:
+        - name: Name each one (endpoint and slug only)
+          ansible.builtin.debug:
+            msg: "would create platform {{ item.slug }}"
+          loop: "{{ ens_plat_got.results | selectattr('json.count', 'eq', 0) | map(attribute='item') | list }}"
+          loop_control: { label: "platform {{ item.slug }}" }
+          changed_when: true
+          no_log: false
 
     - name: Create the platforms
       ansible.builtin.uri:
@@ -67,13 +69,15 @@
       check_mode: false
 
     - name: Report manufacturers that would be created
-      ansible.builtin.debug:
-        msg: "would create manufacturer {{ item.item.slug }}"
-      loop: "{{ ens_mfr_got.results | selectattr('json.count', 'eq', 0) | list }}"
-      loop_control: { label: "manufacturer {{ item.item.slug }}" }
       when: ansible_check_mode
-      changed_when: true
-      no_log: false
+      block:
+        - name: Name each one (endpoint and slug only)
+          ansible.builtin.debug:
+            msg: "would create manufacturer {{ item.slug }}"
+          loop: "{{ ens_mfr_got.results | selectattr('json.count', 'eq', 0) | map(attribute='item') | list }}"
+          loop_control: { label: "manufacturer {{ item.slug }}" }
+          changed_when: true
+          no_log: false
 
     - name: Create the manufacturers
       ansible.builtin.uri:
@@ -124,13 +128,15 @@
       check_mode: false
 
     - name: Report device types that would be created
-      ansible.builtin.debug:
-        msg: "would create device type {{ item.item.slug }}"
-      loop: "{{ ens_type_got.results | selectattr('json.count', 'eq', 0) | list }}"
-      loop_control: { label: "device type {{ item.item.slug }}" }
       when: ansible_check_mode
-      changed_when: true
-      no_log: false
+      block:
+        - name: Name each one (endpoint and slug only)
+          ansible.builtin.debug:
+            msg: "would create device type {{ item.slug }}"
+          loop: "{{ ens_type_got.results | selectattr('json.count', 'eq', 0) | map(attribute='item') | list }}"
+          loop_control: { label: "device type {{ item.slug }}" }
+          changed_when: true
+          no_log: false
 
     - name: Create the device types
       ansible.builtin.uri:
