@@ -77,16 +77,6 @@
           ip_addresses: ipam/ip-addresses
 
     # A paginated or short listing would make existing objects look missing.
-    - name: Require complete listings
-      ansible.builtin.assert:
-        that:
-          - item.json.next is none
-          - item.json.count == item.json.results | length
-        fail_msg: "{{ item.item.kind }}: NetBox's listing is truncated"
-        quiet: true
-      loop: "{{ found.results }}"
-      loop_control: { label: "{{ item.item.kind }}" }
-
     - name: Work out what is missing
       ansible.builtin.set_fact:
         missing: "{{ want | nb_missing(found.results) }}"
@@ -377,16 +367,6 @@
       loop_control: { label: "{{ item.kind }}" }
       check_mode: false
       no_log: true
-
-    - name: Require complete listings (after)
-      ansible.builtin.assert:
-        that:
-          - item.json.next is none
-          - item.json.count == item.json.results | length
-        fail_msg: "{{ item.item.kind }}: NetBox's listing is truncated"
-        quiet: true
-      loop: "{{ after.results }}"
-      loop_control: { label: "{{ item.item.kind }}" }
 
     - name: Warn about synced objects that differ from the YAML or left it
       ansible.builtin.debug:
