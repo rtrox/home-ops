@@ -17,9 +17,21 @@ what DHCP gives them today: the same address, prefix, gateway and metric.
 - **What may not:** Cilium has to re-add its node routes, and it may not do so
   promptly. Until it does, pod-to-pod traffic between this node and the others
   is cut, while Ready, etcd, Ceph and the Talos routes all look fine.
+- **LoadBalancer traffic is hit too:**
+  - LoadBalancer IPs aren't announced per node, and the Services use
+    `externalTrafficPolicy: Cluster`.
+  - So while this node's pod routes are missing, LB flows the router sends to
+    this node are dropped unless the backend runs on this node.
+  - Affected: envoy-internal (172.19.32.1), envoy-external (.2), dns-a2's
+    Blocky (172.19.32.53, apartment DNS; clients fall back to dns-a1) and
+    knot-secondary (.203).
+  - Cordoning doesn't help. It doesn't steer LB flows, and it doesn't evict
+    running pods such as cloudflared.
 - **Why we accept it:** avoiding the flap needs an address `routePriority`,
   which only the new-style network documents have. So the procedure below
-  cordons the node and checks Cilium's routes explicitly.
+  keeps the outage short: it polls Cilium's routes right after the apply, and
+  restarts the node's Cilium agent at about 60s if they aren't back.
+- **Prefer a quiet hour.**
 
 | Node   | Port                   | Address        | Default route                 | MTU                   |
 | ------ | ---------------------- | -------------- | ----------------------------- | --------------------- |
@@ -181,23 +193,29 @@ The order is the owner's choice; this one is a suggestion.
      - `kubectl get nodes`
 
 6. **Step 2 only: check that Cilium's routes are back.** Both checks must pass:
-   - **(a) Node routes.** There must be exactly 2 lines, one via each of the
-     two peer node addresses. The command prints only destination and gateway:
+   - **(a) Node routes.** Poll every 10 seconds, starting right after the
+     apply. There must be exactly 2 lines, one via each of the two peer node
+     addresses. The command prints only destination and gateway:
 
      ```
      talosctl -n 172.21.31.3 get routestatus -o json | jq -r 'select(((.spec.dst // "") | test("^10\\.244\\.[0-9]+\\.0/24$")) and .spec.outLinkName == "eth2") | "\(.spec.dst) via \(.spec.gateway)"'
      ```
 
-   - **(b) Cilium health.** It must show every node reachable (`3/3
-     reachable`). `--probe` forces a fresh probe; the background interval is
-     about 2 minutes, so without it the answer can be stale.
+   - **(b) Cilium health.** The `Cluster health: 3/3 reachable (<time>)` line
+     must show 3/3, and its timestamp must be **later than the apply time**.
+     - The background probe runs about every 2 minutes, so wait up to about 2
+       minutes for a fresh one.
+     - `--probe` doesn't force a fresh probe on Cilium 1.20.5 (it's a hidden
+       flag; tested), so don't rely on it.
+     - Until the timestamp is fresh, only check (a) protects you.
 
      ```
-     kubectl -n kube-system exec $(kubectl -n kube-system get pod -l k8s-app=cilium --field-selector spec.nodeName=node03 -o name) -c cilium-agent -- cilium-health status --probe
+     kubectl -n kube-system exec $(kubectl -n kube-system get pod -l k8s-app=cilium --field-selector spec.nodeName=node03 -o name) -c cilium-agent -- cilium-health status
      ```
 
-   - If (a) or (b) isn't back within about 2 minutes:
-     1. Delete that node's cilium pod (an owner-approved command):
+   - If (a) isn't back about 60 seconds after the apply, or (b) isn't 3/3 once
+     it is fresh:
+     1. Ask the owner to approve deleting that node's cilium pod:
         `kubectl -n kube-system delete pod -l k8s-app=cilium --field-selector spec.nodeName=node03`.
      2. Re-check (a) and (b).
    - Only when both pass: `kubectl uncordon node03`.
