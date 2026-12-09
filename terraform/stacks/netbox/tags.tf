@@ -12,6 +12,7 @@ locals {
     "mac-import"           = { description = "MAC imported from a router lease export", color = "9e9e9e" }
     "gateway"              = { description = "A VLAN's router address", color = "2196f3" }
     "dhcp"                 = { description = "A DHCP pool", color = "ff9800" }
+    "dhcp-reservation"     = { description = "On an IP address: Kea gives this address a DHCP reservation (core static hosts never carry it)", color = "ffc107" }
   }
 }
 

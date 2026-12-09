@@ -123,3 +123,41 @@ spec:
         - 172.21.99.3:8053 # ns3
         - 172.21.99.4:8053 # ns4
         - 172.19.32.203:53 # knot-secondary in mini (its LoadBalancer IP)
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
+# The apartment's reverse zones (issue #2556) on the primary: 21.172.in-addr.arpa
+# stands in for 20-23 (the same primary, the same transfers). The reference
+# serial for KnotSecondaryReverseSerialLag (helmrelease.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: dns-knot-primary-reverse
+spec:
+  module: dns_soa_reverse_apartment
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - 172.21.99.5:53 # knot-primary
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
+# The apartment's secondaries that carry the reverse zones (never ns1/ns2).
+# Failures alert through BlackboxProbeFailed; a lagging one through
+# KnotSecondaryReverseSerialLag (both in helmrelease.yaml, which names this
+# Probe's job).
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: dns-knot-secondaries-reverse
+spec:
+  module: dns_soa_reverse_apartment
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - 172.21.99.1:8053 # dns-a1
+        - 172.21.99.3:8053 # ns3
+        - 172.21.99.4:8053 # ns4
+        - 172.19.32.203:53 # knot-secondary in mini (its LoadBalancer IP)

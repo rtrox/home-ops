@@ -29,7 +29,7 @@ locals {
       type         = "datetime"
       label        = "Facts updated"
       description  = "When the fact play last wrote these fields"
-      object_types = ["dcim.device"]
+      object_types = ["dcim.device", "virtualization.virtualmachine"]
     }
   }
 }

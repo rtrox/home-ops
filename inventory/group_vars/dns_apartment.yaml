@@ -28,11 +28,11 @@ knot_secondary_zones: "{{ ['rtrox.io'] + dns_apartment_reverse_zones }}"
 blocky_knot_upstreams:
   - "127.0.0.1:{{ knot_secondary_port | default(8053) }}"
   - "172.19.32.203"
-# The reverse zones go to loopback only until mini's secondary carries them
-# (a follow-up PR): until then mini's Knot answers REFUSED for them, which
-# Blocky would return. That PR sets this to blocky_knot_upstreams.
-blocky_knot_reverse_upstreams:
-  - "127.0.0.1:{{ knot_secondary_port | default(8053) }}"
+# The reverse zones use the same two upstreams now that mini's secondary
+# carries them. Keep them apart from rtrox.io's list: if mini's ever stops
+# carrying them, set this to loopback only, since Blocky passes on the REFUSED
+# mini's Knot answers for a zone it doesn't have.
+blocky_knot_reverse_upstreams: "{{ blocky_knot_upstreams }}"
 blocky_conditional_mapping: >-
   {{ {'rtrox.io': blocky_knot_upstreams}
   | combine(dict(dns_apartment_reverse_zones | product([blocky_knot_reverse_upstreams]))) }}

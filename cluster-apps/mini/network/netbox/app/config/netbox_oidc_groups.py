@@ -1,8 +1,9 @@
 """social-auth pipeline step: map the pocket-id `groups` claim to NetBox superuser.
 
 Runs after `user_details` on every SSO login. Membership in the group named by
-SOCIAL_AUTH_OIDC_SUPERUSER_GROUP (default `admins`) sets is_superuser and
-is_staff; leaving the group clears both at the next login.
+SOCIAL_AUTH_OIDC_SUPERUSER_GROUP (default `admins`) sets is_superuser (and
+is_staff on NetBox versions whose User model still has it); leaving the group
+clears them at the next login.
 """
 import logging
 
@@ -42,10 +43,13 @@ def set_superuser(backend, user, response, *args, **kwargs):
         return
 
     wanted = backend.setting('SUPERUSER_GROUP', 'admins') in groups
-    if user.is_superuser == wanted and user.is_staff == wanted:
+    # NetBox 4.5+ User models have no is_staff (earlier versions did), so set
+    # only the flags this NetBox's model actually has.
+    fields = [f for f in ('is_superuser', 'is_staff') if hasattr(user, f)]
+    if all(getattr(user, f) == wanted for f in fields):
         return
 
-    user.is_superuser = wanted
-    user.is_staff = wanted
-    user.save(update_fields=['is_superuser', 'is_staff'])
-    logger.info("OIDC login: set is_superuser/is_staff=%s for %s", wanted, user.username)
+    for f in fields:
+        setattr(user, f, wanted)
+    user.save(update_fields=fields)
+    logger.info("OIDC login: set %s=%s for %s", "/".join(fields), wanted, user.username)

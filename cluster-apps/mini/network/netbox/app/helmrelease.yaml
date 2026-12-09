@@ -51,8 +51,8 @@ spec:
     # SSO through pocket-id (python-social-auth's OIDC backend). Local login
     # stays: NetBox always appends ObjectPermissionBackend after these. New SSO
     # users start with no permissions; an admin grants them in the UI, except
-    # that membership in the pocket-id group `admins` grants is_superuser and
-    # is_staff at each login and removal revokes them at the next one (the
+    # that membership in the pocket-id group `admins` grants is_superuser (and
+    # is_staff where the model has it) at each login and removal revokes them at the next one (the
     # `groups` scope; set_superuser in config/netbox_oidc_groups.py, a ConfigMap
     # mounted into web and worker, run by SOCIAL_AUTH_PIPELINE). A login with no
     # groups claim leaves the flags alone. The local `admin` is unaffected
