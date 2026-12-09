@@ -24,10 +24,7 @@ spec:
       netbox-export:
         type: cronjob
         cronjob:
-          # Suspended until the owner's prerequisites exist (NETBOX_EXPORT_TOKEN, written by
-          # the netbox stack; NETBOX_EXPORT_BACKBLAZE_BUCKET, the healthchecks field, the NAS
-          # directory). Unsuspend in a separate one-line PR afterwards.
-          suspend: true
+          suspend: false
           schedule: "30 9 * * *"
           timeZone: Etc/UTC
           concurrencyPolicy: Forbid

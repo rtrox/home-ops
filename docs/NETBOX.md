@@ -151,6 +151,6 @@ MAC drives DHCP reservations.
 
 - **NetBox's database** is backed up by CNPG, like every database in
   `postgres17`.
-- **A nightly encrypted export (`network/netbox-export`, suspended until its prerequisites are done)** writes a `pg_dump` and a JSON bundle of
+- **A nightly encrypted export (`network/netbox-export`, 09:30 UTC)** writes a `pg_dump` and a JSON bundle of
   the inventory, MACs included, to the NAS and B2. The bundle is the break-glass
   inventory when NetBox is down. Restore steps are in `ansible/netbox/README.md`.
