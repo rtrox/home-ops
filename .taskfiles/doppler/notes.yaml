@@ -30,6 +30,10 @@ ansible:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
     read_by: "nothing yet (the future Ansible fact play)"
+  NETBOX_KEA_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the kea user: view only, on sites, devices, interfaces, MACs, VLANs, prefixes, ranges and IP addresses, plus VMs, VM interfaces and tags, Kea's reservations are rendered from. Readable by CI plan and apply jobs (the ansible/prd config)"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["kea"])'
+    read_by: "the Kea role on ns3/ns4 (#2556 section D)"
   VALKEY_APARTMENT_PASSWORD:
     what: "Valkey password on dns-a1; BLOCKY_APARTMENT in k8s-at-home/min-ci is the same value"
     written_by: "dns"
