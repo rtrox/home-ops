@@ -1,12 +1,22 @@
----
-# Only edits the connection's profile; it never activates it. `nmcli connection
-# modify` (what community.general.nmcli does for state=present) stores the new
-# settings but leaves the running connection alone, so applying this over SSH
-# can't drop the link or move the address. The static settings take effect the
-# next time the connection is activated: a reboot (auto-upgrade reboots Pis when
-# needed), a NetworkManager restart (e.g. a package upgrade) or `nmcli connection up`. Because the live-match check below only
-# lets the role write a profile that reproduces the running network, that
-# activation changes nothing but the address source (DHCP to static).
+# Creates its own persistent NetworkManager profile (`static-<interface>`, stored
+# under /etc/NetworkManager/system-connections/) and never activates it. On
+# Raspberry Pi OS the connection the host runs on, "Wired connection 1", is
+# NetworkManager's in-memory auto-default (a file under /run, autoconnect-
+# priority -999, DHCP): modifying that is fragile across reboots, so the role
+# leaves it alone and adds a second profile with a much higher priority.
+#
+# What happens on apply: `nmcli connection add` (community.general.nmcli
+# state=present) stores the profile; the running connection, link and address
+# are untouched, so applying over SSH can't drop the host. NetworkManager
+# prefers the highest-priority profile the next time it activates the device: a
+# reboot (auto-upgrade reboots Pis when needed), a NetworkManager restart (e.g. a
+# package upgrade) or `nmcli connection up static-<interface>`. The live-match
+# check below only lets the role write a profile that reproduces the running
+# network, so that activation changes nothing but the address source.
+#
+# Revert: `nmcli connection delete static-<interface>` (or remove the file under
+# /etc/NetworkManager/system-connections/ and `nmcli connection reload`); the
+# auto-default DHCP profile comes back at the next activation.
 #
 # keepalived: the VIP is a secondary address that keepalived adds itself over
 # netlink. NetworkManager syncs a connection's addresses when it is activated
@@ -25,6 +35,7 @@
     static_network_address: "{{ address }}"
     static_network_prefix: "{{ static_network_vlan.cidr.split('/')[1] }}"
     static_network_gateway: "{{ static_network_vlan.router }}"
+    static_network_profile: "static-{{ static_network_interface }}"
 
 - name: Static network - Check the address and gateway came out
   ansible.builtin.assert:
@@ -35,18 +46,6 @@
     fail_msg: >-
       {{ inventory_hostname }}: need `address`, and a VLAN `router` and `cidr`
       in inventory/sites.yaml (`task inventory:check` checks the host is inside the VLAN).
-    quiet: true
-
-- name: Static network - Find the active connection on the interface
-  ansible.builtin.command: nmcli -g GENERAL.CONNECTION device show {{ static_network_interface }}
-  register: static_network_conn
-  changed_when: false
-  check_mode: false # read-only
-
-- name: Static network - Stop if the interface has no active connection
-  ansible.builtin.assert:
-    that: static_network_conn.stdout | trim | length > 0 and static_network_conn.stdout | trim != '--'
-    fail_msg: "{{ static_network_interface }} has no active NetworkManager connection; fix it by hand first."
     quiet: true
 
 - name: Static network - Read the running address and default route
@@ -71,9 +70,9 @@
     quiet: true
   when: static_network_require_live_match
 
-- name: Static network - Set the connection's IPv4 to static (profile only, not activated)
+- name: Static network - Add the static profile (stored in /etc, not activated)
   community.general.nmcli:
-    conn_name: "{{ static_network_conn.stdout | trim }}"
+    conn_name: "{{ static_network_profile }}"
     ifname: "{{ static_network_interface }}"
     type: ethernet
     state: present
@@ -84,10 +83,33 @@
     # (NetworkManager dns=none). Ignore DHCP's anyway. IPv6 is left as it is.
     dns4_ignore_auto: true
     autoconnect: true
+    autoconnect_priority: "{{ static_network_priority }}"
+
+# Read-only: the profile must be a file under /etc (survives reboots) and
+# outrank the auto-default (-999). Skipped in check mode, when it isn't there yet.
+- name: Static network - Read the profile's file and priority
+  ansible.builtin.shell: |
+    nmcli -g connection.autoconnect-priority connection show {{ static_network_profile | quote }}
+    nmcli -t -f NAME,FILENAME connection show | grep -F -- {{ (static_network_profile ~ ':') | quote }}
+  register: static_network_check
+  changed_when: false
+  check_mode: false # read-only
+  when: not ansible_check_mode
+
+- name: Static network - Check the profile is persistent and outranks the auto-default
+  ansible.builtin.assert:
+    that:
+      - static_network_check.stdout_lines[0] | int > -999
+      - static_network_check.stdout_lines[1].split(':', 1)[1].startswith('/etc/NetworkManager/system-connections/')
+    fail_msg: >-
+      {{ inventory_hostname }}: profile {{ static_network_profile }} is not stored under
+      /etc/NetworkManager/system-connections/ or doesn't outrank the auto-default.
+    quiet: true
+  when: not ansible_check_mode
 
 - name: Static network - Say when the change takes effect
   ansible.builtin.debug:
     msg: >-
-      {{ inventory_hostname }}: connection "{{ static_network_conn.stdout | trim }}" is static
-      ({{ static_network_address }}/{{ static_network_prefix }} via {{ static_network_gateway }}) in its profile.
-      It applies at the next reboot or reactivation; nothing was activated now.
+      {{ inventory_hostname }}: profile "{{ static_network_profile }}" is stored
+      ({{ static_network_address }}/{{ static_network_prefix }} via {{ static_network_gateway }}).
+      It wins at the next reboot or NetworkManager restart; nothing was activated now.

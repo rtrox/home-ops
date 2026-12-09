@@ -4,7 +4,8 @@
 # inventory/sites.yaml). Core infrastructure never depends on DHCP.
 
 # The interface (default: the default-route interface, as keepalived does) whose active connection is made static. The connection's name is
-# looked up on the host ("Wired connection 1" on the Pis), never assumed.
+# The role adds its own profile, `static-<interface>`, and leaves NetworkManager's
+# auto-default ("Wired connection 1" on the Pis) alone.
 static_network_interface: "{{ ansible_facts.default_ipv4.interface }}"
 
 # Where sites.yaml lives, as seen from the controller.
@@ -16,3 +17,6 @@ static_network_sites_file: "{{ inventory_dir }}/sites.yaml"
 # reactivation can't change the host's address. Only set this to false on a host
 # you are deliberately renumbering.
 static_network_require_live_match: true
+
+# The profile's autoconnect priority: far above the auto-default's -999.
+static_network_priority: 100
