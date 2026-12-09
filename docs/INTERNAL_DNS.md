@@ -40,13 +40,22 @@ ACLs are in `ansible/roles/knot`):
   below, and Knot refuses any update with a record outside them.
 - **Terraform and external-dns are kept out of `apt.rtrox.io`** by two things
   together: the deny ACL `apt-not-static` (keys `external-dns` and `tf-apply`,
-  listed first on `rtrox.io`) refuses an update whose records are all at or
-  below `apt.rtrox.io`, and `external-dns-internal` runs with
+  ahead of their allows on `rtrox.io`) refuses an update whose records are all
+  at or below `apt.rtrox.io`, and `external-dns-internal` runs with
   `--exclude-domains=apt.rtrox.io`. The gap: Knot matches an update rule only
   when every record in the update matches it, so an update that mixes
   `apt.rtrox.io` names with others skips the deny and is allowed. external-dns
   never sends one (the exclusion), and the dns stack has no names there; Knot
   alone would not stop either.
+- **Signed reads come before the deny:** `tf-apply-read` and
+  `external-dns-read` (`action: query`, each key from its own addresses) are
+  the first entries on `rtrox.io`. Knot checks a signed normal query as action
+  "query", skips the action filter for queries and checks `update-owner` only
+  for updates, so a signed query would otherwise match the deny (key matches,
+  no address) and get NOTAUTH. The hashicorp/dns provider signs its reads, so
+  every refresh of `dns`, `truenas` and `clusters/mini` would fail. Updates and
+  transfers (action `transfer`, external-dns's AXFR listing) don't match
+  `action: query`, so they still meet the deny and then the keys' own allows.
 - **Terraform and external-dns are not separated from each other by Knot:**
   their names are disjoint by convention (README of the `dns` stack).
 
@@ -188,6 +197,20 @@ network gear).
   the nodes).
 - `cluster.local` names, served by CoreDNS.
 - Access by IP.
+
+### After a Knot primary config change
+
+Check that the dns stack's signed reads still pass: the owner runs, on the
+runner (the `tf-apply` key is allowed only from there), with the key from
+Doppler and without printing it:
+
+```bash
+doppler run -p tf-at-home -c ci-apply -- sh -c 'kdig @172.21.99.5 +norecurse rtrox.io SOA -y "hmac-sha256:${DNS_UPDATE_KEYNAME%.}:${DNS_UPDATE_KEYSECRET}" | grep -E "status:|TSIG"'
+```
+
+`status: NOERROR` is right; `NOTAUTH` means no ACL entry lets `tf-apply` read.
+If the runner has no Doppler CLI or no kdig, watch the next `dns` apply job
+instead: a NOTAUTH fails its refresh.
 
 ### Check that the zone is loaded
 
