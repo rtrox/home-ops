@@ -106,11 +106,16 @@ locals {
       types   = local.kea_read_types
     }
     # The inventory plugin also reads config contexts (host vars such as
-    # keepalived_state) and the objects a context can be scoped to.
+    # keepalived_state), the objects a context can be scoped to, and the
+    # extra endpoints it queries (rack roles, virtual chassis, cluster
+    # groups, services).
     ansible-inventory-view = {
       writer  = "ansible-inventory"
       actions = ["view"]
-      types   = concat(local.inventory_read_types, ["extras.configcontext", "dcim.rack", "tenancy.tenant", "tenancy.tenantgroup"])
+      types = concat(local.inventory_read_types, [
+        "extras.configcontext", "dcim.rack", "dcim.rackrole", "dcim.virtualchassis",
+        "tenancy.tenant", "tenancy.tenantgroup", "virtualization.clustergroup", "ipam.service",
+      ])
     }
   }
 }
