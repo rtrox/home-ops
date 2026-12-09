@@ -95,6 +95,8 @@
       "Bash(rclone sync:*)",
       "Bash(gh workflow run:*)",
       "Bash(task tf:apply:*)",
+      "Bash(task netbox:sync:*)",
+      "Bash(task netbox:sync-check:*)",
       "Bash(mise exec -- tofu apply:*)",
       "Bash(env -u TF_VAR_doppler_token tofu apply:*)",
       "Bash(mise exec -- tofu import:*)",

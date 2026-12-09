@@ -1,0 +1,374 @@
+---
+# Seed NetBox from inventory/sites.yaml and hosts.yaml: CREATE-ONLY.
+# Run it with `task netbox:sync-check` (--check --diff) and `task netbox:sync`.
+#
+# - Creates the objects NetBox doesn't have yet and never modifies or deletes
+#   one that exists: NetBox is the source of truth, the owner edits it there.
+# - In check mode nothing is created; it lists what would be.
+# - Everything it creates carries the tag `inventory-sync`. A final read-only
+#   report warns (names and field names only) about tagged objects that differ
+#   from the YAML or are no longer in it.
+# - Never creates, edits or references MACAddress objects, and never sets
+#   mac_address or primary_mac_address: MACs are entered in the NetBox UI.
+# - The token comes from the environment (NETBOX_TOKEN, or NETBOX_WRITE_TOKEN
+#   from Doppler tf-at-home/prd through the task).
+- name: Seed NetBox from the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    netbox_url: https://netbox.rtrox.io
+    netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_TOKEN') or lookup('ansible.builtin.env', 'NETBOX_WRITE_TOKEN') }}"
+    netbox_conn: &conn
+      netbox_url: "{{ netbox_url }}"
+      netbox_token: "{{ netbox_token }}"
+  tasks:
+    - name: Require the token
+      ansible.builtin.assert:
+        that: netbox_token | length > 0
+        fail_msg: No NetBox token in the environment (run through task netbox:sync)
+        quiet: true
+
+    - name: Render the desired state
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/inventory_to_netbox.py"
+      register: rendered
+      changed_when: false
+      check_mode: false
+
+    - name: Load the desired state
+      ansible.builtin.set_fact:
+        want: "{{ rendered.stdout | from_json }}"
+        sync_tag: inventory-sync
+
+    # Read-only GETs (also in check mode).
+    - name: Read what NetBox has
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/{{ item.path }}/?limit=0"
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        return_content: true
+      register: found
+      loop: "{{ endpoints | dict2items(key_name='kind', value_name='path') }}"
+      loop_control: { label: "{{ item.kind }}" }
+      check_mode: false
+      no_log: true
+      vars:
+        endpoints:
+          tags: extras/tags
+          rirs: ipam/rirs
+          sites: dcim/sites
+          aggregates: ipam/aggregates
+          vlans: ipam/vlans
+          prefixes: ipam/prefixes
+          ip_ranges: ipam/ip-ranges
+          manufacturers: dcim/manufacturers
+          device_types: dcim/device-types
+          device_roles: dcim/device-roles
+          cluster_types: virtualization/cluster-types
+          clusters: virtualization/clusters
+          devices: dcim/devices
+          virtual_machines: virtualization/virtual-machines
+          interfaces: dcim/interfaces
+          vm_interfaces: virtualization/interfaces
+          ip_addresses: ipam/ip-addresses
+
+    # A paginated or short listing would make existing objects look missing.
+    - name: Work out what is missing
+      ansible.builtin.set_fact:
+        missing: "{{ want | nb_missing(found.results) }}"
+
+    - name: Report what will be created
+      ansible.builtin.debug:
+        msg: "{{ item.key }}: {{ item.value | length }} to create"
+      loop: "{{ missing | dict2items | selectattr('value', 'ne', []) | list }}"
+      loop_control: { label: "{{ item.key }}" }
+
+    - name: List what will be created (names only)
+      ansible.builtin.debug:
+        msg: "would create {{ item }}"
+      loop: "{{ missing | nb_names(want) }}"
+      when: ansible_check_mode
+
+    - name: Tags
+      netbox.netbox.netbox_tag:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          description: "{{ item.description }}"
+          color: "{{ item.color }}"
+        state: present
+      loop: "{{ missing.tags }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
+
+    - name: RIRs
+      netbox.netbox.netbox_rir:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          is_private: "{{ item.is_private }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.rirs }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Sites
+      netbox.netbox.netbox_site:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          status: "{{ item.status }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.sites }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Aggregates
+      netbox.netbox.netbox_aggregate:
+        <<: *conn
+        data:
+          prefix: "{{ item.prefix }}"
+          rir: "{{ item.rir }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.aggregates }}"
+      loop_control: { label: "{{ item.prefix }}" }
+      when: not ansible_check_mode
+
+    - name: VLANs
+      netbox.netbox.netbox_vlan:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          vid: "{{ item.vid }}"
+          site: "{{ item.site }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.vlans }}"
+      loop_control: { label: "{{ item.site }}/{{ item.name }}" }
+      when: not ansible_check_mode
+
+    - name: Prefixes
+      netbox.netbox.netbox_prefix:
+        <<: *conn
+        data: >-
+          {{ {'prefix': item.prefix, 'status': item.status,
+              'scope_type': 'dcim.site', 'scope': item.site,
+              'description': item.description, 'tags': item.tags}
+             | combine({'vlan': item.vlan} if item.vlan else {}) }}
+        state: present
+      loop: "{{ missing.prefixes }}"
+      loop_control: { label: "{{ item.prefix }}" }
+      when: not ansible_check_mode
+
+    # No netbox.netbox module for IP ranges: the REST API directly.
+    - name: IP ranges
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/ipam/ip-ranges/"
+        method: POST
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        body_format: json
+        body:
+          start_address: "{{ item.start_address }}"
+          end_address: "{{ item.end_address }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tag_objects }}"
+        status_code: 201
+      loop: "{{ missing.ip_ranges }}"
+      loop_control: { label: "{{ item.start_address }}" }
+      when: not ansible_check_mode
+      no_log: true
+
+    - name: Manufacturers
+      netbox.netbox.netbox_manufacturer:
+        <<: *conn
+        data:
+          {
+            name: "{{ item.name }}",
+            slug: "{{ item.slug }}",
+            tags: "{{ item.tags }}",
+          }
+        state: present
+      loop: "{{ missing.manufacturers }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Device types
+      netbox.netbox.netbox_device_type:
+        <<: *conn
+        data:
+          model: "{{ item.model }}"
+          slug: "{{ item.slug }}"
+          manufacturer: "{{ item.manufacturer }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.device_types }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Device roles
+      netbox.netbox.netbox_device_role:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          vm_role: true
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.device_roles }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Cluster types
+      netbox.netbox.netbox_cluster_type:
+        <<: *conn
+        data:
+          {
+            name: "{{ item.name }}",
+            slug: "{{ item.slug }}",
+            tags: "{{ item.tags }}",
+          }
+        state: present
+      loop: "{{ missing.cluster_types }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Clusters
+      netbox.netbox.netbox_cluster:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          cluster_type: "{{ item.cluster_type }}"
+          scope_type: dcim.site
+          scope: "{{ item.site }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.clusters }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
+
+    - name: Devices
+      netbox.netbox.netbox_device:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          device_type: "{{ item.device_type }}"
+          device_role: "{{ item.role }}"
+          site: "{{ item.site }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.devices }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
+
+    - name: Virtual machines
+      netbox.netbox.netbox_virtual_machine:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          cluster: "{{ item.cluster }}"
+          virtual_machine_role: "{{ item.role }}"
+          site: "{{ item.site }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.virtual_machines }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
+
+    # No mac_address or primary_mac_address on purpose.
+    - name: Device interfaces
+      netbox.netbox.netbox_device_interface:
+        <<: *conn
+        data:
+          device: "{{ item.device }}"
+          name: "{{ item.name }}"
+          type: "{{ item.type }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.interfaces }}"
+      loop_control: { label: "{{ item.device }} {{ item.name }}" }
+      when: not ansible_check_mode
+
+    - name: VM interfaces
+      netbox.netbox.netbox_vm_interface:
+        <<: *conn
+        data:
+          virtual_machine: "{{ item.virtual_machine }}"
+          name: "{{ item.name }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ missing.vm_interfaces }}"
+      loop_control: { label: "{{ item.virtual_machine }} {{ item.name }}" }
+      when: not ansible_check_mode
+
+    - name: IP addresses
+      netbox.netbox.netbox_ip_address:
+        <<: *conn
+        data: >-
+          {{ {'address': item.address, 'status': item.status,
+              'description': item.description, 'tags': item.tags}
+             | combine({'role': item.role} if item.role else {})
+             | combine({'dns_name': item.dns_name} if item.dns_name else {})
+             | combine({'assigned_object': item.interface} if item.interface else {}) }}
+        state: present
+      loop: "{{ missing.ip_addresses }}"
+      loop_control: { label: "{{ item.address }}" }
+      when: not ansible_check_mode
+
+    # Only on a device or VM created in this run; an existing one keeps what it has.
+    - name: Primary IPv4 of new devices
+      netbox.netbox.netbox_device:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          primary_ip4: "{{ item.address }}"
+        state: present
+      loop: "{{ missing.primary_ips | selectattr('kind', 'eq', 'device') | list }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
+
+    - name: Primary IPv4 of new virtual machines
+      netbox.netbox.netbox_virtual_machine:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          primary_ip4: "{{ item.address }}"
+        state: present
+      loop: "{{ missing.primary_ips | selectattr('kind', 'eq', 'virtual_machine') | list }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
+
+    # Read-only: names and field names only, nothing is changed or deleted.
+    - name: Read what NetBox has now
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/{{ item.path }}/?limit=0"
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        return_content: true
+      register: after
+      loop: "{{ found.results | map(attribute='item') | list }}"
+      loop_control: { label: "{{ item.kind }}" }
+      check_mode: false
+      no_log: true
+
+    - name: Warn about synced objects that differ from the YAML or left it
+      ansible.builtin.debug:
+        msg: "WARNING {{ item }}"
+      loop: "{{ want | nb_report(after.results, sync_tag) }}"

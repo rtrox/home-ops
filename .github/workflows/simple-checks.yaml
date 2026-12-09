@@ -67,6 +67,7 @@ jobs:
           filters: |
             inventory:
               - "inventory/**"
+              - "ansible/netbox/**"
               - ".github/workflows/simple-checks.yaml"
 
       - uses: astral-sh/setup-uv@v10.4.2
@@ -77,6 +78,10 @@ jobs:
         if: ${{ steps.filter.outputs.inventory == 'true' }}
         working-directory: inventory
         run: uv run --script check.py
+
+      - name: Test the NetBox transform
+        if: ${{ steps.filter.outputs.inventory == 'true' }}
+        run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
 
   terraform-check:
     name: Check OpenTofu
