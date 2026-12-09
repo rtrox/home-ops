@@ -91,6 +91,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
 **Additional Documentation:**
 
 - [Hardware Specifications](docs/HARDWARE.md)
+- [NetBox and the inventory: runbook](docs/NETBOX.md) (adding hosts, VMs, reservations; MACs)
 - [Working with Reference Implementations](docs/REFERENCE_IMPLEMENTATIONS.md) *(Phase 2)*
 - [Troubleshooting Guide](docs/TROUBLESHOOTING.md) *(Phase 2)*
 - [Bootstrap & Recovery](docs/BOOTSTRAP.md) *(Phase 2)*

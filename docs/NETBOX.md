@@ -1,0 +1,117 @@
+# NetBox and the inventory: runbook
+
+How to add, change and remove hosts while the inventory moves from
+`inventory/*.yaml` into NetBox (#2573). This page tracks the migration: each
+section says what to do **today** and what changes **later**. Update it in the
+same PR as each migration step.
+
+## Where things live today
+
+| Data | Source of truth today | Read by |
+| --- | --- | --- |
+| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` | Terraform stacks, Ansible, `task inventory:check` |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Ansible (`ansible.cfg`), Terraform (`dns`, `proxmox`, ...) |
+| MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
+| Hardware facts (serial, model, OS) | NetBox, filled by tooling (later) | People |
+| Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
+
+- **NetBox** is at <https://netbox.rtrox.io> (pocket-id login). The YAML is
+  copied into it with `task netbox:sync`. The sync is create-only: it adds what's
+  missing and never modifies or deletes, so edits made in NetBox survive (see
+  `ansible/netbox/README.md`).
+- **The public repo never holds** MAC addresses, Wi-Fi SSIDs, AP BSSIDs or public
+  WAN addresses. They go in NetBox, or are read from the device or Doppler at
+  apply time.
+- **Core hosts never depend on DHCP:** ns3/ns4, mini's nodes, pve, the NAS and the
+  VMs all have static addresses.
+
+## New physical host (Ansible-managed, e.g. a Pi)
+
+**Today:**
+1. **Pick an address** in the right VLAN and subnet (`inventory/sites.yaml`; the
+   third octet's meaning is described at the top of that file).
+2. **Add the host to `inventory/hosts.yaml`** with `ansible_host`, `site`, `vlan`,
+   `subnet`, `address` and `dns_name`, in the groups its plays target. Then run
+   `task inventory:check`, and open a PR. The merge publishes its internal DNS
+   name through the `dns` stack.
+3. **After the merge, run `task netbox:sync`** (approval prompt; preview with
+   `task netbox:sync-check`). It creates the device, its `eth0` interface and its
+   IP.
+4. **Add its MAC in NetBox:** on the interface, add a MAC address and make it
+   primary. Or let `task netbox:import-macs` (below) or the Ansible fact play
+   (later) fill it in.
+5. **Build the host** with a static address: the `static-network` role does it on
+   Raspberry Pi OS. Then bootstrap once:
+   `task ansible:apply HOST=<host> -- -e ansible_user=<its original user>`, then
+   normal applies (`task ansible:check` first).
+
+**Later** (NetBox is the source of truth, and Ansible uses the NetBox inventory
+plugin):
+1. **Create the device in NetBox:** role, site, status `planned`, interface, IP
+   (marked primary), tag `ansible-managed`. `task netbox:new-host` will do this in
+   one step, with a preview.
+2. **Bootstrap with Ansible** as above. The fact play fills in the MAC, serial,
+   model and OS.
+3. **Set the status to `active`** once the host is in service.
+
+## New VM (Proxmox)
+
+**Today:**
+1. **Add the VM to `inventory/hosts.yaml`** under `vms`, plus its play group, with
+   an address in the servers subnet.
+2. **Add the VM to `terraform/stacks/proxmox/vms.tf`.** The `proxmox` stack is
+   `ci-apply-gated`, so the merge waits for the owner's approval in
+   `tofu-apply-gated`.
+3. **After it's applied, run `task netbox:sync`.** The VM is created in cluster
+   `pve`. Then bootstrap with Ansible as for a physical host.
+
+**Later:** create the VM in NetBox, with vCPUs, memory, disk and its IP, and the
+`proxmox` stack builds it from NetBox. The fact play reports any difference
+between NetBox's vCPUs or memory and the running VM; it never overwrites them.
+
+## A device that only needs a DHCP reservation (IoT, printers, cameras)
+
+**Today**, at the apartment (the MikroTik router's DHCP server):
+1. **Add the device to `inventory/hosts.yaml`** under `unmanaged`, with `site`,
+   `vlan`, `address` and `purpose`, and add `dns_name` if it needs a name. Open a
+   PR, then run `task netbox:sync` after the merge.
+2. **Add the static lease on the router by hand** (`/ip dhcp-server lease`). The
+   reservation still lives on the router until the Kea cutover.
+3. **Get its MAC into NetBox:** in the UI, or export the router's leases to a file
+   **outside the repo** and run
+   `task netbox:import-macs FILE=/absolute/path` (preview), then
+   `APPLY=true`. It fills only empty MACs, never replaces one, and prints no MACs.
+   Delete the export afterwards.
+
+**Later** (Kea on ns3/ns4 serves DHCP, #2556 section D): create the device in
+NetBox with its IP and MAC. Kea's reservations come from NetBox, so the router
+no longer needs a lease. The house router's leases move the same way.
+
+## Changing a MAC (hardware swap, new NIC)
+
+Edit the MAC in the NetBox UI: open the interface, then its MAC address. None of
+the tooling ever replaces a MAC. The importer and the fact play only fill empty
+ones, and the fact play reports a difference instead of overwriting, because the
+MAC drives DHCP reservations.
+
+## Decommissioning a host
+
+**Today:**
+1. **Remove the host from `inventory/hosts.yaml`** (and `vms.tf` for a VM), then
+   open a PR. The merge removes its DNS records (the `dns` stack plans the
+   deletes; a destroy waits for approval).
+2. **In NetBox,** set the device's status to `decommissioning`, or delete it. The
+   sync never deletes. Its next run lists the host under "no longer in the YAML"
+   until you do.
+3. **Remove the host's static lease from the router,** if it has one.
+
+**Hosts that are down but keep their addresses** (like avahi today) go in the
+`offline` group, which every play skips. In NetBox, set the status to `offline`.
+
+## Backups and break-glass
+
+- **NetBox's database** is backed up by CNPG, like every database in
+  `postgres17`.
+- **A nightly encrypted export (#2601)** writes a `pg_dump` and a JSON bundle of
+  the inventory, MACs included, to the NAS and B2. The bundle is the break-glass
+  inventory when NetBox is down. Restore steps are in `ansible/netbox/README.md`.
