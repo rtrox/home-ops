@@ -19,6 +19,10 @@ locals {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
       write_enabled = false
     }
+    ansible-inventory = {
+      description   = "Ansible's inventory (netbox.netbox.nb_inventory): reads hosts, roles, IPs and config contexts (read only)"
+      write_enabled = false
+    }
   }
 
   # The 15 object types the export reads (cluster-apps/mini/network/netbox-export).
@@ -100,6 +104,13 @@ locals {
       writer  = "kea"
       actions = ["view"]
       types   = local.kea_read_types
+    }
+    # The inventory plugin also reads config contexts (host vars such as
+    # keepalived_state) and the objects a context can be scoped to.
+    ansible-inventory-view = {
+      writer  = "ansible-inventory"
+      actions = ["view"]
+      types   = concat(local.inventory_read_types, ["extras.configcontext", "dcim.rack", "tenancy.tenant", "tenancy.tenantgroup"])
     }
   }
 }
@@ -201,4 +212,13 @@ resource "doppler_secret" "kea_token" {
   config  = "prd"
   name    = "NETBOX_KEA_TOKEN"
   value   = local.token_value["kea"]
+}
+
+resource "doppler_secret" "inventory_token" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "NETBOX_INVENTORY_TOKEN"
+  value   = local.token_value["ansible-inventory"]
 }
