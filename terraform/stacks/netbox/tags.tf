@@ -1,0 +1,29 @@
+# The tags the tooling puts on NetBox objects. Names and slugs match what
+# ansible/netbox/sync.yaml and import_macs.py already create (slug = name), so
+# the first plan adopts them through imports.tf rather than creating duplicates.
+# Colour and description are the ones those scripts set (the two new tags and
+# mac-import's colour are this stack's choice); a difference is corrected on
+# apply.
+locals {
+  tags = {
+    "managed-by-terraform" = { description = "Created and owned by a Terraform stack; edit the code, not the object", color = "7e57c2" }
+    "ansible-managed"      = { description = "Configured by Ansible; selects the host for plays", color = "4caf50" }
+    "inventory-sync"       = { description = "Synced from inventory/*.yaml; never edit by hand", color = "9e9e9e" }
+    "mac-import"           = { description = "MAC imported from a router lease export", color = "9e9e9e" }
+    "gateway"              = { description = "A VLAN's router address", color = "2196f3" }
+    "dhcp"                 = { description = "A DHCP pool", color = "ff9800" }
+  }
+}
+
+resource "netbox_tag" "tags" {
+  for_each = local.tags
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  name        = each.key
+  slug        = each.key
+  description = each.value.description
+  color_hex   = each.value.color
+}

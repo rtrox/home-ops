@@ -1,0 +1,176 @@
+# One NetBox user per writer, each in its own group with just the object
+# permissions it needs (docs/NETBOX.md, "Who owns what"). None is a superuser
+# or staff, and none can delete.
+locals {
+  writers = {
+    netbox-export = {
+      description   = "network/netbox-export: reads the inventory objects for the nightly break-glass bundle"
+      write_enabled = false
+    }
+    ansible-facts = {
+      description   = "The Ansible fact play: records facts and MACs on devices and VMs"
+      write_enabled = true
+    }
+    ci-read = {
+      description   = "CI plans of the stacks that read NetBox (read only)"
+      write_enabled = false
+    }
+  }
+
+  # The 15 object types the export reads (cluster-apps/mini/network/netbox-export).
+  export_types = [
+    "dcim.site", "dcim.region", "ipam.vlan", "ipam.vlangroup", "ipam.prefix",
+    "ipam.iprange", "ipam.ipaddress", "dcim.device", "dcim.devicerole",
+    "dcim.interface", "dcim.macaddress", "virtualization.virtualmachine",
+    "virtualization.vminterface", "virtualization.cluster", "extras.tag",
+  ]
+
+  # What the fact play and a CI plan read: the dcim, ipam and virtualization
+  # models an inventory is made of, and tags. (Not users, tokens, config
+  # contexts or other extras.)
+  inventory_read_types = [
+    "dcim.site", "dcim.region", "dcim.sitegroup", "dcim.location",
+    "dcim.manufacturer", "dcim.devicetype", "dcim.devicerole", "dcim.platform",
+    "dcim.device", "dcim.interface", "dcim.macaddress",
+    "ipam.rir", "ipam.aggregate", "ipam.vrf", "ipam.vlan", "ipam.vlangroup",
+    "ipam.prefix", "ipam.iprange", "ipam.ipaddress",
+    "virtualization.clustertype", "virtualization.cluster",
+    "virtualization.virtualmachine", "virtualization.vminterface",
+    "extras.tag",
+  ]
+
+  # permission key -> writer, actions and object types. The fact play gets no
+  # change or add on ipam: an address is the owner's (or Terraform's) to edit.
+  permissions = {
+    netbox-export-view = {
+      writer  = "netbox-export"
+      actions = ["view"]
+      types   = local.export_types
+    }
+    ansible-facts-view = {
+      writer  = "ansible-facts"
+      actions = ["view"]
+      types   = local.inventory_read_types
+    }
+    ansible-facts-change = {
+      writer  = "ansible-facts"
+      actions = ["change"]
+      types   = ["dcim.device", "virtualization.virtualmachine", "dcim.interface"]
+    }
+    # The platform, manufacturer and device type are add-only: the play
+    # replaces the seed's generic device type with the real model and sets the
+    # platform (changing the device itself is the change permission above).
+    ansible-facts-add = {
+      writer  = "ansible-facts"
+      actions = ["add"]
+      types   = ["dcim.platform", "dcim.manufacturer", "dcim.devicetype"]
+    }
+    # dcim.macaddress also covers VM interfaces, whose MACs are
+    # Terraform-owned (docs/NETBOX.md), so the add is constrained to MACs
+    # assigned to a dcim interface.
+    ansible-facts-add-mac = {
+      writer  = "ansible-facts"
+      actions = ["add"]
+      types   = ["dcim.macaddress"]
+      constraints = jsonencode({
+        assigned_object_type__app_label = "dcim"
+        assigned_object_type__model     = "interface"
+      })
+    }
+    ci-read-view = {
+      writer  = "ci-read"
+      actions = ["view"]
+      types   = local.inventory_read_types
+    }
+  }
+}
+
+resource "netbox_group" "writer" {
+  for_each = local.writers
+
+  name        = each.key
+  description = each.value.description
+}
+
+# NetBox requires a password. Nothing uses it: the account exists for its API
+# token, and the password lives only in this (encrypted) state.
+resource "random_password" "writer" {
+  for_each = local.writers
+
+  length      = 64
+  special     = false
+  min_numeric = 1
+  min_upper   = 1
+  min_lower   = 1
+}
+
+resource "netbox_user" "writer" {
+  for_each = local.writers
+
+  username   = each.key
+  password   = random_password.writer[each.key].result
+  is_active  = true
+  group_ids  = [netbox_group.writer[each.key].id]
+  first_name = each.key
+}
+
+resource "netbox_permission" "writer" {
+  for_each = local.permissions
+
+  name         = each.key
+  description  = "Least privilege for ${each.value.writer} (managed by the netbox stack)"
+  enabled      = true
+  actions      = each.value.actions
+  object_types = each.value.types
+  group_ids    = [netbox_group.writer[each.value.writer].id]
+  constraints  = try(each.value.constraints, null)
+}
+
+# v2 tokens (the default on NetBox 4.5+, "nbt_<key>.<secret>"); NetBox shows
+# the secret only on creation, so it lives in this state and in Doppler.
+# Rotate with `-replace` (README).
+resource "netbox_token" "writer" {
+  for_each = local.writers
+
+  user_id       = netbox_user.writer[each.key].id
+  description   = "${each.key} (managed by the netbox stack)"
+  write_enabled = each.value.write_enabled
+  version       = 2
+}
+
+locals {
+  # The usable bearer string. If the API already returns the full
+  # "nbt_<key>.<secret>", keep it; otherwise assemble it from the key.
+  token_value = {
+    for k, t in netbox_token.writer :
+    k => startswith(t.token, "nbt_") ? t.token : "nbt_${t.key}.${t.token}"
+  }
+}
+
+# Doppler homes. Each reader's ExternalSecret or task expects a plain string.
+resource "doppler_secret" "export_token" {
+  provider = doppler.k8s_at_home_min
+
+  project = "k8s-at-home"
+  config  = "min"
+  name    = "NETBOX_EXPORT_TOKEN"
+  value   = local.token_value["netbox-export"]
+}
+
+resource "doppler_secret" "facts_token" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "NETBOX_FACTS_TOKEN"
+  value   = local.token_value["ansible-facts"]
+}
+
+# tf-at-home has no write token: the default provider (the owner's Doppler
+# token from `task tf:*`), as foundation uses.
+resource "doppler_secret" "read_token" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "NETBOX_READ_TOKEN"
+  value   = local.token_value["ci-read"]
+}

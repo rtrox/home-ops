@@ -1,0 +1,1 @@
+[{"env":"NETBOX_API_TOKEN","key":"NETBOX_WRITE_TOKEN","project":"tf-at-home"},{"env":"TF_VAR_doppler_write_token_ansible_prd","key":"DOPPLER_ANSIBLE_WRITE_TOKEN","project":"tf-at-home"},{"env":"TF_VAR_doppler_write_token_k8s_at_home_min","key":"DOPPLER_MINI_WRITE_TOKEN","project":"tf-at-home"}]

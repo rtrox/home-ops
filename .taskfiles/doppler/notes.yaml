@@ -26,6 +26,10 @@ ansible:
     what: "All five TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan, kea-ddns. Holds update keys; readable by CI plan jobs"
     written_by: "foundation"
     read_by: "the Knot role's primary mode (knot-primary)"
+  NETBOX_FACTS_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. Readable by CI plan and apply jobs (the ansible/prd config)"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
+    read_by: "nothing yet (the future Ansible fact play)"
   VALKEY_APARTMENT_PASSWORD:
     what: "Valkey password on dns-a1; BLOCKY_APARTMENT in k8s-at-home/min-ci is the same value"
     written_by: "dns"
@@ -153,7 +157,7 @@ k8s-at-home:
     read_by: "network/netbox-export"
   NETBOX_EXPORT_TOKEN:
     what: "Read-only NetBox API token (a plain string) the nightly export uses to list the inventory objects for its break-glass bundle"
-    written_by: "by hand (the owner creates the token in the NetBox UI, read-only)"
+    written_by: "netbox (netbox_token for the netbox-export user, view-only on the 15 object types the export reads)"
     read_by: "network/netbox-export"
   PAPERLESS_ADMIN_PASSWORD:
     what: "Paperless admin password"
@@ -336,10 +340,14 @@ tf-at-home:
     what: "B2 key (application_key_id, application_key) for the Kopia off-site job: list, read, write, no delete; the same in prd, ci and ci-apply"
     written_by: "foundation"
     read_by: "truenas, as TF_VAR_kopia_offsite_b2_key, into KOPIA_OFFSITE"
+  NETBOX_READ_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'
+    read_by: "nothing yet (future CI plans)"
   NETBOX_WRITE_TOKEN:
-    what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it"
+    what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it. Must belong to a superuser (the netbox stack creates users, permissions and tokens with it)"
     written_by: "by hand (the owner creates the token in the NetBox UI)"
-    read_by: "task netbox:sync and netbox:sync-check, as NETBOX_TOKEN"
+    read_by: "task netbox:sync and netbox:sync-check, as NETBOX_TOKEN; the netbox stack, as NETBOX_API_TOKEN"
   POCKETID_API_TOKEN:
     what: "pocket-id API key, a different one per config; they expire Nov 25, 2027"
     written_by: "by hand (pocket-id admin UI)"
