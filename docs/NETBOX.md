@@ -154,8 +154,7 @@ primary IPv4's address, never by interface name.
   read from DMI or the Pi's device tree; manufacturer and type are created if
   missing, a real type is never touched), custom fields `os_version`, `kernel`,
   `cpu_model`, `memory_mb`, `facts_updated`, and the primary MAC, only if empty.
-- **VMs:** `os_version` and `kernel` (and `facts_updated` if the field exists on
-  VMs). vCPU and memory differences are only reported.
+- **VMs:** `os_version`, `kernel` and `facts_updated`. vCPU and memory differences are only reported.
 - **Output** names fields and hosts, never serials or MACs. A second run changes
   nothing (`facts_updated` moves only when another fact does).
 - **Never written:** names, IPs, roles, site, status, tags (the MAC object is

@@ -13,8 +13,10 @@ JUNK = {
     "", "na", "n/a", "none", "unknown", "not specified", "not applicable",
     "default string", "system manufacturer", "system product name",
     "system serial number", "to be filled by o.e.m.", "o.e.m.", "oem",
-    "not available", "empty",
+    "not available", "empty", "0123456789", "123456789", "1234567890",
 }
+# DMI vendors of hypervisor guests: their "model" says nothing about hardware.
+HYPERVISORS = ("qemu", "innotek", "vmware", "microsoft", "xen", "bochs", "parallels", "bhyve")
 DEVICE_CF = ("os_version", "kernel", "cpu_model", "memory_mb")
 VM_CF = ("os_version", "kernel")
 MEMORY_TOLERANCE = 0.15  # guest-visible memory runs a little under what's configured
@@ -69,6 +71,8 @@ def _cpu(facts: dict) -> str | None:
 def _device_type(facts: dict, probe: dict) -> tuple[str, str] | None:
     """(manufacturer, model) from DMI, else the Pi/device-tree model."""
     vendor, product = clean(facts.get("system_vendor")), clean(facts.get("product_name"))
+    if any(h in vendor.lower() for h in HYPERVISORS):
+        return None
     if usable(vendor) and usable(product):
         return vendor[:50], product[:100]
     tree = re.sub(r"\s+Rev\s+\S+$", "", clean(probe.get("model")))
@@ -118,7 +122,7 @@ def observed(facts: dict, probe: dict | None) -> dict:
 
 def iface_by_ip(facts: dict, ip: str) -> dict | None:
     """The host's own interface that holds `ip` (primary or secondary), by
-    address and never by name: {'name', 'mac'}. Fact keys use '_' for '-' and '.'."""
+    address and never by name: {'name', 'mac', 'type'} ('bridge', 'bonding', 'ether'). Fact keys use '_' for '-' and '.'."""
     for name in facts.get("interfaces") or []:
         f = facts.get(re.sub(r"[-.]", "_", name))
         if not isinstance(f, dict):
@@ -126,7 +130,8 @@ def iface_by_ip(facts: dict, ip: str) -> dict | None:
         addrs = [(f.get("ipv4") or {}).get("address")]
         addrs += [s.get("address") for s in f.get("ipv4_secondaries") or []]
         if ip in addrs:
-            return {"name": name, "mac": norm_mac(f.get("macaddress")) or None}
+            return {"name": name, "mac": norm_mac(f.get("macaddress")) or None,
+                    "type": f.get("type") or "ether"}
     return None
 
 

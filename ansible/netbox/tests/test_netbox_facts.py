@@ -68,9 +68,22 @@ class Observed(unittest.TestCase):
         self.assertEqual(o["device_type"]["slug"], "acme-z")
 
 
+class Placeholders(unittest.TestCase):
+    def test_placeholder_serials_and_hypervisors(self):
+        for junk in ("0123456789", "123456789", "1234567890", "Default string", "System Serial Number", "Not Specified"):
+            self.assertIsNone(nf.observed(dict(DEBIAN, product_serial=junk), {})["serial"], junk)
+        for vendor in ("QEMU", "innotek GmbH", "VMware, Inc.", "Microsoft Corporation"):
+            self.assertIsNone(nf.observed(dict(DEBIAN, system_vendor=vendor), {})["device_type"], vendor)
+
+
 class IfaceByIp(unittest.TestCase):
+    def test_reports_the_interface_type(self):
+        f = dict(DEBIAN, br_lan=dict(DEBIAN["br_lan"], type="bridge"))
+        self.assertEqual(nf.iface_by_ip(f, "10.0.0.5")["type"], "bridge")
+        self.assertEqual(nf.iface_by_ip(DEBIAN, "10.0.0.5")["type"], "ether")
+
     def test_matches_by_address_not_name(self):
-        self.assertEqual(nf.iface_by_ip(DEBIAN, "10.0.0.5"), {"name": "br-lan", "mac": MAC.upper()})
+        self.assertEqual(nf.iface_by_ip(DEBIAN, "10.0.0.5"), {"name": "br-lan", "mac": MAC.upper(), "type": "ether"})
         self.assertEqual(nf.iface_by_ip(DEBIAN, "10.0.0.6")["name"], "br-lan")
         self.assertIsNone(nf.iface_by_ip(DEBIAN, "10.9.9.9"))
 

@@ -1,0 +1,155 @@
+---
+# Create, once for the whole run, the platforms, manufacturers and device types
+# the hosts need (included by facts.yaml with run_once). Hosts sharing a model
+# (ns3 and ns4) would otherwise both POST the same object and one would fail on
+# the unique constraint. Check mode only reports what would be created.
+- name: Create what the hosts share, once
+  run_once: true
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    ens_platforms: "{{ ansible_play_hosts | map('extract', hostvars, 'want_platform') | select | unique | list }}"
+    ens_types: "{{ ansible_play_hosts | map('extract', hostvars, 'want_type') | select | unique | list }}"
+    ens_mfrs: "{{ ens_types | map(attribute='manufacturer') | unique | list }}"
+  block:
+    # ---- platforms ----------------------------------------------------
+    - name: Look up the platforms
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/platforms/?slug={{ item.slug | urlencode }}"
+        headers: "{{ netbox_headers }}"
+        return_content: true
+      register: ens_plat_got
+      loop: "{{ ens_platforms }}"
+      loop_control: { label: "platform {{ item.slug }}" }
+      check_mode: false
+
+    - name: Report platforms that would be created
+      ansible.builtin.debug:
+        msg: "would create platform {{ item.item.slug }}"
+      loop: "{{ ens_plat_got.results | selectattr('json.count', 'eq', 0) | list }}"
+      loop_control: { label: "platform {{ item.item.slug }}" }
+      when: ansible_check_mode
+      changed_when: true
+      no_log: false
+
+    - name: Create the platforms
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/platforms/"
+        method: POST
+        headers: "{{ netbox_headers }}"
+        body_format: json
+        body: "{{ {'name': item.item.name, 'slug': item.item.slug} }}"
+        status_code: 201
+        return_content: true
+      register: ens_plat_new
+      failed_when: false
+      changed_when: true
+      loop: "{{ ens_plat_got.results | selectattr('json.count', 'eq', 0) | list }}"
+      loop_control: { label: "platform {{ item.item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Stop on a failed platform create
+      ansible.builtin.include_tasks: facts_check_write.yaml
+      vars:
+        chk_what: create platform
+        chk_results: "{{ ens_plat_new.results | default([]) }}"
+
+    # ---- manufacturers ------------------------------------------------
+    - name: Look up the manufacturers
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/manufacturers/?slug={{ item.slug | urlencode }}"
+        headers: "{{ netbox_headers }}"
+        return_content: true
+      register: ens_mfr_got
+      loop: "{{ ens_mfrs }}"
+      loop_control: { label: "manufacturer {{ item.slug }}" }
+      check_mode: false
+
+    - name: Report manufacturers that would be created
+      ansible.builtin.debug:
+        msg: "would create manufacturer {{ item.item.slug }}"
+      loop: "{{ ens_mfr_got.results | selectattr('json.count', 'eq', 0) | list }}"
+      loop_control: { label: "manufacturer {{ item.item.slug }}" }
+      when: ansible_check_mode
+      changed_when: true
+      no_log: false
+
+    - name: Create the manufacturers
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/manufacturers/"
+        method: POST
+        headers: "{{ netbox_headers }}"
+        body_format: json
+        body: "{{ {'name': item.item.name, 'slug': item.item.slug} }}"
+        status_code: 201
+        return_content: true
+      register: ens_mfr_new
+      failed_when: false
+      changed_when: true
+      loop: "{{ ens_mfr_got.results | selectattr('json.count', 'eq', 0) | list }}"
+      loop_control: { label: "manufacturer {{ item.item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Stop on a failed manufacturer create
+      ansible.builtin.include_tasks: facts_check_write.yaml
+      vars:
+        chk_what: create manufacturer
+        chk_results: "{{ ens_mfr_new.results | default([]) }}"
+
+    # ---- device types (need the manufacturers' ids) ------------------
+    - name: Read the manufacturers again, now that they exist
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/manufacturers/?slug={{ item.slug | urlencode }}"
+        headers: "{{ netbox_headers }}"
+        return_content: true
+      register: ens_mfr_ids_got
+      loop: "{{ ens_mfrs }}"
+      loop_control: { label: "manufacturer {{ item.slug }}" }
+      check_mode: false
+
+    - name: Manufacturer ids by slug
+      ansible.builtin.set_fact:
+        ens_mfr_ids: >-
+          {% set d = {} %}{% for r in ens_mfr_ids_got.results %}{% if r.json.count > 0 %}{% set _ = d.update({r.item.slug: r.json.results[0].id}) %}{% endif %}{% endfor %}{{ d }}
+
+    - name: Look up the device types
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/device-types/?slug={{ item.slug | urlencode }}"
+        headers: "{{ netbox_headers }}"
+        return_content: true
+      register: ens_type_got
+      loop: "{{ ens_types }}"
+      loop_control: { label: "device type {{ item.slug }}" }
+      check_mode: false
+
+    - name: Report device types that would be created
+      ansible.builtin.debug:
+        msg: "would create device type {{ item.item.slug }}"
+      loop: "{{ ens_type_got.results | selectattr('json.count', 'eq', 0) | list }}"
+      loop_control: { label: "device type {{ item.item.slug }}" }
+      when: ansible_check_mode
+      changed_when: true
+      no_log: false
+
+    - name: Create the device types
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/device-types/"
+        method: POST
+        headers: "{{ netbox_headers }}"
+        body_format: json
+        body: "{{ {'manufacturer': ens_mfr_ids[item.item.manufacturer.slug], 'model': item.item.model, 'slug': item.item.slug} }}"
+        status_code: 201
+        return_content: true
+      register: ens_type_new
+      failed_when: false
+      changed_when: true
+      loop: "{{ ens_type_got.results | selectattr('json.count', 'eq', 0) | list }}"
+      loop_control: { label: "device type {{ item.item.slug }}" }
+      when: not ansible_check_mode
+
+    - name: Stop on a failed device type create
+      ansible.builtin.include_tasks: facts_check_write.yaml
+      vars:
+        chk_what: create device type
+        chk_results: "{{ ens_type_new.results | default([]) }}"

@@ -52,8 +52,17 @@
     headers: "{{ netbox_headers }}"
     body_format: json
     body: "{{ nb_plan.body }}"
+    return_content: true
+  register: nb_vm_patch
   delegate_to: localhost
   become: false
   vars: *local
+  failed_when: false
   changed_when: true
   when: nb_vm_list.json.count == 1 and nb_plan.fields | length > 0 and not ansible_check_mode
+
+- name: Stop on a failed VM update
+  ansible.builtin.include_tasks: facts_check_write.yaml
+  vars:
+    chk_what: update VM
+    chk_results: ["{{ nb_vm_patch }}"]

@@ -64,13 +64,13 @@ tasks:
     desc: Dry-run the fact play, naming the fields it would change on each host (writes nothing)
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
-    cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} ansible-playbook -i ../../inventory/hosts.yaml facts.yaml --check --diff {{.CLI_ARGS}}"
+    cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i ../../inventory/hosts.yaml facts.yaml --check --diff {{.CLI_ARGS}}"
 
   facts:
     desc: Record each host's observed facts in NetBox (serial, platform, device type if generic, OS, CPU, memory, empty primary MAC)
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
-    cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} ansible-playbook -i ../../inventory/hosts.yaml facts.yaml {{.CLI_ARGS}}"
+    cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i ../../inventory/hosts.yaml facts.yaml {{.CLI_ARGS}}"
 
   import-macs:
     desc: Fill empty interface MACs from a MikroTik lease export [FILE=required, absolute path outside the repo; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs
