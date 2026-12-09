@@ -88,7 +88,7 @@ repos:
       - id: test-netbox-transform
         name: inventory_to_netbox.py unit tests
         language: system
-        entry: uv run --no-project --with pyyaml==6.0.2 python -m unittest discover -s ansible/netbox/tests
+        entry: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
         files: ^(ansible/netbox/.*\.(py|yaml)|inventory/.*\.yaml)$
         pass_filenames: false
       # Workflow run: steps are bash -e; a bare `rc=$?` after a command that

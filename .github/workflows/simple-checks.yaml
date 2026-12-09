@@ -81,7 +81,7 @@ jobs:
 
       - name: Test the NetBox transform
         if: ${{ steps.filter.outputs.inventory == 'true' }}
-        run: uv run --no-project --with pyyaml==6.0.2 python -m unittest discover -s ansible/netbox/tests
+        run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
 
   terraform-check:
     name: Check OpenTofu

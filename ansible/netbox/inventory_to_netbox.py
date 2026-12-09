@@ -116,7 +116,14 @@ def render(inventory: Path = INVENTORY) -> dict:
             {"name": n, "slug": n, "description": d, "color": c}
             for n, (d, c) in TAGS.items()
         ],
-        "rirs": [{"name": "RFC 1918", "slug": "rfc-1918", "is_private": True}],
+        "rirs": [
+            {
+                "name": "RFC 1918",
+                "slug": "rfc-1918",
+                "is_private": True,
+                "tags": tag_list(),
+            }
+        ],
         "sites": [],
         "aggregates": [],
         "prefixes": [],
@@ -137,10 +144,9 @@ def render(inventory: Path = INVENTORY) -> dict:
 
     # --- sites.yaml ----------------------------------------------------------
     out["aggregates"].append(
-        {"prefix": sites_doc["supernet"], "rir": "RFC 1918", "tags": tag_list()}
+        {"prefix": sites_doc["supernet"], "rir": "rfc-1918", "tags": tag_list()}
     )
 
-    site_name = {k: v["name"] for k, v in sites_doc["sites"].items()}
     vlan_cidr: dict[tuple[str, str], str] = {}
 
     for skey, s in sites_doc["sites"].items():
@@ -156,7 +162,7 @@ def render(inventory: Path = INVENTORY) -> dict:
             {
                 "prefix": s["block"],
                 "status": "container",
-                "site": s["name"],
+                "site": skey,
                 "description": f"{s['name']} block",
                 "vlan": None,
                 "tags": tag_list(),
@@ -168,7 +174,7 @@ def render(inventory: Path = INVENTORY) -> dict:
                 {
                     "prefix": he,
                     "status": "container",
-                    "site": s["name"],
+                    "site": skey,
                     "description": f"{s['name']} IPv6 tunnel prefix",
                     "vlan": None,
                     "tags": tag_list(),
@@ -176,12 +182,12 @@ def render(inventory: Path = INVENTORY) -> dict:
             )
         for vkey, v in (s.get("vlans") or {}).items():
             vlan_cidr[(skey, vkey)] = v["cidr"]
-            vref = {"name": vkey, "vid": v["id"], "site": s["name"]}
+            vref = {"name": vkey, "vid": v["id"], "site": skey}
             out["vlans"].append(
                 {
                     "name": vkey,
                     "vid": v["id"],
-                    "site": s["name"],
+                    "site": skey,
                     "status": "active",
                     "description": v.get("purpose", ""),
                     "tags": tag_list(),
@@ -191,7 +197,7 @@ def render(inventory: Path = INVENTORY) -> dict:
                 {
                     "prefix": v["cidr"],
                     "status": "active",
-                    "site": s["name"],
+                    "site": skey,
                     "description": v.get("purpose", ""),
                     "vlan": vref,
                     "tags": tag_list(),
@@ -202,7 +208,7 @@ def render(inventory: Path = INVENTORY) -> dict:
                     {
                         "prefix": v["ipv6"],
                         "status": "active",
-                        "site": s["name"],
+                        "site": skey,
                         "description": f"{s['name']} {vkey} IPv6",
                         "vlan": vref,
                         "tags": tag_list(),
@@ -213,7 +219,7 @@ def render(inventory: Path = INVENTORY) -> dict:
                     {
                         "prefix": sub["cidr"],
                         "status": "active",
-                        "site": s["name"],
+                        "site": skey,
                         "description": f"{sk}: {sub.get('purpose', '')}".rstrip(": "),
                         "vlan": vref,
                         "tags": tag_list(),
@@ -232,7 +238,14 @@ def render(inventory: Path = INVENTORY) -> dict:
                         "tag_objects": [{"name": t} for t in tag_list("dhcp")],
                     }
                 )
-            if v.get("router"):
+            if v.get("router") and ip.ip_address(v["router"]) not in ip.ip_network(
+                v["cidr"]
+            ):
+                print(
+                    f"warning: {skey} {vkey} router is outside {v['cidr']}; not synced",
+                    file=sys.stderr,
+                )
+            elif v.get("router"):
                 out["ip_addresses"].append(
                     {
                         "address": f"{v['router']}/{prefix_len(v['cidr'])}",
@@ -280,7 +293,7 @@ def render(inventory: Path = INVENTORY) -> dict:
         {
             "model": "generic",
             "slug": "generic",
-            "manufacturer": "Generic",
+            "manufacturer": "generic",
             "tags": tag_list(),
         }
     )
@@ -291,7 +304,7 @@ def render(inventory: Path = INVENTORY) -> dict:
         {
             "name": VM_CLUSTER,
             "cluster_type": VM_CLUSTER_TYPE,
-            "site": site_name[VM_CLUSTER_SITE],
+            "site": VM_CLUSTER_SITE,
             "tags": tag_list(),
         }
     )
@@ -328,7 +341,7 @@ def render(inventory: Path = INVENTORY) -> dict:
 
         entry = {
             "name": host,
-            "site": site_name[skey],
+            "site": skey,
             "role": role,
             "status": "offline" if host in offline else "active",
             "description": purpose,
@@ -371,7 +384,7 @@ def render(inventory: Path = INVENTORY) -> dict:
             add_ip(f"{extra['address']}/{xp}", None, f"{host} {extra['vlan']}")
 
     out["device_roles"] = [
-        {"name": r, "slug": r.replace("_", "-"), "tags": tag_list()} for r in roles
+        {"name": r, "slug": r, "tags": tag_list()} for r in roles
     ]
     return out
 

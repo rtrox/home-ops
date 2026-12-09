@@ -1,25 +1,25 @@
 ---
-# One-way, additive sync of inventory/sites.yaml and hosts.yaml into NetBox.
+# Seed NetBox from inventory/sites.yaml and hosts.yaml: CREATE-ONLY.
 # Run it with `task netbox:sync-check` (--check --diff) and `task netbox:sync`.
 #
-# - Creates and updates, never deletes. Everything it manages carries the tag
-#   `inventory-sync`; the last play only warns about tagged objects that are no
-#   longer in the YAML.
+# - Creates the objects NetBox doesn't have yet and never modifies or deletes
+#   one that exists: NetBox is the source of truth, the owner edits it there.
+# - In check mode nothing is created; it lists what would be.
+# - Everything it creates carries the tag `inventory-sync`. A final read-only
+#   report warns (names and field names only) about tagged objects that differ
+#   from the YAML or are no longer in it.
 # - Never creates, edits or references MACAddress objects, and never sets
 #   mac_address or primary_mac_address: MACs are entered in the NetBox UI.
-# - NETBOX_TOKEN comes from the environment (Doppler tf-at-home/prd,
-#   NETBOX_WRITE_TOKEN, via the task).
-# - In check mode on a fresh NetBox, objects that depend on ones not yet created
-#   (interfaces of new devices, ...) report errors: run `task netbox:sync` once,
-#   then check mode is a clean diff.
-- name: Sync the inventory into NetBox
+# - The token comes from the environment (NETBOX_TOKEN, or NETBOX_WRITE_TOKEN
+#   from Doppler tf-at-home/prd through the task).
+- name: Seed NetBox from the inventory
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
     netbox_url: https://netbox.rtrox.io
-    netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_TOKEN') }}"
+    netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_TOKEN') or lookup('ansible.builtin.env', 'NETBOX_WRITE_TOKEN') }}"
     netbox_conn: &conn
       netbox_url: "{{ netbox_url }}"
       netbox_token: "{{ netbox_token }}"
@@ -27,7 +27,7 @@
     - name: Require the token
       ansible.builtin.assert:
         that: netbox_token | length > 0
-        fail_msg: NETBOX_TOKEN is empty (run through task netbox:sync)
+        fail_msg: No NetBox token in the environment (run through task netbox:sync)
         quiet: true
 
     - name: Render the desired state
@@ -44,6 +44,48 @@
         want: "{{ rendered.stdout | from_json }}"
         sync_tag: inventory-sync
 
+    # Read-only GETs (also in check mode).
+    - name: Read what NetBox has
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/{{ item.path }}/?limit=0"
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        return_content: true
+      register: found
+      loop: "{{ endpoints | dict2items(key_name='kind', value_name='path') }}"
+      loop_control: { label: "{{ item.kind }}" }
+      check_mode: false
+      no_log: true
+      vars:
+        endpoints:
+          tags: extras/tags
+          rirs: ipam/rirs
+          sites: dcim/sites
+          aggregates: ipam/aggregates
+          vlans: ipam/vlans
+          prefixes: ipam/prefixes
+          ip_ranges: ipam/ip-ranges
+          manufacturers: dcim/manufacturers
+          device_types: dcim/device-types
+          device_roles: dcim/device-roles
+          cluster_types: virtualization/cluster-types
+          clusters: virtualization/clusters
+          devices: dcim/devices
+          virtual_machines: virtualization/virtual-machines
+          interfaces: dcim/interfaces
+          vm_interfaces: virtualization/interfaces
+          ip_addresses: ipam/ip-addresses
+
+    - name: Work out what is missing
+      ansible.builtin.set_fact:
+        missing: "{{ want | nb_missing(found.results) }}"
+
+    - name: Report what will be created
+      ansible.builtin.debug:
+        msg: "{{ item.key }}: {{ item.value | length }} to create"
+      loop: "{{ missing | dict2items | selectattr('value', 'ne', []) | list }}"
+      loop_control: { label: "{{ item.key }}" }
+
     - name: Tags
       netbox.netbox.netbox_tag:
         <<: *conn
@@ -53,8 +95,9 @@
           description: "{{ item.description }}"
           color: "{{ item.color }}"
         state: present
-      loop: "{{ want.tags }}"
+      loop: "{{ missing.tags }}"
       loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
 
     - name: RIRs
       netbox.netbox.netbox_rir:
@@ -63,9 +106,11 @@
           name: "{{ item.name }}"
           slug: "{{ item.slug }}"
           is_private: "{{ item.is_private }}"
+          tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.rirs }}"
-      loop_control: { label: "{{ item.name }}" }
+      loop: "{{ missing.rirs }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
 
     - name: Sites
       netbox.netbox.netbox_site:
@@ -76,8 +121,9 @@
           status: "{{ item.status }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.sites }}"
+      loop: "{{ missing.sites }}"
       loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
 
     - name: Aggregates
       netbox.netbox.netbox_aggregate:
@@ -87,8 +133,9 @@
           rir: "{{ item.rir }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.aggregates }}"
+      loop: "{{ missing.aggregates }}"
       loop_control: { label: "{{ item.prefix }}" }
+      when: not ansible_check_mode
 
     - name: VLANs
       netbox.netbox.netbox_vlan:
@@ -101,8 +148,9 @@
           description: "{{ item.description }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.vlans }}"
+      loop: "{{ missing.vlans }}"
       loop_control: { label: "{{ item.site }}/{{ item.name }}" }
+      when: not ansible_check_mode
 
     - name: Prefixes
       netbox.netbox.netbox_prefix:
@@ -113,24 +161,12 @@
               'description': item.description, 'tags': item.tags}
              | combine({'vlan': item.vlan} if item.vlan else {}) }}
         state: present
-      loop: "{{ want.prefixes }}"
+      loop: "{{ missing.prefixes }}"
       loop_control: { label: "{{ item.prefix }}" }
+      when: not ansible_check_mode
 
-    # No netbox.netbox module for IP ranges: the REST API directly, read first
-    # so a second run changes nothing.
-    - name: Look up IP ranges
-      ansible.builtin.uri:
-        url: "{{ netbox_url }}/api/ipam/ip-ranges/?start_address={{ item.start_address | split('/') | first }}&end_address={{ item.end_address | split('/') | first }}"
-        headers:
-          Authorization: "Token {{ netbox_token }}"
-        return_content: true
-      register: ranges_found
-      loop: "{{ want.ip_ranges }}"
-      loop_control: { label: "{{ item.start_address }}" }
-      check_mode: false
-      no_log: true
-
-    - name: Create missing IP ranges
+    # No netbox.netbox module for IP ranges: the REST API directly.
+    - name: IP ranges
       ansible.builtin.uri:
         url: "{{ netbox_url }}/api/ipam/ip-ranges/"
         method: POST
@@ -138,34 +174,15 @@
           Authorization: "Token {{ netbox_token }}"
         body_format: json
         body:
-          start_address: "{{ item.item.start_address }}"
-          end_address: "{{ item.item.end_address }}"
-          status: "{{ item.item.status }}"
-          description: "{{ item.item.description }}"
-          tags: "{{ item.item.tag_objects }}"
+          start_address: "{{ item.start_address }}"
+          end_address: "{{ item.end_address }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tag_objects }}"
         status_code: 201
-      loop: "{{ ranges_found.results }}"
-      loop_control: { label: "{{ item.item.start_address }}" }
-      when: item.json.count == 0
-      no_log: true
-
-    - name: Update drifted IP ranges
-      ansible.builtin.uri:
-        url: "{{ netbox_url }}/api/ipam/ip-ranges/{{ item.json.results[0].id }}/"
-        method: PATCH
-        headers:
-          Authorization: "Token {{ netbox_token }}"
-        body_format: json
-        body:
-          status: "{{ item.item.status }}"
-          description: "{{ item.item.description }}"
-          tags: "{{ item.item.tag_objects }}"
-      loop: "{{ ranges_found.results }}"
-      loop_control: { label: "{{ item.item.start_address }}" }
-      when:
-        - item.json.count == 1
-        - item.json.results[0].status.value != item.item.status
-          or item.json.results[0].description != item.item.description
+      loop: "{{ missing.ip_ranges }}"
+      loop_control: { label: "{{ item.start_address }}" }
+      when: not ansible_check_mode
       no_log: true
 
     - name: Manufacturers
@@ -178,8 +195,9 @@
             tags: "{{ item.tags }}",
           }
         state: present
-      loop: "{{ want.manufacturers }}"
-      loop_control: { label: "{{ item.name }}" }
+      loop: "{{ missing.manufacturers }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
 
     - name: Device types
       netbox.netbox.netbox_device_type:
@@ -190,8 +208,9 @@
           manufacturer: "{{ item.manufacturer }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.device_types }}"
-      loop_control: { label: "{{ item.model }}" }
+      loop: "{{ missing.device_types }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
 
     - name: Device roles
       netbox.netbox.netbox_device_role:
@@ -202,8 +221,9 @@
           vm_role: true
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.device_roles }}"
-      loop_control: { label: "{{ item.name }}" }
+      loop: "{{ missing.device_roles }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
 
     - name: Cluster types
       netbox.netbox.netbox_cluster_type:
@@ -215,8 +235,9 @@
             tags: "{{ item.tags }}",
           }
         state: present
-      loop: "{{ want.cluster_types }}"
-      loop_control: { label: "{{ item.name }}" }
+      loop: "{{ missing.cluster_types }}"
+      loop_control: { label: "{{ item.slug }}" }
+      when: not ansible_check_mode
 
     - name: Clusters
       netbox.netbox.netbox_cluster:
@@ -228,8 +249,9 @@
           scope: "{{ item.site }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.clusters }}"
+      loop: "{{ missing.clusters }}"
       loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
 
     - name: Devices
       netbox.netbox.netbox_device:
@@ -243,8 +265,9 @@
           description: "{{ item.description }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.devices }}"
+      loop: "{{ missing.devices }}"
       loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
 
     - name: Virtual machines
       netbox.netbox.netbox_virtual_machine:
@@ -258,8 +281,9 @@
           description: "{{ item.description }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.virtual_machines }}"
+      loop: "{{ missing.virtual_machines }}"
       loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
 
     # No mac_address or primary_mac_address on purpose.
     - name: Device interfaces
@@ -271,8 +295,9 @@
           type: "{{ item.type }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.interfaces }}"
+      loop: "{{ missing.interfaces }}"
       loop_control: { label: "{{ item.device }} {{ item.name }}" }
+      when: not ansible_check_mode
 
     - name: VM interfaces
       netbox.netbox.netbox_vm_interface:
@@ -282,8 +307,9 @@
           name: "{{ item.name }}"
           tags: "{{ item.tags }}"
         state: present
-      loop: "{{ want.vm_interfaces }}"
+      loop: "{{ missing.vm_interfaces }}"
       loop_control: { label: "{{ item.virtual_machine }} {{ item.name }}" }
+      when: not ansible_check_mode
 
     - name: IP addresses
       netbox.netbox.netbox_ip_address:
@@ -295,69 +321,47 @@
              | combine({'dns_name': item.dns_name} if item.dns_name else {})
              | combine({'assigned_object': item.interface} if item.interface else {}) }}
         state: present
-      loop: "{{ want.ip_addresses }}"
+      loop: "{{ missing.ip_addresses }}"
       loop_control: { label: "{{ item.address }}" }
+      when: not ansible_check_mode
 
-    - name: Primary IPv4 of devices
+    # Only on a device or VM created in this run; an existing one keeps what it has.
+    - name: Primary IPv4 of new devices
       netbox.netbox.netbox_device:
         <<: *conn
         data:
           name: "{{ item.name }}"
           primary_ip4: "{{ item.address }}"
         state: present
-      loop: "{{ want.primary_ips | selectattr('kind', 'eq', 'device') | list }}"
+      loop: "{{ missing.primary_ips | selectattr('kind', 'eq', 'device') | list }}"
       loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
 
-    - name: Primary IPv4 of virtual machines
+    - name: Primary IPv4 of new virtual machines
       netbox.netbox.netbox_virtual_machine:
         <<: *conn
         data:
           name: "{{ item.name }}"
           primary_ip4: "{{ item.address }}"
         state: present
-      loop: "{{ want.primary_ips | selectattr('kind', 'eq', 'virtual_machine') | list }}"
+      loop: "{{ missing.primary_ips | selectattr('kind', 'eq', 'virtual_machine') | list }}"
       loop_control: { label: "{{ item.name }}" }
+      when: not ansible_check_mode
 
-    # Names only; nothing is deleted.
-    - name: List tagged objects
+    # Read-only: names and field names only, nothing is changed or deleted.
+    - name: Read what NetBox has now
       ansible.builtin.uri:
-        url: "{{ netbox_url }}/api/{{ item.path }}/?tag={{ sync_tag }}&limit=0"
+        url: "{{ netbox_url }}/api/{{ item.path }}/?limit=0"
         headers:
           Authorization: "Token {{ netbox_token }}"
         return_content: true
-      register: tagged
-      loop:
-        - { path: dcim/sites, kind: sites }
-        - { path: ipam/aggregates, kind: aggregates }
-        - { path: ipam/prefixes, kind: prefixes }
-        - { path: ipam/vlans, kind: vlans }
-        - { path: ipam/ip-ranges, kind: ip_ranges }
-        - { path: dcim/devices, kind: devices }
-        - { path: virtualization/virtual-machines, kind: virtual_machines }
-        - { path: ipam/ip-addresses, kind: ip_addresses }
+      register: after
+      loop: "{{ found.results | map(attribute='item') | list }}"
       loop_control: { label: "{{ item.kind }}" }
       check_mode: false
       no_log: true
 
-    - name: Warn about tagged objects no longer in the YAML
+    - name: Warn about synced objects that differ from the YAML or left it
       ansible.builtin.debug:
-        msg: >-
-          {{ item.item.kind }} no longer in the inventory (delete by hand if
-          intended): {{ stale | join(', ') }}
-      vars:
-        key_of:
-          sites: slug
-          aggregates: prefix
-          prefixes: prefix
-          vlans: name
-          ip_ranges: start_address
-          devices: name
-          virtual_machines: name
-          ip_addresses: address
-        wanted_ids: >-
-          {{ want[item.item.kind] | map(attribute=key_of[item.item.kind]) | list }}
-        have_ids: "{{ item.json.results | map(attribute=key_of[item.item.kind]) | list }}"
-        stale: "{{ have_ids | difference(wanted_ids) }}"
-      loop: "{{ tagged.results }}"
-      loop_control: { label: "{{ item.item.kind }}" }
-      when: stale | length > 0
+        msg: "WARNING {{ item }}"
+      loop: "{{ want | nb_report(after.results, sync_tag) }}"

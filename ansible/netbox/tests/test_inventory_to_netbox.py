@@ -10,8 +10,47 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import inventory_to_netbox as t  # noqa: E402
+import netbox_keys as k  # noqa: E402
 
 MAC = re.compile(r"\b[0-9a-f]{2}([:-])[0-9a-f]{2}(\1[0-9a-f]{2}){4}\b", re.I)
+
+
+NOT_OBJECTS = {"tags", "primary_ips", "sync_tag"}
+
+
+def check_tagged(tc, d):
+    for kind, objs in d.items():
+        if kind in NOT_OBJECTS:
+            continue
+        tc.assertTrue(objs, kind)
+        for o in objs:
+            tc.assertIn("inventory-sync", o["tags"], kind)
+
+
+def check_slug_references(tc, d):
+    """Every reference, run through the collection's slug rule, hits an emitted slug."""
+    slugs = {
+        kind: {o["slug"] for o in d[kind]}
+        for kind in ("sites", "rirs", "manufacturers", "device_types", "device_roles", "cluster_types")
+    }
+    for kind, ss in slugs.items():
+        for s in ss:
+            tc.assertEqual(k.slugify(s), s, f"{kind} slug {s} is not in slug form")
+    names = {kind: {o["name"] for o in d[kind]} for kind in ("clusters",)}
+    refs = []
+    refs += [("sites", o["site"]) for o in d["prefixes"] + d["vlans"] + d["clusters"]]
+    refs += [("sites", o["vlan"]["site"]) for o in d["prefixes"] if o["vlan"]]
+    refs += [("rirs", o["rir"]) for o in d["aggregates"]]
+    refs += [("manufacturers", o["manufacturer"]) for o in d["device_types"]]
+    refs += [("cluster_types", o["cluster_type"]) for o in d["clusters"]]
+    refs += [("sites", o["site"]) for o in d["devices"] + d["virtual_machines"]]
+    refs += [("device_roles", o["role"]) for o in d["devices"] + d["virtual_machines"]]
+    refs += [("device_types", o["device_type"]) for o in d["devices"]]
+    for kind, ref in refs:
+        tc.assertIn(k.slugify(ref), slugs[kind], f"{kind}: {ref}")
+        tc.assertEqual(k.slugify(ref), ref, f"{kind}: {ref} is not a slug")
+    for o in d["virtual_machines"]:
+        tc.assertIn(o["cluster"], names["clusters"])
 
 
 class Fixture(unittest.TestCase):
@@ -64,6 +103,9 @@ class Fixture(unittest.TestCase):
         self.assertEqual(self.by("devices", "name", "old")["role"], "down")
         self.assertEqual(self.by("devices", "name", "thing")["role"], "unmanaged")
 
+    def test_slug_references(self):
+        check_slug_references(self, self.d)
+
     def test_vm(self):
         vm = self.by("virtual_machines", "name", "vm1")
         self.assertEqual(vm["cluster"], "pve")
@@ -80,25 +122,34 @@ class Fixture(unittest.TestCase):
         self.assertNotIn("noaddr", names)
 
     def test_everything_tagged(self):
-        for kind in (
-            "sites",
-            "aggregates",
-            "prefixes",
-            "vlans",
-            "ip_ranges",
-            "devices",
-            "virtual_machines",
-            "ip_addresses",
-            "clusters",
-        ):
-            for o in self.d[kind]:
-                self.assertIn("inventory-sync", o["tags"], kind)
+        check_tagged(self, self.d)
 
 
 class RealInventory(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.d = t.render()
+
+    def test_everything_tagged(self):
+        check_tagged(self, self.d)
+
+    def test_slug_references(self):
+        check_slug_references(self, self.d)
+
+    def test_router_outside_vlan_skipped(self):
+        gws = [x["address"] for x in self.d["ip_addresses"] if "gateway" in x["tags"]]
+        self.assertNotIn("172.19.0.254/16", gws)
+        self.assertEqual(len(gws), 7)
+
+    def test_roles_keep_underscores(self):
+        slugs = {r["slug"] for r in self.d["device_roles"]}
+        self.assertIn("dns_apartment_pis", slugs)
+        self.assertEqual(
+            self.by_name("ns3.rtrox.io")["role"], "dns_apartment_pis"
+        )
+
+    def by_name(self, n):
+        return next(x for x in self.d["devices"] if x["name"] == n)
 
     def test_no_mac_fields_or_values(self):
         text = json.dumps(self.d)
@@ -133,6 +184,53 @@ class RealInventory(unittest.TestCase):
         self.assertIn("172.21.1.13/16", [x["address"] for x in self.d["ip_addresses"]])
         vips = [x["address"] for x in self.d["ip_addresses"] if x["role"] == "vip"]
         self.assertEqual(len(vips), 2)
+
+
+class Keys(unittest.TestCase):
+    def test_missing_creates_only_what_is_absent(self):
+        want = {kind: [] for kind in k.ENDPOINTS}
+        want["primary_ips"] = [
+            {"kind": "device", "name": "a", "address": "10.0.0.1/24"},
+            {"kind": "device", "name": "b", "address": "10.0.0.2/24"},
+        ]
+        want["devices"] = [{"name": "a"}, {"name": "b"}]
+        want["sites"] = [{"slug": "x"}, {"slug": "y"}]
+        found = [
+            {"kind": "devices", "objects": [{"name": "b"}]},
+            {"kind": "sites", "objects": [{"slug": "x"}]},
+        ]
+        m = k.missing(want, found)
+        self.assertEqual(m["devices"], [{"name": "a"}])
+        self.assertEqual(m["sites"], [{"slug": "y"}])
+        # An existing device keeps its primary IP; only the new one gets one.
+        self.assertEqual([p["name"] for p in m["primary_ips"]], ["a"])
+
+    def test_report_names_only(self):
+        want = {kind: [] for kind in k.ENDPOINTS}
+        want["devices"] = [{"name": "a", "status": "active", "description": "d"}]
+        found = [
+            {
+                "kind": "devices",
+                "objects": [
+                    {
+                        "name": "a",
+                        "status": {"value": "offline"},
+                        "description": "d",
+                        "tags": [{"slug": "inventory-sync"}],
+                    },
+                    {"name": "gone", "tags": [{"slug": "inventory-sync"}]},
+                    {"name": "hand-made", "tags": []},
+                ],
+            }
+        ]
+        lines = k.report(want, found, "inventory-sync")
+        self.assertEqual(
+            sorted(lines),
+            [
+                "devices a: status differs from the YAML",
+                "devices gone: tagged inventory-sync but no longer in the YAML",
+            ],
+        )
 
 
 if __name__ == "__main__":
