@@ -8,6 +8,9 @@ vars:
   # API token with write access (see ansible/netbox/README.md); the playbook
   # reads it from the environment, and nothing else from Doppler reaches it.
   NETBOX_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_WRITE_TOKEN --
+  # The fact play runs from the laptop like the ansible:* tasks (same inventory);
+  # only the facts token is exposed, and only the controller-side NetBox calls use it.
+  NETBOX_FACTS_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_FACTS_TOKEN --
   NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
   NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
 
@@ -56,6 +59,18 @@ tasks:
     env:
       ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
     cmd: "{{.NETBOX_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i localhost, sync.yaml {{.CLI_ARGS}}"
+
+  facts-check:
+    desc: Dry-run the fact play, naming the fields it would change on each host (writes nothing)
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i ../../inventory/hosts.yaml facts.yaml --check --diff {{.CLI_ARGS}}"
+
+  facts:
+    desc: Record each host's observed facts in NetBox (serial, platform, device type if generic, OS, CPU, memory, empty primary MAC)
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i ../../inventory/hosts.yaml facts.yaml {{.CLI_ARGS}}"
 
   import-macs:
     desc: Fill empty interface MACs from a MikroTik lease export [FILE=required, absolute path outside the repo; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs

@@ -32,6 +32,10 @@ ansible-galaxy collection install community.general
 
 SSH access is by key only (`secure-ssh` disables password auth), and the `ansible_user` needs passwordless sudo, since every play runs with `become: true`.
 
+## NetBox fact play
+
+`ansible/netbox/facts.yaml` records each host's serial, platform, device type, OS, kernel, CPU, memory and (when NetBox has none) primary MAC in NetBox, through the controller, with its own read/limited-write token. It targets `all:!offline:!unmanaged` and is not part of `site.yaml`. Run `task netbox:facts-check`, then `task netbox:facts` (not `task ansible:*`); details in [netbox/README.md](netbox/README.md) and [docs/NETBOX.md](../docs/NETBOX.md).
+
 ## Proxmox
 
 `pve.rtrox.io` has its own playbook, `proxmox.yaml`, with the `proxmox` role. It is kept out of

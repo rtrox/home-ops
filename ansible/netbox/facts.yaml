@@ -1,0 +1,105 @@
+---
+# Record what each host observes about itself in NetBox (issue #2573, step 3).
+# Run it with `task netbox:facts-check` (--check --diff) and `task netbox:facts`.
+#
+# - Hosts never see the token: they only gather facts. Every NetBox call runs
+#   on the controller (delegate_to: localhost) with Doppler ansible/prd
+#   NETBOX_FACTS_TOKEN, the `ansible-facts` user (terraform/stacks/netbox/users.tf).
+# - Writes are PATCHes of only the fields that differ, after a GET (the
+#   netbox.netbox modules replace tag lists and send whole objects, so they
+#   aren't used here). A second run changes nothing.
+# - Physical devices (facts_device.yaml): observed facts are updated whenever
+#   they differ: serial, platform, custom fields os_version, kernel, cpu_model,
+#   memory_mb and facts_updated. Fill-once only: the device type (replaces just
+#   the seed's placeholder `generic`) and the primary MAC of the interface
+#   holding the primary IP (only when NetBox has none).
+# - Platforms, manufacturers and device types the hosts need are created once
+#   up front (a run_once step), so hosts sharing a model don't race.
+# - VMs (facts_vm.yaml): custom fields os_version, kernel and facts_updated;
+#   reports vcpus/memory differences, writes no MAC.
+# - Never writes names, IPs, roles, site, status or tags (the MAC object gets
+#   the tag ansible-managed). Differences are reported, never overwritten.
+# - Output names fields, never values: tasks are no_log by default.
+- name: Record host facts in NetBox
+  hosts: all:!offline:!unmanaged
+  gather_facts: true
+  gather_subset: [hardware, network]
+  become: true
+  no_log: true
+  diff: false
+  vars:
+    netbox_url: https://netbox.rtrox.io
+    netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_FACTS_TOKEN') }}"
+    # v2 tokens (nbt_...) take Bearer, v1 tokens Token.
+    netbox_headers:
+      Authorization: "{{ 'Bearer ' if netbox_token.startswith('nbt_') else 'Token ' }}{{ netbox_token }}"
+    facts_now: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+    is_vm: "{{ inventory_hostname in groups['vms'] | default([]) }}"
+  pre_tasks:
+    - name: Require the token
+      ansible.builtin.assert:
+        that: netbox_token | length > 0
+        fail_msg: No NetBox token in the environment (run through task netbox:facts)
+        quiet: true
+      delegate_to: localhost
+      become: false
+      run_once: true
+      no_log: false
+
+  tasks:
+    # Read-only probe for the model, serial and OS variant that DMI doesn't
+    # give on a Raspberry Pi or other device-tree board.
+    - name: Probe the device tree (read-only)
+      ansible.builtin.shell: |
+        m=$(tr -d '\000' </proc/device-tree/model 2>/dev/null)
+        s=$(tr -d '\000' </sys/firmware/devicetree/base/serial-number 2>/dev/null)
+        [ -n "$s" ] || s=$(awk '/^Serial/{print $3}' /proc/cpuinfo 2>/dev/null)
+        v=
+        [ -e /etc/rpi-issue ] && v=raspios
+        [ -e /etc/armbian-release ] && v=armbian
+        printf '%s\n%s\n%s\n' "$m" "$s" "$v"
+      register: tree_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: not is_vm
+
+    - name: Work out what the host observes
+      ansible.builtin.set_fact:
+        obs: >-
+          {{ ansible_facts | nbf_observed({
+               'model': (tree_probe.stdout_lines | default([]))[0] | default(''),
+               'serial': (tree_probe.stdout_lines | default([]))[1] | default(''),
+               'variant': (tree_probe.stdout_lines | default([]))[2] | default('')}) }}
+
+    - name: Find the device in NetBox
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/devices/?name={{ inventory_hostname | urlencode }}"
+        headers: "{{ netbox_headers }}"
+        return_content: true
+      register: nb_dev_list
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      vars: &local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      when: not is_vm
+
+    # What each host needs to exist: its platform, and its device type only
+    # while the device still has the seed's placeholder.
+    - name: Work out what this host needs created
+      ansible.builtin.set_fact:
+        want_platform: "{{ obs.platform if (not is_vm and nb_dev_list.json.count == 1 and obs.platform) else none }}"
+        want_type: "{{ obs.device_type if (not is_vm and nb_dev_list.json.count == 1 and obs.device_type and nb_dev_list.json.results[0].device_type.slug == 'generic') else none }}"
+
+    - name: Create the shared objects once
+      ansible.builtin.include_tasks: facts_ensure.yaml
+      run_once: true
+
+    - name: Record a physical device
+      ansible.builtin.include_tasks: facts_device.yaml
+      when: not is_vm
+
+    - name: Record a virtual machine
+      ansible.builtin.include_tasks: facts_vm.yaml
+      when: is_vm
