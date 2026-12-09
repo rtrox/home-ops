@@ -7,3 +7,9 @@ resources:
   - ./externalsecret.yaml
   - ./httproute.yaml
   - ./ocirepository.yaml
+configMapGenerator:
+  - name: netbox-oidc-groups
+    files:
+      - netbox_oidc_groups.py=./config/netbox_oidc_groups.py
+generatorOptions:
+  disableNameSuffixHash: true
