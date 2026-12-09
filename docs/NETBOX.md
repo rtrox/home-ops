@@ -177,6 +177,19 @@ primary IPv4's address, never by interface name.
 **Hosts that are down but keep their addresses** (like avahi today) go in the
 `offline` group, which every play skips. In NetBox, set the status to `offline`.
 
+## Upgrading NetBox or changing its login
+
+SSO login runs our own social-auth pipeline step
+(`cluster-apps/mini/network/netbox/app/config/netbox_oidc_groups.py`), which
+touches NetBox's User model. A NetBox upgrade can break it: NetBox 4.5 removed
+`is_staff`, and every SSO login crashed until #2617. So, for a NetBox version
+bump (Renovate) or any change to that file or the OIDC settings:
+1. Read the release notes between the two versions for User-model and
+   authentication changes before merging.
+2. After the rollout, sign in through pocket-id once, as a member of `admins`,
+   and confirm you land as a superuser.
+3. If login fails, sign in with a local admin account and revert.
+
 ## Backups and break-glass
 
 - **NetBox's database** is backed up by CNPG, like every database in
