@@ -120,6 +120,37 @@ printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"},{"env":"H_ENV","pr
 rc=$?
 if [ $rc -eq 0 ]; then check "provider env: exports, masks, unsets, fails closed" ok; else check "provider env (rc=$rc)" no; fi
 
+# tf_mask_value: JSON leaves (fake values) are masked in every form; short
+# non-secret leaves, numbers, booleans and braces are not.
+(
+  has() { grep -qxF -- "::add-mask::$1" <<<"$out"; }
+  out=$(tf_mask_value '{"username":"tf","password":"ab","port":8729,"tls":true,"n":{"token":"fake<x>&y\"q"},"l":["fakelistleaf"]}')
+  has 'ab' || exit 1
+  has 'fakelistleaf' || exit 2
+  has 'fake<x>&y"q' && has 'fake<x>&y\"q' && has 'fake\u003cx\u003e\u0026y\"q' || exit 3
+  ! has 'tf' && ! has 'true' && ! has '8729' || exit 4
+  out=$(tf_mask_value '{"tokens":["fk1"],"password":{"value":"fk2"},"monkey":"a","api_key":"fk3"}')
+  has 'fk1' && has 'fk2' && has 'fk3' && ! has 'a' || exit 10
+  out=$(tf_mask_value '{"apiKey":"fk4","clientSecret":"fk5","passphrase":"fk6","keyring":"nope"}')
+  has 'fk4' && has 'fk5' && has 'fk6' && ! has 'nope' || exit 12
+  out=$(tf_mask_value '[1234]')
+  has '[1234]' || exit 11
+  out=$(tf_mask_value $'{\n  "k": "fakelongvalue"\n}')
+  ! has '{' && ! has '}' && has 'fakelongvalue' || exit 5
+  out=$(tf_mask_value '"fakequoted"')
+  has '"fakequoted"' && has 'fakequoted' || exit 6
+  out=$(tf_mask_value '{"secret":"fake%0Avalue\rtail"}')
+  has $'fake%250Avalue%0Dtail' || exit 7
+  for v in '{"password":""}' '"  "' '' '[]' '{"a":1}'; do
+    out=$(tf_mask_value "$v")
+    [ -z "$out" ] || ! grep -qv '^::add-mask::.' <<<"$out" || exit 8
+  done
+  out=$(tf_mask_value $'plain\n   \nsecond')
+  [ "$out" = $'::add-mask::plain\n::add-mask::second' ] || exit 9
+)
+rc=$?
+if [ $rc -eq 0 ]; then check "mask value: JSON leaves, escapes, skips" ok; else check "mask value (rc=$rc)" no; fi
+
 # tf_plan_gate: destroys, replaces and forgets need approval; the rest do not.
 # Fixtures are minimal `tofu show -json` documents.
 gate() { # NAME EXPECT(gated|ungated) JSON [TEXT-TOTALS]

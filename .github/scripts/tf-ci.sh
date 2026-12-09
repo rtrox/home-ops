@@ -76,6 +76,56 @@ tf_read_credentials() {
   tf_set_env TM_DISABLE_CHECKPOINT 1
 }
 
+# tf_add_mask LINE: register one line with ::add-mask::, escaped the way
+# @actions/core escapes command data (% and CR; the runner unescapes them and
+# splits lines on a bare CR). Whitespace-only lines are skipped: they carry no
+# secret and would blank every space in the log.
+tf_add_mask() {
+  local line=$1
+  [[ $line =~ [^[:space:]] ]] || return 0
+  line=${line//%/%25}
+  line=${line//$'\r'/%0D}
+  echo "::add-mask::$line"
+}
+
+# tf_mask_value VALUE: register VALUE with ::add-mask:: line by line (a
+# multi-line value is otherwise only masked per line). If VALUE is JSON (an
+# object, array or string), its string leaves are masked too: GitHub masks only
+# the exact registered string, so a provider error printing just a decoded
+# password would otherwise leak. Each leaf is masked raw, JSON-escaped as jq
+# writes it, and as Go writes it (<, > and & as <, >, &).
+# Masked leaves: any of 8 or more characters, and any whose path has a key
+# naming a secret (pass, passphrase, password, secret, token, key, credential,
+# as a whole word: snake_case, kebab-case and camelCase parts count, e.g.
+# api_key, apiKey or tokens) whatever its length. Other short leaves, numbers
+# and booleans are left alone: masking "true", a port or a username would
+# blank that text everywhere in the log. For a multi-line JSON object or
+# array, the line loop skips lines under 8 characters (braces of pretty-printed
+# JSON; the leaves are covered). Prints only ::add-mask:: lines, never an error
+# that carries a value, and returns 0.
+tf_mask_value() {
+  local value=$1 line json=0
+  if [[ $value == *$'\n'* ]] && jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1; then json=1; fi
+  while IFS= read -r line; do
+    if [ "$json" = 1 ] && [ ${#line} -lt 8 ]; then continue; fi
+    tf_add_mask "$line"
+  done <<<"$value"
+  jq -e 'type == "object" or type == "array" or type == "string"' <<<"$value" >/dev/null 2>&1 || return 0
+  while IFS= read -r line; do
+    tf_add_mask "$line"
+  done < <(jq -r '
+    def forms: ., (tojson | .[1:-1]),
+      (tojson | .[1:-1] | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("&"; "\\u0026"));
+    [ if type == "string" then forms
+      else paths(strings) as $p | getpath($p) as $v
+        | select(($v | length) >= 8
+            or any($p[]; strings | gsub("(?<a>[a-z0-9])(?<b>[A-Z])"; "\(.a)_\(.b)")
+              | test("(?i)(^|[_-])(pass|passwd|password|passphrase|secret|secrets|token|tokens|key|keys|credential|credentials)($|[_-])")))
+        | $v | forms
+      end ] | unique | .[]' <<<"$value" 2>/dev/null)
+  return 0
+}
+
 # tf_export_provider_env: run in a stack's directory. Reads the stack's
 # generated _provider_env.json ([{env, project, key}]) and exports each named
 # variable into THIS shell (not GITHUB_ENV). Each value comes from the config
@@ -85,7 +135,7 @@ tf_read_credentials() {
 # and a failure is a generic message and return 1.
 TF_PROVIDER_ENV_NAMES=()
 tf_export_provider_env() {
-  local n name project key token value rows line
+  local n name project key token value rows
   local -A cache=()
   for n in "${TF_PROVIDER_ENV_NAMES[@]}"; do unset "$n"; done
   TF_PROVIDER_ENV_NAMES=()
@@ -109,10 +159,7 @@ tf_export_provider_env() {
     # message names the key and project (not secret), never a value.
     value=$(jq -er --arg k "$key" '.[$k] | strings | select(test("[^[:space:]]"))' <<<"${cache[$project]}" 2>/dev/null) \
       || { echo "::error::Doppler key $key in $project (the config its CI token reads) is missing or empty"; return 1; }
-    # Mask every line: a multi-line value is otherwise only masked per line.
-    while IFS= read -r line; do
-      if [ -n "$line" ]; then echo "::add-mask::$line"; fi
-    done <<<"$value"
+    tf_mask_value "$value"
     export "$name=$value"
     TF_PROVIDER_ENV_NAMES+=("$name")
   done <<<"$rows"
