@@ -94,16 +94,17 @@ tf_add_mask() {
 # the exact registered string, so a provider error printing just a decoded
 # password would otherwise leak. Each leaf is masked raw, JSON-escaped as jq
 # writes it, and as Go writes it (<, > and & as <, >, &).
-# Masked leaves: any of 8 or more characters, and any under a key naming a
-# secret (pass, secret, token, key) whatever its length. Other short leaves,
+# Masked leaves: any of 8 or more characters, and any whose path has a key
+# naming a secret (pass, password, secret, token, key, as a whole word or
+# _-separated part, e.g. api_key or tokens) whatever its length. Other short leaves,
 # numbers and booleans are left alone: masking "true", a port or a username
 # would blank that text everywhere in the log. For a JSON object or array, the
-# line loop skips lines under 8 characters (braces of pretty-printed JSON; the
-# leaves are covered). Prints only ::add-mask:: lines, never an error that
+# multi-line value, the line loop skips lines under 8 characters (braces of
+# pretty-printed JSON; the leaves are covered). Prints only ::add-mask:: lines, never an error that
 # carries a value, and returns 0.
 tf_mask_value() {
   local value=$1 line json=0
-  jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1 && json=1
+  if [[ $value == *$'\n'* ]] && jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1; then json=1; fi
   while IFS= read -r line; do
     if [ "$json" = 1 ] && [ ${#line} -lt 8 ]; then continue; fi
     tf_add_mask "$line"
@@ -116,7 +117,8 @@ tf_mask_value() {
       (tojson | .[1:-1] | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("&"; "\\u0026"));
     [ if type == "string" then forms
       else paths(strings) as $p | getpath($p) as $v
-        | select(($v | length) >= 8 or (($p[-1] | tostring) | test("(?i)pass|secret|token|key")))
+        | select(($v | length) >= 8
+            or any($p[]; strings | test("(?i)(^|[_-])(pass|passwd|password|secret|secrets|token|tokens|key|keys)($|[_-])")))
         | $v | forms
       end ] | unique | .[]' <<<"$value" 2>/dev/null)
   return 0
