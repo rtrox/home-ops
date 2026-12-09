@@ -78,6 +78,14 @@ every node it touches before the next one is reviewed.
   - The full name does resolve, and it still matches topf's node filter.
   - If the full name doesn't resolve either, run the health check by address
     (see Rollback).
+- `apply-node` needs a rendered `clusterconfig/talosconfig` (a precondition):
+  run `task talos:generate-clusterconfig CLUSTER_NAME=mini` first. The
+  rendered files are gitignored and hold secrets; delete them when done.
+- Run from a non-interactive shell (an agent), add `CONFIRM=false`. Without it
+  `topf apply` asks for confirmation, gets no answer, **skips the apply**, and
+  the task still exits 0 after its health check (seen in step 1, Dec 2026).
+  After every apply, check the live selector, which prints no secrets:
+  `talosctl -n 172.21.31.N get machineconfig -o json | jq -r .spec | yq -r '.machine.network.interfaces[]?.deviceSelector.busPath'`.
 - Prefix each apply with `TOPF_MODE=no-reboot`.
   - topf's default mode is `auto`, which reboots if Talos says the change
     needs one.
