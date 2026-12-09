@@ -28,6 +28,7 @@ task tf:apply STACK=netbox -- <same path>
 | `ansible-facts` | view on dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses, platforms, manufacturers and device types; nothing on ipam | `ansible/prd` `NETBOX_FACTS_TOKEN` |
 | `ci-read` | view on dcim, ipam and virtualization models and tags | `tf-at-home/ci` `NETBOX_READ_TOKEN` (nothing reads it yet) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
+| `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |
 
 Each token is a plain string (`nbt_<key>.<secret>`), written once at creation. The
 users' passwords are random, kept only in the encrypted state, and never used:

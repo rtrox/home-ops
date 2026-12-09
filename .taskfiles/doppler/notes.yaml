@@ -30,6 +30,10 @@ ansible:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
     read_by: "ansible/netbox/facts.yaml (`task netbox:facts`)"
+  NETBOX_INVENTORY_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-inventory user: view only, on the dcim, ipam and virtualization inventory models, tags and config contexts. Readable by CI plan and apply jobs (the ansible/prd config)"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-inventory"])'
+    read_by: "nothing yet (the planned netbox.netbox.nb_inventory config, #2573 step 4)"
   NETBOX_KEA_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the kea user: view only, on sites, devices, interfaces, MACs, VLANs, prefixes, ranges and IP addresses, plus VMs, VM interfaces and tags, Kea's reservations are rendered from. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["kea"])'
