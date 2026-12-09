@@ -4,7 +4,7 @@
 # settings but leaves the running connection alone, so applying this over SSH
 # can't drop the link or move the address. The static settings take effect the
 # next time the connection is activated: a reboot (auto-upgrade reboots Pis when
-# needed) or `nmcli connection up`. Because the live-match check below only
+# needed), a NetworkManager restart (e.g. a package upgrade) or `nmcli connection up`. Because the live-match check below only
 # lets the role write a profile that reproduces the running network, that
 # activation changes nothing but the address source (DHCP to static).
 #
