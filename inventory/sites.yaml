@@ -103,13 +103,21 @@ sites:
     name: Apartment
     status: temporary # retired after the move to the house
     block: 172.20.0.0/14
+    # DHCP options per VLAN (`dns_servers`, `lease_time` in seconds) are what the
+    # Mikrotik hands out today (checked 2026-12-08); Kea reads them (issue #2556).
+    # The router also adds `<host>.lan` DNS entries for its leases
+    # (add-dns-entries-suffix=lan). Its own bridge's fallback DHCP server stays
+    # on the router and isn't recorded here.
     vlans:
       management:
         id: 11
         purpose: Management network for DRACs, IPMIs, KVMs, network gear
         cidr: 172.20.0.0/16
+        router: 172.20.254.1
         # From the Mikrotik's /ip pool (pool-mgmt), 2026-11-22.
         dhcp: { start: 172.20.250.2, end: 172.20.252.254 }
+        dns_servers: [172.20.254.1] # the router
+        lease_time: 86400
         subnets:
           network-gear: { cidr: 172.20.99.0/24, purpose: "Switches, etc" }
           mini-kvms:
@@ -122,6 +130,9 @@ sites:
         router: 172.21.254.1
         # From the Mikrotik's /ip pool (pool-trusted), 2026-11-22.
         dhcp: { start: 172.21.250.2, end: 172.21.252.254 }
+        # dns-a2 (Blocky in mini), then dns-a1.
+        dns_servers: [172.19.32.53, 172.21.99.1]
+        lease_time: 86400
         subnets:
           # The sheet had the NAS under 172.21.11.0/24, which is cluster slot 1.
           # Servers go under .1, as at the house.
@@ -132,8 +143,11 @@ sites:
         id: 200
         purpose: IoT devices, limited privileges
         cidr: 172.22.0.0/16
+        router: 172.22.254.1
         # From the Mikrotik's /ip pool (pool-iot), 2026-11-22.
         dhcp: { start: 172.22.250.2, end: 172.22.252.254 }
+        dns_servers: [172.22.254.1] # the router
+        lease_time: 86400
         subnets:
           home-automation:
             {
@@ -154,6 +168,8 @@ sites:
         router: 172.23.254.1
         # From the Mikrotik's /ip pool (pool-guest), 2026-11-22.
         dhcp: { start: 172.23.250.2, end: 172.23.252.254 }
+        dns_servers: [172.23.254.1] # the router
+        lease_time: 3600
     clusters:
       mini:
         slot: 3 # nodes .31, LoadBalancer pool .32

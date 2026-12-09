@@ -24,6 +24,8 @@ This repository implements a GitOps-managed Kubernetes infrastructure using Flux
 10. **Test with flate** before committing
 11. **Prefer Helm charts** over raw manifests for easier management
 12. **Keep CLAUDE.md updated** with each significant change to patterns or architecture
+13. **No device fingerprints in git**: no MAC addresses, Wi-Fi SSIDs, AP BSSIDs, or public WAN or tunnel endpoint addresses anywhere in the repo (code, docs, comments, commit messages). MAC addresses live in NetBox (#2573).
+14. **Core infrastructure never depends on DHCP**: ns3/ns4, mini's nodes, pve, the NAS and the VMs have static addresses. ns3/ns4 are static on the host (Ansible `static-network` role, from the inventory); mini's nodes move to static in a separate Talos PR.
 
 ## Infrastructure Migration (in progress)
 
