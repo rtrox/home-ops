@@ -14,6 +14,7 @@ same PR as each migration step.
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by tooling (later) | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
+| Resource configuration (VM shape, buckets, tokens, DNS settings) | The Terraform stack that manages it | That stack only |
 
 - **NetBox** is at <https://netbox.rtrox.io> (pocket-id login). The YAML is
   copied into it with `task netbox:sync`. The sync is create-only: it adds what's
@@ -65,9 +66,15 @@ plugin):
 3. **After it's applied, run `task netbox:sync`.** The VM is created in cluster
    `pve`. Then bootstrap with Ansible as for a physical host.
 
-**Later:** create the VM in NetBox, with vCPUs, memory, disk and its IP, and the
-`proxmox` stack builds it from NetBox. The fact play reports any difference
-between NetBox's vCPUs or memory and the running VM; it never overwrites them.
+**Later:** shared facts in NetBox, resource configuration in Terraform.
+- **The VM's shape stays in `vms.tf`:** vCPUs, memory, disk and image are owned by
+  the `proxmox` stack alone.
+- **Terraform asks NetBox for the next free address** in the servers subnet
+  (`netbox_available_ip_address`), so an address can't be claimed twice.
+- **Terraform registers the VM in NetBox,** so NetBox shows it, while Terraform
+  stays the owner of its shape.
+- **The fact play reports any difference** between NetBox and the running VM. It
+  never overwrites.
 
 ## A device that only needs a DHCP reservation (IoT, printers, cameras)
 
