@@ -3,9 +3,9 @@
 # host's `site`, `vlan` and `address`, and the VLAN's `cidr` and `router` in
 # inventory/sites.yaml). Core infrastructure never depends on DHCP.
 
-# The interface (default: the default-route interface, as keepalived does) whose active connection is made static. The connection's name is
-# The role adds its own profile, `static-<interface>`, and leaves NetworkManager's
-# auto-default ("Wired connection 1" on the Pis) alone.
+# The interface to make static (default: the default-route interface, as
+# keepalived does). The role adds its own profile, `static-<interface>`, and
+# leaves NetworkManager's auto-default ("Wired connection 1" on the Pis) alone.
 static_network_interface: "{{ ansible_facts.default_ipv4.interface }}"
 
 # Where sites.yaml lives, as seen from the controller.
