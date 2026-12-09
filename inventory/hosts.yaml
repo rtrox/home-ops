@@ -219,13 +219,6 @@ all:
           purpose: Virtual IP for DNS (keepalived on ns3/ns4)
 
         # --- House: management VLAN ---
-        # TODO confirm: iLO of the primary NAS, which currently sits in the
-        # apartment. Kept at the sheet's house address.
-        nas-mgmt:
-          site: house
-          vlan: management
-          address: 172.28.1.12
-          purpose: iLO (primary NAS)
         u6-pro-closet:
           site: house
           vlan: management
