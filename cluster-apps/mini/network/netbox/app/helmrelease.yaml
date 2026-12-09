@@ -10,9 +10,11 @@ spec:
     name: netbox
   interval: 30m
   values:
-    # Reloader restarts the Deployments (and the worker) when the Secrets change.
+    # Reloader restarts the Deployments (and the worker) when the Secrets or
+    # the pipeline ConfigMap change.
     commonAnnotations:
       secret.reloader.stakater.com/reload: netbox-secret,netbox-oidc-secret
+      configmap.reloader.stakater.com/reload: netbox-oidc-groups
     image:
       registry: ghcr.io
       repository: netbox-community/netbox
@@ -48,7 +50,18 @@ spec:
     timeZone: America/Los_Angeles
     # SSO through pocket-id (python-social-auth's OIDC backend). Local login
     # stays: NetBox always appends ObjectPermissionBackend after these. New SSO
-    # users start with no permissions; an admin grants them in the UI.
+    # users start with no permissions; an admin grants them in the UI, except
+    # that membership in the pocket-id group `admins` grants is_superuser and
+    # is_staff at each login and removal revokes them at the next one (the
+    # `groups` scope; set_superuser in config/netbox_oidc_groups.py, a ConfigMap
+    # mounted into web and worker, run by SOCIAL_AUTH_PIPELINE). A login with no
+    # groups claim leaves the flags alone. The local `admin` is unaffected
+    # (break-glass). Grant and revoke happen only at an SSO login; the pocket-id
+    # client admits `admins` and `family`, so a removed admin can still sign in
+    # and be demoted. Until they next log in they keep their sessions and API
+    # tokens: revoke those by hand if it's urgent. SOCIAL_AUTH_PIPELINE is
+    # NetBox v4.7.6's default (netbox/settings.py) plus that step after
+    # user_details: re-check it against NetBox's default on every NetBox upgrade.
     remoteAuth:
       backends:
         - social_core.backends.open_id_connect.OpenIdConnectAuth
@@ -59,6 +72,20 @@ spec:
             - openid
             - profile
             - email
+            - groups
+          SOCIAL_AUTH_OIDC_SUPERUSER_GROUP: admins
+          SOCIAL_AUTH_PIPELINE:
+            - social_core.pipeline.social_auth.social_details
+            - social_core.pipeline.social_auth.social_uid
+            - social_core.pipeline.social_auth.auth_allowed
+            - social_core.pipeline.social_auth.social_user
+            - social_core.pipeline.user.get_username
+            - social_core.pipeline.user.create_user
+            - social_core.pipeline.social_auth.associate_user
+            - netbox.authentication.user_default_groups_handler
+            - social_core.pipeline.social_auth.load_extra_data
+            - social_core.pipeline.user.user_details
+            - netbox_oidc_groups.set_superuser
           SOCIAL_AUTH_REDIRECT_IS_HTTPS: true
           # The pocket-id client requires PKCE; the backend defaults it off.
           SOCIAL_AUTH_OIDC_USE_PKCE: true
@@ -68,6 +95,15 @@ spec:
           items:
             - key: oidc.yaml
               path: oidc.yaml
+    extraVolumes:
+      - name: oidc-groups
+        configMap:
+          name: netbox-oidc-groups
+    extraVolumeMounts:
+      - name: oidc-groups
+        mountPath: /opt/netbox/netbox/netbox_oidc_groups.py
+        subPath: netbox_oidc_groups.py
+        readOnly: true
     # Media lives on the Volsync-backed claim (the component's PVC, `netbox`).
     # It is RWO, so web and worker are replaced rather than rolled, the worker
     # and housekeeping pods must run on the web pod's node, and the web pod
@@ -106,6 +142,15 @@ spec:
           memory: 64Mi
     worker:
       enabled: true
+      extraVolumes:
+        - name: oidc-groups
+          configMap:
+            name: netbox-oidc-groups
+      extraVolumeMounts:
+        - name: oidc-groups
+          mountPath: /opt/netbox/netbox/netbox_oidc_groups.py
+          subPath: netbox_oidc_groups.py
+          readOnly: true
       updateStrategy:
         type: Recreate
       resources:
