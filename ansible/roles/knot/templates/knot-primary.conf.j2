@@ -27,9 +27,25 @@ key:
 # kept to state the intent.
 acl:
 {% if knot_kea_ddns_forward_names | length > 0 %}
+  # Signed reads of tf-apply and external-dns, allowed ahead of the deny below.
+  # Knot checks a normal query as action "query", skips the action filter for
+  # it and checks update-owner only for updates, so without these a signed
+  # query would match apt-not-static (key matches, no address) and get NOTAUTH:
+  # the dns provider signs its reads, so every dns/truenas/clusters-mini apply
+  # would fail on refresh. `action: query` matches nothing else: updates and
+  # transfers fall through to the deny and the allows below, so nothing widens.
+  - id: tf-apply-read
+    key: tf-apply
+    address: [{{ knot_tf_apply_addresses | join(', ') }}]
+    action: query
+  - id: external-dns-read
+    key: external-dns
+    address: [{{ knot_external_dns_addresses | join(', ') }}]
+    action: query
   # Kea's names are Kea's alone: external-dns and tf-apply may not update
   # anything at or below them. Knot takes the first entry of a zone's acl list
-  # that matches and returns its verdict, so this is listed first on rtrox.io.
+  # that matches and returns its verdict, so this comes before their allows on
+  # rtrox.io (after the read entries above).
   # Like every update rule it matches only when EVERY record in the update is
   # at or below these names: an update that mixes them with other names skips
   # this entry and is allowed by the key's own. external-dns excludes
@@ -112,7 +128,7 @@ remote:
 zone:
 {% for z in [knot_zone] + knot_reverse_zones %}
 {% if z == knot_zone %}
-{%   set acls = (['apt-not-static'] if knot_kea_ddns_forward_names | length > 0 else []) + ['external-dns', 'tf-apply', 'tf-plan', 'transfer'] + (['kea-ddns-forward'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 else []) %}
+{%   set acls = (['tf-apply-read', 'external-dns-read', 'apt-not-static'] if knot_kea_ddns_forward_names | length > 0 else []) + ['external-dns', 'tf-apply', 'tf-plan', 'transfer'] + (['kea-ddns-forward'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 else []) %}
 {% else %}
 {%   set acls = ['transfer-reverse'] + (['kea-ddns-reverse'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_reverse_names | length > 0 else []) %}
 {% endif %}
