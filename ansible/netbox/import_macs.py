@@ -30,6 +30,7 @@ import urllib.parse
 import urllib.request
 
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+MAC_ANY = re.compile(r"([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
 FIELD_RE = re.compile(r'(\S+?)=("(?:[^"\\]|\\.)*"|\S+)')
 TAG = "mac-import"
 
@@ -72,25 +73,52 @@ class NetBox:
         return self._req("PATCH", path, body)
 
 
-def parse(text: str) -> list[dict]:
-    """Leases with a valid address and MAC; MACs normalised to upper-case colons."""
-    leases = []
-    for line in text.splitlines():
-        line = line.strip()
+def safe_label(comment: str) -> str:
+    """A comment fit to print: MAC-like text masked."""
+    return MAC_ANY.sub("<mac>", comment) or "-"
+
+
+def logical_lines(text: str) -> list[str]:
+    """Join RouterOS continuation lines (a trailing backslash) into one."""
+    out, buf = [], ""
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith("\\"):
+            buf += line[:-1].strip() + " "
+            continue
+        out.append((buf + line.strip()).strip())
+        buf = ""
+    if buf.strip():
+        out.append(buf.strip())
+    return out
+
+
+def parse(text: str) -> tuple[list[dict], int, int]:
+    """(leases, disabled, unparsed): leases with a valid address and MAC, MACs
+    normalised to upper-case colons; disabled leases skipped; `unparsed`
+    counts lines that look like a lease but yielded none (no content shown)."""
+    leases, disabled, unparsed = [], 0, 0
+    for line in logical_lines(text):
         if not line or line.startswith("#"):
             continue
+        looks_like_lease = " address=" in f" {line}" or "mac-address=" in line
         fields = {k: v.strip('"') for k, v in FIELD_RE.findall(line)}
+        if fields.get("disabled") in ("yes", "true") or re.match(r"^\s*\d+\s+[A-Z]*X", line):
+            disabled += 1
+            continue
         addr, mac = fields.get("address"), fields.get("mac-address")
         if not addr or not mac or not MAC_RE.match(mac):
+            unparsed += looks_like_lease
             continue
         try:
             ipaddress.ip_address(addr)
         except ValueError:
+            unparsed += 1
             continue
         leases.append(
             {"address": addr, "mac": mac.replace("-", ":").upper(), "comment": fields.get("comment", "")}
         )
-    return leases
+    return leases, disabled, unparsed
 
 
 def main(argv: list[str]) -> int:
@@ -99,28 +127,42 @@ def main(argv: list[str]) -> int:
     if len(args) != 1:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
-    token = os.environ.get("NETBOX_TOKEN") or os.environ.get("NETBOX_WRITE_TOKEN")
+    token = os.environ.get("NETBOX_WRITE_TOKEN") or os.environ.get("NETBOX_TOKEN")
     if not token:
         print("no NetBox token in the environment (run through task netbox:import-macs)", file=sys.stderr)
         return 2
+    url = os.environ.get("NETBOX_URL", "https://netbox.rtrox.io")
+    if not url.startswith("https://"):
+        print("NETBOX_URL must be https://", file=sys.stderr)
+        return 2
     with open(args[0], encoding="utf-8") as f:
-        leases = parse(f.read())
-    nb = NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token)
+        leases, disabled, unparsed = parse(f.read())
+    if unparsed:
+        print(
+            f"{unparsed} line(s) look like leases but couldn't be parsed; "
+            "use `/ip dhcp-server lease export terse` and retry",
+            file=sys.stderr,
+        )
+        return 1
+    nb = NetBox(url, token)
 
     if apply and not nb.list("extras/tags/", slug=TAG):
         nb.post("extras/tags/", {"name": TAG, "slug": TAG, "description": "MAC imported from a router lease export"})
 
-    known_macs = {m["mac_address"].upper() for m in nb.list("dcim/mac-addresses/")}
+    known_macs = {
+        m["mac_address"].upper(): (m.get("assigned_object_type"), m.get("assigned_object_id"), m["id"])
+        for m in nb.list("dcim/mac-addresses/")
+    }
     counts = {
         "set": 0, "already-set": 0, "no-ip": 0, "unassigned-ip": 0,
-        "mac-exists": 0, "ambiguous": 0, "conflict": 0,
+        "mac-exists": 0, "ambiguous": 0, "conflict": 0, "primary-fixed": 0,
     }
 
     # Pass 1: resolve each lease to an interface without writing anything.
     resolved = []
     for lease in leases:
         addr = lease["address"]
-        label = lease["comment"] or "-"
+        label = safe_label(lease["comment"])
         ips = nb.list("ipam/ip-addresses/", address=addr)
         if not ips:
             counts["no-ip"] += 1
@@ -141,19 +183,21 @@ def main(argv: list[str]) -> int:
     # Two leases (with different MACs) on one interface, e.g. a stale lease for
     # an alias address: the right MAC can't be told apart, so skip them all.
     by_iface: dict[tuple, set[str]] = {}
+    by_mac: dict[str, set[tuple]] = {}
     for lease, otype, oid in resolved:
         by_iface.setdefault((otype, oid), set()).add(lease["mac"])
+        by_mac.setdefault(lease["mac"], set()).add((otype, oid))
     seen: set[str] = set()
     for lease, otype, oid in resolved:
         addr = lease["address"]
         path = "dcim/interfaces/" if otype == "dcim.interface" else "virtualization/interfaces/"
-        if len(by_iface[(otype, oid)]) > 1:
+        if len(by_iface[(otype, oid)]) > 1 or len(by_mac[lease["mac"]]) > 1:
             counts["conflict"] += 1
             iface = nb.get(f"{path}{oid}/")
             parent = (iface.get("device") or iface.get("virtual_machine") or {}).get("name", "?")
             print(
-                f"skip {parent} {iface.get('name')} ({addr}): leases with different MACs "
-                "point at this interface; set it by hand"
+                f"skip {parent} {iface.get('name')} ({addr}): conflicting leases "
+                "(several MACs for this interface, or this MAC on several); set it by hand"
             )
             continue
         iface = nb.get(f"{path}{oid}/")
@@ -163,9 +207,20 @@ def main(argv: list[str]) -> int:
             counts["already-set"] += 1
             print(f"keep {name} ({addr}): primary MAC already set")
             continue
-        if lease["mac"] in known_macs or lease["mac"] in seen:
+        known = known_macs.get(lease["mac"])
+        if known and (known[0], known[1]) == (otype, oid):
+            # Already on this interface but not primary (e.g. a run that died
+            # between the POST and the PATCH): making it primary isn't a move.
+            counts["primary-fixed"] += 1
+            if apply:
+                nb.patch(f"{path}{oid}/", {"primary_mac_address": known[2]})
+                print(f"made primary {name} ({addr}): MAC was already on it")
+            else:
+                print(f"would make primary {name} ({addr}): MAC is already on it")
+            continue
+        if known or lease["mac"] in seen:
             counts["mac-exists"] += 1
-            print(f"skip {name} ({addr}): that MAC is already in NetBox, not moving it")
+            print(f"skip {name} ({addr}): that MAC is already in NetBox elsewhere, not moving it")
             continue
         seen.add(lease["mac"])
         counts["set"] += 1

@@ -58,11 +58,15 @@ tasks:
     cmd: "{{.NETBOX_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i localhost, sync.yaml {{.CLI_ARGS}}"
 
   import-macs:
-    desc: Fill empty interface MACs from a MikroTik lease export [FILE=required; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs
+    desc: Fill empty interface MACs from a MikroTik lease export [FILE=required, absolute path outside the repo; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs
     dir: "{{.NETBOX_DIR}}"
     requires:
       vars: [FILE]
     preconditions:
-      - sh: test -f "{{.FILE}}"
+      - sh: case {{.FILE | q}} in /*) ;; *) exit 1 ;; esac
+        msg: "FILE must be an absolute path (keep the lease export outside the repo)"
+      - sh: test -f {{.FILE | q}}
         msg: "FILE not found"
+      - sh: case {{.FILE | q}} in {{.ROOT_DIR | q}}/*) exit 1 ;; esac
+        msg: "FILE is inside the repo; move it out (it holds MACs)"
     cmd: "{{.NETBOX_DOPPLER_RUN}} python3 -I import_macs.py {{.FILE | q}} {{if eq .APPLY \"true\"}}--apply{{end}}"
