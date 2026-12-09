@@ -18,6 +18,10 @@ locals {
 resource "netbox_tag" "tags" {
   for_each = local.tags
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   name        = each.key
   slug        = each.key
   description = each.value.description

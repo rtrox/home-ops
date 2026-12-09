@@ -55,10 +55,13 @@ Credentials: the admin token `NETBOX_WRITE_TOKEN` (`tf-at-home/prd`) as
    and are created. The colours match NetBox's. The descriptions are the
    scripts' own and weren't compared with NetBox's, so the first plan may show
    an in-place description change on an imported tag.
-3. **`NETBOX_EXPORT_TOKEN` already exists** in `k8s-at-home/min` (made by hand
-   in the UI). The first apply overwrites it with the new token; the export
-   keeps working once its ExternalSecret refreshes. Delete the hand-made token
-   in NetBox afterwards.
+3. **`NETBOX_EXPORT_TOKEN`** in `k8s-at-home/min` is created by the first apply,
+   or overwritten if one exists (a hand-made one); the export picks the new one
+   up when its ExternalSecret refreshes. Delete any hand-made token in NetBox
+   afterwards.
+4. **Check the plan before applying:** every imported tag must show no change
+   to `name` or `slug` (colour or description changes only). Tags and custom
+   fields have `prevent_destroy`.
 
 ## Rotating a token
 
@@ -70,7 +73,8 @@ task tf:apply STACK=netbox -- <same path>
 The plan shows the token and its Doppler secret changing; the old token is
 revoked at once, so run the consumer after the apply (the export's ExternalSecret
 refreshes itself; for `ansible-facts`, the next `task ansible:*` reads Doppler).
-Use `ci-read` or `netbox-export` the same way.
+Use `ci-read` or `netbox-export` the same way. The tokens have no expiry and no
+allowed IPs; rotation is by `-replace` only.
 
 ## Notes
 

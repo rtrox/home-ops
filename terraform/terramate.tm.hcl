@@ -109,8 +109,8 @@ globals {
   #
   # The foundation stack creates one read/write service token per entry and
   # writes it to that secret (in tf-at-home/prd), so a config Terraform writes
-  # to is one line here. None for tf-at-home: only foundation writes there, with
-  # the owner's token. terraform-record's MinIO stack reads the same secret names
+  # to is one line here. None for tf-at-home: only laptop-only stacks (foundation,
+  # netbox) write there, with the owner's token. terraform-record's MinIO stack reads the same secret names
   # until phase 4 removes it.
   #
   # NOTE for CI: a stack with doppler_writes needs these same key names in

@@ -37,6 +37,10 @@ locals {
 resource "netbox_custom_field" "facts" {
   for_each = local.custom_fields
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   name         = each.key
   type         = each.value.type
   label        = each.value.label

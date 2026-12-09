@@ -57,14 +57,25 @@ locals {
       actions = ["change"]
       types   = ["dcim.device", "virtualization.virtualmachine", "dcim.interface"]
     }
-    # MACs only on dcim: VM MACs are Terraform-owned (docs/NETBOX.md). The
-    # platform, manufacturer and device type are add-only: the play replaces
-    # the seed's generic device type with the real model and sets the platform
-    # (changing the device itself is the change permission above).
+    # The platform, manufacturer and device type are add-only: the play
+    # replaces the seed's generic device type with the real model and sets the
+    # platform (changing the device itself is the change permission above).
     ansible-facts-add = {
       writer  = "ansible-facts"
       actions = ["add"]
-      types   = ["dcim.macaddress", "dcim.platform", "dcim.manufacturer", "dcim.devicetype"]
+      types   = ["dcim.platform", "dcim.manufacturer", "dcim.devicetype"]
+    }
+    # dcim.macaddress also covers VM interfaces, whose MACs are
+    # Terraform-owned (docs/NETBOX.md), so the add is constrained to MACs
+    # assigned to a dcim interface.
+    ansible-facts-add-mac = {
+      writer  = "ansible-facts"
+      actions = ["add"]
+      types   = ["dcim.macaddress"]
+      constraints = jsonencode({
+        assigned_object_type__app_label = "dcim"
+        assigned_object_type__model     = "interface"
+      })
     }
     ci-read-view = {
       writer  = "ci-read"
@@ -86,8 +97,11 @@ resource "netbox_group" "writer" {
 resource "random_password" "writer" {
   for_each = local.writers
 
-  length  = 64
-  special = false
+  length      = 64
+  special     = false
+  min_numeric = 1
+  min_upper   = 1
+  min_lower   = 1
 }
 
 resource "netbox_user" "writer" {
@@ -109,6 +123,7 @@ resource "netbox_permission" "writer" {
   actions      = each.value.actions
   object_types = each.value.types
   group_ids    = [netbox_group.writer[each.value.writer].id]
+  constraints  = try(each.value.constraints, null)
 }
 
 # v2 tokens (the default on NetBox 4.5+, "nbt_<key>.<secret>"); NetBox shows

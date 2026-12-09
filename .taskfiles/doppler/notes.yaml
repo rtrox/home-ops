@@ -27,9 +27,9 @@ ansible:
     written_by: "foundation"
     read_by: "the Knot role's primary mode (knot-primary)"
   NETBOX_FACTS_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models, change on devices, VMs and interfaces, add on MAC addresses, nothing on ipam"
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
-    read_by: "the Ansible fact play (task ansible:*)"
+    read_by: "nothing yet (the future Ansible fact play)"
   VALKEY_APARTMENT_PASSWORD:
     what: "Valkey password on dns-a1; BLOCKY_APARTMENT in k8s-at-home/min-ci is the same value"
     written_by: "dns"
@@ -345,9 +345,9 @@ tf-at-home:
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'
     read_by: "nothing yet (future CI plans)"
   NETBOX_WRITE_TOKEN:
-    what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it"
+    what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it. Must belong to a superuser (the netbox stack creates users, permissions and tokens with it)"
     written_by: "by hand (the owner creates the token in the NetBox UI)"
-    read_by: "task netbox:sync and netbox:sync-check, as NETBOX_TOKEN"
+    read_by: "task netbox:sync and netbox:sync-check, as NETBOX_TOKEN; the netbox stack, as NETBOX_API_TOKEN"
   POCKETID_API_TOKEN:
     what: "pocket-id API key, a different one per config; they expire Nov 25, 2027"
     written_by: "by hand (pocket-id admin UI)"
