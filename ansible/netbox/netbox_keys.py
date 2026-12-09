@@ -11,6 +11,9 @@ from __future__ import annotations
 import re
 
 # kind -> REST path. Order is the creation order in sync.yaml.
+# The tag on every object the sync creates (sync.yaml passes the same value).
+SYNC_TAG = "inventory-sync"
+
 ENDPOINTS = {
     "tags": "extras/tags",
     "rirs": "ipam/rirs",
@@ -147,12 +150,24 @@ def missing(want: dict, found: list[dict]) -> dict[str, list]:
     for kind in ENDPOINTS:
         keys = {existing_key(kind, o) for o in have.get(kind, [])}
         out[kind] = [o for o in want[kind] if desired_key(kind, o) not in keys]
-    # A primary IP is set only on a device or VM created in this run.
-    new = {
-        "device": {o["name"] for o in out["devices"]},
-        "virtual_machine": {o["name"] for o in out["virtual_machines"]},
+    # A primary IP is set only where none is set yet: on a device or VM
+    # created in this run, or on an existing one the sync created (tagged)
+    # whose primary_ip4 is still empty (a run that failed before this step).
+    # A primary IP already set, by the sync or by hand, is never replaced, and
+    # untagged (hand-made) objects are never touched.
+    def unset(kind: str) -> set[str]:
+        return {
+            o.get("name")
+            for o in have.get(kind, [])
+            if not o.get("primary_ip4") and _has_tag(o, SYNC_TAG)
+        }
+
+    open_ = {
+        "device": {o["name"] for o in out["devices"]} | unset("devices"),
+        "virtual_machine": {o["name"] for o in out["virtual_machines"]}
+        | unset("virtual_machines"),
     }
-    out["primary_ips"] = [p for p in want["primary_ips"] if p["name"] in new[p["kind"]]]
+    out["primary_ips"] = [p for p in want["primary_ips"] if p["name"] in open_[p["kind"]]]
     return out
 
 
