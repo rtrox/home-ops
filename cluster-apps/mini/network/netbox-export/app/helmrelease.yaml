@@ -24,6 +24,10 @@ spec:
       netbox-export:
         type: cronjob
         cronjob:
+          # Suspended until the owner's prerequisites exist (NETBOX_EXPORT_TOKEN,
+          # NETBOX_EXPORT_BACKBLAZE_BUCKET, the healthchecks field, the NAS
+          # directory). Unsuspend in a separate one-line PR afterwards.
+          suspend: true
           schedule: "30 9 * * *"
           timeZone: Etc/UTC
           concurrencyPolicy: Forbid
@@ -82,8 +86,10 @@ spec:
                 set -u
                 PATH=/tools:$PATH
                 umask 077
-                # Pings are silent: wget echoes the URL (a secret) on errors.
-                ping() { wget -q -O /dev/null -T 10 -t 3 "$HC_PING_URL$1" >/dev/null 2>&1 || true; }
+                # Pings are silent (the URL is a secret). They go through rclone,
+                # which has its own TLS: this image's busybox wget may lack
+                # ssl_client, and NetBox itself is plain http.
+                ping() { rclone copyurl "$HC_PING_URL$1" --stdout --retries 3 --low-level-retries 3 >/dev/null 2>&1 || true; }
                 die() { echo "FAILED: $1" >&2; ping /fail; exit 1; }
                 # Input validation: print only the variable name, never a
                 # value, and exit without pinging.
@@ -116,14 +122,16 @@ spec:
                 # NetBox v2 API tokens (nbt_...) take Bearer, v1 tokens Token.
                 case "$NETBOX_TOKEN" in nbt_*) auth="Bearer $NETBOX_TOKEN" ;; *) auth="Token $NETBOX_TOKEN" ;; esac
                 api() {
+                  # NetBox only accepts its own hostname (ALLOWED_HOSTS).
                   wget -q -O "$2" -T 60 -t 2 --header "Authorization: $auth" \
+                    --header "Host: netbox.rtrox.io" \
                     --header "Accept: application/json" \
                     "$NETBOX_URL$1" >/dev/null 2>&1
                 }
 
                 # ---- Artifact 1: pg_dump of the netbox database only ----
                 pg_dump -Fc -h "$PGHOST" -p 5432 -U netbox -d netbox -f "$mem/netbox.dump" \
-                  >/dev/null 2>&1 || die "pg_dump failed"
+                  >/dev/null || die "pg_dump failed"
                 [ -s "$mem/netbox.dump" ] || die "pg_dump produced an empty file"
                 # A custom-format archive must list cleanly and hold the
                 # NetBox tables.
@@ -156,21 +164,23 @@ spec:
                   jq '.results' "$mem/page.json" > "$mem/results.json" || die "NetBox $kind parse failed"
                   jq --arg k "$kind" --slurpfile r "$mem/results.json" '.[$k] = $r[0]' "$mem/data.json" > "$mem/data.new" \
                     || die "bundle assembly failed"
-                  mv "$mem/data.new" "$mem/data.json"
-                  echo "$kind $n" >> "$mem/counts.txt"
+                  mv "$mem/data.new" "$mem/data.json" || die "bundle assembly failed"
+                  echo "$kind $n" >> "$mem/counts.txt" || die "cannot write counts"
                 done
                 rm -f "$mem/page.json" "$mem/results.json"
                 jq -n --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg v "$version" --slurpfile d "$mem/data.json" \
                   '{meta: {exported_at: $t, netbox_version: $v}} + $d[0]' > "$mem/inventory.json" \
                   || die "bundle assembly failed"
                 rm -f "$mem/data.json"
-                # Sanity: every kind present, and the core ones not empty (a
-                # NetBox that lost its data must fail here, not back up nothing).
-                jq -e '(.sites | length) > 0 and (.devices | length) > 0 and (.["ip-addresses"] | length) > 0' \
+                # Sanity: all 15 kinds present as arrays, and the core ones not
+                # empty (a NetBox that lost its data must fail here, not back up
+                # nothing).
+                jq -e '([.sites,.regions,.vlans,.["vlan-groups"],.prefixes,.["ip-ranges"],.["ip-addresses"],.devices,.["device-roles"],.interfaces,.["mac-addresses"],.["virtual-machines"],.["vm-interfaces"],.clusters,.tags] | all(type == "array"))
+                  and (.sites | length) > 0 and (.devices | length) > 0 and (.["ip-addresses"] | length) > 0' \
                   "$mem/inventory.json" >/dev/null 2>&1 || die "inventory bundle is implausibly empty"
 
                 # ---- Encrypt both, then write the manifest ----
-                echo "# file size_bytes sha256" > "$out/manifest.txt"
+                echo "# file size_bytes sha256" > "$out/manifest.txt" || die "cannot write manifest"
                 for pair in "netbox.dump:netbox.dump.pq.age" "inventory.json:netbox-inventory.json.pq.age"; do
                   src=${pair%%:*}
                   dst=${pair#*:}
@@ -178,11 +188,11 @@ spec:
                   age $pqargs -o "$out/$dst" "$mem/$src" >/dev/null 2>&1 || die "encryption of $dst failed"
                   rm -f "$mem/$src"
                   [ -s "$out/$dst" ] || die "encrypted $dst is empty"
-                  echo "$dst $(wc -c < "$out/$dst") $(sha256sum "$out/$dst" | cut -d' ' -f1)" >> "$out/manifest.txt"
+                  echo "$dst $(wc -c < "$out/$dst") $(sha256sum "$out/$dst" | cut -d' ' -f1)" >> "$out/manifest.txt" || die "cannot write manifest"
                 done
                 # Object counts per kind, no values.
-                cat "$mem/counts.txt" >> "$out/manifest.txt"
-                echo "# netbox_version $version" >> "$out/manifest.txt"
+                cat "$mem/counts.txt" >> "$out/manifest.txt" || die "cannot write manifest"
+                echo "# netbox_version $version" >> "$out/manifest.txt" || die "cannot write manifest"
                 rm -rf "${mem:?}"/*
                 echo "exported 2 artifacts"
 

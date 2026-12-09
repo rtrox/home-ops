@@ -143,8 +143,8 @@ k8s-at-home:
     what: "NetBox's Postgres password, Django secret key (changing it logs everyone out), API token pepper (changing it invalidates v2 API tokens), and the bootstrap admin's password (a `superuser_api_token` field may remain but nothing reads it; create API tokens by hand in NetBox)"
     written_by: "by hand (random values)"
     read_by: "network/netbox, database/cloudnative-pg"
-  NETBOX_EXPORT_BACKBLAZE:
-    what: "B2 key (application_key_id, application_key, endpoint, bucket) for the nightly NetBox export: the netbox/ prefix of the secrets-backup bucket only, list, read and write, no delete"
+  NETBOX_EXPORT_BACKBLAZE_BUCKET:
+    what: "B2 key (application_key_id, application_key, endpoint, bucket) for the nightly NetBox export: the netbox/ prefix of the secrets-backup bucket only, list and write, no read or delete"
     written_by: "foundation"
     read_by: "network/netbox-export"
   NETBOX_EXPORT_TOKEN:

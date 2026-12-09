@@ -5,7 +5,8 @@
 # Dec 3, 2026), so any key-creating key is master-equivalent and Object Lock in
 # governance mode doesn't protect against it. So no stack CI applies holds one.
 #
-# The buckets stay in their stacks (clusters/mini, truenas), with their
+# The buckets stay in their stacks (clusters/mini, truenas; the secrets-backup
+# bucket is foundation's own, in backups.tf, and is looked up by name too), with their
 # lifecycle rules and Object Lock; this stack only looks them up by name to
 # limit each key to its bucket. Each key's Doppler secret is written here, with
 # the same project, config, name and JSON shape as when the bucket's stack
@@ -69,13 +70,13 @@ locals {
       bucket       = "nas-rtrox-io-kopia-offsite"
       capabilities = ["listBuckets", "listFiles", "readFiles"]
     }
-    # The nightly network/netbox-export job: list, read and write under the
-    # `netbox/` prefix of the secrets-backup bucket, never delete. rclone needs
+    # The nightly network/netbox-export job: list and write under the
+    # `netbox/` prefix (rclone check compares listing hashes, so no readFiles) of the secrets-backup bucket, never delete. rclone needs
     # listBuckets to find the bucket. The bucket's Object Lock (compliance, 90
     # days) holds every upload, so nothing here can remove one.
     "k8s-mini-rtrox-io-netbox-export-2026-12" = {
       bucket       = "k8s-mini-rtrox-io-secrets-backup"
-      capabilities = ["listBuckets", "listFiles", "readFiles", "writeFiles"]
+      capabilities = ["listBuckets", "listFiles", "writeFiles"]
       name_prefix  = "netbox/"
     }
     # The main TrueNAS's Cloud Sync task (the truenas stack's cloud_sync.tf):
@@ -133,7 +134,7 @@ locals {
     # Nothing reads it day to day; it's there for a restore, by hand.
     "hosts-at-home/prd/KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET" = "nas-rtrox-io-kopia-offsite-restore-2026-12"
     # network/netbox-export (ExternalSecret netbox-export).
-    "k8s-at-home/min/NETBOX_EXPORT_BACKBLAZE" = "k8s-mini-rtrox-io-netbox-export-2026-12"
+    "k8s-at-home/min/NETBOX_EXPORT_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-netbox-export-2026-12"
     # A copy for the owner: the truenas stack writes the key to TrueNAS itself,
     # from TRUENAS_BACKUP_B2_KEY below.
     "hosts-at-home/prd/TRUENAS_BACKUP_BUCKET" = "nas-rtrox-io-truenas-backup-locked-2026-12"

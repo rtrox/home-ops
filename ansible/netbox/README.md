@@ -30,8 +30,10 @@ Both files are age-encrypted to the post-quantum recipients (`AGE_PQ_RECIPIENTS`
 ```sh
 age -d -i <identity-file> -o netbox.dump netbox.dump.pq.age
 age -d -i <identity-file> -o netbox-inventory.json netbox-inventory.json.pq.age
-sha256sum netbox.dump.pq.age netbox-inventory.json.pq.age   # compare with manifest.txt
+sha256sum netbox.dump.pq.age netbox-inventory.json.pq.age
 ```
+
+Compare the two sha256 values with `manifest.txt`.
 
 Restore the database into a fresh, empty one (never over a live NetBox), then point a NetBox at it:
 

@@ -141,6 +141,13 @@ module "mini_secrets_backup" {
       days_from_hiding_to_deleting                           = 30
       days_from_starting_to_canceling_unfinished_large_files = 7
     },
+    # Nightly NetBox exports: the dumps hold token and password hashes and MACs.
+    {
+      file_name_prefix                                       = "netbox/"
+      days_from_uploading_to_hiding                          = 365
+      days_from_hiding_to_deleting                           = 30
+      days_from_starting_to_canceling_unfinished_large_files = 7
+    },
   ]
 
   keys = {
