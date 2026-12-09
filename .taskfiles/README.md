@@ -151,6 +151,12 @@ task talos:apply-node CLUSTER_NAME=mini NODE=node01
 task talos:apply-node CLUSTER_NAME=mini NODE=node01 CONFIRM=false  # non-interactive
 ```
 
+After the apply it runs `talosctl health`, which waits for every node to be schedulable, so it hangs on a cordoned node. When the node is cordoned for the apply (the static-address runbook), pass `HEALTH=false`, check the node yourself, then uncordon:
+
+```bash
+TOPF_MODE=no-reboot task talos:apply-node CLUSTER_NAME=mini NODE=node01.mini.rtrox.io CONFIRM=false HEALTH=false
+```
+
 Applying restarts that node's kube-apiserver static pod, and topf's dry-run reports the node as not ready until it is back. Do one node at a time and re-run the dry-run afterwards: every node must say "no changes to apply".
 
 ### `talos:upgrade-node`
