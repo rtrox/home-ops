@@ -200,17 +200,28 @@ network gear).
 
 ### After a Knot primary config change
 
-Check that the dns stack's signed reads still pass: the owner runs, on the
-runner (the `tf-apply` key is allowed only from there), with the key from
-Doppler and without printing it:
+Check that the dns stack's signed reads still pass. After `knot-apply`, watch
+the next `terraform-apply` run that plans the `dns` stack and confirm that the
+refresh of its `dns_*` records succeeds (that run reads with `tf-apply` from the
+runner). If none is due, run `gh workflow run terraform-apply.yaml` with the
+owner's approval: it plans every `ci-apply` stack, and a dispatch gates every
+stack, so nothing applies without approval. A NOTAUTH on refresh means the read
+ACLs (`tf-apply-read`) are wrong: revert the primary's config and re-run
+`knot-apply`.
+
+Optional, by hand on the runner (the `tf-apply` key is allowed only from
+there), keeping the secret off the screen and off argv: write the key to a
+0600 file in the format kdig's `-k` takes (`algorithm:name:secret`, the same as
+`-y`), query, then destroy the file.
 
 ```bash
-doppler run -p tf-at-home -c ci-apply -- sh -c 'kdig @172.21.99.5 +norecurse rtrox.io SOA -y "hmac-sha256:${DNS_UPDATE_KEYNAME%.}:${DNS_UPDATE_KEYSECRET}" | grep -E "status:|TSIG"'
+umask 077
+{ printf 'hmac-sha256:tf-apply:'; doppler secrets get DNS_UPDATE_KEYSECRET -p tf-at-home -c ci-apply --plain; } > ./tf-apply.tsig
+kdig -k ./tf-apply.tsig @172.21.99.5 +norecurse rtrox.io SOA | grep 'status:'
+shred -u ./tf-apply.tsig
 ```
 
 `status: NOERROR` is right; `NOTAUTH` means no ACL entry lets `tf-apply` read.
-If the runner has no Doppler CLI or no kdig, watch the next `dns` apply job
-instead: a NOTAUTH fails its refresh.
 
 ### Check that the zone is loaded
 
