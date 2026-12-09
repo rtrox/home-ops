@@ -27,6 +27,7 @@ task tf:apply STACK=netbox -- <same path>
 | `netbox-export` | view on the 15 object types the nightly export reads | `k8s-at-home/min` `NETBOX_EXPORT_TOKEN` |
 | `ansible-facts` | view on dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses, platforms, manufacturers and device types; nothing on ipam | `ansible/prd` `NETBOX_FACTS_TOKEN` |
 | `ci-read` | view on dcim, ipam and virtualization models and tags | `tf-at-home/ci` `NETBOX_READ_TOKEN` (nothing reads it yet) |
+| `kea` | view on the devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
 
 Each token is a plain string (`nbt_<key>.<secret>`), written once at creation. The
 users' passwords are random, kept only in the encrypted state, and never used:

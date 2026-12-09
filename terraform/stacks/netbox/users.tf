@@ -15,6 +15,10 @@ locals {
       description   = "CI plans of the stacks that read NetBox (read only)"
       write_enabled = false
     }
+    kea = {
+      description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
+      write_enabled = false
+    }
   }
 
   # The 15 object types the export reads (cluster-apps/mini/network/netbox-export).
@@ -35,6 +39,16 @@ locals {
     "ipam.rir", "ipam.aggregate", "ipam.vrf", "ipam.vlan", "ipam.vlangroup",
     "ipam.prefix", "ipam.iprange", "ipam.ipaddress",
     "virtualization.clustertype", "virtualization.cluster",
+    "virtualization.virtualmachine", "virtualization.vminterface",
+    "extras.tag",
+  ]
+
+  # What the Kea role reads to render reservations: IPs tagged
+  # `dhcp-reservation`, their interfaces' MACs, and the prefixes and ranges
+  # around them.
+  kea_read_types = [
+    "dcim.site", "dcim.device", "dcim.interface", "dcim.macaddress",
+    "ipam.vlan", "ipam.prefix", "ipam.iprange", "ipam.ipaddress",
     "virtualization.virtualmachine", "virtualization.vminterface",
     "extras.tag",
   ]
@@ -81,6 +95,11 @@ locals {
       writer  = "ci-read"
       actions = ["view"]
       types   = local.inventory_read_types
+    }
+    kea-view = {
+      writer  = "kea"
+      actions = ["view"]
+      types   = local.kea_read_types
     }
   }
 }
@@ -173,4 +192,13 @@ resource "doppler_secret" "read_token" {
   config  = "ci"
   name    = "NETBOX_READ_TOKEN"
   value   = local.token_value["ci-read"]
+}
+
+resource "doppler_secret" "kea_token" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "NETBOX_KEA_TOKEN"
+  value   = local.token_value["kea"]
 }

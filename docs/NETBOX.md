@@ -49,6 +49,7 @@ permissions there, not in the UI.
 - **Terraform:** changes VMs and their IPs, not roles or config contexts.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
 - **Importers:** add only.
+- **Readers** (`netbox-export`, `ci-read`, `kea`): view only. Kea renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry.
 - **The owner:** full access.
 
 Tags (`managed-by-terraform`, `inventory-sync`, `mac-import`) show in the UI who
