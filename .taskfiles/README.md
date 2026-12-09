@@ -135,7 +135,7 @@ topf applies configs itself and detects nodes in maintenance mode, so no insecur
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DRY_RUN` | `false` | Preview changes without applying |
-| `CONFIRM` | (prompt) | Set `false` to skip topf's confirmation prompt. Required without a terminal: topf auto-declines and skips the apply, and the task still exits 0 |
+| `CONFIRM` | (prompt) | Set `false` to skip topf's confirmation prompt. Required without a terminal (agents, scripts): topf can't get an answer and would skip the apply, so both apply tasks refuse to run without a TTY unless `CONFIRM=false` or `DRY_RUN=true` |
 
 ### `talos:apply-node`
 
