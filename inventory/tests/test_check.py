@@ -1,0 +1,82 @@
+"""Tests for check.py's rules, on small made-up inventories (never the real files)."""
+
+import importlib.util
+import pathlib
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("check", HERE.parent / "check.py")
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+
+
+def sites(reserved=None):
+    """One site with a trusted VLAN whose DHCP pool spans 172.21.250.2-172.21.252.254."""
+    return {
+        "apt": {
+            "block": "172.20.0.0/14",
+            "vlans": {
+                "trusted": {
+                    "id": 100,
+                    "cidr": "172.21.0.0/16",
+                    "router": "172.21.254.1",
+                    "dhcp": {"start": "172.21.250.2", "end": "172.21.252.254"},
+                    "subnets": {"servers": {"cidr": "172.21.1.0/24"}},
+                },
+            },
+            "loadbalancer_pools": {
+                "lb": {"cidr": "172.21.32.0/24", "reserved": reserved or {}},
+            },
+        },
+    }
+
+
+def run(hosts, reserved=None, lb_cidr=None):
+    check.errors.clear()
+    check.warnings.clear()
+    check.reserved_claims.clear()
+    check.pool_nets.clear()
+    s = sites(reserved)
+    if lb_cidr:
+        s["apt"]["loadbalancer_pools"]["lb"]["cidr"] = lb_cidr
+    parsed = check.check_sites(s, "172.16.0.0/12")
+    check.check_hosts({name: ("g", h) for name, h in hosts.items()}, parsed)
+    return list(check.errors)
+
+
+def host(address, **extra):
+    return {"site": "apt", "vlan": "trusted", "address": address, **extra}
+
+
+class DhcpPoolSlash24(unittest.TestCase):
+    def test_static_host_outside_the_pools_passes(self):
+        self.assertEqual(run({"a": host("172.21.1.10", subnet="servers")}), [])
+
+    def test_pool_slash24s_are_every_one_the_pool_touches(self):
+        run({})
+        self.assertEqual(
+            [str(n) for n, _ in check.pool_nets],
+            ["172.21.250.0/24", "172.21.251.0/24", "172.21.252.0/24"],
+        )
+
+    def test_address_in_a_pool_slash24_fails(self):
+        # .250.1 is outside the pool itself but inside a /24 it touches.
+        errs = run({"a": host("172.21.250.1")})
+        self.assertEqual(len(errs), 1)
+        self.assertIn("172.21.250.0/24", errs[0])
+
+    def test_app_address_in_a_pool_slash24_fails(self):
+        errs = run({"a": host("172.21.1.10", app_address="172.21.252.9")})
+        self.assertTrue(any("172.21.252.0/24" in e for e in errs), errs)
+
+    def test_extra_address_in_a_pool_slash24_fails(self):
+        errs = run({"a": host("172.21.1.10", extra_addresses=[{"vlan": "trusted", "address": "172.21.251.7"}])})
+        self.assertTrue(any("172.21.251.0/24" in e for e in errs), errs)
+
+    def test_reserved_address_in_a_pool_slash24_fails(self):
+        errs = run({}, reserved={"x": {"address": "172.21.250.200"}}, lb_cidr="172.21.250.128/25")
+        self.assertTrue(any("apt/lb/x" in e and "172.21.250.0/24" in e for e in errs), errs)
+
+
+if __name__ == "__main__":
+    unittest.main()

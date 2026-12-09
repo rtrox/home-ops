@@ -3,8 +3,84 @@
 The internal `rtrox.io` zone has a hidden Knot primary (`knot-primary`,
 172.21.99.5) and six Knot secondaries: dns-a1 (172.21.99.1:8053), ns1 and ns2
 (172.30.99.1/.2:8053), ns3 and ns4 (172.21.99.3/.4:8053), and
-`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page is the
-power-up order after a full power loss.
+`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page lists the
+zones and who writes them, then the power-up order after a full power loss.
+
+## Zones and who serves them
+
+| Zone | Primary | Secondaries | Blocky forwards it on |
+| --- | --- | --- | --- |
+| `rtrox.io` | knot-primary | dns-a1, ns1, ns2, ns3, ns4, mini's `knot-secondary` | dns-a1, dns-a2, ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
+| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | dns-a1, ns3, ns4; mini's `knot-secondary` in a follow-up (the apartment's only) | dns-a1 (to its own Knot only, until mini's has them), ns3, ns4; dns-a2 in the follow-up (never ns1/ns2) |
+
+The reverse zones are one per apartment VLAN /16 in `inventory/sites.yaml`
+(`dns_apartment_reverse_zones` in `inventory/group_vars/all.yaml`). They're set
+up like `rtrox.io` on the primary (journal-backed, SOA and NS in the zone file,
+unixtime serial, the same `zonefile-skip`). A secondary carries the zones in its
+`knot_secondary_zones` (group_vars of `dns_apartment` and `dns_apartment_pis`);
+mini's copy will list them in its ExternalSecret. That part (mini's zones,
+dns-a2's mapping, dns-a1's second upstream for them, the SOA probes) is a
+follow-up PR that merges after the primary serves the zones. The primary
+NOTIFYs and allows transfers per zone, only to the secondaries that carry it;
+it already counts mini's as one (`knot_mini_secondary_zones`), which is
+harmless until mini asks. Blocky's mapping of
+a zone overrides its built-in NXDOMAIN for private reverse zones; until a
+secondary has a reverse zone, PTR lookups in that range answer SERVFAIL there.
+Apply ns3 and ns4 back to back when they gain a zone: each one's Blocky also
+asks the other's Knot and passes on its REFUSED, so in between ns3 can answer
+REFUSED for apartment PTRs (PTR only; `rtrox.io` is unaffected).
+The house's reverse zones come with the move.
+
+## Who writes what
+
+Each name has one writer. How far that is enforced differs per writer (Knot's
+ACLs are in `ansible/roles/knot`):
+
+- **Kea is confined by Knot:** the `kea-ddns` key can update only the names
+  below, and Knot refuses any update with a record outside them.
+- **Terraform and external-dns are kept out of `apt.rtrox.io`** by two things
+  together: the deny ACL `apt-not-static` (keys `external-dns` and `tf-apply`,
+  ahead of their allows on `rtrox.io`) refuses an update whose records are all
+  at or below `apt.rtrox.io`, and `external-dns-internal` runs with
+  `--exclude-domains=apt.rtrox.io`. The gap: Knot matches an update rule only
+  when every record in the update matches it, so an update that mixes
+  `apt.rtrox.io` names with others skips the deny and is allowed. external-dns
+  never sends one (the exclusion), and the dns stack has no names there; Knot
+  alone would not stop either.
+- **Signed reads come before the deny:** `tf-apply-read` and
+  `external-dns-read` (`action: query`, each key from its own addresses) are
+  the first entries on `rtrox.io`. Knot checks a signed normal query as action
+  "query", skips the action filter for queries and checks `update-owner` only
+  for updates, so a signed query would otherwise match the deny (key matches,
+  no address) and get NOTAUTH. The hashicorp/dns provider signs its reads, so
+  every refresh of `dns`, `truenas` and `clusters/mini` would fail. Updates and
+  transfers (action `transfer`, external-dns's AXFR listing) don't match
+  `action: query`, so they still meet the deny and then the keys' own allows.
+- **Terraform and external-dns are not separated from each other by Knot:**
+  their names are disjoint by convention (README of the `dns` stack).
+
+- **Forward names in `rtrox.io`:**
+  - static names (inventory hosts, the apex, mail and verification records;
+    later NetBox): the `dns` Terraform stack (key `tf-apply`), plus `truenas`
+    (`*.nas`) and `clusters/mini` (`mini.rtrox.io`);
+  - route hostnames, `min-int`/`min-ext` and the `k8s.*` registry TXTs:
+    `external-dns-internal` (key `external-dns`);
+  - dynamic DHCP clients: Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`), only names
+    strictly below `apt.rtrox.io`, types A, AAAA, DHCID, TXT (and its
+    delete-all of a name).
+- **Reverse names (`20-23.172.in-addr.arpa`):**
+  - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
+    `172.2x.250-252.*` today): Kea (key `kea-ddns`), only names below those
+    /24s, types PTR, DHCID, TXT (and its delete-all of a name);
+  - everything else (static hosts: ns3, mini's nodes, the VMs, the NAS): the
+    `dns` stack, a follow-up; until then those PTRs don't exist. The
+    `tf-apply` key has no access to the reverse zones yet.
+
+So the Kea role must never send a reverse update for an address outside the
+pools (a reservation outside them, a static host): Knot refuses it,
+and Kea logs a failed update. The other way round, `task inventory:check`
+fails if any inventory or reserved address sits in a /24 that a DHCP pool
+touches, since Kea could write that address's PTR.
 
 The resolver addresses are hard-coded in several places (Talos, CoreDNS,
 Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving
@@ -122,6 +198,31 @@ network gear).
 - `cluster.local` names, served by CoreDNS.
 - Access by IP.
 
+### After a Knot primary config change
+
+Check that the dns stack's signed reads still pass. After `knot-apply`, watch
+the next `terraform-apply` run that plans the `dns` stack and confirm that the
+refresh of its `dns_*` records succeeds (that run reads with `tf-apply` from the
+runner). If none is due, run `gh workflow run terraform-apply.yaml` with the
+owner's approval: it plans every `ci-apply` stack, and a dispatch gates every
+stack, so nothing applies without approval. A NOTAUTH on refresh means the read
+ACLs (`tf-apply-read`) are wrong: revert the primary's config and re-run
+`knot-apply`.
+
+Optional, by hand on the runner (the `tf-apply` key is allowed only from
+there), keeping the secret off the screen and off argv: write the key to a
+0600 file in the format kdig's `-k` takes (`algorithm:name:secret`, the same as
+`-y`), query, then destroy the file.
+
+```bash
+umask 077
+{ printf 'hmac-sha256:tf-apply:'; doppler secrets get DNS_UPDATE_KEYSECRET -p tf-at-home -c ci-apply --plain; } > ./tf-apply.tsig
+kdig -k ./tf-apply.tsig @172.21.99.5 +norecurse rtrox.io SOA | grep 'status:'
+shred -u ./tf-apply.tsig
+```
+
+`status: NOERROR` is right; `NOTAUTH` means no ACL entry lets `tf-apply` read.
+
 ### Check that the zone is loaded
 
 ```bash
@@ -131,6 +232,7 @@ kdig @172.30.99.1 -p 8053 rtrox.io SOA    # ns1 (and .2 for ns2)
 kdig @172.21.99.3 -p 8053 rtrox.io SOA    # ns3 (and .4 for ns4)
 kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
 task dns:check-internal-zone              # every name and type of the public zone is present
+kdig @172.21.99.3 -p 8053 21.172.in-addr.arpa SOA   # a reverse zone (dns-a1, ns3, ns4; mini after the follow-up)
 ```
 
 `task dns:check-internal-zone` checks ns3 and ns4 by default, so it fails

@@ -6,6 +6,10 @@
 # keys. Not Terraform: one resource per note would add several Doppler reads each
 # to every foundation plan, past the free plan's rate limit.
 ansible:
+  KEA_DDNS_TSIG:
+    what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) Kea DHCP-DDNS signs its RFC 2136 updates with: client names under apt.rtrox.io and PTRs in the DHCP pools' reverse /24s only (Knot's ACL); the same key as `kea-ddns` in KNOT_TSIG"
+    written_by: "foundation"
+    read_by: "the future Kea role on ns3 and ns4 (issue #2556)"
   KEEPALIVED_APARTMENT_PASSWORD:
     what: "keepalived's VRRP password on ns3 and ns4 (8 characters, all VRRP uses)"
     written_by: "dns"
@@ -19,7 +23,7 @@ ansible:
     written_by: "foundation"
     read_by: "the Knot role's secondary mode (dns-a1, ns1, ns2, ns3, ns4)"
   KNOT_TSIG:
-    what: "All four TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan. Holds update keys; readable by CI plan jobs"
+    what: "All five TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan, kea-ddns. Holds update keys; readable by CI plan jobs"
     written_by: "foundation"
     read_by: "the Knot role's primary mode (knot-primary)"
   VALKEY_APARTMENT_PASSWORD:

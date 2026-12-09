@@ -14,18 +14,28 @@ blocky_dhclient_supersede: false # static netplan addressing, no dhclient
 # Not the house's: a separate password, also BLOCKY_APARTMENT in k8s-at-home/min-ci (dns-a2).
 valkey_password: "{{ lookup('env', 'VALKEY_APARTMENT_PASSWORD') }}"
 
-# Blocky forwards the internal zone to Knot secondaries, a list per zone:
+# The zones this host's Knot secondary carries (roles/knot): the internal zone
+# and the apartment's reverse zones (inventory/group_vars/all.yaml).
+knot_secondary_zones: "{{ ['rtrox.io'] + dns_apartment_reverse_zones }}"
+
+# Blocky forwards every zone this host's Knot carries to Knot secondaries:
 # this host's own (loopback) and mini's in-cluster secondary (LB IP, a
 # hard-coded copy of inventory/sites.yaml loadbalancer_pools.mini.reserved.knot-secondary).
 # Blocky queries both in parallel and takes the first answer that isn't a
-# SERVFAIL. The extra upstream stays at the same site, never across sites; a
-# stale secondary can briefly answer
-# NXDOMAIN for a new name (the KnotSecondarySerialLag alert covers that).
-# Reverse zones are added here later.
-blocky_conditional_mapping:
-  rtrox.io:
-    - "127.0.0.1:{{ knot_secondary_port | default(8053) }}"
-    - "172.19.32.203"
+# SERVFAIL (a REFUSED counts as an answer). The extra upstream stays at the
+# same site, never across sites; a stale secondary can briefly answer NXDOMAIN
+# for a new name (the KnotSecondarySerialLag alert covers that).
+blocky_knot_upstreams:
+  - "127.0.0.1:{{ knot_secondary_port | default(8053) }}"
+  - "172.19.32.203"
+# The reverse zones go to loopback only until mini's secondary carries them
+# (a follow-up PR): until then mini's Knot answers REFUSED for them, which
+# Blocky would return. That PR sets this to blocky_knot_upstreams.
+blocky_knot_reverse_upstreams:
+  - "127.0.0.1:{{ knot_secondary_port | default(8053) }}"
+blocky_conditional_mapping: >-
+  {{ {'rtrox.io': blocky_knot_upstreams}
+  | combine(dict(dns_apartment_reverse_zones | product([blocky_knot_reverse_upstreams]))) }}
 
 # Alloy reads the journal from both places: this VM has no journald role, so
 # Debian keeps it on disk (/var/log/journal) if that directory exists, else in
