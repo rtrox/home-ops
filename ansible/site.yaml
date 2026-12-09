@@ -137,6 +137,9 @@
       ansible.builtin.import_tasks: tasks/docker-present.yaml
 
   roles:
+    # First: the address comes from the inventory, never from DHCP. Edits the
+    # profile only (applies at the next reboot); see the role's header.
+    - role: static-network
     - role: valkey
     - role: blocky
     # Ships the journal (in RAM), Blocky's query log included, to Loki.

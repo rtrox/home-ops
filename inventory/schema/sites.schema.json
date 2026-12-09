@@ -108,6 +108,13 @@
             "end": { "$ref": "#/$defs/ipv4" }
           }
         },
+        "dns_servers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ipv4" }
+        },
+        "lease_time": { "type": "integer", "minimum": 1 },
         "ipv6": { "$ref": "#/$defs/cidr6" },
         "subnets": {
           "type": "object",

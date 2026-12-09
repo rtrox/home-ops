@@ -5,10 +5,12 @@
 """Validate inventory/sites.yaml and inventory/hosts.yaml.
 
 Run with `task inventory:check`. Checks the JSON Schemas in schema/, then the
-sheet's own rules: each address inside its VLAN's CIDR and its subnet, no
+sheet's own rules: each address inside its VLAN's CIDR and its subnet, DHCP DNS
+servers valid IPv4, a router (inside the VLAN) on every VLAN that declares DHCP
+options, no
 duplicate addresses or names (reserved LoadBalancer addresses and moves_to
 destinations included), every site block inside the supernet, every host has a site and a vlan that exist.
-Exits non-zero on any error. Warnings (e.g. a router outside its VLAN) don't fail.
+Exits non-zero on any error. Warnings (a router outside a VLAN that has no DHCP options) don't fail.
 """
 
 from __future__ import annotations
@@ -98,7 +100,14 @@ def check_sites(sites: dict, supernet_cidr: str) -> dict:
             if "router" in vlan:
                 r = addr(vlan["router"], f"{where}.router")
                 if r and r not in vnet:
-                    warnings.append(f"{where}.router: {r} is outside {vnet} (see the TODO in sites.yaml)")
+                    # An error once the VLAN declares DHCP options (Kea reads the router
+                    # with them); otherwise a warning (the house's known TODO).
+                    if "dns_servers" in vlan or "lease_time" in vlan:
+                        err(f"{where}.router: {r} is outside {vnet}")
+                    else:
+                        warnings.append(f"{where}.router: {r} is outside {vnet} (see the TODO in sites.yaml)")
+            elif "dns_servers" in vlan or "lease_time" in vlan:
+                err(f"{where}: dns_servers/lease_time need a router")
             if "dhcp" in vlan:
                 s = addr(vlan["dhcp"]["start"], f"{where}.dhcp.start")
                 e = addr(vlan["dhcp"]["end"], f"{where}.dhcp.end")
@@ -107,6 +116,10 @@ def check_sites(sites: dict, supernet_cidr: str) -> dict:
                         err(f"{where}.dhcp.{label}: {a} is outside {vnet}")
                 if s and e and s > e:
                     err(f"{where}.dhcp: start {s} is after end {e}")
+            for i, d in enumerate(vlan.get("dns_servers", [])):
+                a = addr(d, f"{where}.dns_servers[{i}]")  # lease_time's range is the schema's
+                if a and a.version != 4:
+                    err(f"{where}.dns_servers[{i}]: {a} is not IPv4")
             if "ipv6" in vlan:
                 v6 = net(vlan["ipv6"], f"{where}.ipv6")
                 if v6 and he_net and not v6.subnet_of(he_net):
