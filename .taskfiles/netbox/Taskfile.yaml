@@ -94,7 +94,9 @@ tasks:
     # Both listings go to a private temp dir (they hold serials) and are
     # deleted; only the comparer's report is printed. Both load
     # inventory/group_vars. The VIPs are bare IPs in NetBox, and no play reads
-    # their vars.
+    # their vars. avahi.rtrox.io: offline until rebuilt, so NetBox puts it in
+    # `offline` only (hosts.yaml also has it in `avahi` and `pis`); set it
+    # active in NetBox then, and drop this flag.
     cmd: |
       set -euo pipefail
       tmp=$(mktemp -d)
@@ -102,7 +104,8 @@ tasks:
       {{.NETBOX_UV_RUN}} ansible-inventory -i ../../inventory/hosts.yaml --list --output "$tmp/yaml.json"
       {{.NETBOX_INVENTORY_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-inventory -i ../../inventory/netbox.yaml --list --output "$tmp/netbox.json"
       python3 -I inventory_diff.py "$tmp/yaml.json" "$tmp/netbox.json" \
-        --expect-only-in-yaml dns-vip --expect-only-in-yaml dns-vip-apartment
+        --expect-only-in-yaml dns-vip --expect-only-in-yaml dns-vip-apartment \
+        --expect-group-diff avahi.rtrox.io
 
   import-macs:
     desc: Fill empty interface MACs from a MikroTik lease export [FILE=required, absolute path outside the repo; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs

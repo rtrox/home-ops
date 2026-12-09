@@ -11,7 +11,8 @@
 #   - every device and VM with a primary IP, except `decommissioning` ones;
 #   - one group per device role slug, for hosts tagged `ansible-managed` with
 #     status `active`. A tagged host with any other status (planned, staged,
-#     failed, inventory, offline) goes in `offline` and in no role group.
+#     failed, inventory, offline), or with no role, goes in `offline` and in
+#     no role group.
 #     Every untagged host goes in `unmanaged` instead (whatever its role), so a
 #     host only gets plays once the owner tags it and makes it active;
 #   - `vms`: VMs in cluster pve; `pis`: active tagged hosts whose role is a Pi
@@ -90,6 +91,7 @@ keyed_groups:
     prefix: ""
     separator: ""
 groups:
-  offline: netbox_ansible_managed and not netbox_active
+  # Tagged but not active, or tagged with no role: in no role group either.
+  offline: netbox_ansible_managed and (not netbox_active or not role)
   vms: is_virtual and (cluster.name | default('')) == 'pve'
   pis: netbox_ansible_managed and netbox_active and role.slug in ['dns', 'avahi', 'dns_apartment_pis']

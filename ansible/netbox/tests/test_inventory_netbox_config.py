@@ -60,7 +60,7 @@ def device(i, name, role, site, ip, status="active", tags=MANAGED, ctx=None, vir
     d = {
         "id": i,
         "name": name,
-        "role": ROLES[role],
+        "role": ROLES[role] if role else None,
         "site": SITES[site],
         "status": {"value": status, "label": status.title()},
         "tags": tags + OTHER_TAG,
@@ -111,6 +111,8 @@ DEVICES = [
     device(8, "backup.rtrox.io", "unmanaged", 2, "172.30.1.22", status="offline", tags=[]),
     # Tagged but planned: offline, no role group, not in pis.
     device(9, "planned-pi.rtrox.io", "dns", 1, "172.21.99.8", status="planned"),
+    # Tagged and active but no role: offline too (in no role group).
+    device(10, "norole.rtrox.io", None, 1, "172.21.99.7"),
 ]
 VMS = [
     device(101, "runner.rtrox.io", "runners", 1, "172.21.1.30", virtual=True, cluster=PVE),
@@ -244,6 +246,11 @@ class NetboxInventoryConfigTest(unittest.TestCase):
             self.assertNotIn("avahi.rtrox.io", self.members(g) if g != "unmanaged" else [], g)
         self.assertIn("planned-pi.rtrox.io", self.members("offline"))
 
+    def test_tagged_host_without_role_is_offline(self):
+        self.assertIn("norole.rtrox.io", self.members("offline"))
+        groups = {g.name for g in self.inv.get_host("norole.rtrox.io").get_groups()}
+        self.assertEqual(groups, {"all", "offline"})
+
     def test_context_keys_outside_the_allowlist_stay_nested(self):
         v = self.hv("ns1.rtrox.io")
         self.assertNotIn("ansible_user", v)
@@ -262,7 +269,7 @@ class NetboxInventoryConfigTest(unittest.TestCase):
 
     def test_meta_groups(self):
         self.assertEqual(self.members("pis"), ["ns1.rtrox.io", "ns3.rtrox.io"])
-        self.assertEqual(self.members("offline"), ["avahi.rtrox.io", "planned-pi.rtrox.io"])
+        self.assertEqual(self.members("offline"), ["avahi.rtrox.io", "norole.rtrox.io", "planned-pi.rtrox.io"])
         self.assertEqual(self.members("vms"), ["dns-a1.rtrox.io", "knot-primary.rtrox.io", "runner.rtrox.io"])
 
     def test_composed_vars(self):

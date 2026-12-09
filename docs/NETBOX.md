@@ -210,7 +210,7 @@ lookups work for it the same way. It reads <https://netbox.rtrox.io> with
 | Hosts | Every device and VM with a primary IP, except status `decommissioning`. Unmanaged hosts stay in (plays read the NAS's and mini nodes' vars). |
 | Role groups (`dns`, `proxmox`, `runners`, ...) | The role slug, **only for hosts tagged `ansible-managed` with status `active`**. An untagged host goes in `unmanaged` whatever its role, so a new device gets no plays until it's tagged and active. |
 | `unmanaged` | Hosts without the `ansible-managed` tag. |
-| `offline` | Tagged hosts with any status but `active` (`offline`, `planned`, `staged`, `failed`, `inventory`). They're in no role group, so even a play that doesn't exclude `offline` (the `dns` and `proxmox` plays) skips them. |
+| `offline` | Tagged hosts with any status but `active` (`offline`, `planned`, `staged`, `failed`, `inventory`), or with no role. They're in no role group, so even a play that doesn't exclude `offline` (the `dns` and `proxmox` plays) skips them. |
 | `vms` | VMs in cluster `pve`. |
 | `pis` | Active tagged hosts whose role is `dns`, `avahi` or `dns_apartment_pis`, the same three groups that are `pis` children in hosts.yaml. Not the platform: the fact play sets it only after a host's first run, so a new Pi would miss the bootstrap play. |
 | `ansible_host`, `address` | The primary IPv4, without the prefix length. |
@@ -273,6 +273,10 @@ task netbox:inventory-diff   # NetBox against hosts.yaml; exit 1 on any differen
     says `mini-nodes`.
   - `dns-vip` and `dns-vip-apartment`, which are expected only in hosts.yaml:
     they're bare IPs in NetBox, and no play reads their vars.
+  - `avahi.rtrox.io`'s group membership (`--expect-group-diff`; see item 3
+    below). It is printed as expected, not counted.
+- **Always pass a file** to `-i`: `-i inventory/` would load both
+  `hosts.yaml` and `netbox.yaml` and merge them.
 - **What it never prints:** the value of a var named like a MAC, serial, token,
   password, secret or key; it prints the name only.
 
@@ -308,8 +312,10 @@ confirms them.
 3. **avahi stays a known difference.** Its NetBox status is `offline`, so it's
    in `offline` but not in `avahi` or `pis`, while hosts.yaml has it in all
    three. Every play that targets those groups excludes `offline`, so nothing
-   runs differently. Either accept the difference at the switch, or set avahi
-   `active` once it's rebuilt.
+   runs differently. The task passes `--expect-group-diff avahi.rtrox.io`, so
+   the comparer prints the difference but still exits 0 (avahi's vars are
+   still compared). Set avahi `active` in NetBox once it's rebuilt, and drop
+   the flag.
 4. **Unmanaged hosts stay in the inventory:**
    - the knot role reads the mini nodes' `address` and `subnet` through
      `hostvars`;

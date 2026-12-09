@@ -142,6 +142,38 @@ class CompareTest(unittest.TestCase):
             [{"interface": "eth0", "vlan_id": 200}],
         )
 
+    def test_expected_group_diff(self):
+        # Like avahi: offline in NetBox, so out of its role group and pis, and
+        # in an `offline` group hosts.yaml doesn't have here.
+        nb = copy.deepcopy(NETBOX_LIST)
+        nb["pis"]["hosts"] = []
+        nb["dns_apartment_pis"]["hosts"] = []
+        nb["offline"] = {"hosts": ["ns3.rtrox.io"]}
+        self.assertTrue(run(YAML_LIST, nb)["groups"])  # without the flag: reported
+        d = idiff.compare(
+            idiff.Inventory(YAML_LIST), idiff.Inventory(nb),
+            expect_only_in_a=VIPS, expect_group_diff={"ns3.rtrox.io"},
+        )
+        self.assertEqual(d["groups"], [])
+        self.assertEqual(
+            {(e["group"], e["host"], e["in"]) for e in d["expected_groups"]},
+            {("pis", "ns3.rtrox.io", "a"), ("dns_apartment_pis", "ns3.rtrox.io", "a"), ("offline", "ns3.rtrox.io", "b")},
+        )
+        buf = io.StringIO()
+        self.assertFalse(idiff.report(d, "hosts.yaml", "netbox", out=buf))
+        self.assertIn("Expected group difference (ignored): offline: ns3.rtrox.io only in netbox", buf.getvalue())
+
+    def test_expected_group_diff_keeps_other_hosts_and_vars(self):
+        nb = copy.deepcopy(NETBOX_LIST)
+        nb["offline"] = {"hosts": ["ns3.rtrox.io", "runner.rtrox.io"]}
+        nb["_meta"]["hostvars"]["ns3.rtrox.io"]["keepalived_state"] = "BACKUP"
+        d = idiff.compare(
+            idiff.Inventory(YAML_LIST), idiff.Inventory(nb),
+            expect_only_in_a=VIPS, expect_group_diff={"ns3.rtrox.io"},
+        )
+        self.assertEqual([(g["group"], g["only_b"]) for g in d["groups"]], [("offline", ["runner.rtrox.io"])])
+        self.assertEqual([(v["host"], v["var"]) for v in d["vars"]], [("ns3.rtrox.io", "keepalived_state")])
+
     def test_unexpected_vip_is_reported(self):
         d = run(YAML_LIST, NETBOX_LIST, expect=set())
         self.assertEqual(d["only_a"], ["dns-vip-apartment"])
@@ -242,6 +274,12 @@ class OutputTest(unittest.TestCase):
             with unittest.mock.patch("sys.stdout", io.StringIO()):
                 self.assertEqual(idiff.main(args), 0)
                 self.assertEqual(idiff.main([str(a), str(b)]), 1)
+            nb = copy.deepcopy(NETBOX_LIST)
+            nb["offline"] = {"hosts": ["ns3.rtrox.io"]}
+            b.write_text(json.dumps(nb))
+            with unittest.mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(idiff.main(args), 1)
+                self.assertEqual(idiff.main(args + ["--expect-group-diff", "ns3.rtrox.io"]), 0)
 
 
 if __name__ == "__main__":

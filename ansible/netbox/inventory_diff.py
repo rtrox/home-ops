@@ -159,26 +159,39 @@ def compare(
     b: Inventory,
     scoped: dict[str, str] = SCOPED,
     expect_only_in_a: set[str] = frozenset(),
+    expect_group_diff: set[str] = frozenset(),
 ) -> dict:
-    """Return the differences as plain data (lists sorted)."""
+    """Return the differences as plain data (lists sorted).
+
+    Group membership differences of a host in `expect_group_diff` are listed
+    under "expected_groups" instead of "groups"; a group whose only
+    differences are such hosts is not reported (even if it's missing on one
+    side). Its host vars are still compared.
+    """
     only_a = sorted(a.hosts - b.hosts - set(expect_only_in_a))
     only_b = sorted(b.hosts - a.hosts)
     expected = sorted((a.hosts - b.hosts) & set(expect_only_in_a))
     common = sorted(a.hosts & b.hosts)
+    expect_group_diff = set(expect_group_diff)
 
     groups = []
+    expected_groups = []
     for g in sorted(a.groups() | b.groups()):
         ma = a.members.get(g, set()) & set(common)
         mb = b.members.get(g, set()) & set(common)
-        if g not in a.members or g not in b.members or ma != mb:
-            groups.append(
-                {
-                    "group": g,
-                    "only_a": sorted(ma - mb),
-                    "only_b": sorted(mb - ma),
-                    "missing_in": "a" if g not in a.members else "b" if g not in b.members else None,
-                }
-            )
+        if not (g not in a.members or g not in b.members or ma != mb):
+            continue
+        diff_hosts = (ma ^ mb) & expect_group_diff
+        expected_groups += [{"group": g, "host": h, "in": "a" if h in ma else "b"} for h in sorted(diff_hosts)]
+        row = {
+            "group": g,
+            "only_a": sorted(ma - mb - diff_hosts),
+            "only_b": sorted(mb - ma - diff_hosts),
+            "missing_in": "a" if g not in a.members else "b" if g not in b.members else None,
+        }
+        if diff_hosts and not row["only_a"] and not row["only_b"]:
+            continue
+        groups.append(row)
 
     vars_ = []
     for h in common:
@@ -199,6 +212,7 @@ def compare(
         "only_a": only_a,
         "only_b": only_b,
         "expected_only_a": expected,
+        "expected_groups": expected_groups,
         "groups": groups,
         "vars": vars_,
     }
@@ -211,6 +225,9 @@ def report(diff: dict, a_name: str, b_name: str, out=None) -> bool:
     found = False
     if diff["expected_only_a"]:
         p(f"Expected only in {a_name} (ignored): {', '.join(diff['expected_only_a'])}")
+    for e in diff.get("expected_groups", []):
+        side = a_name if e["in"] == "a" else b_name
+        p(f"Expected group difference (ignored): {e['group']}: {e['host']} only in {side}")
     for key, name in (("only_a", a_name), ("only_b", b_name)):
         if diff[key]:
             found = True
@@ -262,10 +279,22 @@ def main(argv: list[str] | None = None) -> int:
         metavar="HOST",
         help="a host that is in hosts.yaml only on purpose (e.g. a VIP, a bare IP in NetBox)",
     )
+    ap.add_argument(
+        "--expect-group-diff",
+        action="append",
+        default=[],
+        metavar="HOST",
+        help="a host whose group membership differs on purpose (printed, not counted); its vars are still compared",
+    )
     args = ap.parse_args(argv)
     a = Inventory(json.loads(args.yaml_list.read_text()))
     b = Inventory(json.loads(args.netbox_list.read_text()))
-    diff = compare(a, b, expect_only_in_a=set(args.expect_only_in_yaml))
+    diff = compare(
+        a,
+        b,
+        expect_only_in_a=set(args.expect_only_in_yaml),
+        expect_group_diff=set(args.expect_group_diff),
+    )
     return 1 if report(diff, "hosts.yaml", "netbox") else 0
 
 
