@@ -136,7 +136,9 @@ knot_notify_remotes: >-
 knot_mini_secondary_address: 172.19.32.203
 # The zones the in-cluster secondary carries: a copy of the zone list in its
 # ExternalSecret (cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml);
-# change both together. Mini is at the apartment, so it carries the reverse zones.
+# change both together. Mini is at the apartment, so it carries the reverse zones
+# (from a follow-up PR; until then it refuses their NOTIFYs, which the primary
+# logs, and never asks to transfer them).
 knot_mini_secondary_zones: "{{ [knot_zone] + knot_reverse_zones }}"
 
 # --- Reverse zones (primary) ---
