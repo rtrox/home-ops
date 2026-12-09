@@ -16,3 +16,42 @@ task netbox:sync        # creates the missing objects
 ```
 
 Files: `inventory_to_netbox.py` (YAML to desired state), `netbox_keys.py` and `filter_plugins/` (what exists, what is missing, the report), `sync.yaml`, `requirements.*` (the pinned collection and Python packages).
+
+## Backup and restore
+
+The `network/netbox-export` CronJob (`cluster-apps/mini/network/netbox-export`, 09:30 UTC daily) is the standalone, off-site copy of NetBox. It sits on top of CNPG's whole-cluster Barman backups and the media PVC's Volsync. Each run writes to `nas.rtrox.io:/mnt/rusty/backups/netbox/<YYYY-MM-DD>/` and to B2 (`netbox/<YYYY-MM-DD>/` in `k8s-mini-rtrox-io-secrets-backup`, Object Lock compliance 90 days):
+
+- `netbox.dump.pq.age`: a `pg_dump -Fc` of the `netbox` database only.
+- `netbox-inventory.json.pq.age`: the break-glass inventory, a JSON bundle of the core API listings (sites, regions, vlans, vlan-groups, prefixes, ip-ranges, ip-addresses, devices, device-roles, interfaces, mac-addresses, virtual-machines, vm-interfaces, clusters, tags) under a `meta` object (export time, NetBox version). The tooling that reads it when NetBox is down comes later (#2573); until then it is plain JSON after decryption.
+- `manifest.txt`: file names, sizes, sha256 of each ciphertext, object counts per kind. No values.
+
+Both files are age-encrypted to the post-quantum recipients (`AGE_PQ_RECIPIENTS`, the same as the Doppler export), so any of those identities opens them. Do this on the laptop, in a directory outside the repo:
+
+```sh
+age -d -i <identity-file> -o netbox.dump netbox.dump.pq.age
+age -d -i <identity-file> -o netbox-inventory.json netbox-inventory.json.pq.age
+sha256sum netbox.dump.pq.age netbox-inventory.json.pq.age
+```
+
+Compare the two sha256 values with `manifest.txt`.
+
+Restore the database into a fresh, empty one (never over a live NetBox), then point a NetBox at it:
+
+```sh
+createdb -h <host> -U <owner> netbox_restore
+pg_restore -h <host> -U <owner> -d netbox_restore --no-owner --role=<owner> netbox.dump
+```
+
+`--no-owner` makes every object belong to the restoring role. A NetBox of the same version or newer then runs its migrations on start. The dump holds everything NetBox keeps in Postgres, including the API token hashes, so treat the plaintext like a secret and delete it afterwards. Uploaded media (image attachments) is on the PVC, which Volsync backs up.
+
+Monitoring: a healthchecks.io check (`netbox_export_ping_url` in Doppler `HEALTHCHECKS`; period 1 day, grace 2h; Discord only) pings at start, success and failure.
+
+## MACs from a router lease export
+
+`task netbox:import-macs FILE=<lease export>` previews; add `APPLY=true` to write. FILE is a MikroTik `/ip dhcp-server lease export terse` (plain `export` also works; `print detail` is refused), kept local: never commit, paste or print it.
+
+- **Matching:** each lease is matched to the NetBox IP with that address, then to the interface the IP is on (device or VM).
+- **What it writes:** the MAC is created on that interface and made its primary, only when the interface has no primary MAC and the MAC isn't already in NetBox. It never replaces, moves or deletes, and tags what it creates `mac-import`.
+- **Skipped:** an interface that leases with different MACs point at (e.g. a stale lease for an alias address) is skipped for a hand fix.
+- **Not in NetBox:** leases with no NetBox IP are listed by address and comment.
+- **Output:** names, addresses and counts only, never a MAC.
