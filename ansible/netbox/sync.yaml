@@ -1,0 +1,363 @@
+---
+# One-way, additive sync of inventory/sites.yaml and hosts.yaml into NetBox.
+# Run it with `task netbox:sync-check` (--check --diff) and `task netbox:sync`.
+#
+# - Creates and updates, never deletes. Everything it manages carries the tag
+#   `inventory-sync`; the last play only warns about tagged objects that are no
+#   longer in the YAML.
+# - Never creates, edits or references MACAddress objects, and never sets
+#   mac_address or primary_mac_address: MACs are entered in the NetBox UI.
+# - NETBOX_TOKEN comes from the environment (Doppler tf-at-home/prd,
+#   NETBOX_WRITE_TOKEN, via the task).
+# - In check mode on a fresh NetBox, objects that depend on ones not yet created
+#   (interfaces of new devices, ...) report errors: run `task netbox:sync` once,
+#   then check mode is a clean diff.
+- name: Sync the inventory into NetBox
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    netbox_url: https://netbox.rtrox.io
+    netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_TOKEN') }}"
+    netbox_conn: &conn
+      netbox_url: "{{ netbox_url }}"
+      netbox_token: "{{ netbox_token }}"
+  tasks:
+    - name: Require the token
+      ansible.builtin.assert:
+        that: netbox_token | length > 0
+        fail_msg: NETBOX_TOKEN is empty (run through task netbox:sync)
+        quiet: true
+
+    - name: Render the desired state
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/inventory_to_netbox.py"
+      register: rendered
+      changed_when: false
+      check_mode: false
+
+    - name: Load the desired state
+      ansible.builtin.set_fact:
+        want: "{{ rendered.stdout | from_json }}"
+        sync_tag: inventory-sync
+
+    - name: Tags
+      netbox.netbox.netbox_tag:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          description: "{{ item.description }}"
+          color: "{{ item.color }}"
+        state: present
+      loop: "{{ want.tags }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: RIRs
+      netbox.netbox.netbox_rir:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          is_private: "{{ item.is_private }}"
+        state: present
+      loop: "{{ want.rirs }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Sites
+      netbox.netbox.netbox_site:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          status: "{{ item.status }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.sites }}"
+      loop_control: { label: "{{ item.slug }}" }
+
+    - name: Aggregates
+      netbox.netbox.netbox_aggregate:
+        <<: *conn
+        data:
+          prefix: "{{ item.prefix }}"
+          rir: "{{ item.rir }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.aggregates }}"
+      loop_control: { label: "{{ item.prefix }}" }
+
+    - name: VLANs
+      netbox.netbox.netbox_vlan:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          vid: "{{ item.vid }}"
+          site: "{{ item.site }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.vlans }}"
+      loop_control: { label: "{{ item.site }}/{{ item.name }}" }
+
+    - name: Prefixes
+      netbox.netbox.netbox_prefix:
+        <<: *conn
+        data: >-
+          {{ {'prefix': item.prefix, 'status': item.status,
+              'scope_type': 'dcim.site', 'scope': item.site,
+              'description': item.description, 'tags': item.tags}
+             | combine({'vlan': item.vlan} if item.vlan else {}) }}
+        state: present
+      loop: "{{ want.prefixes }}"
+      loop_control: { label: "{{ item.prefix }}" }
+
+    # No netbox.netbox module for IP ranges: the REST API directly, read first
+    # so a second run changes nothing.
+    - name: Look up IP ranges
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/ipam/ip-ranges/?start_address={{ item.start_address | split('/') | first }}&end_address={{ item.end_address | split('/') | first }}"
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        return_content: true
+      register: ranges_found
+      loop: "{{ want.ip_ranges }}"
+      loop_control: { label: "{{ item.start_address }}" }
+      check_mode: false
+      no_log: true
+
+    - name: Create missing IP ranges
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/ipam/ip-ranges/"
+        method: POST
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        body_format: json
+        body:
+          start_address: "{{ item.item.start_address }}"
+          end_address: "{{ item.item.end_address }}"
+          status: "{{ item.item.status }}"
+          description: "{{ item.item.description }}"
+          tags: "{{ item.item.tag_objects }}"
+        status_code: 201
+      loop: "{{ ranges_found.results }}"
+      loop_control: { label: "{{ item.item.start_address }}" }
+      when: item.json.count == 0
+      no_log: true
+
+    - name: Update drifted IP ranges
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/ipam/ip-ranges/{{ item.json.results[0].id }}/"
+        method: PATCH
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        body_format: json
+        body:
+          status: "{{ item.item.status }}"
+          description: "{{ item.item.description }}"
+          tags: "{{ item.item.tag_objects }}"
+      loop: "{{ ranges_found.results }}"
+      loop_control: { label: "{{ item.item.start_address }}" }
+      when:
+        - item.json.count == 1
+        - item.json.results[0].status.value != item.item.status
+          or item.json.results[0].description != item.item.description
+      no_log: true
+
+    - name: Manufacturers
+      netbox.netbox.netbox_manufacturer:
+        <<: *conn
+        data:
+          {
+            name: "{{ item.name }}",
+            slug: "{{ item.slug }}",
+            tags: "{{ item.tags }}",
+          }
+        state: present
+      loop: "{{ want.manufacturers }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Device types
+      netbox.netbox.netbox_device_type:
+        <<: *conn
+        data:
+          model: "{{ item.model }}"
+          slug: "{{ item.slug }}"
+          manufacturer: "{{ item.manufacturer }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.device_types }}"
+      loop_control: { label: "{{ item.model }}" }
+
+    - name: Device roles
+      netbox.netbox.netbox_device_role:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          slug: "{{ item.slug }}"
+          vm_role: true
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.device_roles }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Cluster types
+      netbox.netbox.netbox_cluster_type:
+        <<: *conn
+        data:
+          {
+            name: "{{ item.name }}",
+            slug: "{{ item.slug }}",
+            tags: "{{ item.tags }}",
+          }
+        state: present
+      loop: "{{ want.cluster_types }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Clusters
+      netbox.netbox.netbox_cluster:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          cluster_type: "{{ item.cluster_type }}"
+          scope_type: dcim.site
+          scope: "{{ item.site }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.clusters }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Devices
+      netbox.netbox.netbox_device:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          device_type: "{{ item.device_type }}"
+          device_role: "{{ item.role }}"
+          site: "{{ item.site }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.devices }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Virtual machines
+      netbox.netbox.netbox_virtual_machine:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          cluster: "{{ item.cluster }}"
+          virtual_machine_role: "{{ item.role }}"
+          site: "{{ item.site }}"
+          status: "{{ item.status }}"
+          description: "{{ item.description }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.virtual_machines }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    # No mac_address or primary_mac_address on purpose.
+    - name: Device interfaces
+      netbox.netbox.netbox_device_interface:
+        <<: *conn
+        data:
+          device: "{{ item.device }}"
+          name: "{{ item.name }}"
+          type: "{{ item.type }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.interfaces }}"
+      loop_control: { label: "{{ item.device }} {{ item.name }}" }
+
+    - name: VM interfaces
+      netbox.netbox.netbox_vm_interface:
+        <<: *conn
+        data:
+          virtual_machine: "{{ item.virtual_machine }}"
+          name: "{{ item.name }}"
+          tags: "{{ item.tags }}"
+        state: present
+      loop: "{{ want.vm_interfaces }}"
+      loop_control: { label: "{{ item.virtual_machine }} {{ item.name }}" }
+
+    - name: IP addresses
+      netbox.netbox.netbox_ip_address:
+        <<: *conn
+        data: >-
+          {{ {'address': item.address, 'status': item.status,
+              'description': item.description, 'tags': item.tags}
+             | combine({'role': item.role} if item.role else {})
+             | combine({'dns_name': item.dns_name} if item.dns_name else {})
+             | combine({'assigned_object': item.interface} if item.interface else {}) }}
+        state: present
+      loop: "{{ want.ip_addresses }}"
+      loop_control: { label: "{{ item.address }}" }
+
+    - name: Primary IPv4 of devices
+      netbox.netbox.netbox_device:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          primary_ip4: "{{ item.address }}"
+        state: present
+      loop: "{{ want.primary_ips | selectattr('kind', 'eq', 'device') | list }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    - name: Primary IPv4 of virtual machines
+      netbox.netbox.netbox_virtual_machine:
+        <<: *conn
+        data:
+          name: "{{ item.name }}"
+          primary_ip4: "{{ item.address }}"
+        state: present
+      loop: "{{ want.primary_ips | selectattr('kind', 'eq', 'virtual_machine') | list }}"
+      loop_control: { label: "{{ item.name }}" }
+
+    # Names only; nothing is deleted.
+    - name: List tagged objects
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/{{ item.path }}/?tag={{ sync_tag }}&limit=0"
+        headers:
+          Authorization: "Token {{ netbox_token }}"
+        return_content: true
+      register: tagged
+      loop:
+        - { path: dcim/sites, kind: sites }
+        - { path: ipam/aggregates, kind: aggregates }
+        - { path: ipam/prefixes, kind: prefixes }
+        - { path: ipam/vlans, kind: vlans }
+        - { path: ipam/ip-ranges, kind: ip_ranges }
+        - { path: dcim/devices, kind: devices }
+        - { path: virtualization/virtual-machines, kind: virtual_machines }
+        - { path: ipam/ip-addresses, kind: ip_addresses }
+      loop_control: { label: "{{ item.kind }}" }
+      check_mode: false
+      no_log: true
+
+    - name: Warn about tagged objects no longer in the YAML
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.item.kind }} no longer in the inventory (delete by hand if
+          intended): {{ stale | join(', ') }}
+      vars:
+        key_of:
+          sites: slug
+          aggregates: prefix
+          prefixes: prefix
+          vlans: name
+          ip_ranges: start_address
+          devices: name
+          virtual_machines: name
+          ip_addresses: address
+        wanted_ids: >-
+          {{ want[item.item.kind] | map(attribute=key_of[item.item.kind]) | list }}
+        have_ids: "{{ item.json.results | map(attribute=key_of[item.item.kind]) | list }}"
+        stale: "{{ have_ids | difference(wanted_ids) }}"
+      loop: "{{ tagged.results }}"
+      loop_control: { label: "{{ item.item.kind }}" }
+      when: stale | length > 0

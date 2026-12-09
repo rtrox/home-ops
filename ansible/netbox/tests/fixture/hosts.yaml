@@ -1,0 +1,51 @@
+---
+all:
+  children:
+    web:
+      hosts:
+        web1:
+          site: one
+          vlan: lan
+          address: 10.0.2.1
+          dns_name: web1.example.org
+          purpose: Web
+          app_address: 10.0.2.2
+          extra_addresses:
+            - { vlan: iot, address: 10.1.0.5 }
+          ansible_host: 10.0.2.1
+    pis:
+      children:
+        web:
+        down:
+    down:
+      hosts:
+        old:
+          site: one
+          vlan: lan
+          address: 10.0.2.9
+    offline:
+      children:
+        down:
+    vms:
+      children:
+        guests:
+    guests:
+      hosts:
+        vm1:
+          site: one
+          vlan: lan
+          address: 10.0.2.20
+          static_network_interface: ens18
+    unmanaged:
+      hosts:
+        thing:
+          site: one
+          vlan: lan
+          address: 10.0.2.30
+        dns-vip:
+          site: one
+          vlan: lan
+          address: 10.0.2.40
+        noaddr:
+          site: one
+          vlan: lan

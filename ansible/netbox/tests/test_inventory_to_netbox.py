@@ -1,0 +1,139 @@
+"""Unit tests for inventory_to_netbox.py: `python -m unittest discover -s ansible/netbox/tests`."""
+
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+import inventory_to_netbox as t  # noqa: E402
+
+MAC = re.compile(r"\b[0-9a-f]{2}([:-])[0-9a-f]{2}(\1[0-9a-f]{2}){4}\b", re.I)
+
+
+class Fixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = t.render(HERE / "fixture")
+
+    def by(self, kind, key, val):
+        return next(x for x in self.d[kind] if x[key] == val)
+
+    def test_site_status(self):
+        self.assertEqual(self.by("sites", "slug", "one")["status"], "active")
+        self.assertEqual(self.by("sites", "slug", "apartment")["status"], "active")
+        self.assertEqual(self.by("sites", "slug", "spare")["status"], "planned")
+
+    def test_prefixes(self):
+        p = {x["prefix"]: x for x in self.d["prefixes"]}
+        self.assertEqual(p["10.0.0.0/14"]["status"], "container")
+        self.assertEqual(p["2001:db8::/48"]["status"], "container")
+        self.assertEqual(p["10.0.0.0/16"]["vlan"]["vid"], 10)
+        self.assertEqual(p["10.0.2.0/24"]["vlan"]["name"], "lan")
+        self.assertIn("2001:db8:0:10::/64", p)
+
+    def test_dhcp_and_gateway(self):
+        r = self.d["ip_ranges"][0]
+        self.assertEqual(r["start_address"], "10.0.1.1/16")
+        self.assertIn("dhcp", r["tags"])
+        gw = self.by("ip_addresses", "address", "10.0.0.254/16")
+        self.assertIn("gateway", gw["tags"])
+        self.assertIsNone(gw["role"])
+
+    def test_device(self):
+        dev = self.by("devices", "name", "web1")
+        self.assertEqual(dev["role"], "web")
+        self.assertEqual(dev["status"], "active")
+        ips = {x["address"]: x for x in self.d["ip_addresses"]}
+        self.assertEqual(ips["10.0.2.1/16"]["dns_name"], "web1.example.org")
+        self.assertEqual(
+            ips["10.0.2.1/16"]["interface"], {"name": "eth0", "device": "web1"}
+        )
+        self.assertIn("10.0.2.2/16", ips)
+        self.assertIn("10.1.0.5/16", ips)  # the IoT VLAN's prefix length
+        self.assertIn(
+            {"kind": "device", "name": "web1", "address": "10.0.2.1/16"},
+            self.d["primary_ips"],
+        )
+
+    def test_offline_and_unmanaged(self):
+        self.assertEqual(self.by("devices", "name", "old")["status"], "offline")
+        self.assertEqual(self.by("devices", "name", "old")["role"], "down")
+        self.assertEqual(self.by("devices", "name", "thing")["role"], "unmanaged")
+
+    def test_vm(self):
+        vm = self.by("virtual_machines", "name", "vm1")
+        self.assertEqual(vm["cluster"], "pve")
+        self.assertEqual(vm["role"], "guests")
+        self.assertEqual(self.d["vm_interfaces"][0]["name"], "ens18")
+        self.assertNotIn("vm1", [x["name"] for x in self.d["devices"]])
+
+    def test_vip_and_skips(self):
+        vip = self.by("ip_addresses", "address", "10.0.2.40/16")
+        self.assertEqual(vip["role"], "vip")
+        self.assertIsNone(vip["interface"])
+        names = [x["name"] for x in self.d["devices"]]
+        self.assertNotIn("dns-vip", names)
+        self.assertNotIn("noaddr", names)
+
+    def test_everything_tagged(self):
+        for kind in (
+            "sites",
+            "aggregates",
+            "prefixes",
+            "vlans",
+            "ip_ranges",
+            "devices",
+            "virtual_machines",
+            "ip_addresses",
+            "clusters",
+        ):
+            for o in self.d[kind]:
+                self.assertIn("inventory-sync", o["tags"], kind)
+
+
+class RealInventory(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.d = t.render()
+
+    def test_no_mac_fields_or_values(self):
+        text = json.dumps(self.d)
+        self.assertNotIn("mac_address", text)
+        self.assertFalse(MAC.search(text))
+
+    def test_counts_and_uniqueness(self):
+        d = self.d
+        self.assertEqual(len(d["sites"]), 4)
+        self.assertEqual(
+            {v["name"] for v in d["virtual_machines"]},
+            {"runner.rtrox.io", "dns-a1.rtrox.io", "knot-primary.rtrox.io"},
+        )
+        for kind, key in (
+            ("prefixes", "prefix"),
+            ("ip_addresses", "address"),
+            ("devices", "name"),
+            ("vlans", None),
+        ):
+            ks = [(x["site"], x["vid"]) if key is None else x[key] for x in d[kind]]
+            self.assertEqual(len(ks), len(set(ks)), kind)
+        self.assertEqual(len(d["devices"]), len(d["interfaces"]))
+        self.assertEqual(
+            len(d["primary_ips"]), len(d["devices"]) + len(d["virtual_machines"])
+        )
+
+    def test_known_hosts(self):
+        devs = {x["name"]: x for x in self.d["devices"]}
+        self.assertEqual(devs["avahi.rtrox.io"]["status"], "offline")
+        self.assertEqual(devs["nas.rtrox.io"]["role"], "unmanaged")
+        self.assertEqual(devs["ns1.rtrox.io"]["role"], "dns")
+        self.assertIn("172.21.1.13/16", [x["address"] for x in self.d["ip_addresses"]])
+        vips = [x["address"] for x in self.d["ip_addresses"] if x["role"] == "vip"]
+        self.assertEqual(len(vips), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

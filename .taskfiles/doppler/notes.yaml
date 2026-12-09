@@ -324,6 +324,10 @@ tf-at-home:
     what: "B2 key (application_key_id, application_key) for the Kopia off-site job: list, read, write, no delete; the same in prd, ci and ci-apply"
     written_by: "foundation"
     read_by: "truenas, as TF_VAR_kopia_offsite_b2_key, into KOPIA_OFFSITE"
+  NETBOX_WRITE_TOKEN:
+    what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it"
+    written_by: "by hand (the owner creates the token in the NetBox UI)"
+    read_by: "task netbox:sync and netbox:sync-check, as NETBOX_TOKEN"
   POCKETID_API_TOKEN:
     what: "pocket-id API key, a different one per config; they expire Nov 25, 2027"
     written_by: "by hand (pocket-id admin UI)"

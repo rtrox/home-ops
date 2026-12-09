@@ -84,6 +84,13 @@ repos:
         entry: bash -e .github/scripts/test-tf-ci.sh
         files: ^\.github/scripts/(tf-ci|tf-apply-plan|test-tf-ci)\.sh$
         pass_filenames: false
+      # Unit tests for the inventory-to-NetBox transform (ansible/netbox).
+      - id: test-netbox-transform
+        name: inventory_to_netbox.py unit tests
+        language: system
+        entry: uv run --no-project --with pyyaml==6.0.2 python -m unittest discover -s ansible/netbox/tests
+        files: ^(ansible/netbox/.*\.(py|yaml)|inventory/.*\.yaml)$
+        pass_filenames: false
       # Workflow run: steps are bash -e; a bare `rc=$?` after a command that
       # exits non-zero on purpose (tofu plan -detailed-exitcode) never runs.
       - id: check-workflow-exitcode

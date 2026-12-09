@@ -1,0 +1,54 @@
+---
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+vars:
+  NETBOX_DIR: "{{.ROOT_DIR}}/ansible/netbox"
+  # Laptop-only: CI never reads tf-at-home/prd. The token is a NetBox API token
+  # with write access (see inventory/README.md); it reaches the playbook as
+  # NETBOX_TOKEN.
+  DOPPLER_RUN: doppler run -p tf-at-home -c prd --
+  UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
+  COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
+
+tasks:
+  _preconditions:
+    internal: true
+    preconditions:
+      - sh: which uv
+        msg: "uv not found on PATH (mise install)"
+      - sh: test -n "$(doppler configure get token --plain)"
+        msg: "doppler isn't logged in (run: doppler login)"
+
+  _collections:
+    internal: true
+    dir: "{{.NETBOX_DIR}}"
+    status:
+      - test -d {{.COLLECTIONS}}/ansible_collections/netbox/netbox
+    cmd: "{{.UV_RUN}} ansible-galaxy collection install -r requirements.yaml -p {{.COLLECTIONS}}"
+
+  render:
+    desc: Print the NetBox desired state rendered from inventory/*.yaml (JSON, nothing secret)
+    dir: "{{.NETBOX_DIR}}"
+    cmd: uv run --no-project --with pyyaml==6.0.2 python inventory_to_netbox.py
+
+  test:
+    desc: Unit-test the inventory-to-NetBox transform
+    dir: "{{.ROOT_DIR}}"
+    cmd: uv run --no-project --with pyyaml==6.0.2 python -m unittest discover -s ansible/netbox/tests
+
+  sync-check:
+    desc: Dry-run the inventory sync into NetBox, showing diffs (changes nothing)
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions, _collections]
+    env:
+      ANSIBLE_COLLECTIONS_PATH: "{{.COLLECTIONS}}"
+    cmd: "{{.DOPPLER_RUN}} sh -c 'NETBOX_TOKEN=\"$NETBOX_WRITE_TOKEN\" {{.UV_RUN}} ansible-playbook -i localhost, sync.yaml --check --diff {{.CLI_ARGS}}'"
+
+  sync:
+    desc: Sync inventory/*.yaml into NetBox (creates and updates, never deletes)
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions, _collections]
+    env:
+      ANSIBLE_COLLECTIONS_PATH: "{{.COLLECTIONS}}"
+    cmd: "{{.DOPPLER_RUN}} sh -c 'NETBOX_TOKEN=\"$NETBOX_WRITE_TOKEN\" {{.UV_RUN}} ansible-playbook -i localhost, sync.yaml {{.CLI_ARGS}}'"

@@ -45,3 +45,6 @@ node_modules/
 .venv/
 .pytest_cache/
 __pycache__/
+
+# NetBox sync: Ansible collections installed by task netbox:*
+ansible/netbox/.collections/
