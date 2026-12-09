@@ -51,6 +51,11 @@ tasks:
     preconditions:
       - mise which topf >/dev/null && mise which sops >/dev/null
       - test -f {{.TOPF_CONFIG}}
+      # topf apply prompts for confirmation; with no TTY the prompt gets no
+      # answer, the apply is skipped, and the task still exits 0 (seen Dec
+      # 2026). So without a TTY require CONFIRM=false (or a dry run).
+      - sh: '[ -t 0 ] || [ "{{.CONFIRM}}" = "false" ] || [ "{{.DRY_RUN}}" = "true" ]'
+        msg: "no TTY: topf's confirmation prompt would skip the apply; pass CONFIRM=false"
     cmds:
       - mise exec -- topf --topfconfig {{.TOPF_CONFIG}} apply
         {{ if eq "true" .DRY_RUN }}--dry-run{{ end }}
@@ -66,6 +71,11 @@ tasks:
       - mise which topf >/dev/null && mise which sops >/dev/null && which talosctl
       - test -f {{.TOPF_CONFIG}}
       - test -f "{{.TALOSCONFIG}}"
+      # topf apply prompts for confirmation; with no TTY the prompt gets no
+      # answer, the apply is skipped, and the task still exits 0 (seen Dec
+      # 2026). So without a TTY require CONFIRM=false (or a dry run).
+      - sh: '[ -t 0 ] || [ "{{.CONFIRM}}" = "false" ] || [ "{{.DRY_RUN}}" = "true" ]'
+        msg: "no TTY: topf's confirmation prompt would skip the apply; pass CONFIRM=false"
     cmds:
       - mise exec -- topf --topfconfig {{.TOPF_CONFIG}} --nodes-filter '^{{.NODE}}(\.|$)' apply
         {{ if eq "true" .DRY_RUN }}--dry-run{{ end }}
