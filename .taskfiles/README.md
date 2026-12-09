@@ -128,7 +128,12 @@ task talos:apply-clusterconfig CLUSTER_NAME=mini
 
 # Dry run (exits 2 if any node would change)
 task talos:apply-clusterconfig CLUSTER_NAME=mini DRY_RUN=true
+
+# Non-interactive (agents, scripts)
+task talos:apply-clusterconfig CLUSTER_NAME=mini CONFIRM=false
 ```
+
+Without a terminal, both apply tasks (`apply-clusterconfig` and `apply-node`) refuse to run unless `CONFIRM=false` or `DRY_RUN=true` is set. A change that flaps node networking (e.g. mini's static addresses, `clusters/mini/talos/STATIC-ADDRESSES.md`) must go node by node with `talos:apply-node`, never through this task.
 
 topf applies configs itself and detects nodes in maintenance mode, so no insecure flag is needed for a first bootstrap.
 

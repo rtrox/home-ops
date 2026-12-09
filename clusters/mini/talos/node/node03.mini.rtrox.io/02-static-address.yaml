@@ -1,0 +1,23 @@
+# Static address (#2556): core hosts never depend on DHCP. Pins what DHCP gave
+# this node (address, /16, default route via 172.21.254.1 at metric 1024). The
+# apply still flaps eth2: Talos removes and re-adds the address (DHCP's spec
+# has priority 1024, a static one 0), which flushes every IPv4 route on eth2,
+# Cilium's direct node routes included; see STATIC-ADDRESSES.md. Merges into control-plane/08-interfaces.yaml's
+# entry because the deviceSelector is identical: keep the two in step, or Talos
+# gets a second entry for the same port. MTU stays the driver default (1500);
+# resolvers come from control-plane/03-dns.yaml and NTP from Talos's default,
+# neither from DHCP. Rollout and rollback: clusters/mini/talos/STATIC-ADDRESSES.md.
+# Legacy machine.network form, like 08; the Talos 1.14 network documents are a
+# separate change.
+machine:
+  network:
+    interfaces:
+      - deviceSelector:
+          busPath: "0000:05:00.0"
+        dhcp: false
+        addresses:
+          - 172.21.31.3/16
+        routes:
+          - network: 0.0.0.0/0
+            gateway: 172.21.254.1
+            metric: 1024
