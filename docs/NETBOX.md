@@ -26,6 +26,31 @@ same PR as each migration step.
 - **Core hosts never depend on DHCP:** ns3/ns4, mini's nodes, pve, the NAS and the
   VMs all have static addresses.
 
+## Who owns what (the target model)
+
+**Every field has exactly one writer, and whoever originates an object decides
+which.** Tooling never writes a field it doesn't own: it reports a difference
+instead.
+
+| Object | Originated by | Field owners |
+| --- | --- | --- |
+| Sites, VLANs, subnets, DHCP ranges | The owner, in NetBox | The owner. Routers, Kea and Terraform read them. |
+| VM | Terraform (`proxmox` stack) | **Terraform:** name, vCPUs, memory, disk, image, IP (allocated from NetBox's subnet), MAC (assigned by Proxmox). In NetBox these are tagged `managed-by-terraform`, and a UI edit is reverted on the next apply: change `vms.tf` instead. **The owner, in NetBox:** role (which sets the Ansible groups), tags such as `ansible-managed`, status, config context (host variables). **The fact play:** OS and kernel. |
+| Physical host | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
+| DHCP-only device (IoT, printers) | The owner, in NetBox | **The owner:** everything. **The MAC importer:** fill-only. |
+| DNS records | Derived | The `dns` stack writes them from NetBox's names and IPs. Nothing else does. |
+| Kea reservations, router config | Derived | Their Terraform stacks and Ansible roles, reading NetBox. |
+
+**Enforcement:** each writer has its own NetBox user, with permissions limited
+to what it owns.
+- **Terraform:** changes VMs and their IPs, not roles or config contexts.
+- **The fact play:** changes devices and adds MACs; it can only view IPs.
+- **Importers:** add only.
+- **The owner:** full access.
+
+Tags (`managed-by-terraform`, `inventory-sync`, `mac-import`) show in the UI who
+wrote an object.
+
 ## New physical host (Ansible-managed, e.g. a Pi)
 
 **Today:**
@@ -66,7 +91,7 @@ plugin):
 3. **After it's applied, run `task netbox:sync`.** The VM is created in cluster
    `pve`. Then bootstrap with Ansible as for a physical host.
 
-**Later:** shared facts in NetBox, resource configuration in Terraform.
+**Later:** Terraform originates the VM (see "Who owns what").
 - **The VM's shape stays in `vms.tf`:** vCPUs, memory, disk and image are owned by
   the `proxmox` stack alone.
 - **Terraform asks NetBox for the next free address** in the servers subnet
