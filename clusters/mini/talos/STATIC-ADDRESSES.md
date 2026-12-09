@@ -181,13 +181,19 @@ The order is the owner's choice; this one is a suggestion.
 5. **Apply this node** (with the owner's approval):
 
    ```
-   TOPF_MODE=no-reboot task talos:apply-node CLUSTER_NAME=mini NODE=node03.mini.rtrox.io CONFIRM=false HEALTH=false
+   TOPF_MODE=no-reboot task talos:apply-node CLUSTER_NAME=mini NODE=node03.mini.rtrox.io CONFIRM=false
    ```
 
-   - `HEALTH=false` skips the task's trailing `talosctl health`. It waits for
-     every node to be schedulable, so on the cordoned node it hangs forever
-     (seen in step 2: the apply had finished in about a second). The checks
-     below replace it.
+   - **Step 2 only (the node is cordoned):** add `HEALTH=false`.
+
+     ```
+     TOPF_MODE=no-reboot task talos:apply-node CLUSTER_NAME=mini NODE=node03.mini.rtrox.io CONFIRM=false HEALTH=false
+     ```
+
+     The task's trailing `talosctl health` waits for every node to be
+     schedulable, so on a cordoned node it hangs forever (seen in step 2: the
+     apply had finished in about a second). With health skipped, the checks in
+     steps 6 and 8 are mandatory: they replace it.
    - In step 2, expect the flap described at the top: the address is removed
      and re-added, the routes on eth2 are flushed, Talos restores its own, and
      Cilium's direct node routes must come back.
