@@ -1,0 +1,23 @@
+# Managed by Ansible (roles/static-network). Static IPv4 from the inventory,
+# bound to the NIC by its MAC address and not by interface name.
+[connection]
+id={{ static_network_profile }}
+uuid={{ static_network_uuid }}
+type=ethernet
+autoconnect=true
+autoconnect-priority={{ static_network_priority }}
+
+[ethernet]
+mac-address={{ ansible_facts[static_network_interface].macaddress }}
+
+[ipv4]
+method=manual
+address1={{ static_network_address }}/{{ static_network_prefix }}
+gateway={{ static_network_gateway }}
+ignore-auto-dns=true
+
+[ipv6]
+method=auto
+addr-gen-mode=default
+
+[proxy]
