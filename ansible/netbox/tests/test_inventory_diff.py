@@ -1,0 +1,201 @@
+"""Tests for inventory_diff.py with made-up `ansible-inventory --list` outputs.
+Standard library only; no host or NetBox is touched."""
+
+import copy
+import importlib.util
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+import unittest.mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("inventory_diff", HERE.parent / "inventory_diff.py")
+idiff = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(idiff)
+
+# Shaped like `ansible-inventory --list` of hosts.yaml (group_vars merged in).
+YAML_LIST = {
+    "_meta": {
+        "hostvars": {
+            "ns3.rtrox.io": {
+                "ansible_host": "172.21.99.3", "address": "172.21.99.3", "site": "apartment",
+                "vlan": "trusted", "subnet": "network-services", "keepalived_state": "MASTER",
+                "dns_name": "ns3.rtrox.io", "purpose": "DNS", "ansible_user": "rtrox",
+            },
+            "runner.rtrox.io": {
+                "ansible_host": "172.21.1.30", "address": "172.21.1.30", "site": "apartment",
+                "vlan": "trusted", "subnet": "servers", "dns_name": "runner.rtrox.io",
+            },
+            "node01.mini.rtrox.io": {
+                "address": "172.21.31.1", "site": "apartment", "vlan": "trusted",
+                "subnet": "mini-nodes", "dns_name": "node01.mini.rtrox.io",
+            },
+            "dns-vip-apartment": {"address": "172.21.99.10", "site": "apartment", "vlan": "trusted"},
+        }
+    },
+    "all": {"children": ["ungrouped", "pis", "vms", "unmanaged"]},
+    "pis": {"children": ["dns_apartment_pis"]},
+    "dns_apartment_pis": {"hosts": ["ns3.rtrox.io"]},
+    "vms": {"children": ["runners"]},
+    "runners": {"hosts": ["runner.rtrox.io"]},
+    "unmanaged": {"hosts": ["node01.mini.rtrox.io", "dns-vip-apartment"]},
+}
+
+# The same, as the NetBox plugin would list it (flat groups, netbox_* vars).
+NETBOX_LIST = {
+    "_meta": {
+        "hostvars": {
+            "ns3.rtrox.io": {
+                "ansible_host": "172.21.99.3", "address": "172.21.99.3", "site": "apartment",
+                "vlan": "trusted", "keepalived_state": "MASTER", "dns_name": "ns3.rtrox.io",
+                "netbox_serial": "FAKE-SERIAL", "netbox_tags": ["ansible-managed"],
+            },
+            "runner.rtrox.io": {
+                "ansible_host": "172.21.1.30", "address": "172.21.1.30", "site": "apartment",
+                "dns_name": "runner.rtrox.io",
+            },
+            "node01.mini.rtrox.io": {
+                "ansible_host": "172.21.31.1", "address": "172.21.31.1", "site": "apartment",
+                "subnet": "mini-nodes", "dns_name": "node01.mini.rtrox.io",
+            },
+        }
+    },
+    "all": {"children": ["ungrouped", "dns_apartment_pis", "pis", "runners", "vms", "unmanaged"]},
+    "dns_apartment_pis": {"hosts": ["ns3.rtrox.io"]},
+    "pis": {"hosts": ["ns3.rtrox.io"]},
+    "runners": {"hosts": ["runner.rtrox.io"]},
+    "vms": {"hosts": ["runner.rtrox.io"]},
+    "unmanaged": {"hosts": ["node01.mini.rtrox.io"]},
+}
+
+VIPS = {"dns-vip-apartment"}
+
+
+def run(a, b, expect=VIPS):
+    return idiff.compare(idiff.Inventory(a), idiff.Inventory(b), expect_only_in_a=expect)
+
+
+class InventoryTest(unittest.TestCase):
+    def test_membership_is_transitive(self):
+        inv = idiff.Inventory(YAML_LIST)
+        self.assertEqual(inv.members["pis"], {"ns3.rtrox.io"})
+        self.assertEqual(inv.members["vms"], {"runner.rtrox.io"})
+        self.assertNotIn("all", inv.groups())
+        self.assertEqual(inv.groups_of("ns3.rtrox.io"), {"pis", "dns_apartment_pis"})
+
+    def test_hosts_without_vars_count(self):
+        doc = {"_meta": {"hostvars": {}}, "all": {"children": ["g"]}, "g": {"hosts": ["bare"]}}
+        self.assertEqual(idiff.Inventory(doc).hosts, {"bare"})
+
+    def test_cyclic_children_terminate(self):
+        doc = {"a": {"children": ["b"], "hosts": ["x"]}, "b": {"children": ["a"], "hosts": ["y"]}}
+        self.assertEqual(idiff.Inventory(doc).members["a"], {"x", "y"})
+
+
+class CompareTest(unittest.TestCase):
+    def test_equivalent_inventories_have_no_diff(self):
+        d = run(YAML_LIST, NETBOX_LIST)
+        self.assertEqual(d["only_a"], [])
+        self.assertEqual(d["only_b"], [])
+        self.assertEqual(d["groups"], [])
+        self.assertEqual(d["vars"], [])
+        self.assertEqual(d["expected_only_a"], ["dns-vip-apartment"])
+
+    def test_unconsumed_and_out_of_scope_vars_are_ignored(self):
+        # purpose and ansible_user (YAML only), netbox_* (NetBox only), the
+        # runner's vlan (not in dns_apartment_pis), ns3's subnet (not
+        # mini-nodes) and node01's ansible_host (unmanaged) all differ.
+        self.assertEqual(run(YAML_LIST, NETBOX_LIST)["vars"], [])
+
+    def test_unexpected_vip_is_reported(self):
+        d = run(YAML_LIST, NETBOX_LIST, expect=set())
+        self.assertEqual(d["only_a"], ["dns-vip-apartment"])
+
+    def test_host_only_in_netbox(self):
+        nb = copy.deepcopy(NETBOX_LIST)
+        nb["unmanaged"]["hosts"].append("printer")
+        self.assertEqual(run(YAML_LIST, nb)["only_b"], ["printer"])
+
+    def test_group_difference(self):
+        nb = copy.deepcopy(NETBOX_LIST)
+        nb["pis"]["hosts"] = []
+        nb["offline"] = {"hosts": ["runner.rtrox.io"]}
+        groups = {g["group"]: g for g in run(YAML_LIST, nb)["groups"]}
+        self.assertEqual(groups["pis"]["only_a"], ["ns3.rtrox.io"])
+        self.assertEqual(groups["offline"]["missing_in"], "a")
+        self.assertEqual(groups["offline"]["only_b"], ["runner.rtrox.io"])
+
+    def test_var_differences(self):
+        nb = copy.deepcopy(NETBOX_LIST)
+        hv = nb["_meta"]["hostvars"]
+        del hv["ns3.rtrox.io"]["keepalived_state"]
+        hv["ns3.rtrox.io"]["vlan"] = "iot"
+        del hv["node01.mini.rtrox.io"]["subnet"]
+        hv["runner.rtrox.io"]["ansible_host"] = "172.21.1.31"
+        got = {(d["host"], d["var"]): (d["a"], d["b"]) for d in run(YAML_LIST, nb)["vars"]}
+        self.assertEqual(
+            got,
+            {
+                ("ns3.rtrox.io", "keepalived_state"): ("MASTER", None),
+                ("ns3.rtrox.io", "vlan"): ("trusted", "iot"),
+                ("node01.mini.rtrox.io", "subnet"): ("mini-nodes", None),
+                ("runner.rtrox.io", "ansible_host"): ("172.21.1.30", "172.21.1.31"),
+            },
+        )
+
+    def test_managed_scope_uses_either_side(self):
+        # A host unmanaged in NetBox but managed in hosts.yaml still compares
+        # its ansible_host.
+        nb = copy.deepcopy(NETBOX_LIST)
+        nb["unmanaged"]["hosts"].append("runner.rtrox.io")
+        nb["_meta"]["hostvars"]["runner.rtrox.io"]["ansible_host"] = "1.2.3.4"
+        self.assertIn(
+            ("runner.rtrox.io", "ansible_host"),
+            {(d["host"], d["var"]) for d in run(YAML_LIST, nb)["vars"]},
+        )
+
+    def test_refuses_sensitive_consumed_var(self):
+        a = idiff.Inventory(YAML_LIST)
+        with self.assertRaises(ValueError):
+            idiff.compare(a, a, consumed={"mac_address": "all"})
+
+
+class OutputTest(unittest.TestCase):
+    def test_report_never_prints_sensitive_values(self):
+        y = copy.deepcopy(YAML_LIST)
+        nb = copy.deepcopy(NETBOX_LIST)
+        y["_meta"]["hostvars"]["ns3.rtrox.io"]["vlan_interfaces"] = [
+            {"interface": "eth0", "vlan_id": 200, "mac": "02:00:00:00:00:01"}
+        ]
+        nb["_meta"]["hostvars"]["ns3.rtrox.io"]["vlan_interfaces"] = [
+            {"interface": "eth0", "vlan_id": 300, "serial_no": "FAKE-SERIAL", "api_token": "nope"}
+        ]
+        buf = io.StringIO()
+        found = idiff.report(run(y, nb), "hosts.yaml", "netbox", out=buf)
+        text = buf.getvalue()
+        self.assertTrue(found)
+        self.assertIn("vlan_interfaces", text)
+        self.assertIn("300", text)
+        for secret in ("02:00:00:00:00:01", "FAKE-SERIAL", "nope"):
+            self.assertNotIn(secret, text)
+
+    def test_report_clean(self):
+        buf = io.StringIO()
+        self.assertFalse(idiff.report(run(YAML_LIST, NETBOX_LIST), "hosts.yaml", "netbox", out=buf))
+        self.assertIn("No differences", buf.getvalue())
+
+    def test_main_exit_codes(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = pathlib.Path(d, "a.json"), pathlib.Path(d, "b.json")
+            a.write_text(json.dumps(YAML_LIST))
+            b.write_text(json.dumps(NETBOX_LIST))
+            args = [str(a), str(b), "--expect-only-in-yaml", "dns-vip-apartment"]
+            with unittest.mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(idiff.main(args), 0)
+                self.assertEqual(idiff.main([str(a), str(b)]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

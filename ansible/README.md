@@ -17,7 +17,7 @@ Configuration for the non-Kubernetes machines: the Raspberry Pi / Orange Pi boxe
 
 ## Setup
 
-The hosts live in the committed [`inventory/hosts.yaml`](../inventory/hosts.yaml) (see [inventory/README.md](../inventory/README.md)); `ansible.cfg` points at it. Hosts in its `unmanaged` group need DNS but run no plays, and the plays exclude them. Before running anything you need:
+The hosts live in the committed [`inventory/hosts.yaml`](../inventory/hosts.yaml) (see [inventory/README.md](../inventory/README.md)); `ansible.cfg` points at it. That's the inventory today. An inventory read from NetBox (`netbox/inventory.netbox.yaml`) is being verified with `task netbox:inventory-diff` and isn't used by any play yet (see [docs/NETBOX.md](../docs/NETBOX.md), "Ansible inventory from NetBox"). Hosts in its `unmanaged` group need DNS but run no plays, and the plays exclude them. Before running anything you need:
 
 - **The SSH user** is `rtrox` everywhere (committed in `inventory/group_vars/all.yaml`). The `admin-user` role creates it with a locked password, passwordless sudo and the GitHub keys. On a brand-new host, bootstrap once as its original user: `task ansible:apply HOST=<host> -- -e ansible_user=<user>`.
 

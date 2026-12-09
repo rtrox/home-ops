@@ -1,0 +1,90 @@
+---
+# Ansible's inventory from NetBox (issue #2573, step 4). NOT in use yet:
+# ansible/ansible.cfg and the ansible:* tasks still read inventory/hosts.yaml.
+# `task netbox:inventory-diff` compares the two; see docs/NETBOX.md, "Ansible
+# inventory from NetBox". The file name must end in netbox.yaml for the
+# collection's conventions (the `auto` inventory plugin picks it up by its
+# `plugin:` key).
+#
+# What it produces, so group names and host vars match hosts.yaml:
+#   - every device and VM with a primary IP, except `decommissioning` ones;
+#   - one group per device role slug, for hosts tagged `ansible-managed`;
+#     every untagged host goes in `unmanaged` instead (whatever its role), so a
+#     host only gets plays once the owner tags it;
+#   - `offline`: tagged hosts with status offline; `vms`: VMs in cluster pve;
+#     `pis`: tagged hosts whose role is a Pi role (the same three groups that
+#     are `pis` children in hosts.yaml);
+#   - `ansible_host` and `address` from the primary IPv4 (no prefix length),
+#     `site` from the site slug, `dns_name` from the primary IP's DNS name;
+#   - every other host var from the device's or VM's config context (the
+#     rendered one, local context data included), flattened into host vars.
+#     Host vars win over group_vars, as hosts.yaml's do.
+#   - The plugin's own vars (status, tags, role, serial, custom fields, ...)
+#     are renamed `netbox_*`, so they can't shadow a role or group var (`tags`
+#     is also a reserved name).
+#
+# Token: NETBOX_INVENTORY_TOKEN (Doppler ansible/prd), the view-only
+# `ansible-inventory` NetBox user. v2 tokens (nbt_...) take Bearer, v1 Token.
+#
+# Cache: every NetBox response is kept in ~/.cache/ansible/netbox-inventory
+# for 30 days. With a cache entry present, the plugin answers from it WITHOUT
+# asking NetBox; `--flush-cache` makes it read NetBox and rewrite the cache. A
+# failed read leaves the cache as it was. So: normal runs pass --flush-cache;
+# while NetBox is down, run without it to use the last good copy. Longer than
+# 30 days, use the break-glass export (#2573). The cache holds device JSON
+# (serials and custom fields included; no MACs, no secrets).
+plugin: netbox.netbox.nb_inventory
+api_endpoint: https://netbox.rtrox.io
+validate_certs: true
+token:
+  type: "{{ 'Bearer' if lookup('env', 'NETBOX_INVENTORY_TOKEN').startswith('nbt_') else 'Token' }}"
+  value: "{{ lookup('env', 'NETBOX_INVENTORY_TOKEN') }}"
+timeout: 30
+
+# Plain host vars (no single-element lists), no lookups we don't use.
+plurals: false
+interfaces: false # no interface data, so no MACs
+services: false
+racks: false
+virtual_disks: false
+site_data: false
+prefixes: false
+dns_name: true # fetches the IPs, for the primary IP's dns_name
+config_context: true
+flatten_config_context: true
+
+device_query_filters:
+  - has_primary_ip: "true"
+  - status__n: decommissioning
+vm_query_filters:
+  - has_primary_ip: "true"
+  - status__n: decommissioning
+
+rename_variables:
+  - pattern: "^(status|tags|role|platform|site|tenant|cluster|cluster_group|cluster_type|cluster_device|device_type|manufacturer|serial|asset_tag|custom_fields|local_context_data|config_context|regions|site_groups|locations|disk|memory|vcpus|is_virtual|primary_ip4|primary_ip6|oob_ip|time_zone|utc_offset|facility|services|interfaces|virtual_disks|rack|rack_role|rack_groups)$"
+    repl: 'netbox_\1'
+
+strict: false
+# compose sees the raw NetBox object (primary_ip4, site, tags, role, ...).
+compose:
+  ansible_host: primary_ip4.address.split('/')[0]
+  address: primary_ip4.address.split('/')[0]
+  site: site.slug
+  netbox_ansible_managed: "'ansible-managed' in (tags | map(attribute='slug') | list)"
+
+# Groups see the raw object plus the host vars above.
+leading_separator: false
+keyed_groups:
+  - key: "role.slug if netbox_ansible_managed else 'unmanaged'"
+    prefix: ""
+    separator: ""
+groups:
+  offline: netbox_ansible_managed and status.value == 'offline'
+  vms: is_virtual and (cluster.name | default('')) == 'pve'
+  pis: netbox_ansible_managed and role.slug in ['dns', 'avahi', 'dns_apartment_pis']
+
+cache: true
+cache_plugin: ansible.builtin.jsonfile
+cache_connection: ~/.cache/ansible/netbox-inventory
+cache_prefix: netbox_inventory
+cache_timeout: 2592000 # 30 days

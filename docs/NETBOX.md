@@ -10,7 +10,7 @@ same PR as each migration step.
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` | Terraform stacks, Ansible, `task inventory:check` |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Ansible (`ansible.cfg`), Terraform (`dns`, `proxmox`, ...) |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Ansible (`ansible.cfg`), Terraform (`dns`, `proxmox`, ...). The NetBox inventory is being verified against it ("Ansible inventory from NetBox" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -189,6 +189,141 @@ bump (Renovate) or any change to that file or the OIDC settings:
 2. After the rollout, sign in through pocket-id once, as a member of `admins`,
    and confirm you land as a superuser.
 3. If login fails, sign in with a local admin account and revert.
+
+## Ansible inventory from NetBox
+
+**Status: built, being verified, not in use** (#2573 step 4). `ansible/ansible.cfg`
+and every `task ansible:*` and `task netbox:facts*` still read
+`inventory/hosts.yaml`. The NetBox inventory replaces it only once
+`task netbox:inventory-diff` reports no differences and the switch items below
+are done.
+
+**The config** is `ansible/netbox/inventory.netbox.yaml`
+(`netbox.netbox.nb_inventory`, the collection version pinned in
+`ansible/netbox/requirements.yaml`). It reads <https://netbox.rtrox.io> with
+`NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`, the view-only
+`ansible-inventory` user). What it maps:
+
+| Inventory | From NetBox |
+| --- | --- |
+| Hosts | Every device and VM with a primary IP, except status `decommissioning`. Unmanaged hosts stay in (plays read the NAS's and mini nodes' vars). |
+| Role groups (`dns`, `proxmox`, `runners`, ...) | The role slug, **only for hosts tagged `ansible-managed`**. An untagged host goes in `unmanaged` whatever its role, so a new device gets no plays until it's tagged. |
+| `unmanaged` | Hosts without the `ansible-managed` tag. |
+| `offline` | Tagged hosts with status `offline`. |
+| `vms` | VMs in cluster `pve`. |
+| `pis` | Tagged hosts whose role is `dns`, `avahi` or `dns_apartment_pis`, the same three groups that are `pis` children in hosts.yaml. Not the platform: the fact play sets it only after a host's first run, so a new Pi would miss the bootstrap play. |
+| `ansible_host`, `address` | The primary IPv4, without the prefix length. |
+| `site` | The site slug. |
+| `dns_name` | The primary IP's DNS name. |
+| Everything else host-specific (`keepalived_state`, `vlan`, ...) | The rendered config context (the device's or VM's local context data included), flattened into host vars. Like hosts.yaml's host vars, they win over `group_vars`. |
+| The plugin's own vars | Renamed `netbox_*` (`netbox_tags`, `netbox_status`, `netbox_serial`, ...), so none shadows a role or group var. |
+
+No interface data is read, so the inventory holds no MACs.
+
+**What Ansible reads from the inventory** (the comparer's list; group_vars
+and role defaults stay in git):
+
+| Item | Read by | Today | NetBox |
+| --- | --- | --- | --- |
+| Groups `dns`, `avahi`, `dns_apartment_pis`, `dns_apartment`, `dns_primary`, `runners`, `proxmox` | Play targets; `groups[...]` in knot, blocky group_vars, github-runner, `site.yaml` | hosts.yaml groups | Role slug + `ansible-managed` tag |
+| `pis` | Common play, `upgrade.yaml` | Parent of `dns`, `avahi`, `dns_apartment_pis` | Composed from role + tag |
+| `offline` | Every play excludes it | Child `avahi` | Status `offline` + tag |
+| `vms` | facts play (`groups['vms']`); proxmox stack (reads hosts.yaml itself) | Parent of the VM groups | Cluster `pve` |
+| `unmanaged` | `auto_upgrade_slot` (all minus unmanaged, sorted), knot `knot_mini_nodes`, facts play | hosts.yaml group | No `ansible-managed` tag |
+| `group_names` | `dns_pair_groups` checks in auto-upgrade and `upgrade.yaml` | | Follows the groups |
+| `ansible_host` | Connection; DNS peers in auto-upgrade and `upgrade.yaml`; `dns_apartment` Blocky's Valkey | Per host | Primary IPv4 |
+| `address` | knot (listen, ACLs, NOTIFY list, primary), static-network, blocky group_vars, github-runner, proxmox `/etc/hosts`; read through `hostvars` for **unmanaged** hosts too (`nas.rtrox.io`, the mini nodes) | Per host | Primary IPv4 |
+| `site` | blocky group_vars (same-site peers), static-network, github-runner | Per host | Site slug |
+| `vlan` | static-network (ns3, ns4) | Per host | Config context (ns3, ns4) |
+| `subnet` | knot `knot_mini_nodes`: unmanaged hosts whose subnet is `mini-nodes` | Per host | Config context (node01-03) |
+| `keepalived_state` | keepalived | ns1-ns4 | Config context |
+| `app_address` | github-runner firewall (`nas.rtrox.io`, unmanaged) | nas | Config context |
+| `vlan_interfaces` | vlans role | avahi | Config context |
+| `proxmox_ssh_github_username` | proxmox role | pve | Config context |
+| `dns_name` | No play; the `dns` and `proxmox` stacks read it from hosts.yaml (step 5) | Per host | The primary IP's DNS name |
+| `purpose`, `moves_to`, `extra_addresses` | No play (Terraform, `inventory:check`, the seed) | Per host | Not in the inventory: description, nothing (NetBox keeps current addresses only), extra IPs |
+
+**Check it:**
+
+```sh
+task netbox:inventory-test   # the config against a fake NetBox, no network
+task netbox:inventory-diff   # NetBox against hosts.yaml; exit 1 on any difference
+```
+
+`inventory-diff` lists both inventories with `ansible-inventory --list` into a
+private temp dir (deleted afterwards), then `ansible/netbox/inventory_diff.py`
+prints hosts that are only in one, group membership differences (transitive),
+and, for each item above, the hosts whose values differ. It never prints a
+var named like a MAC, serial, token, password, secret or key. `dns-vip` and
+`dns-vip-apartment` are expected only in hosts.yaml: they're bare IPs in
+NetBox, and no play reads their vars.
+
+**The cache.** Every NetBox response is cached in
+`~/.cache/ansible/netbox-inventory` for 30 days. While an entry is there, the
+plugin answers from it **without asking NetBox**; `--flush-cache` makes it read
+NetBox and rewrite the cache, and a failed read leaves the last good copy in
+place. So the plan for the switch: `task ansible:*` passes `--flush-cache`;
+while NetBox is down, run without it and the last good inventory is used.
+Older than 30 days, use the break-glass export. `inventory-diff` always
+flushes, so each run also refreshes the cache. The cache holds the devices'
+JSON (serials and custom fields, no MACs or secrets), so the task creates its
+directory mode 700.
+
+### Data to add in NetBox before the diff is empty
+
+Nothing is written by this step. After the seed (`task netbox:sync`), the
+diff should show only the following (a run against a fake NetBox built from
+the seed's own output shows exactly these, and none after them). The owner
+adds them in the UI; it's 9 tags and 12 values, so there is no seeding
+script, and the diff confirms them.
+
+1. **Tag `ansible-managed`** on the hosts plays run on: `ns1.rtrox.io`,
+   `ns2.rtrox.io`, `avahi.rtrox.io` (offline, still managed), `ns3.rtrox.io`,
+   `ns4.rtrox.io`, `pve.rtrox.io` (devices); `runner.rtrox.io`,
+   `dns-a1.rtrox.io`, `knot-primary.rtrox.io` (VMs). Never on the unmanaged
+   hosts.
+2. **Local config context data** (the device or VM page, "Local Config Context
+   Data"; values as in hosts.yaml):
+
+   | Host | Keys |
+   | --- | --- |
+   | `ns1.rtrox.io` | `{"keepalived_state": "MASTER"}` |
+   | `ns2.rtrox.io` | `{"keepalived_state": "BACKUP"}` |
+   | `ns3.rtrox.io` | `{"keepalived_state": "MASTER", "vlan": "trusted"}` |
+   | `ns4.rtrox.io` | `{"keepalived_state": "BACKUP", "vlan": "trusted"}` |
+   | `avahi.rtrox.io` | `{"vlan_interfaces": [{"interface": "eth0", "vlan_id": 200}, {"interface": "eth0", "vlan_id": 300}]}` |
+   | `pve.rtrox.io` | `{"proxmox_ssh_github_username": "rtrox"}` |
+   | `nas.rtrox.io` | `{"app_address": "172.21.1.13"}` |
+   | `node01.mini.rtrox.io`, `node02.mini.rtrox.io`, `node03.mini.rtrox.io` | `{"subnet": "mini-nodes"}` |
+
+3. **Unmanaged hosts stay in the inventory**: the knot role reads the mini
+   nodes' `address` and `subnet`, and github-runner and the proxmox role read
+   `nas.rtrox.io`'s `address` and `app_address`, through `hostvars`. The IoT
+   devices are in `unmanaged` too; no play reads them.
+4. **Anything else the diff shows** is drift between NetBox and hosts.yaml
+   since the seed (a status, a role, a removed host): fix whichever side is
+   wrong.
+
+Later, `vlan` and `subnet` could come from NetBox's IPAM instead of config
+context (static-network reading the IP's prefix and VLAN, the knot role
+picking mini's nodes by a tag), and `proxmox_ssh_github_username` could move to
+`inventory/group_vars/proxmox.yaml`; each is a separate change.
+
+### Before the switch
+
+- **`group_vars` and `inventory_dir`:** Ansible loads `group_vars/` next to
+  the inventory source, and seven lookups in five files read `inventory_dir + '/sites.yaml'`
+  (`group_vars/all.yaml` and the knot, static-network and github-runner roles). With the
+  config in `ansible/netbox/`, neither works. Either the config moves to
+  `inventory/` (both keep working unchanged) or `group_vars` moves and the
+  lookups change.
+- **The `ansible:*` tasks** run the `ansible-playbook` on PATH, which needs the
+  `netbox.netbox` collection and `pytz`; or they move to `NETBOX_UV_RUN` like
+  the `netbox:*` tasks. They also gain `--flush-cache` and a way to run
+  without it while NetBox is down.
+- **`task netbox:facts*`** pass `-i ../../inventory/hosts.yaml` explicitly.
+- **Terraform** reads hosts.yaml itself, not through Ansible; it moves in
+  step 5.
 
 ## Backups and break-glass
 

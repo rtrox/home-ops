@@ -11,6 +11,9 @@ vars:
   # The fact play runs from the laptop like the ansible:* tasks (same inventory);
   # only the facts token is exposed, and only the controller-side NetBox calls use it.
   NETBOX_FACTS_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_FACTS_TOKEN --
+  # The NetBox inventory (inventory.netbox.yaml): the view-only ansible-inventory
+  # user's token, nothing else.
+  NETBOX_INVENTORY_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
   NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
   NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
 
@@ -71,6 +74,36 @@ tasks:
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
     cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i ../../inventory/hosts.yaml facts.yaml {{.CLI_ARGS}}"
+
+  inventory-test:
+    desc: Run inventory.netbox.yaml through the real nb_inventory plugin against a fake NetBox (no network)
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_collections]
+    env:
+      ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
+    cmd: "{{.NETBOX_UV_RUN}} python -m unittest -v tests/test_inventory_netbox_config.py"
+
+  inventory-diff:
+    desc: Compare the NetBox inventory with inventory/hosts.yaml (hosts, groups, the host vars Ansible reads); exits 1 on any difference
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions, _collections]
+    env:
+      ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
+      # A NetBox failure must fail the task, not leave an empty inventory.
+      ANSIBLE_INVENTORY_UNPARSED_FAILED: "true"
+    # Both listings go to a private temp dir (they hold serials) and are
+    # deleted; only the comparer's report is printed. --flush-cache: always read
+    # NetBox (this also refreshes the fallback cache). The VIPs are bare IPs in
+    # NetBox, and no play reads their vars.
+    cmd: |
+      set -euo pipefail
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      install -d -m 700 "$HOME/.cache/ansible/netbox-inventory"
+      {{.NETBOX_UV_RUN}} ansible-inventory -i ../../inventory/hosts.yaml --list --output "$tmp/yaml.json"
+      {{.NETBOX_INVENTORY_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-inventory -i inventory.netbox.yaml --list --flush-cache --output "$tmp/netbox.json"
+      python3 -I inventory_diff.py "$tmp/yaml.json" "$tmp/netbox.json" \
+        --expect-only-in-yaml dns-vip --expect-only-in-yaml dns-vip-apartment
 
   import-macs:
     desc: Fill empty interface MACs from a MikroTik lease export [FILE=required, absolute path outside the repo; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs
