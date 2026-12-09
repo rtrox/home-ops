@@ -8,9 +8,11 @@
     daemon_reload: true
   when: not (ansible_check_mode and knot_install is changed)
 
-# Re-reads the zone file and applies the difference (zonefile-load:
-# difference-no-serial), so a change to SOA or NS needs no restart.
-- name: reload knot zone
-  ansible.builtin.command: "knotc zone-reload {{ knot_zone }}"
+# Re-reads every zone's file and applies the difference (zonefile-load:
+# difference-no-serial), so a change to SOA or NS needs no restart. No zone
+# argument: all of them (rtrox.io and the reverse zones). A new zone comes in
+# with the config change's restart, which runs first.
+- name: reload knot zones
+  ansible.builtin.command: knotc zone-reload
   changed_when: true
   when: knot_mode == 'primary'

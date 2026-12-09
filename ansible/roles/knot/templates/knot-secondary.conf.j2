@@ -35,8 +35,12 @@ acl:
     key: transfer
     action: notify
 
+# knot_secondary_zones: rtrox.io, plus the apartment's reverse zones on the
+# apartment's secondaries. All transfer from the same primary with the same
+# key, and the notify ACL covers them all.
 zone:
-  - domain: {{ knot_zone }}
+{% for z in knot_secondary_zones %}
+  - domain: {{ z }}
     master: primary
     acl: [notify-from-primary]
     # No zone file at all: nothing is loaded from or written to one (flash
@@ -49,3 +53,4 @@ zone:
     journal-content: all
     journal-max-usage: {{ knot_secondary_journal_max_usage }}
     # Unsigned: the primary's zone isn't DNSSEC-signed, and neither is this copy.
+{% endfor %}

@@ -663,7 +663,7 @@ The Environment secrets are written last, once the service token exists.
 
 The internal zone `rtrox.io` is served by a hidden Knot primary on a Proxmox VM
 (`knot-primary.rtrox.io`, 172.21.99.5), configured by an Ansible Knot role.
-foundation mints four TSIG keys (HMAC-SHA256, 32 random bytes each, from
+foundation mints five TSIG keys (HMAC-SHA256, 32 random bytes each, from
 `random_bytes`) and writes each to the Doppler config its consumer reads. Only
 this stack makes credentials; the `dns` stack (ci-apply), Ansible and the
 cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
@@ -675,6 +675,7 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
 | `transfer` | transfer only | `ansible/prd`: in `KNOT_TSIG` and `KNOT_TRANSFER_TSIG`; `k8s-at-home/min-ci`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini from min-ci; Ansible on dns-a1, ns1, ns2) |
 | `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's CI applies (the laptop only if added to Knot's ACL) |
 | `tf-plan` | query only: a signed query is allowed by ANY ACL entry whose key and address match (Knot skips the action check for queries) and gets NOTAUTH when none does; the provider signs its reads (not AXFR), so `tf-plan` needs its own entry `key: tf-plan, action: query` (from the runner) | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
+| `kea-ddns` | update only: A/AAAA/DHCID/TXT (and ANY deletes) under `apt.rtrox.io`, PTR/DHCID/TXT (and ANY deletes) under the reverse /24s of the apartment's DHCP pools (`update-owner`, `update-type`), from ns3/ns4 | `ansible/prd`: in `KNOT_TSIG` and `KEA_DDNS_TSIG` | Knot (the role on the primary); Kea DHCP-DDNS on ns3/ns4 (a later role, issue #2556) |
 
 - Shapes: `KNOT_TSIG` (`ansible/prd`) is one JSON object keyed by Knot name, each
   `{name, algorithm, secret}`; `EXTERNAL_DNS_TSIG` and `KNOT_TRANSFER_TSIG` (in
@@ -710,6 +711,11 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
   `doppler_secret.tsig_transfer_min_ci` created (`KNOT_TRANSFER_TSIG` in
   `min-ci`). Nothing else changes; the `random_bytes` are untouched. The plan has
   a destroy, so apply it from the laptop only.
+- Adding `kea-ddns` (Dec 2026, issue #2556 section D): 2 to add
+  (`random_bytes.tsig["kea-ddns"]`, `doppler_secret.tsig_kea_ddns_ansible`),
+  1 to change in place (`doppler_secret.tsig_knot`, which gains the fifth key;
+  the other four keys' values are unchanged). Apply it before the Knot primary's
+  next `task ansible:knot-apply`, which requires all five keys.
 - First plan (laptop, `task tf:plan STACK=foundation`) had been only creates,
   16 in all: 4 `random_bytes` and 12 `doppler_secret`. Check that no `ci`
   secret holds the `tf-apply` key.

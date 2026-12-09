@@ -1,12 +1,12 @@
-; Managed by Ansible (roles/knot). The seed of the internal {{ knot_zone }} zone:
+; Managed by Ansible (roles/knot). The seed of the internal {{ knot_zone_file_origin }} zone:
 ; SOA and NS only. Everything else is written over RFC 2136 (the dns stack with
-; tf-apply, external-dns) and lives in Knot's journal. Records of the types in
-; zonefile-skip (knot.conf) are never reverted from this file; other types added
-; over RFC 2136 (NS delegations, HINFO, URI) are removed on a restart, so any
-; delegation belongs here. On every load the SOA and NS here are diffed against
-; the zone; the serial becomes unixtime (serial-policy), so the serial below
+; tf-apply, external-dns, Kea with kea-ddns) and lives in Knot's journal. Records
+; of the types in zonefile-skip (knot.conf) are never reverted from this file; other
+; types added over RFC 2136 (NS delegations, HINFO, URI) are removed on a restart,
+; so any delegation belongs here. On every load the SOA and NS here are diffed
+; against the zone; the serial becomes unixtime (serial-policy), so the serial below
 ; only matters at the very first load.
-$ORIGIN {{ knot_zone }}.
+$ORIGIN {{ knot_zone_file_origin }}.
 $TTL {{ knot_zone_ttl }}
 @ {{ knot_zone_ttl }} SOA {{ knot_zone_mname }} {{ knot_zone_rname }} (
         {{ knot_zone_serial }} ; serial
@@ -15,6 +15,6 @@ $TTL {{ knot_zone_ttl }}
         {{ knot_zone_expire }}    ; expire: 4 weeks, secondaries keep answering if the primary is down
         {{ knot_zone_minimum }}        ; minimum: the negative-caching TTL
 )
-{% for ns in knot_zone_ns %}
+{% for ns in knot_zone_file_ns %}
 @ {{ knot_zone_ttl }} NS {{ ns }}
 {% endfor %}

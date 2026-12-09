@@ -32,17 +32,21 @@ keepalived_vip_address: 172.21.99.10
 valkey_password: "{{ lookup('env', 'VALKEY_APARTMENT_PIS_PASSWORD') }}"
 keepalived_auth_password: "{{ lookup('env', 'KEEPALIVED_APARTMENT_PASSWORD') }}"
 
-# Blocky forwards the internal zone to Knot secondaries, a list per zone: this
+# The zones this host's Knot secondary carries (roles/knot): the internal zone
+# and the apartment's reverse zones (inventory/group_vars/all.yaml). The other
+# Pi carries the same, so it is Blocky's second upstream for all of them.
+knot_secondary_zones: "{{ ['rtrox.io'] + dns_apartment_reverse_zones }}"
+
+# Blocky forwards every zone this host's Knot carries to Knot secondaries: this
 # host's own (loopback) and the other resolver Pi at the same site (a
 # `dns_apartment_pis` member with the same `site`, by its host address), queried
 # in parallel, as at the house (dns.yaml). Never a secondary at another site.
-# Reverse zones are added here later.
-blocky_conditional_mapping:
-  rtrox.io: >-
-    {{ ['127.0.0.1:' ~ (knot_secondary_port | default(8053))]
-    + (groups['dns_apartment_pis'] | map('extract', hostvars)
-    | selectattr('site', 'eq', site)
-    | rejectattr('inventory_hostname', 'eq', inventory_hostname)
-    | map(attribute='address')
-    | map('regex_replace', '$', ':' ~ (knot_secondary_port | default(8053)))
-    | list) }}
+blocky_conditional_mapping: "{{ dict(knot_secondary_zones | product([blocky_knot_upstreams])) }}"
+blocky_knot_upstreams: >-
+  {{ ['127.0.0.1:' ~ (knot_secondary_port | default(8053))]
+  + (groups['dns_apartment_pis'] | map('extract', hostvars)
+  | selectattr('site', 'eq', site)
+  | rejectattr('inventory_hostname', 'eq', inventory_hostname)
+  | map(attribute='address')
+  | map('regex_replace', '$', ':' ~ (knot_secondary_port | default(8053)))
+  | list) }}

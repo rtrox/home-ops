@@ -13,7 +13,7 @@ database:
     journal-db-max-size: {{ knot_journal_db_max_size }}
 
 key:
-{% for name in ['external-dns', 'transfer', 'tf-apply', 'tf-plan'] %}
+{% for name in ['external-dns', 'transfer', 'tf-apply', 'tf-plan', 'kea-ddns'] %}
   - id: {{ name }}
     algorithm: {{ knot_tsig[name].algorithm }}
     secret: "{{ knot_tsig[name].secret }}"
@@ -42,6 +42,42 @@ acl:
     key: transfer
     address: [{{ knot_transfer_addresses | join(', ') }}]
     action: transfer
+{% if knot_reverse_zones | length > 0 %}
+  # The reverse zones go only to the secondaries that carry them (the
+  # apartment's), never the house's.
+  - id: transfer-reverse
+    key: transfer
+    address: [{{ knot_reverse_transfer_addresses | join(', ') }}]
+    action: transfer
+{% endif %}
+{% if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 %}
+  # Kea DHCP-DDNS (ns3, ns4): updates only, and every record in an update must
+  # pass both rules (Knot checks each one in the update section), else the
+  # entry doesn't match and the update is refused. `sub`: strictly below the
+  # names, never the names themselves. ANY: Kea's "delete all RRsets at a name"
+  # when a lease goes away. Its prerequisites are not checked (not in the
+  # update section).
+  - id: kea-ddns-forward
+    key: kea-ddns
+    address: [{{ knot_kea_ddns_addresses | join(', ') }}]
+    action: update
+    update-type: [{{ knot_kea_ddns_forward_types | join(', ') }}]
+    update-owner: name
+    update-owner-match: sub
+    update-owner-name: [{{ knot_kea_ddns_forward_names | join(', ') }}]
+{% if knot_reverse_zones | length > 0 and knot_kea_ddns_reverse_names | length > 0 %}
+  # Only the PTR names of the DHCP pools' /24s (from sites.yaml): a static
+  # host's PTR is the dns stack's.
+  - id: kea-ddns-reverse
+    key: kea-ddns
+    address: [{{ knot_kea_ddns_addresses | join(', ') }}]
+    action: update
+    update-type: [{{ knot_kea_ddns_reverse_types | join(', ') }}]
+    update-owner: name
+    update-owner-match: sub
+    update-owner-name: [{{ knot_kea_ddns_reverse_names | join(', ') }}]
+{% endif %}
+{% endif %}
 {% if knot_notify_remotes | length > 0 %}
 
 remote:
@@ -53,22 +89,36 @@ remote:
 {% endfor %}
 {% endif %}
 
+# rtrox.io first, then the reverse zones (knot_reverse_zones), all set up alike
+# except for their ACLs and NOTIFY lists (a zone NOTIFYs only the remotes that
+# carry it).
 zone:
-  - domain: {{ knot_zone }}
-    file: {{ knot_zone_dir }}/{{ knot_zone }}.zone
-    acl: [external-dns, tf-apply, tf-plan, transfer]
-{% if knot_notify_remotes | length > 0 %}
-    notify: [{{ knot_notify_remotes | map(attribute='id') | join(', ') }}]
+{% for z in [knot_zone] + knot_reverse_zones %}
+{% if z == knot_zone %}
+{%   set acls = ['external-dns', 'tf-apply', 'tf-plan', 'transfer'] + (['kea-ddns-forward'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 else []) %}
+{% else %}
+{%   set acls = ['transfer-reverse'] + (['kea-ddns-reverse'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_reverse_names | length > 0 else []) %}
+{% endif %}
+{% set notify = [] %}
+{% for r in knot_notify_remotes if z in (r.zones | default([knot_zone])) %}
+{%   set _ = notify.append(r.id) %}
+{% endfor %}
+  - domain: {{ z }}
+    file: {{ knot_zone_dir }}/{{ z }}.zone
+    acl: [{{ acls | join(', ') }}]
+{% if notify | length > 0 %}
+    notify: [{{ notify | join(', ') }}]
 {% endif %}
     # The journal is authoritative across restarts: the file is never written
     # (zonefile-sync -1), the journal holds the whole zone, and the file only
     # seeds a cold start and carries SOA + NS.
     zonefile-sync: -1
     journal-content: all
-    journal-max-usage: {{ knot_journal_max_usage }}
+    journal-max-usage: {{ knot_journal_max_usage if z == knot_zone else knot_reverse_journal_max_usage }}
     # On a load the file is diffed against the journal's zone (ignoring the
     # serial), so edits to SOA/NS apply; types in zonefile-skip are left alone.
     zonefile-load: difference-no-serial
     zonefile-skip: [{{ knot_zonefile_skip | join(', ') }}]
     # A rebuilt primary's serial stays ahead of the secondaries'.
     serial-policy: unixtime
+{% endfor %}

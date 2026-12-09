@@ -62,6 +62,7 @@ knot_zone_ns:
 # survive a restart. Types NOT listed that were added over RFC 2136 (NS
 # delegations, HINFO, URI, ...) are reverted to the file on a restart, so
 # delegations belong in the zone file (templates/zone.j2).
+# DHCID: Kea's conflict-resolution records (apt.rtrox.io, the reverse zones).
 knot_zonefile_skip:
   [
     A,
@@ -80,8 +81,12 @@ knot_zonefile_skip:
     DNAME,
     LOC,
     DS,
+    DHCID,
   ]
 knot_journal_max_usage: 64M
+# Each reverse zone's: a few hundred leases at most. All the zones' caps together
+# (64M + 4 x 16M) stay under journal-db-max-size.
+knot_reverse_journal_max_usage: 16M
 # The LMDB map (sparse); well above journal-max-usage.
 knot_journal_db_max_size: 256M
 
@@ -103,7 +108,7 @@ knot_tf_apply_addresses: "{{ knot_runner_addresses }}"
 knot_tf_plan_addresses: "{{ knot_runner_addresses }}"
 # external-dns in mini (RFC 2136 updates and its AXFR listing).
 knot_external_dns_addresses: "{{ knot_mini_nodes }}"
-# Secondaries: dns-a1, ns1, ns2, ns3, ns4 and mini's nodes (the in-cluster
+# Secondaries of rtrox.io: dns-a1, ns1, ns2, ns3, ns4 and mini's nodes (the in-cluster
 # secondary). groups.get, so a missing group adds nothing instead of failing.
 knot_transfer_addresses: >-
   {{ [hostvars['dns-a1.rtrox.io'].address]
@@ -111,19 +116,73 @@ knot_transfer_addresses: >-
   + (groups.get('dns_apartment_pis', []) | map('extract', hostvars, 'address') | list)
   + knot_mini_nodes }}
 
-# Secondaries to NOTIFY after each change, as {id, address, port}: dns-a1, ns1,
-# ns2, ns3 and ns4 from the inventory (port knot_secondary_port: Blocky owns 53 there),
-# and the in-cluster secondary behind its LoadBalancer IP (port 53). Each
-# secondary's notify ACL allows this host's address (the primary's, 172.21.99.5)
-# and the `transfer` key the remotes carry. Without NOTIFY a secondary polls at
-# the SOA refresh (1h). **Rebuilding the primary: set this to [] until the dns
-# stack has re-applied** (the unixtime serial would otherwise let a near-empty
-# zone replace the secondaries' copies).
+# The Ansible secondaries (dns-a1, ns1, ns2, ns3, ns4), in NOTIFY order.
+knot_secondary_hosts: "{{ groups.get('dns_apartment', []) + groups.get('dns', []) + groups.get('dns_apartment_pis', []) }}"
+
+# Secondaries to NOTIFY after each change, as {id, address, port, zones}: dns-a1,
+# ns1, ns2, ns3 and ns4 from the inventory (port knot_secondary_port: Blocky owns
+# 53 there), and the in-cluster secondary behind its LoadBalancer IP (port 53).
+# `zones` is what each carries (its `knot_secondary_zones`; rtrox.io alone when
+# unset); a zone NOTIFYs only the remotes that carry it. Each secondary's notify
+# ACL allows this host's address (the primary's, 172.21.99.5) and the `transfer`
+# key the remotes carry. Without NOTIFY a secondary polls at the SOA refresh
+# (1h). **Rebuilding the primary: set this to [] until the dns stack has
+# re-applied** (the unixtime serial would otherwise let a near-empty zone
+# replace the secondaries' copies).
 knot_notify_remotes: >-
-  {% set r = [] %}{% for h in groups.get('dns_apartment', []) + groups.get('dns', []) + groups.get('dns_apartment_pis', []) %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53}] }}
+  {% set r = [] %}{% for h in knot_secondary_hosts %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port, 'zones': hostvars[h].knot_secondary_zones | default([knot_zone])}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53, 'zones': knot_mini_secondary_zones}] }}
 # The in-cluster secondary's LoadBalancer IP (cluster-apps/mini/network/knot-secondary;
 # inventory/sites.yaml reserved.knot-secondary).
 knot_mini_secondary_address: 172.19.32.203
+# The zones the in-cluster secondary carries: a copy of the zone list in its
+# ExternalSecret (cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml);
+# change both together. Mini is at the apartment, so it carries the reverse zones.
+knot_mini_secondary_zones: "{{ [knot_zone] + knot_reverse_zones }}"
+
+# --- Reverse zones (primary) ---
+# The apartment's reverse zones (inventory/group_vars/all.yaml, from sites.yaml),
+# set up like rtrox.io: journal-backed, a zone file with SOA + NS only, the same
+# serial policy and zonefile-skip. Empty: only rtrox.io.
+knot_reverse_zones: "{{ dns_apartment_reverse_zones | default([]) }}"
+# Their visible name servers: the Ansible secondaries that carry them.
+knot_reverse_zone_ns:
+  - dns-a1.rtrox.io.
+  - ns3.rtrox.io.
+  - ns4.rtrox.io.
+# Who may transfer them: the secondaries whose zone list has them (dns-a1, ns3,
+# ns4), plus mini's nodes when the in-cluster secondary carries them. Never
+# ns1/ns2 (the house). Every carrier takes all the reverse zones or none
+# (primary.yaml checks).
+knot_reverse_transfer_addresses: >-
+  {% set r = [] %}{% for h in knot_secondary_hosts if knot_reverse_zones | length > 0 and knot_reverse_zones[0] in (hostvars[h].knot_secondary_zones | default([knot_zone])) %}{% set _ = r.append(hostvars[h].address) %}{% endfor %}{{ r + (knot_mini_nodes if (knot_reverse_zones | length > 0 and knot_reverse_zones[0] in knot_mini_secondary_zones) else []) }}
+
+# --- Kea DHCP-DDNS (primary; issue #2556 section D) ---
+# The `kea-ddns` key (KNOT_TSIG, from foundation) may only update, only from
+# the Kea hosts (ns3, ns4), and only:
+#   - in rtrox.io: names strictly below apt.rtrox.io (A, AAAA, DHCID, TXT);
+#   - in the reverse zones: names strictly below the /24s of the apartment's
+#     DHCP pools (PTR, DHCID, TXT), never a static host's PTR (those are the
+#     dns stack's).
+# ANY is in both type lists because Kea removes a name with an RFC 2136
+# "delete all RRsets" (class ANY, type ANY; nc_remove.cc in Kea 3.0), and Knot
+# checks update-type against every record in the update section; it can only
+# delete, and only names the owner rule allows. Kea never sends a TXT itself
+# (it uses DHCID); TXT is allowed as decided in issue #2556.
+knot_kea_ddns_addresses: "{{ groups.get('dns_apartment_pis', []) | map('extract', hostvars, 'address') | list }}"
+knot_kea_ddns_forward_names:
+  - "apt.{{ knot_zone }}."
+knot_kea_ddns_forward_types: [A, AAAA, DHCID, TXT, ANY]
+knot_kea_ddns_reverse_types: [PTR, DHCID, TXT, ANY]
+# The site whose DHCP pools (sites.yaml vlans.<v>.dhcp) Kea serves.
+knot_kea_ddns_site: apartment
+knot_kea_ddns_pools: >-
+  {{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[knot_kea_ddns_site].vlans.values()
+  | selectattr('dhcp', 'defined') | map(attribute='dhcp') | list }}
+# Each pool's /24 reverse names, e.g. 172.21.250.2-172.21.252.254 gives
+# 250.21.172.in-addr.arpa., 251.… and 252.…: a whole /24 even where the pool
+# starts or ends inside it (primary.yaml checks each pool stays in one /16).
+knot_kea_ddns_reverse_names: >-
+  {% set r = [] %}{% for p in knot_kea_ddns_pools %}{% set s = p.start.split('.') %}{% set e = p.end.split('.') %}{% for c in range(s[2] | int, (e[2] | int) + 1) %}{% set _ = r.append(c ~ '.' ~ s[1] ~ '.' ~ s[0] ~ '.in-addr.arpa.') %}{% endfor %}{% endfor %}{{ r }}
 
 # --- Secondary mode (dns-a1, ns1, ns2, ns3, ns4) ---
 # Port 53 is Blocky's on all of them, so Knot listens on 8053 (the host's own
@@ -136,6 +195,13 @@ knot_secondary_port: 8053
 knot_secondary_listen:
   - "127.0.0.1@{{ knot_secondary_port }}"
   - "{{ address }}@{{ knot_secondary_port }}"
+# The zones this secondary transfers. rtrox.io everywhere; the apartment's
+# secondaries add the reverse zones in their group_vars (dns_apartment.yaml,
+# dns_apartment_pis.yaml), and the primary reads the same variable to decide
+# whom to NOTIFY and allow to transfer. Every zone here must exist on the
+# primary, or the transfer is refused (rtrox.io keeps working).
+knot_secondary_zones:
+  - "{{ knot_zone }}"
 # The primary, from the inventory.
 knot_primary_address: "{{ hostvars[groups['dns_primary'][0]].address }}"
 # Small: the zone is a few hundred records. The journal is the secondary's only

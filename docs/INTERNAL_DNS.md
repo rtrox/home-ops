@@ -3,8 +3,52 @@
 The internal `rtrox.io` zone has a hidden Knot primary (`knot-primary`,
 172.21.99.5) and six Knot secondaries: dns-a1 (172.21.99.1:8053), ns1 and ns2
 (172.30.99.1/.2:8053), ns3 and ns4 (172.21.99.3/.4:8053), and
-`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page is the
-power-up order after a full power loss.
+`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page lists the
+zones and who writes them, then the power-up order after a full power loss.
+
+## Zones and who serves them
+
+| Zone | Primary | Secondaries | Blocky forwards it on |
+| --- | --- | --- | --- |
+| `rtrox.io` | knot-primary | dns-a1, ns1, ns2, ns3, ns4, mini's `knot-secondary` | dns-a1, dns-a2, ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
+| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | dns-a1, ns3, ns4, mini's `knot-secondary` (the apartment's only) | dns-a1, dns-a2, ns3, ns4 (never ns1/ns2) |
+
+The reverse zones are one per apartment VLAN /16 in `inventory/sites.yaml`
+(`dns_apartment_reverse_zones` in `inventory/group_vars/all.yaml`). They're set
+up like `rtrox.io` on the primary (journal-backed, SOA and NS in the zone file,
+unixtime serial, the same `zonefile-skip`). A secondary carries the zones in its
+`knot_secondary_zones` (group_vars of `dns_apartment` and `dns_apartment_pis`);
+mini's copy lists them in its ExternalSecret. The primary NOTIFYs and allows
+transfers per zone, only to the secondaries that carry it. Blocky's mapping of
+a zone overrides its built-in NXDOMAIN for private reverse zones; until a
+secondary has a reverse zone, PTR lookups in that range answer SERVFAIL there.
+The house's reverse zones come with the move.
+
+## Who writes what
+
+Each name has exactly one writer, enforced by Knot's ACLs (`ansible/roles/knot`)
+where the key allows it:
+
+- **Forward names in `rtrox.io`:**
+  - static names (inventory hosts, the apex, mail and verification records;
+    later NetBox): the `dns` Terraform stack (key `tf-apply`), plus `truenas`
+    (`*.nas`) and `clusters/mini` (`mini.rtrox.io`);
+  - route hostnames, `min-int`/`min-ext` and the `k8s.*` registry TXTs:
+    `external-dns-internal` (key `external-dns`);
+  - dynamic DHCP clients: Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`), only names
+    strictly below `apt.rtrox.io`, types A, AAAA, DHCID, TXT (and its
+    delete-all of a name).
+- **Reverse names (`20-23.172.in-addr.arpa`):**
+  - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
+    `172.2x.250-252.*` today): Kea (key `kea-ddns`), only names below those
+    /24s, types PTR, DHCID, TXT (and its delete-all of a name);
+  - everything else (static hosts: ns3, mini's nodes, the VMs, the NAS): the
+    `dns` stack, a follow-up; until then those PTRs don't exist. The
+    `tf-apply` key has no access to the reverse zones yet.
+
+So the Kea role must never send a reverse update for an address outside the
+pools (a reservation outside them, a static host): Knot refuses it,
+and Kea logs a failed update.
 
 The resolver addresses are hard-coded in several places (Talos, CoreDNS,
 Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving
@@ -131,6 +175,7 @@ kdig @172.30.99.1 -p 8053 rtrox.io SOA    # ns1 (and .2 for ns2)
 kdig @172.21.99.3 -p 8053 rtrox.io SOA    # ns3 (and .4 for ns4)
 kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
 task dns:check-internal-zone              # every name and type of the public zone is present
+kdig @172.21.99.3 -p 8053 21.172.in-addr.arpa SOA   # a reverse zone (dns-a1, ns3, ns4, mini only)
 ```
 
 `task dns:check-internal-zone` checks ns3 and ns4 by default, so it fails

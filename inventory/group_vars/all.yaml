@@ -20,3 +20,13 @@ loki_lan_address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml
 dns_pair_groups:
   - dns
   - dns_apartment_pis
+
+# The apartment's reverse zones in the internal DNS (issue #2556 section D),
+# one per VLAN /16 in sites.yaml (172.20-23/16: 20.172.in-addr.arpa through
+# 23.172.in-addr.arpa). The Knot primary serves them; the apartment's Knot
+# secondaries carry them (dns-a1, ns3 and ns4 through `knot_secondary_zones` in
+# their group_vars, and mini's), and Blocky there forwards them to Knot. Never
+# the house's resolvers (ns1/ns2). The knot role checks that every VLAN is a /16.
+# At the move the house gets its own list; this one retires with the apartment.
+dns_apartment_reverse_zones: >-
+  {% set r = [] %}{% for v in (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.vlans.values() %}{% set o = v.cidr.split('/')[0].split('.') %}{% set _ = r.append(o[1] ~ '.' ~ o[0] ~ '.in-addr.arpa') %}{% endfor %}{{ r }}
