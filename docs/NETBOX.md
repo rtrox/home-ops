@@ -12,7 +12,7 @@ same PR as each migration step.
 | Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` | Terraform stacks, Ansible, `task inventory:check` |
 | Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Ansible (`ansible.cfg`), Terraform (`dns`, `proxmox`, ...) |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
-| Hardware facts (serial, model, OS) | NetBox, filled by tooling (later) | People |
+| Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
 | Resource configuration (VM shape, buckets, tokens, DNS settings) | The Terraform stack that manages it | That stack only |
 
@@ -67,22 +67,26 @@ wrote an object.
    `task netbox:sync-check`). It creates the device, its `eth0` interface and its
    IP.
 4. **Add its MAC in NetBox:** on the interface, add a MAC address and make it
-   primary. Or let `task netbox:import-macs` (below) or the Ansible fact play
-   (later) fill it in.
+   primary. Or let `task netbox:import-macs` (below) or the fact play
+   (step 6) fill it in.
 5. **Build the host** with a static address. On Raspberry Pi OS the
    `static-network` role does it, but today only the `dns_apartment_pis` play
    (`ansible/site.yaml`) includes it, so add the role to the new host's play.
    Then bootstrap once:
    `task ansible:apply HOST=<host> -- -e ansible_user=<its original user>`, then
    normal applies (`task ansible:check` first).
+6. **Record its facts:** `task netbox:facts-check`, then `task netbox:facts`
+   (approval prompts; see "The fact play" below). It fills the serial, platform,
+   real device type (replacing the seed's `generic`), OS, kernel, CPU, memory and,
+   if the interface has none, its primary MAC.
 
 **Later** (NetBox is the source of truth, and Ansible uses the NetBox inventory
 plugin):
 1. **Create the device in NetBox:** role, site, status `planned`, interface, IP
    (marked primary), tag `ansible-managed`. `task netbox:new-host` will do this in
    one step, with a preview.
-2. **Bootstrap with Ansible** as above. The fact play fills in the MAC, serial,
-   model and OS.
+2. **Bootstrap with Ansible** as above, then run the fact play
+   (`task netbox:facts`): it fills in the MAC, serial, model and OS.
 3. **Set the status to `active`** once the host is in service.
 
 ## New VM (Proxmox)
@@ -94,7 +98,9 @@ plugin):
    `ci-apply-gated`, so the merge waits for the owner's approval in
    `tofu-apply-gated`.
 3. **After it's applied, run `task netbox:sync`.** The VM is created in cluster
-   `pve`. Then bootstrap with Ansible as for a physical host.
+   `pve`. Then bootstrap with Ansible as for a physical host. `task netbox:facts`
+   then records the OS and kernel on the VM (nothing else: its shape and MAC are
+   Terraform's) and reports, by field name, any vCPU or memory difference.
 
 **Later:** Terraform originates the VM (see "Who owns what").
 - **The VM's shape stays in `vms.tf`:** vCPUs, memory, disk and image are owned by
@@ -103,8 +109,8 @@ plugin):
   (`netbox_available_ip_address`), so an address can't be claimed twice.
 - **Terraform registers the VM in NetBox,** so NetBox shows it, while Terraform
   stays the owner of its shape.
-- **The fact play reports any difference** between NetBox and the running VM. It
-  never overwrites.
+- **The fact play reports any difference** between NetBox and the running VM
+  (vCPUs, memory). It never overwrites.
 
 ## A device that only needs a DHCP reservation (IoT, printers, cameras)
 
@@ -129,7 +135,31 @@ no longer needs a lease. The house router's leases move the same way.
 Edit the MAC in the NetBox UI: open the interface, then its MAC address. None of
 the tooling ever replaces a MAC. The importer and the fact play only fill empty
 ones, and the fact play reports a difference instead of overwriting, because the
-MAC drives DHCP reservations.
+MAC drives DHCP reservations. After a swap, the next `task netbox:facts-check`
+prints `MAC differs on <host> <iface>` until you've edited NetBox to match the
+new hardware; fix it in the UI, never by deleting the MAC for the play to refill.
+The play writes no MAC on VMs (Terraform owns those).
+
+## The fact play
+
+`task netbox:facts-check` (`--check --diff`, writes nothing) and `task netbox:facts`
+run `ansible/netbox/facts.yaml` against every host except `offline` and
+`unmanaged`, with the `ansible-facts` token (Doppler `ansible/prd`
+`NETBOX_FACTS_TOKEN`). Hosts only gather facts; the NetBox calls run on the
+laptop. Each host is found by its inventory name, and its own interface by the
+primary IPv4's address, never by interface name.
+
+- **Physical devices:** serial, platform (`debian-13`, `raspios-trixie`; created
+  if missing), device type (only the seed's `generic` is replaced, with the model
+  read from DMI or the Pi's device tree; manufacturer and type are created if
+  missing, a real type is never touched), custom fields `os_version`, `kernel`,
+  `cpu_model`, `memory_mb`, `facts_updated`, and the primary MAC, only if empty.
+- **VMs:** `os_version` and `kernel` (and `facts_updated` if the field exists on
+  VMs). vCPU and memory differences are only reported.
+- **Output** names fields and hosts, never serials or MACs. A second run changes
+  nothing (`facts_updated` moves only when another fact does).
+- **Never written:** names, IPs, roles, site, status, tags (the MAC object is
+  tagged `ansible-managed`), or anything in ipam.
 
 ## Decommissioning a host
 

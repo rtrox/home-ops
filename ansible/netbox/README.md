@@ -17,6 +17,23 @@ task netbox:sync        # creates the missing objects
 
 Files: `inventory_to_netbox.py` (YAML to desired state), `netbox_keys.py` and `filter_plugins/` (what exists, what is missing, the report), `sync.yaml`, `requirements.*` (the pinned collection and Python packages).
 
+## Fact play
+
+`facts.yaml` records what each host observes about itself, with the `ansible-facts` NetBox user (view on the inventory models; change on devices, VMs and interfaces; add on platforms, manufacturers, device types and device-interface MACs; no delete, no ipam writes). Run it from the laptop:
+
+```sh
+task netbox:facts-check   # --check --diff: names the fields it would change per host
+task netbox:facts         # writes them
+```
+
+- **Controller-side writes:** hosts only gather facts (`hardware`, `network`); every NetBox call is `delegate_to: localhost` with `NETBOX_FACTS_TOKEN` (Doppler `ansible/prd`, the only secret the task exposes). The inventory is the same as the `ansible:*` tasks'; hosts in `offline` or `unmanaged` are skipped.
+- **Partial PATCHes:** a GET, then a PATCH of only the fields that differ (`netbox_facts.py` and `filter_plugins/netbox_facts_filter.py` compute it; the netbox.netbox modules send whole objects and replace tag lists, so only `uri` is used). A second run is a no-op.
+- **Physical devices:** `serial` (DMI, or the Pi's device tree), `platform` (created if missing), `device_type` only while it is the seed's `generic` (manufacturer and type created if missing; DMI placeholders like "To Be Filled By O.E.M." are ignored), custom fields `os_version`, `kernel`, `cpu_model`, `memory_mb`, `facts_updated` (stamped only when another fact changed). The primary MAC is set only when the interface holding the primary IP has none (MAC object tagged `ansible-managed`); a different one is reported as `MAC differs on <host> <iface>`, never replaced, and a MAC that exists on another NetBox object is reported and left.
+- **VMs:** `os_version`, `kernel` (and `facts_updated` where the custom field exists on VMs). `vcpus` or `memory` differing from NetBox (memory beyond 15%, since the guest sees a little less) is reported only; no MAC is written.
+- **Matching:** the NetBox object is found by the inventory hostname; the host's interface is the one whose IPv4 equals NetBox's primary IP.
+- **Output safety:** tasks are `no_log` and `diff: false`; the report lines carry host and field names only. A failing NetBox call therefore shows as "censored".
+- **Tests:** `tests/test_netbox_facts.py` (part of `task netbox:test`).
+
 ## Backup and restore
 
 The `network/netbox-export` CronJob (`cluster-apps/mini/network/netbox-export`, 09:30 UTC daily) is the standalone, off-site copy of NetBox. It sits on top of CNPG's whole-cluster Barman backups and the media PVC's Volsync. Each run writes to `nas.rtrox.io:/mnt/rusty/backups/netbox/<YYYY-MM-DD>/` and to B2 (`netbox/<YYYY-MM-DD>/` in `k8s-mini-rtrox-io-secrets-backup`, Object Lock compliance 90 days):
