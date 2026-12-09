@@ -42,7 +42,10 @@ instead.
 | Kea reservations, router config | Derived | Their Terraform stacks and Ansible roles, reading NetBox. |
 
 **Enforcement:** each writer has its own NetBox user, with permissions limited
-to what it owns.
+to what it owns. The `netbox` stack (`terraform/stacks/netbox`, laptop-only)
+creates the users, groups, object permissions and API tokens, the tags and the
+fact play's custom fields, and writes each token to Doppler; change a writer's
+permissions there, not in the UI.
 - **Terraform:** changes VMs and their IPs, not roles or config contexts.
 - **The fact play:** changes devices and adds MACs; it can only view IPs.
 - **Importers:** add only.
