@@ -154,5 +154,21 @@ class VmPatch(unittest.TestCase):
         self.assertEqual(nf.vm_differences({"vcpus": "2.00", "memory": 16384}, obs), ["vcpus", "memory"])
 
 
+
+
+class BoardMakerTests(unittest.TestCase):
+    def test_known_board_lines_map_to_their_maker(self):
+        cases = {
+            "Orange Pi 5 Pro": "Orange Pi",
+            "Raspberry Pi 4 Model B Rev 1.5": "Raspberry Pi",
+            "Radxa ROCK 5B": "Radxa",
+            "Unknown Board X": "Unknown",
+        }
+        for model, maker in cases.items():
+            got = nf._device_type({}, {"model": model})
+            self.assertEqual(got[0], maker, model)
+        self.assertEqual(nf._device_type({}, {"model": "Raspberry Pi 4 Model B Rev 1.5"})[1], "Raspberry Pi 4 Model B")
+
+
 if __name__ == "__main__":
     unittest.main()

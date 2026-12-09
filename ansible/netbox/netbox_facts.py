@@ -68,6 +68,19 @@ def _cpu(facts: dict) -> str | None:
     return entries[0]
 
 
+# Single-board computers name themselves by product line in the device tree
+# ("Orange Pi 5 Pro"); map the line to its maker so the manufacturer isn't just
+# the first word. Unknown boards fall back to that first word.
+BOARD_MAKERS = (
+    ("raspberry pi", "Raspberry Pi"),
+    ("orange pi", "Orange Pi"),
+    ("banana pi", "Banana Pi"),
+    ("radxa", "Radxa"),
+    ("nanopi", "FriendlyElec"),
+    ("libre computer", "Libre Computer"),
+)
+
+
 def _device_type(facts: dict, probe: dict) -> tuple[str, str] | None:
     """(manufacturer, model) from DMI, else the Pi/device-tree model."""
     vendor, product = clean(facts.get("system_vendor")), clean(facts.get("product_name"))
@@ -77,8 +90,10 @@ def _device_type(facts: dict, probe: dict) -> tuple[str, str] | None:
         return vendor[:50], product[:100]
     tree = re.sub(r"\s+Rev\s+\S+$", "", clean(probe.get("model")))
     if usable(tree):
-        if tree.lower().startswith("raspberry pi"):
-            return "Raspberry Pi", tree[:100]
+        low = tree.lower()
+        for prefix, maker in BOARD_MAKERS:
+            if low.startswith(prefix):
+                return maker, tree[:100]
         return tree.split(" ")[0][:50], tree[:100]
     return None
 
