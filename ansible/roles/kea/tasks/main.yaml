@@ -1,0 +1,42 @@
+---
+# Kea DHCPv4 + DHCP-DDNS, an HA hot-standby pair (issue #2556 section D). Order
+# matters: every check and the NetBox read come before anything is written, so
+# a failure leaves the running Kea on its last-applied config.
+
+# Read-only, so it runs in --check too, on a fresh host as well.
+- name: Check the inputs (secrets, VLANs, HA peers, DDNS source address)
+  ansible.builtin.import_tasks: preflight.yaml
+
+# Read-only (GETs with a view-only token). Off by default.
+- name: Read the reservations from NetBox
+  ansible.builtin.import_tasks: netbox.yaml
+  when: kea_reservations_from_netbox | bool
+
+# On a fresh host nothing is written in --check (no apt repo), so the pinned
+# version has no candidate and the install and everything after it can't be
+# checked until a real run (as in the knot role).
+- name: Look for the Kea binaries
+  ansible.builtin.stat:
+    path: /usr/sbin/kea-dhcp4
+  register: kea_dhcp4_bin
+  check_mode: false
+
+- name: Work out whether Kea can be checked
+  ansible.builtin.set_fact:
+    kea_unchecked: "{{ ansible_check_mode and not kea_dhcp4_bin.stat.exists }}"
+
+- name: Say what can't be checked yet
+  ansible.builtin.debug:
+    msg: >-
+      Kea isn't installed yet: an apply would install it from ISC's repo; the
+      install and the config can't be checked until then
+  when: kea_unchecked
+
+- name: Install and configure Kea
+  when: not kea_unchecked
+  block:
+    - name: Install Kea
+      ansible.builtin.import_tasks: install.yaml
+
+    - name: Configure Kea
+      ansible.builtin.import_tasks: configure.yaml

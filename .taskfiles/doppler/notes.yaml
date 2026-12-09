@@ -9,7 +9,11 @@ ansible:
   KEA_DDNS_TSIG:
     what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) Kea DHCP-DDNS signs its RFC 2136 updates with: client names under apt.rtrox.io and PTRs in the DHCP pools' reverse /24s only (Knot's ACL); the same key as `kea-ddns` in KNOT_TSIG"
     written_by: "foundation"
-    read_by: "the future Kea role on ns3 and ns4 (issue #2556)"
+    read_by: "the kea role on ns3 and ns4 (kea-dhcp-ddns)"
+  KEA_HA_PASSWORD:
+    what: "Basic-auth password (40 alphanumeric characters, user kea-ha) on Kea's HTTP control sockets on ns3 and ns4, which the HA hot-standby peers use to reach each other"
+    written_by: "dns"
+    read_by: "the kea role (kea-dhcp4 on ns3 and ns4)"
   KEEPALIVED_APARTMENT_PASSWORD:
     what: "keepalived's VRRP password on ns3 and ns4 (8 characters, all VRRP uses)"
     written_by: "dns"

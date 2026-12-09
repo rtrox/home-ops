@@ -122,8 +122,8 @@
 
 # The apartment's resolver Pis (ns3, ns4), the apartment's counterpart to the
 # `dns` play: Valkey, Blocky, keepalived (the VIP 172.21.99.10) and the Knot
-# secondary. No Tailscale. The common `pis` play above gives them the base
-# roles and Docker. Their settings are in
+# secondary, plus Kea (DHCP, passive for now). No Tailscale. The common `pis`
+# play above gives them the base roles and Docker. Their settings are in
 # inventory/group_vars/dns_apartment_pis.yaml.
 - name: Configure the apartment resolver Pis
   hosts: dns_apartment_pis:!offline
@@ -151,6 +151,12 @@
     - role: knot
       vars:
         knot_mode: secondary
+    # Kea DHCPv4 + DHCP-DDNS, HA hot-standby (ns3 primary, ns4 standby). Passive
+    # until a VLAN is listed in kea_serve_vlans (group_vars). Its checks and the
+    # optional NetBox read come before any write, so a failure leaves the
+    # running Kea on its last config. Keys: KEA_HA_PASSWORD, KEA_DDNS_TSIG
+    # (and NETBOX_KEA_TOKEN when reservations are on).
+    - role: kea
 
 # The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the
 # Pis where they apply; the Pi-only ones (journald, armbian, raspberry-pi,

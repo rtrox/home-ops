@@ -1,0 +1,133 @@
+---
+# Reservations from NetBox (kea_reservations_from_netbox): the IPs tagged
+# dhcp-reservation and their interfaces' primary MACs, read with the view-only
+# NETBOX_KEA_TOKEN. Read-only GETs (check_mode: false). Runs before anything
+# is written: if NetBox can't be read the play fails here and Kea keeps its
+# last-applied config. MACs live only in NetBox and on the hosts: every task
+# that holds one is no_log, and errors name addresses and hosts only.
+#
+# Requests use failed_when: false and are checked by the next task, so a
+# failure shows its HTTP status (no_log would hide the whole result).
+
+- name: Check that the NetBox token is there
+  ansible.builtin.assert:
+    that: kea_netbox_token | length > 0
+    fail_msg: "NETBOX_KEA_TOKEN is empty: run through task ansible:* (Doppler ansible/prd, written by the netbox stack)"
+    quiet: true
+  no_log: true
+
+- name: Read the IP addresses tagged {{ kea_netbox_tag }}
+  ansible.builtin.uri:
+    url: "{{ kea_netbox_url }}/api/ipam/ip-addresses/?tag={{ kea_netbox_tag | urlencode }}&limit=1000"
+    headers:
+      Authorization: "Bearer {{ kea_netbox_token }}"
+      Accept: application/json
+    return_content: true
+    timeout: 20
+  register: kea_nb_ips
+  failed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Check that NetBox answered
+  ansible.builtin.assert:
+    that:
+      - kea_nb_ips.status | default(-1) == 200
+      - kea_nb_ips.json.next | default('x') is none
+    fail_msg: >-
+      NetBox didn't return the tagged addresses (HTTP {{ kea_nb_ips.status | default('none') }},
+      or more than one page): nothing was written, Kea keeps its last-applied config
+    quiet: true
+
+- name: Work out which interfaces to read
+  ansible.builtin.set_fact:
+    kea_nb_dcim_ids: >-
+      {{ kea_nb_ips.json.results | selectattr('assigned_object_type', 'eq', 'dcim.interface')
+      | map(attribute='assigned_object_id') | unique | list }}
+    kea_nb_vm_ids: >-
+      {{ kea_nb_ips.json.results | selectattr('assigned_object_type', 'eq', 'virtualization.vminterface')
+      | map(attribute='assigned_object_id') | unique | list }}
+
+# Skipped when empty: an `id` filter with no ids would list every interface.
+- name: Read the device interfaces
+  ansible.builtin.uri:
+    url: "{{ kea_netbox_url }}/api/dcim/interfaces/?{{ kea_nb_dcim_ids | map('regex_replace', '^', 'id=') | join('&') }}&limit=1000"
+    headers:
+      Authorization: "Bearer {{ kea_netbox_token }}"
+      Accept: application/json
+    return_content: true
+    timeout: 20
+  register: kea_nb_dcim
+  failed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when: kea_nb_dcim_ids | length > 0
+
+- name: Read the VM interfaces
+  ansible.builtin.uri:
+    url: "{{ kea_netbox_url }}/api/virtualization/interfaces/?{{ kea_nb_vm_ids | map('regex_replace', '^', 'id=') | join('&') }}&limit=1000"
+    headers:
+      Authorization: "Bearer {{ kea_netbox_token }}"
+      Accept: application/json
+    return_content: true
+    timeout: 20
+  register: kea_nb_vm
+  failed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when: kea_nb_vm_ids | length > 0
+
+- name: Check that NetBox returned the device interfaces
+  ansible.builtin.assert:
+    that: kea_nb_dcim is skipped or (kea_nb_dcim.status | default(-1) == 200 and kea_nb_dcim.json.next | default('x') is none)
+    fail_msg: >-
+      NetBox didn't return the device interfaces (HTTP {{ kea_nb_dcim.status | default('none') }},
+      or more than one page): nothing was written, Kea keeps its last-applied config
+    quiet: true
+
+- name: Check that NetBox returned the VM interfaces
+  ansible.builtin.assert:
+    that: kea_nb_vm is skipped or (kea_nb_vm.status | default(-1) == 200 and kea_nb_vm.json.next | default('x') is none)
+    fail_msg: >-
+      NetBox didn't return the VM interfaces (HTTP {{ kea_nb_vm.status | default('none') }},
+      or more than one page): nothing was written, Kea keeps its last-applied config
+    quiet: true
+
+- name: Join the addresses with their MACs
+  ansible.builtin.set_fact:
+    kea_nb: >-
+      {{ kea_nb_ips.json.results | kea_netbox_reservations(
+         (kea_nb_dcim.json.results if kea_nb_dcim is not skipped else []),
+         (kea_nb_vm.json.results if kea_nb_vm is not skipped else [])) }}
+  no_log: true
+
+# Names and addresses only.
+- name: List the reservation problems
+  ansible.builtin.set_fact:
+    kea_nb_problems: "{{ kea_nb.problems }}"
+
+- name: Check that every tagged address has one interface and one MAC
+  ansible.builtin.assert:
+    that: kea_nb_problems | length == 0
+    fail_msg: "NetBox reservations: {{ kea_nb_problems | join('; ') }}"
+    quiet: true
+
+- name: Check the tagged addresses against the core static hosts
+  ansible.builtin.import_tasks: guard.yaml
+
+- name: Keep the reservations for the config
+  ansible.builtin.set_fact:
+    kea_reservations: "{{ kea_nb.reservations }}"
+  no_log: true
+
+- name: Say how many reservations were read
+  ansible.builtin.debug:
+    msg: >-
+      {{ kea_reservations | length }} address(es) tagged {{ kea_netbox_tag }} in NetBox;
+      only those inside a served VLAN ({{ kea_serve_vlans }}) are rendered

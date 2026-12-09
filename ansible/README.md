@@ -9,8 +9,8 @@ Configuration for the non-Kubernetes machines: the Raspberry Pi / Orange Pi boxe
 | `ns1.rtrox.io`   | 172.30.99.1 | `dns`   | Blocky + keepalived `MASTER`, Tailscale      |
 | `ns2.rtrox.io`   | 172.30.99.2 | `dns`   | Blocky + keepalived `BACKUP`, Tailscale      |
 | `avahi.rtrox.io` | 172.30.99.3 | `avahi` | VLAN interfaces (200, 300) + Avahi reflector |
-| `ns3.rtrox.io`   | 172.21.99.3 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + Valkey + keepalived `MASTER` (VIP 172.21.99.10), Knot secondary |
-| `ns4.rtrox.io`   | 172.21.99.4 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + keepalived `BACKUP`, Knot secondary |
+| `ns3.rtrox.io`   | 172.21.99.3 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + Valkey + keepalived `MASTER` (VIP 172.21.99.10), Knot secondary, Kea HA primary (passive) |
+| `ns4.rtrox.io`   | 172.21.99.4 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + keepalived `BACKUP`, Knot secondary, Kea HA standby (passive) |
 | `dns-a1.rtrox.io` | 172.21.99.1 | `dns_apartment` (in `vms`) | Apartment resolver (Proxmox VM): Blocky + Valkey, no keepalived |
 | `knot-primary.rtrox.io` | 172.21.99.5 | `dns_primary` (in `vms`) | Hidden Knot primary of the internal zone (Proxmox VM): `knot` role (primary mode), no public DNS record |
 | `pve.rtrox.io`   | 172.21.1.21 | `proxmox` | Proxmox VE host, run with `proxmox.yaml` (see [docs/proxmox](../docs/proxmox/README.md)) |
@@ -100,13 +100,7 @@ Keys: `KNOT_TSIG` (Doppler `ansible/prd`, JSON `{<name>: {name, algorithm, secre
 
 Knot checks `update-type` and the owner against every record in an update's update section, so one record outside the rule refuses the whole update. ANY is in both type lists because Kea 3.0 removes a released name with an RFC 2136 "delete all RRsets" (class ANY, type ANY); it can only delete, and only names the owner rule allows.
 
-**For the future Kea role** (notes, nothing implemented):
-
-- Reverse updates only for addresses inside the pools; a reservation or static host outside them must not send one (`ddns-send-updates: false` for it, or forward only), or Knot refuses the update.
-- D2's forward and reverse domains must be the zone apexes (`rtrox.io.`, and `20.172.in-addr.arpa.` to `23.172.in-addr.arpa.`), not `apt.rtrox.io.` or a /24: an update addressed to a name Knot doesn't serve as a zone gets NOTAUTH.
-- Set `ddns-replace-client-name` (or ignore client-supplied FQDNs) and keep hostname sanitising (`hostname-char-set`), so a guest client can't claim a name a trusted device uses.
-- Once the per-site names are fixed (the house gets its own), tighten `knot_kea_ddns_forward_names` from `apt.rtrox.io.` to exactly them (the deny `apt-not-static` uses the same list).
-- The ACL lists ns3's and ns4's own addresses, not the keepalived VIP 172.21.99.10: check live that Kea's DHCP-DDNS updates leave from the host's own address.
+The Kea side of these ACLs (zone apexes as D2's domains, generated names only, DDNS only for pool addresses, updates from the hosts' own addresses) is in the `kea` role: see [Kea DHCP](#kea-dhcp-ns3-ns4). Once the house gets its own per-site names, tighten `knot_kea_ddns_forward_names` from `apt.rtrox.io.` to exactly them (the deny `apt-not-static` uses the same list).
 
 Unsigned queries are answered (normal Knot); there is no host firewall on the VM (the repo has no input-firewall pattern), so reach is limited by the network. NOTIFY: `knot_notify_remotes` lists the six secondaries (dns-a1, ns1, ns2, ns3, ns4 at port 8053, derived from the inventory; mini's at its LoadBalancer IP 172.19.32.203, port 53), each with the zones it carries (its `knot_secondary_zones`; `knot_mini_secondary_zones` for mini's); a zone NOTIFYs only the remotes that carry it. Each remote carries the `transfer` key, and each secondary's notify ACL allows only 172.21.99.5 with that key.
 
@@ -141,6 +135,36 @@ task ansible:apply HOST=dns-a1.rtrox.io
 
 Verify on each secondary: `kdig @<host address> -p 8053 SOA rtrox.io` has the primary's serial (`kdig @172.21.99.5 SOA rtrox.io`); `kdig @<host> -p 8053 AXFR rtrox.io` without a key, or signed with a wrong key, is refused (a secondary has no transfer ACL); after a test change on the primary the serial moves on all of them within seconds (NOTIFY), not an hour. Blackbox probes the six secondaries' SOAs and `KnotSecondarySerialLag` (warning) fires when one trails the primary for 30 minutes.
 
+## Kea DHCP (ns3, ns4)
+
+The `kea` role (last in the `dns_apartment_pis` play, issue #2556 section D) runs Kea 3.0, ISC's long-term release, as native packages from ISC's Cloudsmith repo (key checked by sha256, fingerprint in `defaults/main.yaml`), pinned to `kea_version` with an apt preference (priority 1001). unattended-upgrades never installs from ISC's origin and `task ansible:upgrade` can't move a 1001 pin, so the two HA peers stay on the same version until both are re-applied; no extra hold list is needed. ISC builds 3.0.x for trixie on arm64 and amd64; any other codename or architecture stops the role.
+
+What runs, both units from the packages (`isc-kea-dhcp4-server`, `isc-kea-dhcp-ddns-server`, with a `RestartSec=5s` override):
+
+- **kea-dhcp4**: `raw` sockets bound as `eth0/<host address>`, so it takes broadcasts from the trusted VLAN (its own segment) and unicast from the router's relay for the other VLANs, and never answers twice through the keepalived VIP on the same NIC. Leases in memfile, `/var/lib/kea/kea-leases4.csv` (the only directory Kea 3.0 allows), compacted by kea-lfc hourly. Logs to stdout, so journald (RAM). Hooks `libdhcp_lease_cmds` and `libdhcp_ha`.
+- **HA hot-standby**: ns3 primary, ns4 standby (`kea_ha_primary` in the group_vars), peers by their own addresses, `http://<address>:8000/`. Kea 3.0 deprecates kea-ctrl-agent: each kea-dhcp4 opens its own HTTP control socket on its address with basic auth (`kea-ha` / `KEA_HA_PASSWORD`), and the peers send HA commands there. The HA hook's dedicated listener (`http-dedicated-listener`, 3.0's default) is off because it doesn't check basic auth in 3.0; that also means HA multi-threading (and so Kea's core multi-threading) is off, which a home network's lease rate never notices. Plain HTTP on the trusted VLAN: TLS would need a CA and a certificate per peer. A local unix socket (`/run/kea/kea4-ctrl-socket`) serves checks on the host.
+- **kea-dhcp-ddns (D2)**: takes kea-dhcp4's name changes on 127.0.0.1:53001 and sends them, signed with `kea-ddns` (`KEA_DDNS_TSIG`), to the Knot primary 172.21.99.5:53. Its domains are the zone apexes (`rtrox.io.`, `20.172.in-addr.arpa.` to `23.172.in-addr.arpa.`). Names are always generated (`ddns-replace-client-name: always`): `dhcp-172-23-250-7.apt.rtrox.io`, so no client-supplied name or FQDN is ever used; `hostname-char-set` sanitising stays on in case that changes. DDNS is off globally and per subnet and on per pool, so only pool addresses get updates (a reservation outside a pool gets none; its PTR is the `dns` stack's). D2 has no source-address setting: the play checks that the route to the primary leaves from the host's own address (Knot's ACL lists 172.21.99.3/.4, not the VIP).
+- **Subnets**: one per VLAN named in `kea_serve_vlans` (`inventory/group_vars/dns_apartment_pis.yaml`), from that VLAN in `inventory/sites.yaml`: `cidr`, the `dhcp` pool, `router`, `dns_servers`, `lease_time`. The subnet id is the VLAN id, so it never changes. **Empty by default: passive**, Kea runs and HA pairs up, but with no subnet it answers nobody and can't race the router's DHCP server.
+
+The play checks everything before it writes (also in `--check`): the two secrets, each served VLAN's fields, the HA peers, the route to the primary, and that nothing else holds ports 8000 or 53001. Each config is written only if `kea-dhcp4 -t` / `kea-dhcp-ddns -t` accepts it; they are `0640 _kea:_kea` (the package's statoverride), written `no_log` and with `diff: false`.
+
+**Reservations from NetBox** (`kea_reservations_from_netbox`, off by default): at apply time the controller reads the IP addresses tagged `dhcp-reservation` and their interfaces' primary MACs from `https://netbox.rtrox.io` with the view-only `NETBOX_KEA_TOKEN`. If NetBox can't be read, or a tagged address has no interface or MAC, or two share one, the play fails before writing anything, so Kea keeps its last-applied config (nothing at boot needs NetBox). It also fails if a tagged address belongs to a core static host: an address of a host in `dns`, `dns_apartment`, `dns_apartment_pis`, `vms` or `proxmox`, a VIP (keepalived's and the `unmanaged` VIP entries), a `mini-nodes` subnet or a LoadBalancer pool from sites.yaml; it prints the address and host, never a MAC. Only reservations inside a served VLAN are rendered. MACs exist only in NetBox and on the hosts.
+
+```sh
+task ansible:check HOST=ns4.rtrox.io   # then apply; then ns3
+task ansible:apply HOST=ns4.rtrox.io
+```
+
+**Order**: standby first (ns4), then the primary (ns3), each check then apply, so the primary keeps serving while the standby restarts. Check HA between hosts, on each:
+
+```sh
+echo '{ "command": "status-get" }' | sudo socat - UNIX-CONNECT:/run/kea/kea4-ctrl-socket | python3 -m json.tool
+```
+
+`arguments.high-availability[0].ha-servers`: `local.state` is `hot-standby` on both once paired (`waiting`/`syncing` right after a restart), and `remote.last-state` names the partner's. A `partner-down` or `communication-recovery` that persists means the peers can't reach each other's port 8000 or the passwords differ (both hosts read the same `KEA_HA_PASSWORD`, so re-apply the one that's behind).
+
+**Switching a VLAN on** (one at a time, guest first, then IoT, management, trusted; issue #2556): add it to `kea_serve_vlans`, apply ns4 then ns3, check HA, then on the router point that VLAN's DHCP relay at 172.21.99.3 and 172.21.99.4 and disable the router's own DHCP server for it (keep it configured as the fallback). Trusted needs no relay: Kea is on that segment. Shorten the router's lease time a day ahead so clients move quickly. A VLAN's `dns_servers` in sites.yaml is what Kea hands out.
+
 ## Running
 
 From the repo root, via [Task](../.taskfiles/README.md#ansible-tasks):
@@ -163,7 +187,7 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 1. **All hosts**: `journald`, `armbian`, `raspberry-pi`, `auto-upgrade`, `secure-ssh`, `geerlingguy.docker`, `raspi-monitor`, `node-exporter`, then hostname, UTC timezone and common packages. `dns_apartment_pis` (ns3, ns4: Raspberry Pi 4B on Raspberry Pi OS trixie for now, ns4 later an Orange Pi 5 Max on Armbian with eMMC; children of `pis`) also gets `low-write`, after `node-exporter`.
 2. **`dns`**: `valkey`, `blocky`, `alloy`, `keepalived`, `tailscaled`, `knot` (secondary, last, with `force_handlers`: a Knot failure skips nothing and drops no pending Blocky or keepalived handler).
    dns-a1 (`dns_apartment` play) runs `alloy` too, so its Blocky query log reaches Loki as `{host="dns-a1"}`; its address is in the `loki-lan` Service source ranges.
-3. **`dns_apartment_pis`** (ns3, ns4): `valkey`, `blocky`, `alloy`, `keepalived`, `knot` (secondary, last, with `force_handlers`), like `dns` without `tailscaled`. Settings in `inventory/group_vars/dns_apartment_pis.yaml`: both Blockys use ns3's Valkey, keepalived holds the apartment VIP 172.21.99.10 (IPv4 only), passwords `VALKEY_APARTMENT_PIS_PASSWORD` and `KEEPALIVED_APARTMENT_PASSWORD`. Apply ns3, then ns4.
+3. **`dns_apartment_pis`** (ns3, ns4): `valkey`, `blocky`, `alloy`, `keepalived`, `knot` (secondary, with `force_handlers`), then `kea`; like `dns` without `tailscaled`. Settings in `inventory/group_vars/dns_apartment_pis.yaml`: both Blockys use ns3's Valkey, keepalived holds the apartment VIP 172.21.99.10 (IPv4 only), passwords `VALKEY_APARTMENT_PIS_PASSWORD`, `KEEPALIVED_APARTMENT_PASSWORD` and `KEA_HA_PASSWORD`, plus `KEA_DDNS_TSIG`. Apply one at a time (see [Kea DHCP](#kea-dhcp-ns3-ns4) for the order when Kea's config changes).
 4. **`dns_apartment`** (dns-a1): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `valkey`, `blocky`, `knot` (secondary), then `qemu-guest-agent` and a few packages.
 5. **`dns_primary`** (knot-primary): `admin-user`, `secure-ssh`, `geerlingguy.docker`, `node-exporter`, `knot` (primary mode), then `qemu-guest-agent`.
 6. **`avahi`**: `vlans`, `avahi`.
@@ -185,6 +209,7 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 | `blocky`         | yes            | Blocky DNS container (config: the shared `cluster-apps/components/blocky/00-shared.yaml` plus a per-host file), frees port 53 from systemd-resolved, pins `/etc/resolv.conf`. Syncs its cache and blocking state with the other DNS host through Valkey (optional: DNS keeps working without it) |
 | `alloy`          | yes (`dns`, `dns_apartment`, `dns_apartment_pis`) | Grafana Alloy container that ships the host's journal (in RAM on the Pis, on disk on dns-a1) to Loki on Mini (`loki-lan`, 172.19.32.200), including Blocky's per-query JSON lines as `stream="dns-query"`. Reads the journal from `alloy_journal_dirs` (`/run/log/journal`; dns-a1 also `/var/log/journal`, since it has no `journald` role). Writes nothing to disk: positions on a tmpfs, unsent logs in memory only. In Grafana: `{host="ns1"}` for host logs, `{stream="dns-query"} \| json` for queries |
 | `keepalived`     | yes            | VRRP virtual IP shared between ns1/ns2 (v4 and v6, kept in sync) and between ns3/ns4 (172.21.99.10, v4 only). A host gives up the VIP when its local DNS server stops accepting connections on port 53 (`chk_dns`, ~6s to detect), so the peer takes over; tested at ~5s of VIP downtime when Blocky stops on the holder |
+| `kea`            | `dns_apartment_pis` only | Kea 3.0 DHCPv4 + DHCP-DDNS (native ISC package, pinned), HA hot-standby (ns3 primary, ns4 standby), memfile leases, DDNS into Knot with `kea-ddns`. Passive until a VLAN is in `kea_serve_vlans`. See "Kea DHCP" |
 | `knot`           | yes (`dns_primary`, `dns`, `dns_apartment`, `dns_apartment_pis`) | Knot DNS (native CZ.NIC package, pinned) for the internal zone. `knot_mode: primary` is the hidden primary (TSIG keys from `KNOT_TSIG`, ACLs, journal-backed zone); `secondary` (dns-a1, ns1, ns2, ns3, ns4) transfers it with `KNOT_TRANSFER_TSIG`, on port 8053. See "Knot primary" and "Knot secondaries" |
 | `static-network` | `dns_apartment_pis` only | Writes a NetworkManager keyfile `static-<interface>` (interface: the default-route one; `/etc/NetworkManager/system-connections/`, root 0600, stable UUID, autoconnect priority 100, no interface name, bound to the NIC by `ethernet.mac-address` read from facts at run time and never in the repo or the output, so a rename like eth0 to end0 can't fall back to DHCP) and registers it with `nmcli connection load` (not `community.general.nmcli`, which stores `ifname: '*'` literally and sets no MAC on ethernet) with the host's `address` and its VLAN's `cidr` prefix and `router` from `inventory/sites.yaml`, DHCP's DNS ignored (host resolvers stay the `blocky` role's `resolv.conf`; IPv6 method unchanged, though its stable-privacy addresses change once when the new profile first activates, since they derive from the profile's UUID; nothing pins a v6 address on these hosts). It leaves NetworkManager's in-memory auto-default "Wired connection 1" (a file in `/run`, priority -999, DHCP) alone, and **never activates anything**, so applying over SSH can't drop the link; the static profile wins at the next reboot or `nmcli connection up static-<interface>` (NetworkManager keeps the active connection across a service restart). It refuses to write unless the running address, prefix and default route already equal the inventory's. It first requires the device to be managed and connected, and afterwards checks (read-only) that NetworkManager loaded the profile from `/etc`, with a MAC and no interface name, that NetworkManager lists it as available on the NIC (its MAC matches), and that no other persistent ethernet profile for the interface has priority at or above ours. Revert over SSH: `nmcli connection modify static-<interface> ipv4.method auto ipv4.addresses '' ipv4.gateway ''`, then reboot. Deleting the profile is console-only: after the reboot it is the active connection and the auto-default is gone. Never re-activate the connection on a live keepalived host without restarting keepalived afterwards (NetworkManager can drop the VIP on activation). Reusable: put it in another play's `roles` (the host needs `site`, `vlan` and `address`); `static_network_interface` picks another NIC |
 | `tailscaled`     | yes            | Tailscale daemon container (pinned by digest; Renovate updates it)                                 |
@@ -204,7 +229,9 @@ Secrets are in Doppler `hosts-at-home/prd` (set by hand) and `ansible/prd` (gene
 | `VALKEY_APARTMENT_PASSWORD` (`ansible/prd`) | `valkey`, `blocky` on dns-a1; dns-a2 reads the same value as `BLOCKY_APARTMENT` in `k8s-at-home/min-ci` |
 | `KEEPALIVED_HOUSE_PASSWORD` (`ansible/prd`) | `keepalived` (8 characters: all VRRP uses) |
 | `KNOT_TSIG` (`ansible/prd`) | `knot` (primary); `KNOT_TRANSFER_TSIG` is for the secondary mode, later |
-| `KEA_DDNS_TSIG` (`ansible/prd`, from `foundation`) | the future Kea role on ns3/ns4 (issue #2556): the `kea-ddns` key alone, `{name, algorithm, secret}` |
+| `KEA_DDNS_TSIG` (`ansible/prd`, from `foundation`) | `kea` (kea-dhcp-ddns on ns3/ns4): the `kea-ddns` key alone, `{name, algorithm, secret}` |
+| `KEA_HA_PASSWORD` (`ansible/prd`) | `kea`: basic auth (user `kea-ha`) on kea-dhcp4's HTTP control socket, which the HA peers use |
+| `NETBOX_KEA_TOKEN` (`ansible/prd`, from the `netbox` stack) | `kea`, only with `kea_reservations_from_netbox: true`: view-only, sent as `Authorization: Bearer` |
 | `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ`, `CI_DOPPLER_HOSTS_READ` | `github-runner` |
 
 ## Linting

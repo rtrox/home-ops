@@ -1,0 +1,17 @@
+---
+# The play runs one host at a time (task ansible:* uses --forks 1), so the two
+# HA peers never restart together. A restart re-reads the lease file; HA then
+# re-syncs with the partner.
+- name: restart kea-dhcp-ddns
+  ansible.builtin.systemd:
+    name: "{{ kea_d2_service }}"
+    state: restarted
+    daemon_reload: true
+  when: not (ansible_check_mode and kea_install is changed)
+
+- name: restart kea-dhcp4
+  ansible.builtin.systemd:
+    name: "{{ kea_dhcp4_service }}"
+    state: restarted
+    daemon_reload: true
+  when: not (ansible_check_mode and kea_install is changed)

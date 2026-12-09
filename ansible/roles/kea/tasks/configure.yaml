@@ -1,0 +1,43 @@
+---
+# The subnets, with this run's reservations (none unless
+# kea_reservations_from_netbox). no_log: they hold MACs.
+- name: Render the subnets
+  ansible.builtin.set_fact:
+    kea_subnets: "{{ kea_site_vlans | kea_subnets(kea_serve_vlans, kea_reservations | default([])) }}"
+  no_log: true
+
+# kea-dhcp4 -t checks the whole config (hooks included) before it replaces the
+# live one. no_log: the HA password and any reservation's MAC; diff: false so
+# --check --diff never prints a MAC either. Owner and mode match the package's
+# dpkg-statoverride (_kea:_kea 0640), so an upgrade doesn't flip them back.
+- name: Write the DHCPv4 config
+  ansible.builtin.template:
+    src: kea-dhcp4.conf.j2
+    dest: "{{ kea_conf_dir }}/kea-dhcp4.conf"
+    owner: _kea
+    group: _kea
+    mode: "0640"
+    validate: kea-dhcp4 -t %s
+  no_log: true
+  diff: false
+  notify: restart kea-dhcp4
+
+- name: Write the DHCP-DDNS config
+  ansible.builtin.template:
+    src: kea-dhcp-ddns.conf.j2
+    dest: "{{ kea_conf_dir }}/kea-dhcp-ddns.conf"
+    owner: _kea
+    group: _kea
+    mode: "0640"
+    validate: kea-dhcp-ddns -t %s
+  no_log: true # the TSIG secret
+  notify: restart kea-dhcp-ddns
+
+- name: Enable and start Kea
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: ["{{ kea_d2_service }}", "{{ kea_dhcp4_service }}"]
+  when: not (ansible_check_mode and kea_install is changed)

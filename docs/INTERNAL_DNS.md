@@ -65,9 +65,12 @@ ACLs are in `ansible/roles/knot`):
     (`*.nas`) and `clusters/mini` (`mini.rtrox.io`);
   - route hostnames, `min-int`/`min-ext` and the `k8s.*` registry TXTs:
     `external-dns-internal` (key `external-dns`);
-  - dynamic DHCP clients: Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`), only names
-    strictly below `apt.rtrox.io`, types A, AAAA, DHCID, TXT (and its
-    delete-all of a name).
+  - dynamic DHCP clients: Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`, the
+    `kea` Ansible role, live but passive: it writes only once a VLAN is in
+    `kea_serve_vlans`), only names strictly below `apt.rtrox.io`, types A,
+    AAAA, DHCID, TXT (and its delete-all of a name). Every name is generated,
+    `dhcp-<address>.apt.rtrox.io` (`ddns-replace-client-name: always`), so no
+    client picks its own.
 - **Reverse names (`20-23.172.in-addr.arpa`):**
   - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
     `172.2x.250-252.*` today): Kea (key `kea-ddns`), only names below those
@@ -76,9 +79,10 @@ ACLs are in `ansible/roles/knot`):
     `dns` stack, a follow-up; until then those PTRs don't exist. The
     `tf-apply` key has no access to the reverse zones yet.
 
-So the Kea role must never send a reverse update for an address outside the
-pools (a reservation outside them, a static host): Knot refuses it,
-and Kea logs a failed update. The other way round, `task inventory:check`
+So Kea must never send a reverse update for an address outside the pools (a
+reservation outside them, a static host): Knot would refuse it, and Kea would
+log a failed update. The `kea` role turns DDNS off globally and per subnet and
+on only per pool, so a reservation outside a pool sends no update at all. The other way round, `task inventory:check`
 fails if any inventory or reserved address sits in a /24 that a DHCP pool
 touches, since Kea could write that address's PTR.
 

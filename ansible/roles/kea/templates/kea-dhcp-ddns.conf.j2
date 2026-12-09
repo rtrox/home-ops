@@ -1,0 +1,45 @@
+// Managed by Ansible (roles/kea). Kea {{ kea_version }}. Holds the kea-ddns TSIG
+// secret: never print it.
+{% set server = [{'ip-address': kea_ddns_primary_address, 'port': 53}] %}
+{% set domains = {'forward': [], 'reverse': []} %}
+{% for z in kea_ddns_forward_zones %}
+{%   set _ = domains.forward.append({'name': z, 'key-name': kea_ddns_tsig.name, 'dns-servers': server}) %}
+{% endfor %}
+{% for z in kea_ddns_reverse_zones %}
+{%   set _ = domains.reverse.append({'name': z, 'key-name': kea_ddns_tsig.name, 'dns-servers': server}) %}
+{% endfor %}
+{% set config = {
+  'DhcpDdns': {
+    'ip-address': '127.0.0.1',
+    'port': kea_d2_port,
+    'control-sockets': [{'socket-type': 'unix', 'socket-name': 'kea-ddns-ctrl-socket'}],
+    'tsig-keys': [{
+      'name': kea_ddns_tsig.name,
+      'algorithm': kea_ddns_tsig.algorithm | upper,
+      'secret': kea_ddns_tsig.secret,
+    }],
+    'forward-ddns': {
+      'ddns-domains': domains.forward,
+    },
+    'reverse-ddns': {
+      'ddns-domains': domains.reverse,
+    },
+    'loggers': [{
+      'name': 'kea-dhcp-ddns',
+      'output-options': [{'output': 'stdout', 'pattern': '%-5p [%c/%i.%t] %m\n'}],
+      'severity': kea_log_severity,
+    }],
+  }
+} %}
+{#
+  Notes on the settings (Kea 3.0):
+  - D2 listens for kea-dhcp4's name-change requests on loopback only.
+  - The domains are the zone apexes Knot serves (rtrox.io. and the apartment's
+    reverse zones): Knot answers NOTAUTH to an update addressed to a name it
+    doesn't serve as a zone. Knot's ACL then confines the kea-ddns key to
+    names below apt.rtrox.io and the pools' reverse /24s.
+  - D2 has no source-address setting; the kernel picks this host's own
+    address from the route to the primary (the play checks it, preflight.yaml).
+  - No HTTP control socket: nothing remote needs D2.
+#}
+{{ config | to_nice_json(indent=2) }}

@@ -1,0 +1,51 @@
+---
+# The guard: core static hosts never get a reservation. NetBox doesn't enforce
+# the dhcp-reservation tag, so every tagged address (kea_nb.reservations, from
+# netbox.yaml) is checked against the inventory: core hosts' addresses
+# (kea_core_groups), every VIP (keepalived's addresses and the `unmanaged` VIP
+# entries), mini's nodes (any `mini-nodes` subnet in sites.yaml) and every
+# LoadBalancer pool (live and moves_to). All derived, no literals. The result
+# and the failure name the address, the NetBox host and the reason, never a MAC.
+- name: Find tagged addresses that belong to core static hosts
+  ansible.builtin.set_fact:
+    kea_core_hits: "{{ kea_nb.reservations | kea_core_conflicts(kea_core_addresses, kea_core_networks) }}"
+  vars:
+    kea_sites: "{{ lookup('ansible.builtin.file', kea_sites_file) | from_yaml }}"
+    # Whitespace-trimmed ({%- -%}) so each renders to exactly a list.
+    kea_core_addresses: >-
+      {%- set r = [] -%}
+      {%- for g in kea_core_groups -%}{%- for h in groups.get(g, []) -%}{%- set hv = hostvars[h] -%}
+      {%- for a in [hv.address | default(''), hv.ansible_host | default(''), hv.app_address | default('')]
+                 + (hv.extra_addresses | default([]) | map(attribute='address') | list) -%}
+      {%- if a -%}{%- set _ = r.append({'address': a, 'host': h}) -%}{%- endif -%}
+      {%- endfor -%}{%- endfor -%}{%- endfor -%}
+      {%- for h in groups['all'] -%}{%- set hv = hostvars[h] -%}
+      {%- for a in [hv.keepalived_vip_address | default(''), hv.keepalived_vip_address_v6 | default('')] -%}
+      {%- if a -%}{%- set _ = r.append({'address': a, 'host': 'the VIP of ' ~ h}) -%}{%- endif -%}
+      {%- endfor -%}{%- endfor -%}
+      {%- for h in groups.get('unmanaged', []) -%}{%- set hv = hostvars[h] -%}
+      {%- if (h is search('(^|-)vip(-|$)') or (hv.purpose | default('')) is search('Virtual IP')) and hv.address is defined -%}
+      {%- set _ = r.append({'address': hv.address, 'host': h}) -%}
+      {%- endif -%}{%- endfor -%}
+      {{- r -}}
+    kea_core_networks: >-
+      {%- set r = [] -%}
+      {%- for sname, s in kea_sites.sites.items() -%}
+      {%- for vname, v in (s.vlans | default({})).items() -%}
+      {%- for subname, sub in (v.subnets | default({})).items() if subname == 'mini-nodes' -%}
+      {%- set _ = r.append({'cidr': sub.cidr, 'label': sname ~ ' mini-nodes'}) -%}
+      {%- endfor -%}{%- endfor -%}
+      {%- for pname, p in (s.loadbalancer_pools | default({})).items() -%}
+      {%- for c in [p.cidr | default(''), p.moves_to | default('')] if c -%}
+      {%- set _ = r.append({'cidr': c, 'label': sname ~ ' LoadBalancer pool ' ~ pname}) -%}
+      {%- endfor -%}{%- endfor -%}
+      {%- endfor -%}
+      {{- r -}}
+
+- name: Check that no core static host is tagged for a reservation
+  ansible.builtin.assert:
+    that: kea_core_hits | length == 0
+    fail_msg: >-
+      Tagged {{ kea_netbox_tag }} in NetBox but core static (never DHCP), remove the tag:
+      {% for h in kea_core_hits %}{{ h.address }} ({{ h.host }}: {{ h.reason }}){{ '; ' if not loop.last }}{% endfor %}
+    quiet: true
