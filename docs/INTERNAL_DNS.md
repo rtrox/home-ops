@@ -11,19 +11,19 @@ zones and who writes them, then the power-up order after a full power loss.
 | Zone | Primary | Secondaries | Blocky forwards it on |
 | --- | --- | --- | --- |
 | `rtrox.io` | knot-primary | dns-a1, ns1, ns2, ns3, ns4, mini's `knot-secondary` | dns-a1, dns-a2, ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
-| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | dns-a1, ns3, ns4; mini's `knot-secondary` in a follow-up (the apartment's only) | dns-a1 (to its own Knot only, until mini's has them), ns3, ns4; dns-a2 in the follow-up (never ns1/ns2) |
+| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | dns-a1, ns3, ns4, mini's `knot-secondary` (the apartment's only) | dns-a1, dns-a2, ns3, ns4 (each to the secondaries at its own site; never ns1/ns2) |
 
 The reverse zones are one per apartment VLAN /16 in `inventory/sites.yaml`
 (`dns_apartment_reverse_zones` in `inventory/group_vars/all.yaml`). They're set
 up like `rtrox.io` on the primary (journal-backed, SOA and NS in the zone file,
 unixtime serial, the same `zonefile-skip`). A secondary carries the zones in its
 `knot_secondary_zones` (group_vars of `dns_apartment` and `dns_apartment_pis`);
-mini's copy will list them in its ExternalSecret. That part (mini's zones,
-dns-a2's mapping, dns-a1's second upstream for them, the SOA probes) is a
-follow-up PR that merges after the primary serves the zones. The primary
-NOTIFYs and allows transfers per zone, only to the secondaries that carry it;
-it already counts mini's as one (`knot_mini_secondary_zones`), which is
-harmless until mini asks. Blocky's mapping of
+mini's lists them in its ExternalSecret (and the primary's copy of that list
+is `knot_mini_secondary_zones`). The primary NOTIFYs and allows transfers per
+zone, only to the secondaries that carry it. Blackbox probes
+`21.172.in-addr.arpa`'s SOA on the primary and the four secondaries (standing
+in for all four zones), and `KnotSecondaryReverseSerialLag` fires when one
+trails the primary for 30m. Blocky's mapping of
 a zone overrides its built-in NXDOMAIN for private reverse zones; until a
 secondary has a reverse zone, PTR lookups in that range answer SERVFAIL there.
 The house's reverse zones come with the move.
@@ -179,7 +179,7 @@ kdig @172.30.99.1 -p 8053 rtrox.io SOA    # ns1 (and .2 for ns2)
 kdig @172.21.99.3 -p 8053 rtrox.io SOA    # ns3 (and .4 for ns4)
 kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
 task dns:check-internal-zone              # every name and type of the public zone is present
-kdig @172.21.99.3 -p 8053 21.172.in-addr.arpa SOA   # a reverse zone (dns-a1, ns3, ns4; mini after the follow-up)
+kdig @172.21.99.3 -p 8053 21.172.in-addr.arpa SOA   # a reverse zone (dns-a1, ns3, ns4, mini only)
 ```
 
 `task dns:check-internal-zone` checks ns3 and ns4 by default, so it fails
