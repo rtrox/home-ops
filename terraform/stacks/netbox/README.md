@@ -25,7 +25,7 @@ task tf:apply STACK=netbox -- <same path>
 | User | Permissions | Token written to |
 | --- | --- | --- |
 | `netbox-export` | view on the 15 object types the nightly export reads | `k8s-at-home/min` `NETBOX_EXPORT_TOKEN` |
-| `ansible-facts` | view on dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses; nothing on ipam | `ansible/prd` `NETBOX_FACTS_TOKEN` |
+| `ansible-facts` | view on dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses, platforms, manufacturers and device types; nothing on ipam | `ansible/prd` `NETBOX_FACTS_TOKEN` |
 | `ci-read` | view on dcim, ipam and virtualization models and tags | `tf-at-home/ci` `NETBOX_READ_TOKEN` (nothing reads it yet) |
 
 Each token is a plain string (`nbt_<key>.<secret>`), written once at creation. The
@@ -49,18 +49,12 @@ Credentials: the admin token `NETBOX_WRITE_TOKEN` (`tf-at-home/prd`) as
 1. **The owner's admin token must exist:** `NETBOX_WRITE_TOKEN` in
    `tf-at-home/prd`, a token of a superuser with write access (it creates
    users, permissions and tokens). `TOFU_STATE_PASSPHRASE_LAPTOP` must exist too.
-2. **Look up the ids of the tags that already exist** and fill them in
-   `imports.tf` (`existing_tag_ids`, tag name -> id), or the plan fails on
-   duplicate slugs. In the UI the id is in each tag's URL (Customization > Tags),
-   or:
-
-   ```sh
-   doppler run -p tf-at-home -c prd --only-secrets NETBOX_WRITE_TOKEN -- sh -c 'curl -s -H "Authorization: Bearer $NETBOX_WRITE_TOKEN" https://netbox.rtrox.io/api/extras/tags/ | jq -r ".results[] | \"\(.slug) \(.id)\""'
-   ```
-
-   (Use `Token` instead of `Bearer` if the token is a v1 token.) A tag that
-   isn't listed is simply created. The first plan then shows the tags as imports
-   with in-place updates where the colour or description differs.
+2. **Tag ids: done for the first apply.** `existing_tag_ids` in `imports.tf`
+   already holds the ids of `dhcp`, `gateway`, `inventory-sync` and `mac-import`
+   (read from NetBox); `managed-by-terraform` and `ansible-managed` don't exist
+   and are created. The colours match NetBox's. The descriptions are the
+   scripts' own and weren't compared with NetBox's, so the first plan may show
+   an in-place description change on an imported tag.
 3. **`NETBOX_EXPORT_TOKEN` already exists** in `k8s-at-home/min` (made by hand
    in the UI). The first apply overwrites it with the new token; the export
    keeps working once its ExternalSecret refreshes. Delete the hand-made token

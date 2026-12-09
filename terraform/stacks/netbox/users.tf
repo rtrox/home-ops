@@ -57,10 +57,14 @@ locals {
       actions = ["change"]
       types   = ["dcim.device", "virtualization.virtualmachine", "dcim.interface"]
     }
+    # MACs only on dcim: VM MACs are Terraform-owned (docs/NETBOX.md). The
+    # platform, manufacturer and device type are add-only: the play replaces
+    # the seed's generic device type with the real model and sets the platform
+    # (changing the device itself is the change permission above).
     ansible-facts-add = {
       writer  = "ansible-facts"
       actions = ["add"]
-      types   = ["dcim.macaddress"]
+      types   = ["dcim.macaddress", "dcim.platform", "dcim.manufacturer", "dcim.devicetype"]
     }
     ci-read-view = {
       writer  = "ci-read"
