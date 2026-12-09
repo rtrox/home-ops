@@ -98,6 +98,21 @@ spec:
             validate_answer_rrs:
               fail_if_none_matches_regexp:
                 - ".*\tIN\tSOA\t.*"
+        # One of the apartment's reverse zones (issue #2556), standing in for all
+        # four: they come from the same primary in the same transfers.
+        dns_soa_reverse_apartment:
+          prober: dns
+          timeout: 5s
+          dns:
+            query_name: 21.172.in-addr.arpa
+            query_type: SOA
+            transport_protocol: udp
+            preferred_ip_protocol: ip4
+            valid_rcodes:
+              - NOERROR
+            validate_answer_rrs:
+              fail_if_none_matches_regexp:
+                - ".*\tIN\tSOA\t.*"
     serviceMonitor:
       enabled: true
       selfMonitor:
@@ -133,6 +148,20 @@ spec:
           annotations:
             summary: |-
               The Knot secondary {{ $labels.instance }} is behind the primary's serial for the internal rtrox.io zone
+        # The same check for the apartment's reverse zones (21.172.in-addr.arpa
+        # standing in for 20-23), on the secondaries that carry them. Its own
+        # rule: the rtrox.io rule's scalar() needs exactly one primary series
+        # per zone, and the probes carry no zone label to join on.
+        - alert: KnotSecondaryReverseSerialLag
+          expr: |-
+            scalar(probe_dns_serial{job="probe/observability/dns-knot-primary-reverse"})
+              - probe_dns_serial{job="probe/observability/dns-knot-secondaries-reverse"} > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Knot secondary {{ $labels.instance }} is behind the primary's serial for the apartment's reverse zones
         - alert: BlackboxCertExpiringSoon
           expr: |-
             probe_ssl_earliest_cert_expiry - time() < 14 * 86400
