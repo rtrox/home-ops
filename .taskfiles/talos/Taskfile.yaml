@@ -63,7 +63,7 @@ tasks:
         {{ if eq "false" .CONFIRM }}--confirm=false{{ end }}
 
   apply-node:
-    desc: Apply topf config to a single node [NODE=required, e.g. node01; CONFIRM=false skips the prompt]
+    desc: Apply topf config to a single node [NODE=required, e.g. node01; CONFIRM=false skips the prompt; HEALTH=false skips the trailing health check]
     requires:
       vars:
         - *requires-cluster-name
@@ -82,7 +82,11 @@ tasks:
         {{ if and (ne "false" .CONFIRM) (ne "true" .DRY_RUN) }}[ -t 0 ] || { echo "no TTY: topf's confirmation prompt would skip the apply; pass CONFIRM=false (or DRY_RUN=true)" >&2; exit 1; }; {{ end }}mise exec -- topf --topfconfig {{.TOPF_CONFIG}} --nodes-filter '^{{.NODE}}(\.|$)' apply
         {{ if eq "true" .DRY_RUN }}--dry-run{{ end }}
         {{ if eq "false" .CONFIRM }}--confirm=false{{ end }}
-      - talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} health
+      # `talosctl health` waits for every node to be schedulable, so it hangs
+      # on a node cordoned for the apply (STATIC-ADDRESSES.md). HEALTH=false
+      # skips it; check the node yourself, then uncordon.
+      - cmd: talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} health
+        if: '[ "{{.HEALTH}}" != "false" ]'
 
   upgrade-node:
     desc: Break-glass Talos upgrade of one node [NODE=required]; normally tuppr does this
