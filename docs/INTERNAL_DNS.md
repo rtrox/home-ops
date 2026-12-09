@@ -26,12 +26,29 @@ in for all four zones), and `KnotSecondaryReverseSerialLag` fires when one
 trails the primary for 30m. Blocky's mapping of
 a zone overrides its built-in NXDOMAIN for private reverse zones; until a
 secondary has a reverse zone, PTR lookups in that range answer SERVFAIL there.
+Apply ns3 and ns4 back to back when they gain a zone: each one's Blocky also
+asks the other's Knot and passes on its REFUSED, so in between ns3 can answer
+REFUSED for apartment PTRs (PTR only; `rtrox.io` is unaffected).
 The house's reverse zones come with the move.
 
 ## Who writes what
 
-Each name has exactly one writer, enforced by Knot's ACLs (`ansible/roles/knot`)
-where the key allows it:
+Each name has one writer. How far that is enforced differs per writer (Knot's
+ACLs are in `ansible/roles/knot`):
+
+- **Kea is confined by Knot:** the `kea-ddns` key can update only the names
+  below, and Knot refuses any update with a record outside them.
+- **Terraform and external-dns are kept out of `apt.rtrox.io`** by two things
+  together: the deny ACL `apt-not-static` (keys `external-dns` and `tf-apply`,
+  listed first on `rtrox.io`) refuses an update whose records are all at or
+  below `apt.rtrox.io`, and `external-dns-internal` runs with
+  `--exclude-domains=apt.rtrox.io`. The gap: Knot matches an update rule only
+  when every record in the update matches it, so an update that mixes
+  `apt.rtrox.io` names with others skips the deny and is allowed. external-dns
+  never sends one (the exclusion), and the dns stack has no names there; Knot
+  alone would not stop either.
+- **Terraform and external-dns are not separated from each other by Knot:**
+  their names are disjoint by convention (README of the `dns` stack).
 
 - **Forward names in `rtrox.io`:**
   - static names (inventory hosts, the apex, mail and verification records;
@@ -52,7 +69,9 @@ where the key allows it:
 
 So the Kea role must never send a reverse update for an address outside the
 pools (a reservation outside them, a static host): Knot refuses it,
-and Kea logs a failed update.
+and Kea logs a failed update. The other way round, `task inventory:check`
+fails if any inventory or reserved address sits in a /24 that a DHCP pool
+touches, since Kea could write that address's PTR.
 
 The resolver addresses are hard-coded in several places (Talos, CoreDNS,
 Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving

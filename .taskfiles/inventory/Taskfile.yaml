@@ -8,5 +8,7 @@ tasks:
     dir: "{{.ROOT_DIR}}/inventory"
     cmds:
       - mise exec -- uv run --script check.py
+      # check.py's own rules, on made-up inventories (the same pins as its script header).
+      - mise exec -- uv run --no-project --with pyyaml==6.0.2 --with jsonschema==4.23.0 python -m unittest discover -s tests
       # The NetBox transform reads the same files (ansible/netbox).
       - task: :netbox:test

@@ -26,6 +26,23 @@ key:
 # tf-apply is redundant (its entry already matches its signed reads); it is
 # kept to state the intent.
 acl:
+{% if knot_kea_ddns_forward_names | length > 0 %}
+  # Kea's names are Kea's alone: external-dns and tf-apply may not update
+  # anything at or below them. Knot takes the first entry of a zone's acl list
+  # that matches and returns its verdict, so this is listed first on rtrox.io.
+  # Like every update rule it matches only when EVERY record in the update is
+  # at or below these names: an update that mixes them with other names skips
+  # this entry and is allowed by the key's own. external-dns excludes
+  # apt.rtrox.io (--exclude-domains) to close that; the dns stack has no
+  # names there.
+  - id: apt-not-static
+    key: [external-dns, tf-apply]
+    action: update
+    deny: on
+    update-owner: name
+    update-owner-match: sub-or-equal
+    update-owner-name: [{{ knot_kea_ddns_forward_names | join(', ') }}]
+{% endif %}
   - id: external-dns
     key: external-dns
     address: [{{ knot_external_dns_addresses | join(', ') }}]
@@ -95,7 +112,7 @@ remote:
 zone:
 {% for z in [knot_zone] + knot_reverse_zones %}
 {% if z == knot_zone %}
-{%   set acls = ['external-dns', 'tf-apply', 'tf-plan', 'transfer'] + (['kea-ddns-forward'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 else []) %}
+{%   set acls = (['apt-not-static'] if knot_kea_ddns_forward_names | length > 0 else []) + ['external-dns', 'tf-apply', 'tf-plan', 'transfer'] + (['kea-ddns-forward'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 else []) %}
 {% else %}
 {%   set acls = ['transfer-reverse'] + (['kea-ddns-reverse'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_reverse_names | length > 0 else []) %}
 {% endif %}
