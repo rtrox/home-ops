@@ -8,7 +8,8 @@
 # cover. The `ignore: true` entries below (step 1.5) stop that: Talos makes no
 # link spec, address, route or DHCP operator for an ignored link, so a spare
 # port cabled later can't take a lease and a second default route at metric
-# 1024. Talos leaves an ignored link's admin state alone (a link already up
+# 1024 (IPv4; until the next reboot an already-up port can still take an IPv6
+# address and default route from router advertisements). Talos leaves an ignored link's admin state alone (a link already up
 # stays up until the next boot; after a boot nothing brings it up). Cilium's
 # `devices: eth+` selects by name (today it lists all four ports); `ignore`
 # doesn't rename or remove a link.

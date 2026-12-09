@@ -2,7 +2,7 @@
 # Shared cache for Blocky. Runs on every DNS host, but at the house both Blockys
 # use ns1's (inventory/group_vars/dns.yaml); ns2's is unused. Contents are disposable: no persistence, LRU eviction.
 # renovate: datasource=docker
-valkey_image: "valkey/valkey:9@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70"
+valkey_image: "valkey/valkey:9@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91"
 valkey_port: 6379
 valkey_maxmemory: 64mb
 # The official image runs as this uid/gid; it owns the config file so the
