@@ -26,4 +26,3 @@ Files: `inventory_to_netbox.py` (YAML to desired state), `netbox_keys.py` and `f
 - **Skipped:** an interface that leases with different MACs point at (e.g. a stale lease for an alias address) is skipped for a hand fix.
 - **Not in NetBox:** leases with no NetBox IP are listed by address and comment.
 - **Output:** names, addresses and counts only, never a MAC.
-
