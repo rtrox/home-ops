@@ -76,12 +76,14 @@
   ansible.builtin.assert:
     that:
       - static_network_device.stdout_lines | length >= 2
-      - static_network_device.stdout_lines[0] is match('^100')
+      # Exactly "connected": "connected (externally)" would let NetworkManager
+      # autoconnect the new profile on top of it.
+      - static_network_device.stdout_lines[0] | trim == '100 (connected)'
       - static_network_device.stdout_lines[1] | trim | length > 0
       - static_network_device.stdout_lines[1] | trim != '--'
     fail_msg: >-
       {{ inventory_hostname }}: {{ static_network_interface }} isn't managed and connected by
-      NetworkManager (GENERAL.STATE starts with 100, GENERAL.CONNECTION is set); fix it by
+      NetworkManager (GENERAL.STATE "100 (connected)", GENERAL.CONNECTION set); fix it by
       hand first. Nothing was written.
     quiet: true
 
@@ -115,6 +117,22 @@
 # `nmcli connection load` registers it without activating it: the device is
 # already connected (checked above), and NetworkManager only autoconnects a
 # disconnected device. no_log and diff: false keep the MAC out of the output.
+#
+# The UUID must never change under an existing profile: `load` of a file whose
+# UUID differs removes the old connection, and if that is the active one (after
+# the first reboot it is), NetworkManager deactivates it and the link drops,
+# taking the keepalived VIP with it. So reuse the UUID of whatever profile is
+# already loaded from our file (e.g. one recreated by hand at the console), and
+# derive a stable one only for a brand-new file.
+- name: Static network - Read the UUID of the profile already loaded from our file
+  ansible.builtin.shell: |
+    nmcli -t -f UUID,FILENAME connection show \
+      | awk -F: -v f="/etc/NetworkManager/system-connections/{{ static_network_profile }}.nmconnection" \
+          'substr($0, length($1) + 2) == f { print $1 }'
+  register: static_network_existing_uuid
+  changed_when: false
+  check_mode: false # read-only
+
 - name: Static network - Write the static profile (stored in /etc, not activated)
   ansible.builtin.template:
     src: static.nmconnection.j2
@@ -123,8 +141,9 @@
     group: root
     mode: "0600" # NetworkManager ignores keyfiles readable by others
   vars:
-    # Stable per host, so a re-run doesn't churn the UUID.
-    static_network_uuid: "{{ (inventory_hostname ~ ':' ~ static_network_profile) | to_uuid }}"
+    static_network_uuid: >-
+      {{ (static_network_existing_uuid.stdout_lines | first | default('', true))
+         or ((inventory_hostname ~ ':' ~ static_network_profile) | to_uuid) }}
   register: static_network_keyfile
   no_log: true
   diff: false
@@ -191,6 +210,31 @@
       with no interface name, or another persistent ethernet profile for
       {{ static_network_interface }} has an autoconnect priority at or above
       {{ static_network_priority }}.
+    quiet: true
+  when: not ansible_check_mode
+
+# NetworkManager's own verdict that the profile applies to this NIC (its MAC
+# matches): the profile's UUID must be in the device's available connections.
+# The #2577 profile (interface-name `*`) would have failed here. Prints UUIDs
+# and names only.
+- name: Static network - Read the profile's UUID and the device's available connections
+  ansible.builtin.shell: |
+    nmcli -g connection.uuid connection show {{ static_network_profile | quote }}
+    nmcli -g CONNECTIONS.AVAILABLE-CONNECTIONS device show {{ static_network_interface }}
+  register: static_network_available
+  changed_when: false
+  check_mode: false # read-only
+  when: not ansible_check_mode
+
+- name: Static network - Check NetworkManager can use the profile on this NIC
+  ansible.builtin.assert:
+    that:
+      - static_network_available.stdout_lines | length >= 2
+      - static_network_available.stdout_lines[0] | length > 0
+      - static_network_available.stdout_lines[0] in (static_network_available.stdout_lines[1:] | join(' '))
+    fail_msg: >-
+      {{ inventory_hostname }}: NetworkManager doesn't list {{ static_network_profile }} as
+      available on {{ static_network_interface }} (MAC mismatch?), so it would never be used.
     quiet: true
   when: not ansible_check_mode
 
