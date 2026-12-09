@@ -15,6 +15,8 @@ spec:
         # backup.rtrox.io is in storage until about May 2027; add it back then.
         - ns1.rtrox.io
         - ns2.rtrox.io
+        - ns3.rtrox.io # apartment resolver Pi
+        - ns4.rtrox.io # apartment resolver Pi
         # The Proxmox host and its VMs (inventory/hosts.yaml). The host has no
         # UPS and needed a manual power-on after the Dec 1, 2026 power cut.
         - pve.rtrox.io
@@ -24,8 +26,8 @@ spec:
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # Ansible-managed DNS servers (ansible/README.md, inventory/hosts.yaml),
-# probed by IP so the check doesn't depend on DNS. 172.30.99.10 is the
-# keepalived VIP clients use.
+# probed by IP so the check doesn't depend on DNS. 172.30.99.10 (house) and
+# 172.21.99.10 (apartment) are the keepalived VIPs clients use.
 # Failures alert through BlackboxProbeFailed (helmrelease.yaml).
 apiVersion: monitoring.coreos.com/v1
 kind: Probe
@@ -42,6 +44,9 @@ spec:
         - 172.30.99.2:53 # ns2
         - 172.30.99.10:53 # VIP
         - 172.21.99.1:53 # dns-a1 (apartment, Proxmox VM)
+        - 172.21.99.3:53 # ns3 (apartment Pi)
+        - 172.21.99.4:53 # ns4 (apartment Pi)
+        - 172.21.99.10:53 # apartment VIP (ns3/ns4)
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # HTTPS endpoints behind a login: up if TLS works and the server answers,
@@ -115,4 +120,6 @@ spec:
         - 172.21.99.1:8053 # dns-a1
         - 172.30.99.1:8053 # ns1
         - 172.30.99.2:8053 # ns2
+        - 172.21.99.3:8053 # ns3
+        - 172.21.99.4:8053 # ns4
         - 172.19.32.203:53 # knot-secondary in mini (its LoadBalancer IP)
