@@ -95,13 +95,14 @@ tf_add_mask() {
 # password would otherwise leak. Each leaf is masked raw, JSON-escaped as jq
 # writes it, and as Go writes it (<, > and & as <, >, &).
 # Masked leaves: any of 8 or more characters, and any whose path has a key
-# naming a secret (pass, password, secret, token, key, as a whole word or
-# _-separated part, e.g. api_key or tokens) whatever its length. Other short leaves,
-# numbers and booleans are left alone: masking "true", a port or a username
-# would blank that text everywhere in the log. For a JSON object or array, the
-# multi-line value, the line loop skips lines under 8 characters (braces of
-# pretty-printed JSON; the leaves are covered). Prints only ::add-mask:: lines, never an error that
-# carries a value, and returns 0.
+# naming a secret (pass, passphrase, password, secret, token, key, credential,
+# as a whole word: snake_case, kebab-case and camelCase parts count, e.g.
+# api_key, apiKey or tokens) whatever its length. Other short leaves, numbers
+# and booleans are left alone: masking "true", a port or a username would
+# blank that text everywhere in the log. For a multi-line JSON object or
+# array, the line loop skips lines under 8 characters (braces of pretty-printed
+# JSON; the leaves are covered). Prints only ::add-mask:: lines, never an error
+# that carries a value, and returns 0.
 tf_mask_value() {
   local value=$1 line json=0
   if [[ $value == *$'\n'* ]] && jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1; then json=1; fi
@@ -118,7 +119,8 @@ tf_mask_value() {
     [ if type == "string" then forms
       else paths(strings) as $p | getpath($p) as $v
         | select(($v | length) >= 8
-            or any($p[]; strings | test("(?i)(^|[_-])(pass|passwd|password|secret|secrets|token|tokens|key|keys)($|[_-])")))
+            or any($p[]; strings | gsub("(?<a>[a-z0-9])(?<b>[A-Z])"; "\(.a)_\(.b)")
+              | test("(?i)(^|[_-])(pass|passwd|password|passphrase|secret|secrets|token|tokens|key|keys|credential|credentials)($|[_-])")))
         | $v | forms
       end ] | unique | .[]' <<<"$value" 2>/dev/null)
   return 0

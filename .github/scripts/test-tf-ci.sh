@@ -131,6 +131,8 @@ if [ $rc -eq 0 ]; then check "provider env: exports, masks, unsets, fails closed
   ! has 'tf' && ! has 'true' && ! has '8729' || exit 4
   out=$(tf_mask_value '{"tokens":["fk1"],"password":{"value":"fk2"},"monkey":"a","api_key":"fk3"}')
   has 'fk1' && has 'fk2' && has 'fk3' && ! has 'a' || exit 10
+  out=$(tf_mask_value '{"apiKey":"fk4","clientSecret":"fk5","passphrase":"fk6","keyring":"nope"}')
+  has 'fk4' && has 'fk5' && has 'fk6' && ! has 'nope' || exit 12
   out=$(tf_mask_value '[1234]')
   has '[1234]' || exit 11
   out=$(tf_mask_value $'{\n  "k": "fakelongvalue"\n}')
