@@ -115,7 +115,7 @@ class Fixture(unittest.TestCase):
 
     def test_vip_and_skips(self):
         vip = self.by("ip_addresses", "address", "10.0.2.40/16")
-        self.assertEqual(vip["role"], "vip")
+        self.assertEqual(vip["role"], "VIP")
         self.assertIsNone(vip["interface"])
         names = [x["name"] for x in self.d["devices"]]
         self.assertNotIn("dns-vip", names)
@@ -182,7 +182,7 @@ class RealInventory(unittest.TestCase):
         self.assertEqual(devs["nas.rtrox.io"]["role"], "unmanaged")
         self.assertEqual(devs["ns1.rtrox.io"]["role"], "dns")
         self.assertIn("172.21.1.13/16", [x["address"] for x in self.d["ip_addresses"]])
-        vips = [x["address"] for x in self.d["ip_addresses"] if x["role"] == "vip"]
+        vips = [x["address"] for x in self.d["ip_addresses"] if x["role"] == "VIP"]
         self.assertEqual(len(vips), 2)
 
 

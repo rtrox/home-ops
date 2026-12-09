@@ -323,7 +323,7 @@ def render(inventory: Path = INVENTORY) -> dict:
                 {
                     "address": primary,
                     "status": "active",
-                    "role": "vip",
+                    "role": "VIP",
                     "dns_name": hv.get("dns_name"),
                     "description": f"{host}: {purpose}".rstrip(": "),
                     "tags": tag_list(),
