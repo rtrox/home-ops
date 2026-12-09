@@ -3,7 +3,7 @@
 
 Usage: import_macs.py FILE [--apply]
 
-FILE is `/ip dhcp-server lease export` (or `print detail`) output: lines with
+FILE is `/ip dhcp-server lease export terse` output (one lease per line) with
 `address=<ip>` and `mac-address=<mac>`. The file stays local: never commit,
 paste or print its contents.
 
@@ -30,7 +30,9 @@ import urllib.parse
 import urllib.request
 
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
-MAC_ANY = re.compile(r"([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
+MAC_ANY = re.compile(
+    r"([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}|([0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}|\b[0-9A-Fa-f]{12}\b"
+)
 FIELD_RE = re.compile(r'(\S+?)=("(?:[^"\\]|\\.)*"|\S+)')
 TAG = "mac-import"
 
@@ -103,7 +105,7 @@ def parse(text: str) -> tuple[list[dict], int, int]:
             continue
         looks_like_lease = " address=" in f" {line}" or "mac-address=" in line
         fields = {k: v.strip('"') for k, v in FIELD_RE.findall(line)}
-        if fields.get("disabled") in ("yes", "true") or re.match(r"^\s*\d+\s+[A-Z]*X", line):
+        if fields.get("disabled") in ("yes", "true") :
             disabled += 1
             continue
         addr, mac = fields.get("address"), fields.get("mac-address")

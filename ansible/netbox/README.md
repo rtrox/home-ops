@@ -19,7 +19,7 @@ Files: `inventory_to_netbox.py` (YAML to desired state), `netbox_keys.py` and `f
 
 ## MACs from a router lease export
 
-`task netbox:import-macs FILE=<lease export>` previews; add `APPLY=true` to write. FILE is a MikroTik `/ip dhcp-server lease export` (or `print detail`), kept local: never commit, paste or print it.
+`task netbox:import-macs FILE=<lease export>` previews; add `APPLY=true` to write. FILE is a MikroTik `/ip dhcp-server lease export terse` (plain `export` also works; `print detail` is refused), kept local: never commit, paste or print it.
 
 - **Matching:** each lease is matched to the NetBox IP with that address, then to the interface the IP is on (device or VM).
 - **What it writes:** the MAC is created on that interface and made its primary, only when the interface has no primary MAC and the MAC isn't already in NetBox. It never replaces, moves or deletes, and tags what it creates `mac-import`.
