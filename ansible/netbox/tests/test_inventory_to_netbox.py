@@ -250,6 +250,30 @@ class Keys(unittest.TestCase):
         # An existing device keeps its primary IP; only the new one gets one.
         self.assertEqual([p["name"] for p in m["primary_ips"]], ["a"])
 
+    def test_primary_ip_fills_only_empty_synced(self):
+        want = {kind: [] for kind in k.ENDPOINTS}
+        want["devices"] = [{"name": n} for n in ("tagged-empty", "tagged-set", "hand-empty")]
+        want["primary_ips"] = [
+            {"kind": "device", "name": n, "address": "10.0.0.%d/24" % i}
+            for i, n in enumerate(("tagged-empty", "tagged-set", "hand-empty"), 1)
+        ]
+        tag = [{"slug": k.SYNC_TAG, "name": k.SYNC_TAG}]
+        found = [
+            {
+                "kind": "devices",
+                "objects": [
+                    {"name": "tagged-empty", "tags": tag, "primary_ip4": None},
+                    {"name": "tagged-set", "tags": tag, "primary_ip4": {"id": 7}},
+                    {"name": "hand-empty", "tags": [], "primary_ip4": None},
+                ],
+            }
+        ]
+        m = k.missing(want, found)
+        self.assertEqual(m["devices"], [])
+        # Only the synced device with no primary IP gets one; a set primary IP
+        # and a hand-made device are never touched.
+        self.assertEqual([p["name"] for p in m["primary_ips"]], ["tagged-empty"])
+
     def test_report_names_only(self):
         want = {kind: [] for kind in k.ENDPOINTS}
         want["devices"] = [{"name": "a", "status": "active", "description": "d"}]
