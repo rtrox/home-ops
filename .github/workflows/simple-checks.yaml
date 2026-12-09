@@ -79,6 +79,11 @@ jobs:
         working-directory: inventory
         run: uv run --script check.py
 
+      - name: Test the inventory checks
+        if: ${{ steps.filter.outputs.inventory == 'true' }}
+        working-directory: inventory
+        run: uv run --no-project --with pyyaml==6.0.2 --with jsonschema==4.23.0 python -m unittest discover -s tests
+
       - name: Test the NetBox transform
         if: ${{ steps.filter.outputs.inventory == 'true' }}
         run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
