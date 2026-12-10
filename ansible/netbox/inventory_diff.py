@@ -59,7 +59,7 @@ SCOPED: dict[str, str] = {
     "subnet": "value:mini-nodes",
 }
 
-SENSITIVE = re.compile(r"mac|serial|token|password|passwd|secret|key", re.I)
+SENSITIVE = re.compile(r"mac|serial|token|password|passwd|secret|key|user", re.I)
 REDACTED = "<redacted>"
 MISSING = object()
 

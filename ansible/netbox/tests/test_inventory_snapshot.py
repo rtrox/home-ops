@@ -75,6 +75,24 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(host["site"], ("UNSAFE", "{{ lookup('pipe', 'id') }}"))
         self.assertIs(host["netbox_active"], True)
 
+    def test_host_level_ansible_user_survives_as_unsafe(self):
+        def nas(d):
+            hosts = d["all"]["children"]["dns"]["hosts"]
+            hosts["h-dns"]["ansible_user"] = "nasadmin"
+
+        raw = snap.build(listing(nas=nas))
+
+        class L(yaml.SafeLoader):
+            pass
+
+        L.add_constructor("!unsafe", lambda loader, node: ("UNSAFE", loader.construct_scalar(node)))
+        data = yaml.load(raw, Loader=L)
+        hosts = data["all"]["children"]
+        self.assertEqual(hosts["dns"]["hosts"]["h-dns"]["ansible_user"], ("UNSAFE", "nasadmin"))
+        for g in ROLE_GROUPS:
+            if g != "dns":
+                self.assertNotIn("ansible_user", hosts[g]["hosts"][f"h-{g}"], g)
+
     def test_empty_inventory_is_refused(self):
         with self.assertRaises(SystemExit):
             snap.build("all:\n  children:\n    ungrouped: {}\n")

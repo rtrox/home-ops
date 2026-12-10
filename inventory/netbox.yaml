@@ -85,9 +85,12 @@ compose:
   vlan_interfaces: config_context.vlan_interfaces
   proxmox_ssh_github_username: config_context.proxmox_ssh_github_username
   # The SSH user for a host whose admin account isn't group_vars' ansible_user
-  # (the NAS). A context key of its own, never `ansible_user`, so a site- or
-  # role-wide context can't change how every host is reached.
-  ansible_user: config_context.ssh_user
+  # (the NAS). Set `ssh_user` only in a device's own local context data: a
+  # site- or role-wide context with `ssh_user` would change the user of every
+  # host in scope. A key literally named `ansible_user` stays nested. A null,
+  # empty or blank value must set nothing (group_vars' rtrox applies), so the
+  # expression yields an undefined value, which compose skips, in that case.
+  ansible_user: "[config_context.ssh_user | default('', true) | string | trim] | select | first"
 
 # Groups see the raw object plus the host vars above. A key of '' adds no group.
 leading_separator: false
