@@ -87,6 +87,27 @@ class AnsibleChecksTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("Group proxmox is empty", r.stdout + r.stderr)
 
+    def test_runs_under_tags_and_fails_on_a_bad_inventory(self):
+        import yaml
+
+        good = self.inventory()
+        r = run(
+            "ansible-playbook", "-i", str(good), "preflight.yaml", "--tags", "nothing-matches",
+            "-e", json.dumps({"preflight_allowed_sources": [str(good)]}),
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ok=", r.stdout)  # the always-tagged play still ran
+        data = yaml.safe_load(snap_tests.listing())
+        data["all"]["children"]["proxmox"]["hosts"] = {}
+        bad = self.dir / "bad.yaml"
+        bad.write_text(yaml.safe_dump(data))
+        r = run(
+            "ansible-playbook", "-i", str(bad), "preflight.yaml", "--tags", "nothing-matches",
+            "-e", json.dumps({"preflight_allowed_sources": [str(bad)]}),
+        )
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("Group proxmox is empty", r.stdout + r.stderr)
+
     def test_a_limit_on_an_offline_host_fails(self):
         r = self.preflight(self.inventory(), limit="h-off")
         self.assertNotEqual(r.returncode, 0, r.stdout)

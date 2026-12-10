@@ -10,6 +10,8 @@ inventory snapshot, and writes it only if it is a good one.
 - Every host-var string is written with the `!unsafe` tag. `--export` drops
   Ansible's unsafe marking, so without the tag a `{{ }}` that came from NetBox
   would be templated (and run) when the snapshot is loaded.
+- A dict key in a host var that isn't a plain string, or holds `{{`, `{%` or `{#`
+  (keys can't be tagged `!unsafe`), refuses the write, naming the host.
 - It checks what ansible/preflight.yaml checks, from the same file
   (ansible/preflight_groups.yaml): required groups non-empty, no host in both
   `offline` and a role group, every role-group host has `ansible_host`. On a
@@ -74,15 +76,28 @@ def mark(value):
     return value
 
 
-def reduce_node(node):
+def check_keys(host, value, found):
+    """Dict keys in host vars must be plain strings with no template syntax."""
+    if isinstance(value, dict):
+        for key, sub in value.items():
+            if not isinstance(key, str) or any(t in key for t in ("{{", "{%", "{#")):
+                found.append(host)
+            check_keys(host, sub, found)
+    elif isinstance(value, list):
+        for sub in value:
+            check_keys(host, sub, found)
+
+
+def reduce_node(node, found):
     """Drop group vars, filter host vars, mark strings unsafe (in place)."""
     node.pop("vars", None)
     for name, host in list((node.get("hosts") or {}).items()):
         host = host if isinstance(host, dict) else {}
         node["hosts"][name] = {k: mark(v) for k, v in host.items() if k in ALLOW}
+        check_keys(name, node["hosts"][name], found)
     for child in (node.get("children") or {}).values():
         if isinstance(child, dict):
-            reduce_node(child)
+            reduce_node(child, found)
 
 
 def load_groups(path=GROUPS_FILE):
@@ -142,7 +157,13 @@ def build(text, groups_file=GROUPS_FILE):
     data = yaml.safe_load(text)
     if not isinstance(data, dict) or not isinstance(data.get("all"), dict):
         raise SystemExit("snapshot: not an inventory listing")
-    reduce_node(data["all"])
+    bad_keys = []
+    reduce_node(data["all"], bad_keys)
+    if bad_keys:
+        raise SystemExit(
+            "snapshot not written (the old file is kept): a host var has a dict key that is not a plain string "
+            "or holds template syntax, on: " + ", ".join(sorted(set(bad_keys)))
+        )
     required, structural = load_groups(groups_file)
     found = problems(data, required, structural)
     if found:

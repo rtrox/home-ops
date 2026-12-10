@@ -104,6 +104,15 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "without ansible_host: h-runners"):
             snap.build(listing(x=nohost))
 
+    def test_template_or_nonstring_dict_keys_are_refused(self):
+        for key in ("{{ 1 }}", "a{%b", "{#c", 5):
+
+            def bad(d, key=key):
+                d["all"]["children"]["dns"]["hosts"]["h-dns"]["vlan_interfaces"] = [{key: 1}]
+
+            with self.assertRaisesRegex(SystemExit, "h-dns"):
+                snap.build(listing(x=bad))
+
     def test_messages_hold_no_host_vars(self):
         def nohost(d):
             del d["all"]["children"]["runners"]["hosts"]["h-runners"]["ansible_host"]

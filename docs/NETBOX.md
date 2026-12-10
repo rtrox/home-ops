@@ -219,6 +219,13 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
   `hosts: all` with `run_once`, because a limit drops the implicit localhost. The
   required groups are listed once, in `ansible/preflight_groups.yaml`, which the
   snapshot writer reads too. It names groups and hosts only.
+  - It is tagged `always`, so `--tags` runs it. **`--start-at-task` skips it**
+    (it starts after the pre-flight's tasks), so don't use that flag, or run the
+    pre-flight first (`ansible-playbook -i ../inventory/netbox.yaml preflight.yaml`).
+  - The limit check is per role group, not per playbook: `HOST=pve.rtrox.io`
+    passes it, though `site.yaml` has no play for `proxmox` (use `proxmox-apply`).
+  - **`HOST=all` fails** (it names offline and unmanaged hosts). Use
+    `HOST='all:!unmanaged:!offline'`.
 - **Offline mode.** Every NetBox-backed `ansible:check`, `apply`, `upgrade` (and
   the `knot-` and `proxmox-` variants) first runs `task netbox:inventory-snapshot`,
   which writes `inventory/.netbox-snapshot.yaml` (mode 0600, gitignored; a
