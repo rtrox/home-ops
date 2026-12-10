@@ -34,6 +34,17 @@ task netbox:facts         # writes them
 - **Output safety:** tasks are `no_log` and `diff: false`; the report lines carry host and field names only. A failing NetBox call therefore shows as "censored".
 - **Tests:** `tests/test_netbox_facts.py` (part of `task netbox:test`).
 
+## Inventory from NetBox (not in use yet)
+
+[`inventory/netbox.yaml`](../../inventory/netbox.yaml) is an `nb_inventory` config that rebuilds `inventory/hosts.yaml`'s groups and host vars from NetBox, read with the view-only `NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`). Nothing uses it yet; `ansible.cfg` still points at hosts.yaml.
+
+```sh
+task netbox:inventory-test   # the config through the real plugin, against a fake NetBox (no network)
+task netbox:inventory-diff   # NetBox against hosts.yaml: hosts, groups, every host var incl. group_vars; exit 1 on differences
+```
+
+`inventory_diff.py` is the comparer (standard library; `tests/test_inventory_diff.py`). The mapping, the comparer's rules and the data NetBox still needs are in [docs/NETBOX.md](../../docs/NETBOX.md), "Ansible inventory from NetBox".
+
 ## Backup and restore
 
 The `network/netbox-export` CronJob (`cluster-apps/mini/network/netbox-export`, 09:30 UTC daily) is the standalone, off-site copy of NetBox. It sits on top of CNPG's whole-cluster Barman backups and the media PVC's Volsync. Each run writes to `nas.rtrox.io:/mnt/rusty/backups/netbox/<YYYY-MM-DD>/` and to B2 (`netbox/<YYYY-MM-DD>/` in `k8s-mini-rtrox-io-secrets-backup`, Object Lock compliance 90 days):

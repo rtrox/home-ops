@@ -1,0 +1,97 @@
+---
+# Ansible's inventory from NetBox (issue #2573, step 4). NOT in use yet:
+# ansible/ansible.cfg and the ansible:* tasks still read hosts.yaml (next to
+# this file). `task netbox:inventory-diff` compares the two; see
+# docs/NETBOX.md, "Ansible inventory from NetBox". It lives here, next to
+# hosts.yaml, so group_vars/ and the `inventory_dir + '/sites.yaml'` lookups
+# work for it the same way. The `auto` inventory plugin picks it up by its
+# `plugin:` key.
+#
+# What it produces, so group names and host vars match hosts.yaml:
+#   - every device and VM with a primary IP, except `decommissioning` ones;
+#   - one group per device role slug, for hosts tagged `ansible-managed` with
+#     status `active`. A tagged host with any other status (planned, staged,
+#     failed, inventory, offline), or with no role, goes in `offline` and in
+#     no role group.
+#     Every untagged host goes in `unmanaged` instead (whatever its role), so a
+#     host only gets plays once the owner tags it and makes it active;
+#   - `vms`: VMs in cluster pve; `pis`: active tagged hosts whose role is a Pi
+#     role (the same three groups that are `pis` children in hosts.yaml);
+#   - `ansible_host` and `address` from the primary IPv4 (no prefix length),
+#     `site` from the site slug, `dns_name` from the primary IP's DNS name;
+#   - an allowlist of host vars from the rendered config context (local
+#     context data included), under compose below. Any other context key
+#     stays inside `netbox_config_context` and never becomes a host var, so a
+#     site- or role-wide context can't override group_vars by accident.
+#   - The plugin's own vars (status, tags, role, serial, custom fields, ...)
+#     are renamed `netbox_*`, so they can't shadow a role or group var (`tags`
+#     is also a reserved name).
+#   - Strings from NetBox are data, never templates: Ansible doesn't render
+#     `{{ }}` in values an inventory plugin loads from an API.
+#
+# Token: NETBOX_INVENTORY_TOKEN (Doppler ansible/prd), the view-only
+# `ansible-inventory` NetBox user. v2 tokens (nbt_...) take Bearer, v1 Token.
+#
+# No cache: every run reads NetBox. The switch PR designs the offline mode.
+plugin: netbox.netbox.nb_inventory
+api_endpoint: https://netbox.rtrox.io
+validate_certs: true
+token:
+  type: "{{ 'Bearer' if lookup('env', 'NETBOX_INVENTORY_TOKEN').startswith('nbt_') else 'Token' }}"
+  value: "{{ lookup('env', 'NETBOX_INVENTORY_TOKEN') }}"
+timeout: 30
+cache: false
+
+# Plain host vars (no single-element lists), no lookups we don't use.
+plurals: false
+interfaces: false # no interface data, so no MACs
+services: false
+racks: false
+virtual_disks: false
+site_data: false
+prefixes: false
+dns_name: true # fetches the IPs, for the primary IP's dns_name
+config_context: true
+flatten_config_context: false
+
+device_query_filters:
+  - has_primary_ip: "true"
+  - status__n: decommissioning
+vm_query_filters:
+  - has_primary_ip: "true"
+  - status__n: decommissioning
+
+rename_variables:
+  - pattern: "^(status|tags|role|platform|site|tenant|cluster|cluster_group|cluster_type|cluster_device|device_type|manufacturer|serial|asset_tag|custom_fields|local_context_data|config_context|regions|site_groups|locations|disk|memory|vcpus|is_virtual|primary_ip4|primary_ip6|oob_ip|time_zone|utc_offset|facility|services|interfaces|virtual_disks|rack|rack_role|rack_groups)$"
+    repl: 'netbox_\1'
+
+strict: false
+# compose sees the raw NetBox object (primary_ip4, site, tags, role,
+# config_context, ...). An entry that fails (a key the context doesn't have)
+# sets nothing.
+compose:
+  ansible_host: primary_ip4.address.split('/')[0]
+  address: primary_ip4.address.split('/')[0]
+  site: site.slug
+  netbox_ansible_managed: "'ansible-managed' in (tags | map(attribute='slug') | list)"
+  netbox_active: status.value == 'active'
+  # The config context keys that become host vars. Add a key here (and to
+  # docs/NETBOX.md) before using it in NetBox.
+  keepalived_state: config_context.keepalived_state
+  vlan: config_context.vlan
+  subnet: config_context.subnet
+  app_address: config_context.app_address
+  vlan_interfaces: config_context.vlan_interfaces
+  proxmox_ssh_github_username: config_context.proxmox_ssh_github_username
+
+# Groups see the raw object plus the host vars above. A key of '' adds no group.
+leading_separator: false
+keyed_groups:
+  - key: "(role.slug if netbox_active else '') if netbox_ansible_managed else 'unmanaged'"
+    prefix: ""
+    separator: ""
+groups:
+  # Tagged but not active, or tagged with no role: in no role group either.
+  offline: netbox_ansible_managed and (not netbox_active or not role)
+  vms: is_virtual and (cluster.name | default('')) == 'pve'
+  pis: netbox_ansible_managed and netbox_active and role.slug in ['dns', 'avahi', 'dns_apartment_pis']
