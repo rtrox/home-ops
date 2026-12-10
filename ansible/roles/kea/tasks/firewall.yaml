@@ -5,7 +5,9 @@
 # host is filtered (the Pis have no other firewall; DNS, SSH and Docker keep
 # working). Debian's nftables.service is left alone: its default config flushes
 # the whole ruleset, Docker's rules included. A oneshot unit loads the table at
-# boot, before kea-dhcp4 (which Wants it), and a reload replaces it atomically.
+# boot, before kea-dhcp4 (which Requires it), and a reload replaces it atomically.
+# A restart of nftables.service (which flushes every table, ours too) restarts
+# the unit again (PartOf=), so the table is back.
 
 - name: Install nftables (the nft tool)
   ansible.builtin.apt:
@@ -32,6 +34,7 @@
       [Unit]
       Description=Firewall for Kea's HTTP control socket (nftables table inet kea)
       After=nftables.service
+      PartOf=nftables.service
       Before={{ kea_dhcp4_service }}.service
 
       [Service]

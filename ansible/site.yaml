@@ -125,21 +125,14 @@
 
 # The apartment's resolver Pis (ns3, ns4), the apartment's counterpart to the
 # `dns` play: Valkey, Blocky, keepalived (the VIP 172.21.99.10) and the Knot
-# secondary, plus Kea (DHCP, passive for now). No Tailscale. The common `pis`
+# secondary. No Tailscale. Kea (DHCP) is its own play below. The common `pis`
 # play above gives them the base roles and Docker. Their settings are in
 # inventory/group_vars/dns_apartment_pis.yaml.
 - name: Configure the apartment resolver Pis
   hosts: dns_apartment_pis:!offline
   become: true
-  # One host at a time, whole play: each host's handlers (Kea, Blocky,
-  # keepalived) run and Kea is checked (roles/kea tasks/verify.yaml) before the
-  # other peer is touched, so the two never restart in the same flush. A
-  # failure on the first host stops the run before the second.
-  serial: 1
-  max_fail_percentage: 0
-  # A failing role (Knot or Kea, the last two) must not drop handlers already
-  # notified by blocky or keepalived. Kea flushes all pending handlers itself
-  # before its checks.
+  # A failing role (Knot, last) must not drop handlers already notified by
+  # blocky or keepalived.
   force_handlers: true
 
   pre_tasks:
@@ -161,11 +154,32 @@
     - role: knot
       vars:
         knot_mode: secondary
-    # Kea DHCPv4 + DHCP-DDNS, HA hot-standby (ns3 primary, ns4 standby). Passive
-    # until a VLAN is listed in kea_serve_vlans (group_vars). Its checks and the
-    # optional NetBox read come before any write, so a failure leaves the
-    # running Kea on its last config. Keys: KEA_HA_PASSWORD, KEA_DDNS_TSIG
-    # (and NETBOX_KEA_TOKEN when reservations are on).
+
+# Kea DHCPv4 + DHCP-DDNS on the apartment resolver Pis, a HA hot-standby pair
+# (ns3 primary, ns4 standby). Its own play, so its `serial: 1` only paces Kea:
+# a Kea failure on one Pi ends this play (break_play) and skips only the other
+# Kea peer, which is the point, not dns-a1, Knot, the runners and Avahi below.
+# Passive until a VLAN is listed in kea_serve_vlans (group_vars). Keys:
+# KEA_HA_PASSWORD, KEA_DDNS_TSIG (and NETBOX_KEA_TOKEN when reservations are on).
+- name: Configure Kea on the apartment resolver Pis
+  hosts: dns_apartment_pis:!offline
+  become: true
+  # One host at a time: each host's handlers run and Kea is checked
+  # (roles/kea tasks/verify.yaml) before the other peer is touched, so the two
+  # never restart in the same flush. A failure on the first host stops this
+  # play before the second.
+  serial: 1
+  max_fail_percentage: 0
+  # Standby first: ns4, then ns3 (the primary), so the primary keeps serving
+  # while the standby restarts. Hosts are taken in sorted-name order reversed;
+  # a rename of the pair needs this rechecked (ansible-playbook --list-hosts).
+  order: reverse_sorted
+  # Kea flushes all pending handlers itself before its checks.
+  force_handlers: true
+
+  roles:
+    # Its checks and the optional NetBox read come before any write, so a
+    # failure leaves the running Kea on its last config.
     - role: kea
 
 # The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the

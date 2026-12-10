@@ -59,6 +59,8 @@ HOSTS = [
     {"name": "nas.rtrox.io", "role": "unmanaged", "managed": False, "addresses": ["172.21.1.12", "172.21.1.13"],
      "vips": []},
     {"name": "tv", "role": "unmanaged", "managed": False, "addresses": ["172.23.250.40"], "vips": []},
+    {"name": "scratch-vm", "role": "unmanaged", "managed": False, "virtual": True, "addresses": ["172.21.1.77"],
+     "vips": []},
 ]
 
 
@@ -132,6 +134,10 @@ class Guard(unittest.TestCase):
     def test_client_addresses_pass(self):
         self.assertEqual(self.hits(["172.23.250.40", "172.21.250.9", "172.22.10.4"]), {})
 
+    def test_untagged_proxmox_guest_is_guarded(self):
+        hits = self.hits(["172.21.1.77"])
+        self.assertIn("scratch-vm", hits["172.21.1.77"])
+
     def test_unmanaged_non_guarded_host_is_not_core(self):
         g = self.sources()
         self.assertNotIn("tv", [a["host"] for a in g["addresses"]])
@@ -142,6 +148,8 @@ class Guard(unittest.TestCase):
                             for p in self.sources(subnets=GUARD_SUBNETS + ["nope"])["problems"]))
         no_pools = {"apartment": dict(SITES["apartment"], loadbalancer_pools={})}
         self.assertTrue(any("LoadBalancer" in p for p in self.sources(sites=no_pools)["problems"]))
+        no_vms = [h for h in HOSTS if not h.get("virtual")]
+        self.assertTrue(any("no Proxmox guest" in p for p in self.sources(hosts=no_vms)["problems"]))
         self.assertTrue(any("no guarded host" in p for p in self.sources(hosts=[], guard_hosts=[])["problems"]))
         no_addr = [dict(HOSTS[0], addresses=[])]
         self.assertTrue(any("has no address" in p for p in self.sources(hosts=no_addr, guard_hosts=[])["problems"]))

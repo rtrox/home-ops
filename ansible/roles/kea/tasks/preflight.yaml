@@ -132,12 +132,26 @@
   check_mode: false
   when: kea_serve_vlans | length > 0
 
+# The name alone proves nothing: the revert recipe keeps the connection's name
+# while handing the address back to DHCP. The profile's IPv4 method must be manual.
+- name: Read the profile's IPv4 method
+  ansible.builtin.command: nmcli -g ipv4.method connection show {{ kea_static_profile }}
+  register: kea_static_method
+  changed_when: false
+  # A missing profile gives an empty method; the check below says so.
+  failed_when: false
+  check_mode: false
+  when: kea_serve_vlans | length > 0
+
 - name: Check that the host's address is static before serving DHCP
   ansible.builtin.assert:
-    that: kea_active_connection.stdout | trim == kea_static_profile
+    that:
+      - kea_active_connection.stdout | trim == kea_static_profile
+      - kea_static_method.stdout | trim == 'manual'
     fail_msg: >-
-      {{ kea_interface }} runs connection '{{ kea_active_connection.stdout | trim }}', not
-      {{ kea_static_profile }} (roles/static-network): a DHCP server must not get its own
-      address from DHCP. Activate the static profile (reboot) before listing a VLAN in kea_serve_vlans.
+      {{ kea_interface }} runs connection '{{ kea_active_connection.stdout | trim }}' (profile
+      {{ kea_static_profile }}, ipv4.method '{{ kea_static_method.stdout | trim }}'); it must be
+      {{ kea_static_profile }} with method manual (roles/static-network): a DHCP server must not
+      get its own address from DHCP. Activate the static profile (reboot) before listing a VLAN in kea_serve_vlans.
     quiet: true
   when: kea_serve_vlans | length > 0

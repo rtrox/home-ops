@@ -204,10 +204,11 @@ def _status(obj):
 def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, served_vlans, site):
     """What a reservation may never take, from the inventory and sites.yaml.
 
-    hosts: [{name, role, managed, addresses: [...], vips: [...]}], one per
-    inventory host, any NetBox status (built in tasks/guard.yaml).
+    hosts: [{name, role, managed, virtual, addresses: [...], vips: [...]}],
+    one per inventory host, any NetBox status (built in tasks/guard.yaml);
+    virtual: a Proxmox guest (the `vms` group, is_virtual in cluster pve).
     Guarded hosts: tagged ansible-managed (any status), or whose NetBox role
-    is in guard_roles, or named in guard_hosts. Their addresses, and every
+    is in guard_roles, or named in guard_hosts, or a Proxmox guest. Their addresses, and every
     host's keepalived VIPs, are guarded addresses.
     Guarded networks: every sites.yaml subnet named in guard_subnets (all
     sites), every LoadBalancer pool (cidr and moves_to).
@@ -225,9 +226,14 @@ def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, ser
     for name in guard_hosts:
         if name not in by_name:
             problems.append(f"kea_guard_hosts: {name} is not in the inventory")
-    guarded = [h for h in hosts if h.get("managed") or h.get("role") in guard_roles or h["name"] in guard_hosts]
+    guarded = [
+        h for h in hosts
+        if h.get("managed") or h.get("virtual") or h.get("role") in guard_roles or h["name"] in guard_hosts
+    ]
     if not guarded:
         problems.append("no guarded host (no ansible-managed host, none in kea_guard_roles or kea_guard_hosts)")
+    if not any(h.get("virtual") for h in hosts):
+        problems.append("no Proxmox guest in the inventory (the vms group is empty)")
     for h in guarded:
         addrs = [a for a in h.get("addresses", []) if a]
         if not addrs:
