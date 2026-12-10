@@ -192,10 +192,12 @@ resource "doppler_secret" "export_token" {
   value   = local.token_value["netbox-export"]
 }
 
+# In tf-at-home/prd, not ansible/prd: CI can read ansible/prd, and this token
+# can change any device or VM (role, tags, status, primary IP), so it could
+# steer which hosts Ansible targets. Only the laptop reads tf-at-home/prd.
+# Default provider, as for read_token.
 resource "doppler_secret" "facts_token" {
-  provider = doppler.ansible_prd
-
-  project = "ansible"
+  project = "tf-at-home"
   config  = "prd"
   name    = "NETBOX_FACTS_TOKEN"
   value   = local.token_value["ansible-facts"]

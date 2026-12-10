@@ -145,8 +145,8 @@ The play writes no MAC on VMs (Terraform owns those).
 
 `task netbox:facts-check` (`--check --diff`, writes nothing) and `task netbox:facts`
 run `ansible/netbox/facts.yaml` against every host except `offline` and
-`unmanaged`, with the `ansible-facts` token (Doppler `ansible/prd`
-`NETBOX_FACTS_TOKEN`). Hosts only gather facts; the NetBox calls run on the
+`unmanaged`, with the `ansible-facts` token (Doppler `tf-at-home/prd`
+`NETBOX_FACTS_TOKEN`, laptop only). Hosts only gather facts; the NetBox calls run on the
 laptop. Each host is found by its inventory name, and its own interface by the
 primary IPv4's address, never by interface name.
 

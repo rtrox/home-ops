@@ -12,7 +12,8 @@ vars:
   # so it also reads NETBOX_INVENTORY_TOKEN);
   # only the facts token (for the controller-side NetBox calls) and the view-only
   # inventory token (for inventory/netbox.yaml) are exposed.
-  NETBOX_FACTS_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_FACTS_TOKEN,NETBOX_INVENTORY_TOKEN --
+  # NETBOX_FACTS_TOKEN lives in tf-at-home/prd (laptop only; CI reads ansible/prd).
+  NETBOX_FACTS_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_FACTS_TOKEN -- doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
   # The NetBox inventory (inventory/netbox.yaml): the view-only ansible-inventory
   # user's token, nothing else.
   NETBOX_INVENTORY_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
