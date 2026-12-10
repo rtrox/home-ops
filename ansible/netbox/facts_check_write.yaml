@@ -1,0 +1,18 @@
+---
+# Included after every NetBox write (with chk_what and chk_results, a list of
+# registered uri results that ran with failed_when: false). Tasks are no_log, so
+# a failed write would show only "censored"; this names the HTTP status and the
+# top-level field names of the response, never its messages or values. The
+# failing results stay in a no_log fact: only the sanitised message is printed.
+- name: Find the failed writes
+  ansible.builtin.set_fact:
+    chk_bad: "{{ chk_results | rejectattr('skipped', 'defined') | rejectattr('status', 'in', [200, 201]) | list }}"
+
+- name: Stop on a failed NetBox write
+  ansible.builtin.fail:
+    msg: >-
+      NetBox write failed ({{ chk_what }}) on {{ inventory_hostname }}:
+      HTTP {{ chk_bad[0].status | default(-1) }}, response fields:
+      {{ ((chk_bad[0].json | default({})) if (chk_bad[0].json | default({})) is mapping else {}) | list | sort | join(', ') }}
+  when: chk_bad | length > 0
+  no_log: false

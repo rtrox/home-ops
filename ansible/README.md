@@ -17,11 +17,11 @@ Configuration for the non-Kubernetes machines: the Raspberry Pi / Orange Pi boxe
 
 ## Setup
 
-The hosts live in the committed [`inventory/hosts.yaml`](../inventory/hosts.yaml) (see [inventory/README.md](../inventory/README.md)); `ansible.cfg` points at it. Hosts in its `unmanaged` group need DNS but run no plays, and the plays exclude them. Before running anything you need:
+The hosts come from NetBox: [`inventory/netbox.yaml`](../inventory/netbox.yaml) is an `nb_inventory` config and `ansible.cfg` points at it (see [docs/NETBOX.md](../docs/NETBOX.md), "Ansible inventory from NetBox"). To add or change a host for Ansible, edit NetBox; keep [`inventory/hosts.yaml`](../inventory/hosts.yaml) in step too (Terraform still reads it) and check with `task netbox:inventory-diff`. Hosts in the `unmanaged` group need DNS but run no plays, and the plays exclude them. A NetBox failure fails the run, and `preflight.yaml` (first in every playbook) stops it if a group the plays target is empty, a host is both `offline` and in a role group, a role-group host has no `ansible_host`, or the inventory isn't NetBox's. The `ansible:*` tasks run ansible-core through `uv` (pins in `netbox/requirements.txt`). When NetBox is down, `OFFLINE=true` (e.g. `task ansible:check HOST=ns2.rtrox.io OFFLINE=true`; also `1` or `yes`) uses `inventory/.netbox-snapshot.yaml`, which each NetBox-backed `check`, `apply` and `upgrade` refreshes; it prints the snapshot's age. `HOST=all` fails the pre-flight (it includes offline and unmanaged hosts); use `HOST='all:!unmanaged:!offline'`. Don't use `--start-at-task`: it skips the pre-flight (`--tags` is fine). Before running anything you need:
 
 - **The SSH user** is `rtrox` everywhere (committed in `inventory/group_vars/all.yaml`). The `admin-user` role creates it with a locked password, passwordless sudo and the GitHub keys. On a brand-new host, bootstrap once as its original user: `task ansible:apply HOST=<host> -- -e ansible_user=<user>`.
 
-- **Doppler**: `doppler login`; the tasks read `ansible/prd` and `hosts-at-home/prd`.
+- **Doppler**: `doppler login`; the tasks read `ansible/prd` (including `NETBOX_INVENTORY_TOKEN`) and `hosts-at-home/prd`.
 
 The `geerlingguy.docker` role is installed from Galaxy, not vendored:
 
@@ -31,6 +31,10 @@ ansible-galaxy collection install community.general
 ```
 
 SSH access is by key only (`secure-ssh` disables password auth), and the `ansible_user` needs passwordless sudo, since every play runs with `become: true`.
+
+## NetBox fact play
+
+`ansible/netbox/facts.yaml` records each host's serial, platform, device type, OS, kernel, CPU, memory and (when NetBox has none) primary MAC in NetBox, through the controller, with its own read/limited-write token. It targets `all:!offline:!unmanaged` and is not part of `site.yaml`. Run `task netbox:facts-check`, then `task netbox:facts` (not `task ansible:*`); details in [netbox/README.md](netbox/README.md) and [docs/NETBOX.md](../docs/NETBOX.md).
 
 ## Proxmox
 

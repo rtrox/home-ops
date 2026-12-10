@@ -19,6 +19,10 @@ locals {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
       write_enabled = false
     }
+    ansible-inventory = {
+      description   = "Ansible's inventory (netbox.netbox.nb_inventory): reads hosts, roles, IPs and config contexts (read only)"
+      write_enabled = false
+    }
   }
 
   # The 15 object types the export reads (cluster-apps/mini/network/netbox-export).
@@ -101,6 +105,18 @@ locals {
       actions = ["view"]
       types   = local.kea_read_types
     }
+    # The inventory plugin also reads config contexts (host vars such as
+    # keepalived_state), the objects a context can be scoped to, and the
+    # extra endpoints it queries (rack roles, virtual chassis, cluster
+    # groups, services).
+    ansible-inventory-view = {
+      writer  = "ansible-inventory"
+      actions = ["view"]
+      types = concat(local.inventory_read_types, [
+        "extras.configcontext", "dcim.rack", "dcim.rackrole", "dcim.virtualchassis",
+        "tenancy.tenant", "tenancy.tenantgroup", "virtualization.clustergroup", "ipam.service",
+      ])
+    }
   }
 }
 
@@ -176,10 +192,12 @@ resource "doppler_secret" "export_token" {
   value   = local.token_value["netbox-export"]
 }
 
+# In tf-at-home/prd, not ansible/prd: CI can read ansible/prd, and this token
+# can change any device or VM (role, tags, status, primary IP), so it could
+# steer which hosts Ansible targets. Only the laptop reads tf-at-home/prd.
+# Default provider, as for read_token.
 resource "doppler_secret" "facts_token" {
-  provider = doppler.ansible_prd
-
-  project = "ansible"
+  project = "tf-at-home"
   config  = "prd"
   name    = "NETBOX_FACTS_TOKEN"
   value   = local.token_value["ansible-facts"]
@@ -201,4 +219,13 @@ resource "doppler_secret" "kea_token" {
   config  = "prd"
   name    = "NETBOX_KEA_TOKEN"
   value   = local.token_value["kea"]
+}
+
+resource "doppler_secret" "inventory_token" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "NETBOX_INVENTORY_TOKEN"
+  value   = local.token_value["ansible-inventory"]
 }
