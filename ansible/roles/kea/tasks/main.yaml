@@ -38,5 +38,18 @@
     - name: Install Kea
       ansible.builtin.import_tasks: install.yaml
 
+    # Before the config: the control socket never listens unfiltered.
+    - name: Firewall Kea's HTTP control socket
+      ansible.builtin.import_tasks: firewall.yaml
+
     - name: Configure Kea
       ansible.builtin.import_tasks: configure.yaml
+
+# Restart now, on this host only (the play is serial: 1), then check that Kea
+# came back before the play moves on to the other HA peer.
+- name: Restart Kea if its config changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Check that Kea is running and answering
+  ansible.builtin.import_tasks: verify.yaml
+  when: not kea_unchecked and not ansible_check_mode

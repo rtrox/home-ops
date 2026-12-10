@@ -16,9 +16,11 @@
     quiet: true
   no_log: true
 
-- name: Read the IP addresses tagged {{ kea_netbox_tag }}
+# Active IPs only: a reserved, deprecated or DHCP-status IP is never rendered.
+# The join below also refuses any non-active IP that slips through.
+- name: Read the active IP addresses tagged {{ kea_netbox_tag }}
   ansible.builtin.uri:
-    url: "{{ kea_netbox_url }}/api/ipam/ip-addresses/?tag={{ kea_netbox_tag | urlencode }}&limit=1000"
+    url: "{{ kea_netbox_url }}/api/ipam/ip-addresses/?tag={{ kea_netbox_tag | urlencode }}&status=active&limit=1000"
     headers:
       Authorization: "Bearer {{ kea_netbox_token }}"
       Accept: application/json
@@ -99,12 +101,68 @@
       or more than one page): nothing was written, Kea keeps its last-applied config
     quiet: true
 
+# The interfaces' parents, by id, for their status: a device discovery creates
+# is `planned`, and only an `active` parent's interface may get a reservation.
+- name: Work out which devices and VMs to read
+  ansible.builtin.set_fact:
+    kea_nb_device_ids: >-
+      {{ (kea_nb_dcim.json.results if kea_nb_dcim is not skipped else [])
+      | map(attribute='device') | select | map(attribute='id') | unique | list }}
+    kea_nb_vmparent_ids: >-
+      {{ (kea_nb_vm.json.results if kea_nb_vm is not skipped else [])
+      | map(attribute='virtual_machine') | select | map(attribute='id') | unique | list }}
+
+- name: Read the devices
+  ansible.builtin.uri:
+    url: "{{ kea_netbox_url }}/api/dcim/devices/?{{ kea_nb_device_ids | map('regex_replace', '^', 'id=') | join('&') }}&limit=1000"
+    headers:
+      Authorization: "Bearer {{ kea_netbox_token }}"
+      Accept: application/json
+    return_content: true
+    timeout: 20
+  register: kea_nb_devices
+  failed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when: kea_nb_device_ids | length > 0
+
+- name: Read the VMs
+  ansible.builtin.uri:
+    url: "{{ kea_netbox_url }}/api/virtualization/virtual-machines/?{{ kea_nb_vmparent_ids | map('regex_replace', '^', 'id=') | join('&') }}&limit=1000"
+    headers:
+      Authorization: "Bearer {{ kea_netbox_token }}"
+      Accept: application/json
+    return_content: true
+    timeout: 20
+  register: kea_nb_vms
+  failed_when: false
+  check_mode: false
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when: kea_nb_vmparent_ids | length > 0
+
+- name: Check that NetBox returned the devices and VMs
+  ansible.builtin.assert:
+    that:
+      - kea_nb_devices is skipped or (kea_nb_devices.status | default(-1) == 200 and kea_nb_devices.json.next | default('x') is none)
+      - kea_nb_vms is skipped or (kea_nb_vms.status | default(-1) == 200 and kea_nb_vms.json.next | default('x') is none)
+    fail_msg: >-
+      NetBox didn't return the devices or VMs (HTTP {{ kea_nb_devices.status | default('skipped') }} /
+      {{ kea_nb_vms.status | default('skipped') }}, or more than one page): nothing was written,
+      Kea keeps its last-applied config
+    quiet: true
+
 - name: Join the addresses with their MACs
   ansible.builtin.set_fact:
     kea_nb: >-
       {{ kea_nb_ips.json.results | kea_netbox_reservations(
          (kea_nb_dcim.json.results if kea_nb_dcim is not skipped else []),
-         (kea_nb_vm.json.results if kea_nb_vm is not skipped else [])) }}
+         (kea_nb_vm.json.results if kea_nb_vm is not skipped else []),
+         (kea_nb_devices.json.results if kea_nb_devices is not skipped else []),
+         (kea_nb_vms.json.results if kea_nb_vms is not skipped else [])) }}
   no_log: true
 
 # Names and addresses only.
@@ -112,7 +170,7 @@
   ansible.builtin.set_fact:
     kea_nb_problems: "{{ kea_nb.problems }}"
 
-- name: Check that every tagged address has one interface and one MAC
+- name: Check that every tagged address is active, on an active host, with one MAC
   ansible.builtin.assert:
     that: kea_nb_problems | length == 0
     fail_msg: "NetBox reservations: {{ kea_nb_problems | join('; ') }}"

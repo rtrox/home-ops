@@ -1,0 +1,179 @@
+"""Unit tests for the kea role's filter plugin (no Ansible needed).
+
+Run: python -m unittest discover -s ansible/roles/kea/tests (pre-commit runs it).
+MACs here are made up and locally administered (02:...).
+"""
+
+import importlib.util
+import pathlib
+import unittest
+
+PLUGIN = pathlib.Path(__file__).resolve().parents[1] / "filter_plugins" / "kea.py"
+spec = importlib.util.spec_from_file_location("kea_filters", PLUGIN)
+kea = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(kea)
+
+ACTIVE = {"value": "active", "label": "Active"}
+PLANNED = {"value": "planned", "label": "Planned"}
+
+
+def ip(address, iface_id, otype="dcim.interface", status=ACTIVE):
+    return {"address": address, "status": status, "assigned_object_type": otype, "assigned_object_id": iface_id}
+
+
+def dcim_iface(iface_id, device_id, name, mac):
+    return {"id": iface_id, "name": "eth0", "device": {"id": device_id, "name": name},
+            "primary_mac_address": {"mac_address": mac} if mac else None}
+
+
+def vm_iface(iface_id, vm_id, name, mac):
+    return {"id": iface_id, "name": "eth0", "virtual_machine": {"id": vm_id, "name": name},
+            "primary_mac_address": {"mac_address": mac}}
+
+
+SITES = {
+    "apartment": {
+        "vlans": {
+            "management": {"id": 11, "cidr": "172.20.0.0/16", "router": "172.20.254.1",
+                           "subnets": {"network-gear": {"cidr": "172.20.99.0/24"},
+                                       "mini-kvms": {"cidr": "172.20.31.0/24"},
+                                       "nas-kvms": {"cidr": "172.20.11.0/24"}}},
+            "trusted": {"id": 100, "cidr": "172.21.0.0/16", "router": "172.21.254.1",
+                        "dhcp": {"start": "172.21.250.2", "end": "172.21.252.254"},
+                        "dns_servers": ["172.19.32.53", "172.21.99.1"], "lease_time": 86400,
+                        "subnets": {"servers": {"cidr": "172.21.1.0/24"},
+                                    "network-services": {"cidr": "172.21.99.0/24"},
+                                    "mini-nodes": {"cidr": "172.21.31.0/24"}}},
+            "guest": {"id": 300, "cidr": "172.23.0.0/16", "router": "172.23.254.1",
+                      "dhcp": {"start": "172.23.250.2", "end": "172.23.252.254"},
+                      "dns_servers": ["172.23.254.1"], "lease_time": 3600},
+        },
+        "loadbalancer_pools": {"mini": {"cidr": "172.19.32.0/24", "moves_to": "172.30.32.0/24"}},
+    },
+}
+GUARD_SUBNETS = ["network-services", "servers", "mini-nodes", "network-gear", "mini-kvms", "nas-kvms"]
+HOSTS = [
+    {"name": "ns3.rtrox.io", "role": "dns_apartment_pis", "managed": True, "addresses": ["172.21.99.3"],
+     "vips": ["172.21.99.10"]},
+    {"name": "avahi.rtrox.io", "role": "avahi", "managed": True, "addresses": ["172.30.99.3"], "vips": []},
+    {"name": "nas.rtrox.io", "role": "unmanaged", "managed": False, "addresses": ["172.21.1.12", "172.21.1.13"],
+     "vips": []},
+    {"name": "tv", "role": "unmanaged", "managed": False, "addresses": ["172.23.250.40"], "vips": []},
+]
+
+
+class Reservations(unittest.TestCase):
+    def join(self, ips, dcim=(), vms_ifaces=(), devices=(), vms=()):
+        return kea.kea_netbox_reservations(list(ips), list(dcim), list(vms_ifaces), list(devices), list(vms))
+
+    def test_active_ip_on_active_device_is_reserved(self):
+        r = self.join([ip("172.23.250.9/16", 1)], [dcim_iface(1, 10, "tv", "02:00:00:00:00:01")],
+                      devices=[{"id": 10, "status": ACTIVE}])
+        self.assertEqual(r["problems"], [])
+        self.assertEqual(r["reservations"][0]["address"], "172.23.250.9")
+        self.assertEqual(r["reservations"][0]["mac"], "02:00:00:00:00:01")
+
+    def test_non_active_ip_is_a_problem(self):
+        r = self.join([ip("172.23.250.9/16", 1, status={"value": "deprecated"})],
+                      [dcim_iface(1, 10, "tv", "02:00:00:00:00:01")], devices=[{"id": 10, "status": ACTIVE}])
+        self.assertEqual(r["reservations"], [])
+        self.assertIn("not active", r["problems"][0])
+        self.assertNotIn("02:00", " ".join(r["problems"]))
+
+    def test_planned_parent_device_is_a_problem(self):
+        r = self.join([ip("172.23.250.9/16", 1)], [dcim_iface(1, 10, "discovered-thing", "02:00:00:00:00:01")],
+                      devices=[{"id": 10, "status": PLANNED}])
+        self.assertEqual(r["reservations"], [])
+        self.assertRegex(r["problems"][0], r"device status is planned")
+        self.assertNotIn("02:00", " ".join(r["problems"]))
+
+    def test_non_active_parent_vm_is_a_problem(self):
+        r = self.join([ip("172.21.250.9/16", 7, otype="virtualization.vminterface")],
+                      vms_ifaces=[vm_iface(7, 70, "vmx", "02:00:00:00:00:02")],
+                      vms=[{"id": 70, "status": "offline"}])
+        self.assertEqual(r["reservations"], [])
+        self.assertRegex(r["problems"][0], r"VM status is offline")
+
+    def test_missing_parent_is_a_problem(self):
+        r = self.join([ip("172.23.250.9/16", 1)], [dcim_iface(1, 10, "tv", "02:00:00:00:00:01")], devices=[])
+        self.assertRegex(r["problems"][0], r"not found")
+
+    def test_no_mac_and_duplicates(self):
+        r = self.join(
+            [ip("172.23.250.9/16", 1), ip("172.23.250.10/16", 2), ip("172.23.250.11/16", 3)],
+            [dcim_iface(1, 10, "a", "02:00:00:00:00:01"), dcim_iface(2, 11, "b", None),
+             dcim_iface(3, 12, "c", "02-00-00-00-00-01")],
+            devices=[{"id": i, "status": ACTIVE} for i in (10, 11, 12)])
+        self.assertTrue(any("no valid primary MAC" in p for p in r["problems"]))
+        self.assertTrue(any("same MAC" in p for p in r["problems"]))
+
+
+class Guard(unittest.TestCase):
+    def sources(self, hosts=HOSTS, sites=SITES, subnets=GUARD_SUBNETS, guard_hosts=("nas.rtrox.io",),
+                served=("guest", "trusted")):
+        return kea.kea_guard_sources(hosts, sites, ["dns_apartment_pis", "avahi"], list(guard_hosts), list(subnets),
+                                     list(served), "apartment")
+
+    def hits(self, addresses):
+        g = self.sources()
+        self.assertEqual(g["problems"], [])
+        res = [{"address": a, "host": "x", "mac": "02:00:00:00:00:09"} for a in addresses]
+        return {h["address"]: h["reason"] for h in kea.kea_core_conflicts(res, g["addresses"], g["networks"])}
+
+    def test_guarded_addresses(self):
+        hits = self.hits(["172.21.99.3", "172.30.99.3", "172.21.1.13", "172.21.99.10", "172.21.99.77",
+                          "172.21.31.9", "172.20.31.5", "172.19.32.200", "172.21.254.1", "172.23.254.1",
+                          "172.19.32.53"])
+        self.assertEqual(len(hits), 11, hits)
+        self.assertIn("nas.rtrox.io", hits["172.21.1.13"])
+        self.assertIn("avahi.rtrox.io", hits["172.30.99.3"])  # offline in NetBox, still guarded
+        self.assertIn("network-services", hits["172.21.99.77"])
+
+    def test_client_addresses_pass(self):
+        self.assertEqual(self.hits(["172.23.250.40", "172.21.250.9", "172.22.10.4"]), {})
+
+    def test_unmanaged_non_guarded_host_is_not_core(self):
+        g = self.sources()
+        self.assertNotIn("tv", [a["host"] for a in g["addresses"]])
+
+    def test_missing_sources_fail(self):
+        self.assertTrue(any("not in the inventory" in p for p in self.sources(guard_hosts=["gone"])["problems"]))
+        self.assertTrue(any("no site has a subnet named nope" in p
+                            for p in self.sources(subnets=GUARD_SUBNETS + ["nope"])["problems"]))
+        no_pools = {"apartment": dict(SITES["apartment"], loadbalancer_pools={})}
+        self.assertTrue(any("LoadBalancer" in p for p in self.sources(sites=no_pools)["problems"]))
+        self.assertTrue(any("no guarded host" in p for p in self.sources(hosts=[], guard_hosts=[])["problems"]))
+        no_addr = [dict(HOSTS[0], addresses=[])]
+        self.assertTrue(any("has no address" in p for p in self.sources(hosts=no_addr, guard_hosts=[])["problems"]))
+
+
+class Subnets(unittest.TestCase):
+    def test_naming_modes(self):
+        vlans = SITES["apartment"]["vlans"]
+        subnets = {s["user-context"]["vlan"]: s for s in kea.kea_subnets(vlans, ["guest", "trusted"], [], ["trusted"])}
+        self.assertEqual(subnets["trusted"]["ddns-qualifying-suffix"], "trusted.apt.rtrox.io.")
+        self.assertEqual(subnets["trusted"]["ddns-replace-client-name"], "when-not-present")
+        self.assertIn("ddns-tuning", subnets["trusted"]["user-context"])
+        self.assertEqual(subnets["guest"]["ddns-qualifying-suffix"], "guest.apt.rtrox.io.")
+        self.assertEqual(subnets["guest"]["ddns-replace-client-name"], "always")
+        self.assertNotIn("ddns-tuning", subnets["guest"]["user-context"])
+        self.assertEqual(subnets["trusted"]["id"], 100)
+
+    def test_unknown_vlan(self):
+        with self.assertRaises(Exception):
+            kea.kea_subnets(SITES["apartment"]["vlans"], ["nope"])
+
+    def test_expr_check_config(self):
+        cfg = kea.kea_expr_check_config(["'a'", "'b'"])
+        self.assertEqual([c["template-test"] for c in cfg["Dhcp4"]["client-classes"]], ["'a'", "'b'"])
+        self.assertEqual(len({c["name"] for c in cfg["Dhcp4"]["client-classes"]}), 2)
+
+    def test_hostname_expr_keeps_first_label_only(self):
+        e = kea.kea_hostname_expr("dhcp")
+        self.assertIn("split(split(option[81].text, 0x27, 2), '.', 1)", e)
+        self.assertIn("match('", e)
+        self.assertTrue(e.startswith("ifelse(not option[81].exists and not option[12].exists, ''"))
+
+
+if __name__ == "__main__":
+    unittest.main()

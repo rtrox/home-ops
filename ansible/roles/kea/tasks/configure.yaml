@@ -6,32 +6,100 @@
     kea_subnets: "{{ kea_site_vlans | kea_subnets(kea_serve_vlans, kea_reservations | default([]), kea_ddns_keep_hostnames, kea_ddns_qualifying_suffix, kea_ddns_generated_prefix) }}"
   no_log: true
 
+# The ddns-tuning hook parses its subnet expressions only when kea-dhcp4 starts
+# (dhcp4_srv_configured), not under `kea-dhcp4 -t`, so a broken one would only
+# show as kea-dhcp4 failing to start. A client class's `template-test` is
+# parsed by the same expression parser in string mode, and -t does parse those:
+# check each expression in a throwaway config (no secrets, no MACs, so its
+# errors are printed) before the real config is written. A temp file in /tmp
+# (tmpfs), removed afterwards.
+- name: List the hostname expressions
+  ansible.builtin.set_fact:
+    kea_hostname_exprs: >-
+      {{ kea_subnets | map(attribute='user-context') | selectattr('ddns-tuning', 'defined')
+      | map(attribute='ddns-tuning') | map(attribute='hostname-expr') | list }}
+
+- name: Check the hostname expressions with kea-dhcp4 -t
+  when: kea_hostname_exprs | length > 0
+  block:
+    - name: Create a scratch file for the expression check
+      ansible.builtin.tempfile:
+        suffix: .kea-expr-check.json
+      register: kea_expr_file
+      check_mode: false
+
+    - name: Write the expression check config
+      ansible.builtin.copy:
+        dest: "{{ kea_expr_file.path }}"
+        content: "{{ kea_hostname_exprs | kea_expr_check_config | to_nice_json }}"
+        mode: "0600"
+      check_mode: false
+      diff: false
+
+    - name: Run kea-dhcp4 -t on the expressions
+      ansible.builtin.command: kea-dhcp4 -t {{ kea_expr_file.path }}
+      changed_when: false
+      check_mode: false
+  always:
+    - name: Remove the expression check file
+      ansible.builtin.file:
+        path: "{{ kea_expr_file.path }}"
+        state: absent
+      check_mode: false
+      when: kea_expr_file.path is defined
+
 # kea-dhcp4 -t checks the whole config (hooks included) before it replaces the
 # live one. no_log: the HA password and any reservation's MAC; diff: false so
 # --check --diff never prints a MAC either. Owner and mode match the package's
 # dpkg-statoverride (_kea:_kea 0640), so an upgrade doesn't flip them back.
-- name: Write the DHCPv4 config
-  ansible.builtin.template:
-    src: kea-dhcp4.conf.j2
-    dest: "{{ kea_conf_dir }}/kea-dhcp4.conf"
-    owner: _kea
-    group: _kea
-    mode: "0640"
-    validate: kea-dhcp4 -t %s
-  no_log: true
-  diff: false
-  notify: restart kea-dhcp4
+# no_log hides -t's message too. To see it, re-run with
+# `-e kea_debug_keep_candidate=true`: a failing config is then left at
+# <config>.candidate (root 0600) for `sudo kea-dhcp4 -t <it>` on the host
+# (kea-dhcp-ddns -t for D2); delete it afterwards (it holds the secrets).
+- name: Write the Kea configs
+  block:
+    - name: Write the DHCPv4 config
+      ansible.builtin.template:
+        src: kea-dhcp4.conf.j2
+        dest: "{{ kea_conf_dir }}/kea-dhcp4.conf"
+        owner: _kea
+        group: _kea
+        mode: "0640"
+        validate: kea-dhcp4 -t %s
+      no_log: true
+      diff: false
+      notify: restart kea-dhcp4
 
-- name: Write the DHCP-DDNS config
-  ansible.builtin.template:
-    src: kea-dhcp-ddns.conf.j2
-    dest: "{{ kea_conf_dir }}/kea-dhcp-ddns.conf"
-    owner: _kea
-    group: _kea
-    mode: "0640"
-    validate: kea-dhcp-ddns -t %s
-  no_log: true # the TSIG secret
-  notify: restart kea-dhcp-ddns
+    - name: Write the DHCP-DDNS config
+      ansible.builtin.template:
+        src: kea-dhcp-ddns.conf.j2
+        dest: "{{ kea_conf_dir }}/kea-dhcp-ddns.conf"
+        owner: _kea
+        group: _kea
+        mode: "0640"
+        validate: kea-dhcp-ddns -t %s
+      no_log: true # the TSIG secret
+      diff: false
+      notify: restart kea-dhcp-ddns
+  rescue:
+    - name: Keep the rejected config for debugging
+      ansible.builtin.template:
+        src: "{{ 'kea-dhcp4.conf.j2' if 'DHCPv4' in ansible_failed_task.name else 'kea-dhcp-ddns.conf.j2' }}"
+        dest: "{{ kea_conf_dir }}/{{ 'kea-dhcp4' if 'DHCPv4' in ansible_failed_task.name else 'kea-dhcp-ddns' }}.conf.candidate"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      when: kea_debug_keep_candidate | default(false) | bool
+
+    - name: Stop on the rejected config
+      ansible.builtin.fail:
+        msg: >-
+          {{ ansible_failed_task.name }} failed (output hidden: it holds secrets); the live config is
+          unchanged. {{ 'The candidate is in ' ~ kea_conf_dir ~ '/*.conf.candidate: run kea-dhcp4 -t (or
+          kea-dhcp-ddns -t) on it as root, then delete it.' if kea_debug_keep_candidate | default(false) | bool
+          else 'Re-run with -e kea_debug_keep_candidate=true to keep the rejected config on the host for kea-dhcp4 -t.' }}
 
 - name: Enable and start Kea
   ansible.builtin.systemd:

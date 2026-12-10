@@ -1,0 +1,56 @@
+---
+# The host firewall for Kea's HTTP control socket (H3 of the #2627 review).
+# Its own nftables table (`inet kea`), input policy accept, one port filtered:
+# tcp/kea_http_port from the HA partner and loopback only. Nothing else on the
+# host is filtered (the Pis have no other firewall; DNS, SSH and Docker keep
+# working). Debian's nftables.service is left alone: its default config flushes
+# the whole ruleset, Docker's rules included. A oneshot unit loads the table at
+# boot, before kea-dhcp4 (which Wants it), and a reload replaces it atomically.
+
+- name: Install nftables (the nft tool)
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+  register: kea_nft_install
+
+- name: Write the Kea firewall rules
+  ansible.builtin.template:
+    src: kea-firewall.nft.j2
+    dest: "{{ kea_firewall_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+  notify: reload kea firewall
+  when: not (ansible_check_mode and kea_nft_install is changed)
+
+- name: Install the Kea firewall unit
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ kea_firewall_unit }}.service"
+    content: |
+      # Managed by Ansible (roles/kea): loads {{ kea_firewall_file }} (table inet kea).
+      [Unit]
+      Description=Firewall for Kea's HTTP control socket (nftables table inet kea)
+      After=nftables.service
+      Before={{ kea_dhcp4_service }}.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f {{ kea_firewall_file }}
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  register: kea_fw_unit
+  notify: reload kea firewall
+
+- name: Enable and start the Kea firewall
+  ansible.builtin.systemd:
+    name: "{{ kea_firewall_unit }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not (ansible_check_mode and (kea_nft_install is changed or kea_fw_unit is changed))

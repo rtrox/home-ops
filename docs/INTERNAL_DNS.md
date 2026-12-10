@@ -73,6 +73,9 @@ ACLs are in `ansible/roles/knot`):
     client's own name (a client's FQDN is never used as is), guest and
     management always get `dhcp-<address>`. Kea's `check-with-dhcid`
     conflict resolution keeps one client from taking a name another holds.
+    The ddns-tuning hook that trims the name fails open (an evaluation error
+    leaves the client's sanitised FQDN); Knot's ACL is the backstop that keeps
+    even that below `apt.rtrox.io`.
 - **Reverse names (`20-23.172.in-addr.arpa`):**
   - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
     `172.2x.250-252.*` today): Kea (key `kea-ddns`), only names below those

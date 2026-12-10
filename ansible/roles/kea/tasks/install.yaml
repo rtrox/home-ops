@@ -93,3 +93,16 @@
   notify:
     - restart kea-dhcp4
     - restart kea-dhcp-ddns
+
+# kea-dhcp4's control socket never listens before its firewall is loaded.
+- name: Start kea-dhcp4 only after its firewall
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ kea_dhcp4_service }}.service.d/20-firewall.conf"
+    content: |
+      [Unit]
+      Wants={{ kea_firewall_unit }}.service
+      After={{ kea_firewall_unit }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart kea-dhcp4

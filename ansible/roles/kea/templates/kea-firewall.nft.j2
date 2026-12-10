@@ -1,0 +1,21 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (roles/kea). Only Kea's HTTP control socket (tcp/{{ kea_http_port }})
+# is filtered: the HA partner and loopback may reach it, nothing else. Its own
+# table, input policy accept, so DNS, SSH, Docker and everything else on the
+# host are untouched. Loaded by {{ kea_firewall_unit }}.service.
+#
+# `table` then `delete table` then the full table: one atomic transaction that
+# replaces the table whether or not it exists (idempotent reloads).
+table inet kea
+delete table inet kea
+
+table inet kea {
+    chain input {
+        type filter hook input priority filter; policy accept;
+        tcp dport {{ kea_http_port }} iif "lo" accept
+{% for peer in kea_ha_peers if peer != inventory_hostname %}
+        tcp dport {{ kea_http_port }} ip saddr {{ hostvars[peer].address }} accept
+{% endfor %}
+        tcp dport {{ kea_http_port }} drop
+    }
+}

@@ -92,6 +92,13 @@ repos:
         entry: python -m unittest discover -s ansible/netbox/tests
         files: ^(ansible/netbox/.*\.(py|yaml)|inventory/.*\.yaml)$
         pass_filenames: false
+      # Unit tests for the kea role's filters (reservations, guard, subnets).
+      - id: test-kea-filters
+        name: kea role filter unit tests
+        language: python
+        entry: python -m unittest discover -s ansible/roles/kea/tests
+        files: ^ansible/roles/kea/
+        pass_filenames: false
       # The offline NetBox inventory snapshot holds host data; it is gitignored,
       # and this stops a forced add.
       - id: no-netbox-snapshot

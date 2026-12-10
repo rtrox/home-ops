@@ -131,8 +131,15 @@
 - name: Configure the apartment resolver Pis
   hosts: dns_apartment_pis:!offline
   become: true
-  # A failing role (Knot, last) must not drop handlers already notified by
-  # blocky or keepalived.
+  # One host at a time, whole play: each host's handlers (Kea, Blocky,
+  # keepalived) run and Kea is checked (roles/kea tasks/verify.yaml) before the
+  # other peer is touched, so the two never restart in the same flush. A
+  # failure on the first host stops the run before the second.
+  serial: 1
+  max_fail_percentage: 0
+  # A failing role (Knot or Kea, the last two) must not drop handlers already
+  # notified by blocky or keepalived. Kea flushes all pending handlers itself
+  # before its checks.
   force_handlers: true
 
   pre_tasks:

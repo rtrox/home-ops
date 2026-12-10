@@ -11,7 +11,11 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from ansible.errors import AnsibleFilterError
+try:
+    from ansible.errors import AnsibleFilterError
+except ImportError:  # the unit tests run without Ansible
+    class AnsibleFilterError(Exception):
+        pass
 
 MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 
@@ -83,9 +87,6 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
         raise AnsibleFilterError(f"kea_serve_vlans or kea_ddns_keep_hostnames names VLANs this site doesn't have: {unknown}")
     if not re.match(r"^[a-z0-9-]+$", prefix):
         raise AnsibleFilterError(f"kea_ddns_generated_prefix must be one lower-case label: {prefix}")
-    unknown = [v for v in serve if v not in site_vlans]
-    if unknown:
-        raise AnsibleFilterError(f"kea_serve_vlans names VLANs this site doesn't have: {unknown}")
     subnets = []
     for name in sorted(set(serve), key=lambda n: int(site_vlans[n]["id"])):
         v = site_vlans[name]
@@ -126,27 +127,56 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
     return subnets
 
 
-def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces):
+def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices=None, vms=None):
     """Join NetBox's tagged IPs with their interfaces' primary MACs.
 
+    ip_results: the IPs tagged dhcp-reservation (queried with status=active).
+    dcim_interfaces, vm_interfaces: their interfaces. devices, vms: the
+    interfaces' parent devices and VMs, fetched by id.
+
     Returns {reservations: [{address, mac, host, interface}], problems: [str]}.
-    A problem (naming the address and host only, never a MAC) is an IP with no
-    interface, an interface with no valid primary MAC, or an address or MAC
-    reserved twice; the role fails on any. Problems are returned, not raised,
-    so the role can print them from a task that holds no MACs.
+    A problem (naming the address and host only, never a MAC) is:
+      - an IP that isn't `active` (the query asks for active ones only; one
+        that slips through fails rather than reserves);
+      - an IP with no interface, or whose interface's parent device or VM is
+        missing or isn't `active` (discovery creates `planned` devices);
+      - an interface with no valid primary MAC;
+      - an address or MAC reserved twice.
+    The role fails on any. Problems are returned, not raised, so the role can
+    print them from a task that holds no MACs.
     """
+    devices = {d["id"]: d for d in (devices or [])}
+    vms = {v["id"]: v for v in (vms or [])}
     ifaces = {("dcim.interface", i["id"]): i for i in dcim_interfaces}
     ifaces.update({("virtualization.vminterface", i["id"]): i for i in vm_interfaces})
     out, problems = [], []
     for ip in ip_results:
         addr = str(_ip(ip["address"]))
+        ip_status = _status(ip)
+        if ip_status != "active":
+            problems.append(f"{addr}: IP status is {ip_status or 'unknown'}, not active")
+            continue
         key = (ip.get("assigned_object_type"), ip.get("assigned_object_id"))
         iface = ifaces.get(key)
         if iface is None:
             problems.append(f"{addr}: not assigned to an interface")
             continue
-        parent = iface.get("device") or iface.get("virtual_machine") or {}
-        host = parent.get("name") or "?"
+        if iface.get("device"):
+            ref, parents, kind = iface["device"], devices, "device"
+        elif iface.get("virtual_machine"):
+            ref, parents, kind = iface["virtual_machine"], vms, "VM"
+        else:
+            problems.append(f"{addr}: its interface has no device or VM")
+            continue
+        host = ref.get("name") or "?"
+        parent = parents.get(ref.get("id"))
+        if parent is None:
+            problems.append(f"{addr} ({host}): {kind} not found in NetBox")
+            continue
+        parent_status = _status(parent)
+        if parent_status != "active":
+            problems.append(f"{addr} ({host}): {kind} status is {parent_status or 'unknown'}, not active")
+            continue
         mac = ((iface.get("primary_mac_address") or {}).get("mac_address") or "").lower().replace("-", ":")
         if not MAC_RE.match(mac):
             problems.append(f"{addr} ({host}): its interface has no valid primary MAC")
@@ -161,6 +191,75 @@ def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces):
             problems.append(f"{r['address']} ({r['host']}): same MAC as {seen_mac[r['mac']]}")
         seen_mac[r["mac"]] = f"{r['address']} ({r['host']})"
     return {"reservations": out, "problems": problems}
+
+
+def _status(obj):
+    """NetBox's status, {value, label} in the API, or a plain string."""
+    s = obj.get("status")
+    if isinstance(s, dict):
+        s = s.get("value")
+    return str(s) if s else ""
+
+
+def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, served_vlans, site):
+    """What a reservation may never take, from the inventory and sites.yaml.
+
+    hosts: [{name, role, managed, addresses: [...], vips: [...]}], one per
+    inventory host, any NetBox status (built in tasks/guard.yaml).
+    Guarded hosts: tagged ansible-managed (any status), or whose NetBox role
+    is in guard_roles, or named in guard_hosts. Their addresses, and every
+    host's keepalived VIPs, are guarded addresses.
+    Guarded networks: every sites.yaml subnet named in guard_subnets (all
+    sites), every LoadBalancer pool (cidr and moves_to).
+    Guarded addresses also: every VLAN's router (all sites), and the served
+    VLANs' dns_servers.
+
+    Returns {addresses: [{address, host}], networks: [{cidr, label}],
+    problems: [str]}. A problem is an expected source that came back empty: no
+    guarded host, a guard_hosts name the inventory lacks, a guarded host with
+    no address, a guard_subnets name no site has, no LoadBalancer pool, a VLAN
+    of this site with no router. The role fails on any rather than guard less.
+    """
+    problems, addresses, networks = [], [], []
+    by_name = {h["name"]: h for h in hosts}
+    for name in guard_hosts:
+        if name not in by_name:
+            problems.append(f"kea_guard_hosts: {name} is not in the inventory")
+    guarded = [h for h in hosts if h.get("managed") or h.get("role") in guard_roles or h["name"] in guard_hosts]
+    if not guarded:
+        problems.append("no guarded host (no ansible-managed host, none in kea_guard_roles or kea_guard_hosts)")
+    for h in guarded:
+        addrs = [a for a in h.get("addresses", []) if a]
+        if not addrs:
+            problems.append(f"guarded host {h['name']} has no address")
+        addresses += [{"address": a, "host": h["name"]} for a in addrs]
+    for h in hosts:
+        addresses += [{"address": a, "host": f"the VIP of {h['name']}"} for a in h.get("vips", []) if a]
+    found = set()
+    for sname, s in sites.items():
+        for vname, v in (s.get("vlans") or {}).items():
+            if v.get("router"):
+                addresses.append({"address": v["router"], "host": f"the {sname} {vname} router"})
+            elif sname == site:
+                problems.append(f"VLAN {vname} of {sname} has no router in sites.yaml")
+            for subname, sub in (v.get("subnets") or {}).items():
+                if subname in guard_subnets:
+                    found.add(subname)
+                    networks.append({"cidr": sub["cidr"], "label": f"{sname} {vname} {subname}"})
+        for pname, p in (s.get("loadbalancer_pools") or {}).items():
+            for c in (p.get("cidr"), p.get("moves_to")):
+                if c:
+                    networks.append({"cidr": c, "label": f"{sname} LoadBalancer pool {pname}"})
+    for subname in guard_subnets:
+        if subname not in found:
+            problems.append(f"kea_guard_subnets: no site has a subnet named {subname}")
+    if not any("LoadBalancer" in n["label"] for n in networks):
+        problems.append("no LoadBalancer pool in sites.yaml")
+    site_vlans = (sites.get(site) or {}).get("vlans") or {}
+    for vname in served_vlans:
+        for d in (site_vlans.get(vname) or {}).get("dns_servers") or []:
+            addresses.append({"address": d, "host": f"a {vname} DNS server"})
+    return {"addresses": addresses, "networks": networks, "problems": problems}
 
 
 def kea_core_conflicts(reservations, core_addresses, core_networks):
@@ -181,13 +280,25 @@ def kea_core_conflicts(reservations, core_addresses, core_networks):
     for r in reservations:
         ip = _ip(r["address"])
         if str(ip) in by_addr:
-            hits.append({"address": str(ip), "host": r["host"], "reason": f"core host {by_addr[str(ip)]}"})
+            hits.append({"address": str(ip), "host": r["host"], "reason": f"address of {by_addr[str(ip)]}"})
             continue
         for net, label in nets:
             if ip in net:
                 hits.append({"address": str(ip), "host": r["host"], "reason": f"inside {label} {net}"})
                 break
     return hits
+
+
+def kea_expr_check_config(exprs):
+    """A throwaway kea-dhcp4 config that only parses `exprs`.
+
+    Each expression becomes a client class's `template-test`, which kea-dhcp4
+    parses (string mode, the parser ddns-tuning uses) under -t. Holds no
+    secret and no MAC.
+    """
+    return {"Dhcp4": {"client-classes": [
+        {"name": f"ddns-expr-{i}", "template-test": e} for i, e in enumerate(exprs)
+    ]}}
 
 
 class FilterModule:
@@ -197,4 +308,6 @@ class FilterModule:
             "kea_hostname_expr": kea_hostname_expr,
             "kea_netbox_reservations": kea_netbox_reservations,
             "kea_core_conflicts": kea_core_conflicts,
+            "kea_guard_sources": kea_guard_sources,
+            "kea_expr_check_config": kea_expr_check_config,
         }

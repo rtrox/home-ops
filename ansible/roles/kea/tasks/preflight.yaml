@@ -104,10 +104,12 @@
   vars:
     kea_route_src: "{{ (kea_route_to_primary.stdout | regex_search('\\bsrc (\\S+)', '\\1') or ['']) | first }}"
 
-# Something else on the HTTP control port or D2's port would make Kea fail to
-# bind and restart-loop; say so before writing.
+# Something else on the HTTP control port, D2's port or the DHCP server port
+# (67/udp; service-sockets-require-all makes Kea give up if it can't bind it)
+# would make Kea fail to bind and restart-loop; say so before writing.
 - name: Look for other listeners on Kea's ports
-  ansible.builtin.command: ss -H -lunt -p "( sport = :{{ kea_http_port }} or sport = :{{ kea_d2_port }} )"
+  ansible.builtin.command: >-
+    ss -H -lunt -p "( sport = :{{ kea_http_port }} or sport = :{{ kea_d2_port }} or sport = :67 )"
   register: kea_port_listeners
   changed_when: false
   check_mode: false
@@ -116,6 +118,26 @@
   ansible.builtin.assert:
     that: kea_port_listeners.stdout_lines | reject('search', 'kea-dhcp4|kea-dhcp-ddns') | list | length == 0
     fail_msg: >-
-      Something other than Kea listens on port {{ kea_http_port }} or {{ kea_d2_port }}:
+      Something other than Kea listens on port {{ kea_http_port }}, {{ kea_d2_port }} or 67:
       {{ kea_port_listeners.stdout_lines | reject('search', 'kea-dhcp4|kea-dhcp-ddns') | list }}
     quiet: true
+
+# A DHCP server must not depend on DHCP (core infrastructure never does): once
+# Kea serves a VLAN, the host's own address must come from the static-network
+# role's profile, not a lease. Passive (no VLAN) skips this.
+- name: Read which connection is active on {{ kea_interface }}
+  ansible.builtin.command: nmcli -t -g GENERAL.CONNECTION device show {{ kea_interface }}
+  register: kea_active_connection
+  changed_when: false
+  check_mode: false
+  when: kea_serve_vlans | length > 0
+
+- name: Check that the host's address is static before serving DHCP
+  ansible.builtin.assert:
+    that: kea_active_connection.stdout | trim == kea_static_profile
+    fail_msg: >-
+      {{ kea_interface }} runs connection '{{ kea_active_connection.stdout | trim }}', not
+      {{ kea_static_profile }} (roles/static-network): a DHCP server must not get its own
+      address from DHCP. Activate the static profile (reboot) before listing a VLAN in kea_serve_vlans.
+    quiet: true
+  when: kea_serve_vlans | length > 0
