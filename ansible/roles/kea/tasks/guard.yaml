@@ -1,0 +1,59 @@
+---
+# The guard: core static hosts never get a reservation. NetBox doesn't enforce
+# the dhcp-reservation tag, so every tagged address (kea_nb.reservations, from
+# netbox.yaml) is checked against what the inventory and sites.yaml say is
+# core (filter kea_guard_sources):
+#   - hosts tagged ansible-managed in NetBox, whatever their status (an
+#     offline host keeps its address), or whose NetBox role is in
+#     kea_guard_roles, or named in kea_guard_hosts (the NAS): their address,
+#     ansible_host and app_address;
+#   - every host's keepalived VIPs (group_vars);
+#   - whole infrastructure subnets from sites.yaml (kea_guard_subnets, all
+#     sites): this covers VIPs, KVMs and any core host NetBox doesn't list;
+#   - every LoadBalancer pool (live and moves_to);
+#   - every VLAN's router, and the served VLANs' DNS servers.
+# A source that comes back empty fails the play instead of guarding less.
+# Addresses come from the inventory, never literals. Output names the address,
+# the NetBox host and the reason, never a MAC.
+- name: Collect what reservations may never take
+  ansible.builtin.set_fact:
+    kea_guard: >-
+      {{ kea_guard_inventory | kea_guard_sources(kea_guard_sites, kea_guard_roles, kea_guard_hosts,
+         kea_guard_subnets, kea_serve_vlans, kea_site) }}
+  vars:
+    kea_guard_sites: "{{ (lookup('ansible.builtin.file', kea_sites_file) | from_yaml).sites }}"
+    # One entry per inventory host (groups['all'] holds every NetBox device and
+    # VM with a primary IP, offline and unmanaged ones included). Whitespace-
+    # trimmed so it renders to exactly a list.
+    kea_guard_inventory: >-
+      {%- set r = [] -%}
+      {%- for h in groups['all'] -%}{%- set hv = hostvars[h] -%}
+      {%- set _ = r.append({
+            'name': h,
+            'role': hv.netbox_role | default('') | string,
+            'managed': hv.netbox_ansible_managed | default(false) | bool,
+            'addresses': [hv.address | default(''), hv.ansible_host | default(''), hv.app_address | default('')]
+                         | map('string') | select | unique | list,
+            'vips': [hv.keepalived_vip_address | default(''), hv.keepalived_vip_address_v6 | default('')]
+                    | map('string') | select | list,
+          }) -%}
+      {%- endfor -%}
+      {{- r -}}
+
+- name: Check that every guard source is there
+  ansible.builtin.assert:
+    that: kea_guard.problems | length == 0
+    fail_msg: "The reservation guard is missing a source: {{ kea_guard.problems | join('; ') }}"
+    quiet: true
+
+- name: Find tagged addresses that are guarded
+  ansible.builtin.set_fact:
+    kea_core_hits: "{{ kea_nb.reservations | kea_core_conflicts(kea_guard.addresses, kea_guard.networks) }}"
+
+- name: Check that no guarded address is tagged for a reservation
+  ansible.builtin.assert:
+    that: kea_core_hits | length == 0
+    fail_msg: >-
+      Tagged {{ kea_netbox_tag }} in NetBox but core static (never DHCP), remove the tag:
+      {% for h in kea_core_hits %}{{ h.address }} ({{ h.host }}: {{ h.reason }}){{ '; ' if not loop.last }}{% endfor %}
+    quiet: true

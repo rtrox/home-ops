@@ -1,0 +1,108 @@
+---
+# The userland's architecture (what apt installs), not the kernel's.
+- name: Read the dpkg architecture
+  ansible.builtin.command: dpkg --print-architecture
+  register: kea_dpkg_arch
+  changed_when: false
+  check_mode: false
+
+- name: Check that ISC builds Kea for this OS and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in kea_supported_releases
+      - kea_dpkg_arch.stdout in kea_supported_architectures
+    fail_msg: >-
+      No ISC Kea 3.0 build checked for {{ ansible_facts['distribution_release'] }} /
+      {{ kea_dpkg_arch.stdout }} (kea_supported_releases and
+      kea_supported_architectures in the role defaults)
+    quiet: true
+
+# socat: talk to Kea's local unix control sockets (status-get for HA state,
+# README "Kea DHCP"), so checks never need the HA password on a command line.
+- name: Install the apt prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, socat]
+    state: present
+
+- name: Add ISC's Kea 3.0 package signing key
+  ansible.builtin.get_url:
+    url: "{{ kea_apt_key_url }}"
+    dest: "{{ kea_apt_key_path }}"
+    checksum: "sha256:{{ kea_apt_key_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add ISC's Kea 3.0 apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/isc-kea-3-0.list
+    content: "deb [signed-by={{ kea_apt_key_path }}] {{ kea_apt_repo }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Holds Kea at kea_version: nothing upgrades it until the variable changes
+# (Pin-Priority 1001 also keeps `apt dist-upgrade` in task ansible:upgrade from
+# moving it, and unattended-upgrades only installs from the origins the
+# auto-upgrade role allows, which never include ISC's). So both HA peers stay
+# on the same version until both are re-applied.
+- name: Pin the Kea packages to the chosen version
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/isc-kea
+    content: |
+      Package: isc-kea-*
+      Pin: version {{ kea_version }}
+      Pin-Priority: 1001
+    owner: root
+    group: root
+    mode: "0644"
+
+# The packages neither enable nor start their units on a fresh install, and
+# their default configs listen on no interface, so nothing answers DHCP before
+# our config is written (configure.yaml).
+- name: Install Kea
+  ansible.builtin.apt:
+    name: "{{ kea_packages | map('regex_replace', '$', '=' ~ kea_version) | list }}"
+    state: present
+    # Always refresh: the ISC source may have been added just now.
+    update_cache: true
+  register: kea_install
+
+# The units restart only on failure, 100ms apart, so a boot where the address
+# isn't up yet could exhaust systemd's start limit. Space the retries out.
+- name: Create the Kea unit override directories
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ kea_dhcp4_service }}", "{{ kea_d2_service }}"]
+
+- name: Make Kea restart on any failure, 5s apart
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.service.d/10-ansible.conf"
+    content: |
+      [Service]
+      Restart=on-failure
+      RestartSec=5s
+    owner: root
+    group: root
+    mode: "0644"
+  loop: ["{{ kea_dhcp4_service }}", "{{ kea_d2_service }}"]
+  notify:
+    - restart kea-dhcp4
+    - restart kea-dhcp-ddns
+
+# kea-dhcp4's control socket never listens before its firewall is loaded.
+- name: Start kea-dhcp4 only after its firewall
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ kea_dhcp4_service }}.service.d/20-firewall.conf"
+    content: |
+      [Unit]
+      Wants={{ kea_firewall_unit }}.service
+      After={{ kea_firewall_unit }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart kea-dhcp4

@@ -1,0 +1,53 @@
+---
+# After this host's handlers have run (tasks/main.yaml flushes them): Kea and
+# its firewall must be up before the play moves on to the other HA peer
+# (serial: 1 on the play), so a bad config stops the run with one peer still
+# serving. Read-only; skipped in --check (nothing was restarted).
+
+- name: Check that Kea and its firewall are running
+  ansible.builtin.command: systemctl is-active {{ item }}
+  loop:
+    [
+      "{{ kea_firewall_unit }}",
+      "{{ kea_d2_service }}",
+      "{{ kea_dhcp4_service }}",
+    ]
+  register: kea_active
+  changed_when: false
+  failed_when: kea_active.stdout | trim != 'active'
+  # A restart that fails shows up a moment later (Restart=on-failure): wait a
+  # little so a crash loop isn't read as "activating".
+  retries: 5
+  delay: 3
+  until: kea_active.stdout | trim == 'active'
+
+# status-get over each daemon's local unix socket (no password involved).
+# `result` 0 means the daemon parsed its config and answers commands.
+- name: Ask Kea for its status
+  ansible.builtin.command:
+    cmd: socat -t 5 - UNIX-CONNECT:/run/kea/{{ item }}
+    stdin: '{ "command": "status-get" }'
+  loop: [kea4-ctrl-socket, kea-ddns-ctrl-socket]
+  register: kea_status
+  changed_when: false
+  retries: 5
+  delay: 3
+  until: kea_status.rc == 0 and (kea_status.stdout | from_json).result | default(1) == 0
+
+- name: Read the Kea firewall table
+  ansible.builtin.command: nft list table inet kea
+  register: kea_nft_table
+  changed_when: false
+
+- name: Check that the Kea firewall only lets the partner and loopback in
+  ansible.builtin.assert:
+    that:
+      - kea_nft_table.stdout is search('tcp dport ' ~ kea_http_port ~ ' drop')
+      - kea_nft_table.stdout is search('iif "lo" tcp dport ' ~ kea_http_port ~ ' accept')
+        or kea_nft_table.stdout is search('tcp dport ' ~ kea_http_port ~ ' iif "lo" accept')
+      - kea_nft_table.stdout is search('ip saddr ' ~ kea_partner_address ~ ' tcp dport ' ~ kea_http_port ~ ' accept')
+        or kea_nft_table.stdout is search('tcp dport ' ~ kea_http_port ~ ' ip saddr ' ~ kea_partner_address ~ ' accept')
+    fail_msg: "table inet kea doesn't hold the expected rules for tcp/{{ kea_http_port }}: run nft list table inet kea"
+    quiet: true
+  vars:
+    kea_partner_address: "{{ (kea_ha_peers | difference([inventory_hostname]) | map('extract', hostvars, 'address') | first) }}"

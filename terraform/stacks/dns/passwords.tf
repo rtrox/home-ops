@@ -72,6 +72,20 @@ resource "random_password" "keepalived_apartment" {
   }
 }
 
+# Basic auth on Kea's HTTP control sockets on ns3 and ns4 (roles/kea), which
+# the HA peers use to reach each other. Alphanumeric: it goes into Kea's JSON
+# config and an HTTP basic-auth header. Rotating it: re-apply ns4 then ns3 back
+# to back; until both have it, each refuses the other's HA commands and HA
+# falls back to partner-down after max-response-delay (60s).
+resource "random_password" "kea_ha" {
+  length  = 40
+  special = false
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
 resource "doppler_secret" "valkey_house" {
   provider = doppler.ansible_prd
 
@@ -115,6 +129,15 @@ resource "doppler_secret" "keepalived_apartment" {
   config  = "prd"
   name    = "KEEPALIVED_APARTMENT_PASSWORD"
   value   = random_password.keepalived_apartment.result
+}
+
+resource "doppler_secret" "kea_ha" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "KEA_HA_PASSWORD"
+  value   = random_password.kea_ha.result
 }
 
 # dns-a2's copy, the JSON shape cluster-apps/mini/network/blocky reads.
