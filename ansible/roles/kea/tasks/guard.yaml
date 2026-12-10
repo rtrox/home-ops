@@ -2,10 +2,17 @@
 # The guard: core static hosts never get a reservation. NetBox doesn't enforce
 # the dhcp-reservation tag, so every tagged address (kea_nb.reservations, from
 # netbox.yaml) is checked against the inventory: core hosts' addresses
-# (kea_core_groups), every VIP (keepalived's addresses and the `unmanaged` VIP
-# entries), mini's nodes (any `mini-nodes` subnet in sites.yaml) and every
-# LoadBalancer pool (live and moves_to). All derived, no literals. The result
+# (kea_guard_groups plus kea_guard_hosts, e.g. the NAS and its app address),
+# every VIP (keepalived's addresses and the `unmanaged` VIP entries), mini's
+# nodes (any `mini-nodes` subnet in sites.yaml) and every LoadBalancer pool
+# (live and moves_to). Addresses are derived, never literals. The result
 # and the failure name the address, the NetBox host and the reason, never a MAC.
+- name: Check that every guarded host is in the inventory
+  ansible.builtin.assert:
+    that: kea_guard_hosts | difference(groups['all']) | length == 0
+    fail_msg: "kea_guard_hosts names hosts the inventory doesn't have: {{ kea_guard_hosts | difference(groups['all']) }}"
+    quiet: true
+
 - name: Find tagged addresses that belong to core static hosts
   ansible.builtin.set_fact:
     kea_core_hits: "{{ kea_nb.reservations | kea_core_conflicts(kea_core_addresses, kea_core_networks) }}"
@@ -14,11 +21,15 @@
     # Whitespace-trimmed ({%- -%}) so each renders to exactly a list.
     kea_core_addresses: >-
       {%- set r = [] -%}
-      {%- for g in kea_core_groups -%}{%- for h in groups.get(g, []) -%}{%- set hv = hostvars[h] -%}
-      {%- for a in [hv.address | default(''), hv.ansible_host | default(''), hv.app_address | default('')]
+      {%- set guarded = [] -%}
+      {%- for g in kea_guard_groups -%}{%- set _ = guarded.extend(groups.get(g, [])) -%}{%- endfor -%}
+      {%- set _ = guarded.extend(kea_guard_hosts) -%}
+      {%- for h in guarded | unique -%}{%- set hv = hostvars[h] -%}
+      {%- for a in [hv.address | default(''), hv.ansible_host | default(''), hv.app_address | default(''),
+                    (hv.moves_to | default({})).address | default(''), (hv.moves_to | default({})).app_address | default('')]
                  + (hv.extra_addresses | default([]) | map(attribute='address') | list) -%}
       {%- if a -%}{%- set _ = r.append({'address': a, 'host': h}) -%}{%- endif -%}
-      {%- endfor -%}{%- endfor -%}{%- endfor -%}
+      {%- endfor -%}{%- endfor -%}
       {%- for h in groups['all'] -%}{%- set hv = hostvars[h] -%}
       {%- for a in [hv.keepalived_vip_address | default(''), hv.keepalived_vip_address_v6 | default('')] -%}
       {%- if a -%}{%- set _ = r.append({'address': a, 'host': 'the VIP of ' ~ h}) -%}{%- endif -%}

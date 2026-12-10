@@ -68,9 +68,11 @@ ACLs are in `ansible/roles/knot`):
   - dynamic DHCP clients: Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`, the
     `kea` Ansible role, live but passive: it writes only once a VLAN is in
     `kea_serve_vlans`), only names strictly below `apt.rtrox.io`, types A,
-    AAAA, DHCID, TXT (and its delete-all of a name). Every name is generated,
-    `dhcp-<address>.apt.rtrox.io` (`ddns-replace-client-name: always`), so no
-    client picks its own.
+    AAAA, DHCID, TXT (and its delete-all of a name). Names are per VLAN,
+    `<label>.<vlan>.apt.rtrox.io`: trusted and iot keep the first label of the
+    client's own name (a client's FQDN is never used as is), guest and
+    management always get `dhcp-<address>`. Kea's `check-with-dhcid`
+    conflict resolution keeps one client from taking a name another holds.
 - **Reverse names (`20-23.172.in-addr.arpa`):**
   - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
     `172.2x.250-252.*` today): Kea (key `kea-ddns`), only names below those

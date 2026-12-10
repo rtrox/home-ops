@@ -54,6 +54,7 @@
           }],
         },
       },
+      {'library': 'libdhcp_ddns_tuning.so', 'parameters': {}},
     ],
     'dhcp-ddns': {
       'enable-updates': true,
@@ -63,7 +64,8 @@
     'ddns-send-updates': false,
     'ddns-override-client-update': true,
     'ddns-override-no-update': true,
-    'ddns-replace-client-name': kea_ddns_replace_client_name,
+    'ddns-replace-client-name': 'always',
+    'ddns-conflict-resolution-mode': kea_ddns_conflict_resolution_mode,
     'ddns-generated-prefix': kea_ddns_generated_prefix,
     'ddns-qualifying-suffix': kea_ddns_qualifying_suffix,
     'hostname-char-set': kea_hostname_char_set,
@@ -95,6 +97,17 @@
   - DDNS: off globally and per subnet, on per pool: only addresses in a pool
     get forward and reverse updates (their PTRs are in the /24s Knot lets
     kea-ddns write). A reservation outside a pool sends nothing.
+  - Names: each subnet has its own suffix, <vlan>.apt.rtrox.io. VLANs in
+    kea_ddns_keep_hostnames use `when-not-present` plus a ddns-tuning
+    hostname-expr in the subnet's user-context that keeps only the client's
+    first label (a client's FQDN is never used as is; an invalid label gets the
+    generated name); the others use `always` (generated names only). The
+    global `always` is the fallback for any subnet that sets nothing.
+    libdhcp_ddns_tuning (open source in 3.0) has no global hostname-expr and
+    gets an empty parameter map: it refuses to load with none. It parses the
+    subnet expressions when the server is configured, so a bad one stops
+    kea-dhcp4 at start (kea-dhcp4 -t doesn't run that hook point).
+    check-with-dhcid: a client can't take over a name another client holds.
   - Leases: memfile in /var/lib/kea (the only directory Kea 3.0 allows),
     compacted by kea-lfc every kea_lfc_interval seconds.
   - Logs: stdout, which systemd hands to journald.

@@ -94,15 +94,25 @@ kea_ddns_primary_address: "{{ hostvars[groups['dns_primary'][0]].address }}"
 # serve as a zone), with the trailing dot.
 kea_ddns_forward_zones: ["rtrox.io."]
 kea_ddns_reverse_zones: "{{ dns_apartment_reverse_zones | map('regex_replace', '$', '.') | list }}"
+# The site's suffix. Each subnet qualifies names with its own <vlan>.<suffix>,
+# e.g. guest.apt.rtrox.io. (Knot's kea-ddns ACL allows anything strictly below
+# apt.rtrox.io, so per-VLAN names need no Knot change.)
 kea_ddns_qualifying_suffix: apt.rtrox.io.
-# always: every name Kea registers is generated, `<prefix>-<address>` (e.g.
-# dhcp-172-23-250-7.apt.rtrox.io), so no client-supplied name or FQDN is ever
-# used. when-not-present would keep client host names (sanitised, qualified
-# under the suffix) but also takes a client's FQDN as is.
-kea_ddns_replace_client_name: always
+# VLANs whose clients keep their own host name: <host>.<vlan>.apt.rtrox.io.
+# Only the first label of what the client sends is kept, checked as a DNS label
+# and lower-cased, by the libdhcp_ddns_tuning hook (open source since Kea 2.7):
+# a client's full FQDN is never used. A client that sends no name, or one that
+# isn't a valid label, gets the generated <prefix>-<address>. Every other
+# served VLAN always gets the generated name (ddns-replace-client-name
+# `always`), e.g. dhcp-172-23-250-7.guest.apt.rtrox.io. Set in the group_vars.
+kea_ddns_keep_hostnames: []
 kea_ddns_generated_prefix: dhcp
-# Anything but letters, digits and hyphens becomes a hyphen (dots too, so a
-# Host Name option can't smuggle in a domain).
+# Conflict resolution (Kea's default, set explicitly): a name is only
+# overwritten by the client whose DHCID record holds it, so one client can't
+# take over a name another holds.
+kea_ddns_conflict_resolution_mode: check-with-dhcid
+# Kea's own sanitising of client names (before the hook): anything but
+# letters, digits and hyphens becomes a hyphen.
 kea_hostname_char_set: "[^A-Za-z0-9-]"
 kea_hostname_char_replacement: "-"
 
@@ -116,9 +126,13 @@ kea_netbox_url: https://netbox.rtrox.io
 kea_netbox_tag: dhcp-reservation
 kea_netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_KEA_TOKEN') }}"
 # Core static hosts must never get a reservation (NetBox doesn't enforce the
-# tag): the play fails if a tagged address is one of these hosts' addresses, a
-# VIP, inside a mini-nodes subnet or inside a LoadBalancer pool.
-kea_core_groups: [dns, dns_apartment, dns_apartment_pis, vms, proxmox]
+# tag): the play fails if a tagged address belongs to a host in these groups
+# or in kea_guard_hosts (each host's address, ansible_host, app_address,
+# extra_addresses and moves_to addresses, read from the inventory), is a VIP,
+# or lies in a mini-nodes subnet or a LoadBalancer pool (tasks/guard.yaml).
+kea_guard_groups: [dns, dns_apartment, dns_apartment_pis, vms, proxmox]
+# Core hosts outside those groups (`unmanaged` in the inventory): the NAS.
+kea_guard_hosts: [nas.rtrox.io]
 
 # --- Logging ---
 # stdout, which systemd hands to journald (in RAM on the Pis); no log files.

@@ -64,6 +64,12 @@ kea_ha_primary: ns3.rtrox.io
 # (see ansible/README.md, "Kea DHCP"). Trusted needs no relay (same segment).
 kea_serve_vlans: []
 
+# DDNS names go under a per-VLAN suffix, <name>.<vlan>.apt.rtrox.io. These
+# VLANs keep the client's own host name (its first label only, checked and
+# lower-cased; a client's FQDN is never used); every other VLAN (guest,
+# management) gets generated names, dhcp-<address>.<vlan>.apt.rtrox.io.
+kea_ddns_keep_hostnames: [trusted, iot]
+
 # Reservations for IPs tagged dhcp-reservation in NetBox (view-only
 # NETBOX_KEA_TOKEN). Off until the owner has added MACs there.
 kea_reservations_from_netbox: false

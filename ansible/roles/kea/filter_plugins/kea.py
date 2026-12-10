@@ -21,7 +21,49 @@ def _ip(value: str) -> ipaddress.IPv4Address:
     return ipaddress.ip_interface(str(value)).ip
 
 
-def kea_subnets(site_vlans, serve, reservations=None):
+# A single DNS label: letters, digits and inner hyphens, at most 63 characters.
+# Kea's match() is a full match (std::regex_match), so no anchors.
+LABEL_RE = "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+
+
+def kea_hostname_expr(prefix="dhcp"):
+    """A libdhcp_ddns_tuning hostname-expr that keeps only the client's first label.
+
+    The client's candidate name is the FQDN option's (81) domain name if it
+    has one, else the Host Name option's (12). Option 81's text form is
+    `... domain-name='<name>' (full|partial)`, so the name is the second field
+    split on a single quote (0x27). Only its first label is kept:
+      - no name option at all: '' (the hook changes nothing, and Kea's
+        ddns-replace-client-name `when-not-present` generates
+        <prefix>-<address>);
+      - a valid label: that label, lower-cased; the hook qualifies a single
+        label with the subnet's ddns-qualifying-suffix;
+      - anything else (empty, escapes, underscores, too long): <prefix>-<address>,
+        the same name Kea would generate, from the requested address (option
+        50, INIT/SELECTING) or ciaddr (renewing). The hook's result is not
+        sanitised by Kea, so nothing unchecked may reach it.
+    A client's FQDN is therefore never used as is: its domain part is dropped.
+    """
+    fqdn_label = "split(split(option[81].text, 0x27, 2), '.', 1)"
+    host_label = "split(option[12].text, '.', 1)"
+    # Option 81's first label if it has one, else option 12's (Windows can send
+    # an empty FQDN alongside a host name).
+    label = (
+        f"ifelse(option[81].exists and not ({fqdn_label} == ''), {fqdn_label}, "
+        f"ifelse(option[12].exists, {host_label}, ''))"
+    )
+    addr = "ifelse(option[50].exists, option[50].hex, pkt4.ciaddr)"
+    octets = " + '-' + ".join(f"uint8totext(substring({addr}, {i}, 1))" for i in range(4))
+    generated = f"'{prefix}-' + {octets}"
+    # '' only when the client sent no name option at all; once it sent one, the
+    # result is never empty, so Kea's own name (the client's FQDN) never wins.
+    return (
+        f"ifelse(not option[81].exists and not option[12].exists, '', "
+        f"ifelse(match('{LABEL_RE}', {label}), lcase({label}), {generated}))"
+    )
+
+
+def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffix="apt.rtrox.io.", prefix="dhcp"):
     """One subnet4 entry per VLAN named in `serve`, in VLAN-id order.
 
     The subnet id is the VLAN id, so it never changes when the list does (Kea
@@ -29,8 +71,18 @@ def kea_subnets(site_vlans, serve, reservations=None):
     doesn't (the global default is off), so a reservation outside the pool gets
     no DNS update: its PTR would fall outside what Knot lets the kea-ddns key
     write.
+
+    Names go under a per-VLAN suffix, <vlan>.<suffix>. VLANs in
+    `keep_hostnames` keep the client's first label (ddns-tuning expression,
+    `when-not-present`); the others always get a generated name (`always`).
     """
     reservations = reservations or []
+    keep_hostnames = keep_hostnames or []
+    unknown = [v for v in list(serve) + list(keep_hostnames) if v not in site_vlans]
+    if unknown:
+        raise AnsibleFilterError(f"kea_serve_vlans or kea_ddns_keep_hostnames names VLANs this site doesn't have: {unknown}")
+    if not re.match(r"^[a-z0-9-]+$", prefix):
+        raise AnsibleFilterError(f"kea_ddns_generated_prefix must be one lower-case label: {prefix}")
     unknown = [v for v in serve if v not in site_vlans]
     if unknown:
         raise AnsibleFilterError(f"kea_serve_vlans names VLANs this site doesn't have: {unknown}")
@@ -43,10 +95,16 @@ def kea_subnets(site_vlans, serve, reservations=None):
             raise AnsibleFilterError(f"VLAN {name}: pool {start}-{end} is not inside {net}")
         if ipaddress.ip_address(v["router"]) not in net:
             raise AnsibleFilterError(f"VLAN {name}: router {v['router']} is not inside {net}")
+        keep = name in keep_hostnames
+        context = {"vlan": name}
+        if keep:
+            context["ddns-tuning"] = {"hostname-expr": kea_hostname_expr(prefix)}
         subnet = {
             "id": int(v["id"]),
             "subnet": str(net),
-            "user-context": {"vlan": name},
+            "user-context": context,
+            "ddns-qualifying-suffix": f"{name}.{suffix.rstrip('.')}.",
+            "ddns-replace-client-name": "when-not-present" if keep else "always",
             "valid-lifetime": int(v["lease_time"]),
             "pools": [{"pool": f"{start} - {end}", "ddns-send-updates": True}],
             "option-data": [
@@ -136,6 +194,7 @@ class FilterModule:
     def filters(self):
         return {
             "kea_subnets": kea_subnets,
+            "kea_hostname_expr": kea_hostname_expr,
             "kea_netbox_reservations": kea_netbox_reservations,
             "kea_core_conflicts": kea_core_conflicts,
         }

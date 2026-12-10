@@ -68,7 +68,7 @@
 # with its message visible (the config tasks run under no_log).
 - name: Check the subnets render
   ansible.builtin.set_fact:
-    kea_subnets_check: "{{ kea_site_vlans | kea_subnets(kea_serve_vlans) }}"
+    kea_subnets_check: "{{ kea_site_vlans | kea_subnets(kea_serve_vlans, [], kea_ddns_keep_hostnames, kea_ddns_qualifying_suffix, kea_ddns_generated_prefix) }}"
 
 - name: Check the HA peers
   ansible.builtin.assert:
