@@ -84,6 +84,10 @@ compose:
   app_address: config_context.app_address
   vlan_interfaces: config_context.vlan_interfaces
   proxmox_ssh_github_username: config_context.proxmox_ssh_github_username
+  # The SSH user for a host whose admin account isn't group_vars' ansible_user
+  # (the NAS). A context key of its own, never `ansible_user`, so a site- or
+  # role-wide context can't change how every host is reached.
+  ansible_user: config_context.ssh_user
 
 # Groups see the raw object plus the host vars above. A key of '' adds no group.
 leading_separator: false

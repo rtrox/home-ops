@@ -44,6 +44,7 @@ ALLOW = frozenset(
         "vlan_interfaces",
         "keepalived_state",
         "proxmox_ssh_github_username",
+        "ansible_user",
         "netbox_ansible_managed",
         "netbox_active",
     }

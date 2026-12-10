@@ -94,12 +94,13 @@ plugin):
 
 Ansible does only the basics there (SSH keys, key-only SSH, facts) through
 `midclt`; see `ansible/roles/truenas/README.md`. By hand: (1) in the TrueNAS UI,
-create the admin user (`rtrox`, home under a pool, sudo without password, one SSH
+create the admin user (`rtrox`, or any name given as `ssh_user` below; home under a pool, sudo without password, one SSH
 key; keep `truenas_admin` as the break-glass account) and turn the SSH service on; (2) in NetBox, on the NAS device, set the **role to `truenas`**
 (creating the role if needed; the role slug is the Ansible group), add the tag
 `ansible-managed`, set the status `active`, and **add** `proxmox_ssh_github_username`
-to the NAS's existing Local Config Context Data, **keeping `app_address`**
-(`{"app_address": "172.21.1.13", "proxmox_ssh_github_username": "<github account>"}`;
+(and `ssh_user`, if the NAS admin account isn't `rtrox`) to the NAS's existing Local
+Config Context Data, **keeping `app_address`**
+(`{"app_address": "172.21.1.13", "proxmox_ssh_github_username": "<github account>", "ssh_user": "<nas admin>"}`;
 replacing it breaks the github-runner role); (3) `task
 ansible:truenas-check`, then `task ansible:truenas-apply`, then `task
 netbox:facts-check` / `task netbox:facts` (the platform reads `TrueNAS
@@ -283,6 +284,7 @@ lookups work for it the same way. It reads <https://netbox.rtrox.io> with
 | `site` | The site slug. |
 | `dns_name` | The primary IP's DNS name. |
 | `keepalived_state`, `vlan`, `subnet`, `app_address`, `vlan_interfaces`, `proxmox_ssh_github_username` | That key of the rendered config context (the device's or VM's local context data included), one `compose` entry each. Like hosts.yaml's host vars, they win over `group_vars`. **Only these keys**: any other context key (from a site- or role-wide context, say) stays inside `netbox_config_context` and never becomes a host var, so it can't override a group var by accident. A new key needs a `compose` entry and a line here. |
+| `ansible_user` | The context key `ssh_user` (a key of its own, so a site- or role-wide context with `ansible_user` stays nested). Set only where the admin account isn't `rtrox` (the NAS); everyone else gets `group_vars/all.yaml`'s. |
 | The plugin's own vars | Renamed `netbox_*` (`netbox_tags`, `netbox_status`, `netbox_serial`, `netbox_config_context`, ...), so none shadows a role or group var. |
 
 - **No interface data** is read, so the inventory holds no MACs.
@@ -314,6 +316,7 @@ git):
 | `app_address` | github-runner firewall (`nas.rtrox.io`) | nas | Config context |
 | `vlan_interfaces` | vlans role | avahi | Config context |
 | `proxmox_ssh_github_username` | proxmox role, truenas role | pve, nas | Config context |
+| `ansible_user` (from the context key `ssh_user`) | Connection | nas | Config context; every other host gets `rtrox` from `group_vars/all.yaml`. Its own key name, so a site- or role-wide context with `ansible_user` still can't change how hosts are reached |
 | `dns_name` | No play; the `dns` and `proxmox` stacks read it from hosts.yaml (step 5) | Per host | The primary IP's DNS name |
 | `purpose`, `moves_to`, `extra_addresses` | No play (Terraform, `inventory:check`, the seed) | Per host | Not in the inventory: description, nothing (NetBox keeps current addresses only), extra IPs |
 | Group vars (`inventory/group_vars/*`) | Roles and plays | Loaded next to hosts.yaml | Loaded the same way, next to `netbox.yaml` |

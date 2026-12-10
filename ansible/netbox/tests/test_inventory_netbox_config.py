@@ -104,7 +104,7 @@ DEVICES = [
     device(3, "ns3.rtrox.io", "dns_apartment_pis", 1, "172.21.99.3", ctx={"keepalived_state": "MASTER", "vlan": "trusted"}),
     device(4, "pve.rtrox.io", "proxmox", 1, "172.21.1.21", ctx={"proxmox_ssh_github_username": "rtrox"}),
     device(5, "node01.mini.rtrox.io", "unmanaged", 1, "172.21.31.1", tags=[], ctx={"subnet": "mini-nodes"}),
-    device(6, "nas.rtrox.io", "unmanaged", 1, "172.21.1.12", tags=[], ctx={"app_address": "172.21.1.13"}),
+    device(6, "nas.rtrox.io", "unmanaged", 1, "172.21.1.12", tags=[], ctx={"app_address": "172.21.1.13", "ssh_user": "nasadmin"}),
     # Tagged-less host with a play role: must not get the play's group.
     device(7, "new-pi.rtrox.io", "dns", 1, "172.21.99.9", tags=[]),
     # Offline but unmanaged: not in `offline` (that group is managed hosts only).
@@ -283,6 +283,8 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         self.assertEqual(self.hv("runner.rtrox.io")["site"], "apartment")
         self.assertEqual(self.hv("node01.mini.rtrox.io")["subnet"], "mini-nodes")
         self.assertEqual(self.hv("nas.rtrox.io")["app_address"], "172.21.1.13")
+        self.assertEqual(self.hv("nas.rtrox.io")["ansible_user"], "nasadmin")
+        self.assertNotIn("ansible_user", self.hv("pve.rtrox.io"))
         self.assertEqual(self.hv("pve.rtrox.io")["proxmox_ssh_github_username"], "rtrox")
         self.assertEqual(self.hv("avahi.rtrox.io")["vlan_interfaces"], [{"interface": "eth0", "vlan_id": 200}])
         self.assertNotIn("dns_name", self.hv("knot-primary.rtrox.io"))
