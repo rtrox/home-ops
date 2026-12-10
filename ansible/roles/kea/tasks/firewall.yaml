@@ -5,9 +5,14 @@
 # host is filtered (the Pis have no other firewall; DNS, SSH and Docker keep
 # working). Debian's nftables.service is left alone: its default config flushes
 # the whole ruleset, Docker's rules included. A oneshot unit loads the table at
-# boot, before kea-dhcp4 (which Requires it), and a reload replaces it atomically.
-# A restart of nftables.service (which flushes every table, ours too) restarts
-# the unit again (PartOf=), so the table is back.
+# boot, before kea-dhcp4 (which Requires it). The rules file declares, deletes
+# and recreates the table in one atomic transaction, so loading it again is
+# idempotent: the unit's ExecReload and the nftables drop-in below both use it.
+# A rule change is a `reload` of the unit, not a restart, so it never bounces
+# kea-dhcp4 (which Requires the unit; a restart of the unit would restart it).
+# Debian's nftables.service runs `flush ruleset` on stop, start (its ExecStart
+# file begins with it) and reload, which would drop our table: a drop-in puts
+# the table back after each (ExecStartPost, ExecReload, ExecStopPost).
 
 - name: Install nftables (the nft tool)
   ansible.builtin.apt:
@@ -34,13 +39,13 @@
       [Unit]
       Description=Firewall for Kea's HTTP control socket (nftables table inet kea)
       After=nftables.service
-      PartOf=nftables.service
       Before={{ kea_dhcp4_service }}.service
 
       [Service]
       Type=oneshot
       RemainAfterExit=yes
       ExecStart=/usr/sbin/nft -f {{ kea_firewall_file }}
+      ExecReload=/usr/sbin/nft -f {{ kea_firewall_file }}
 
       [Install]
       WantedBy=multi-user.target
@@ -49,6 +54,29 @@
     mode: "0644"
   register: kea_fw_unit
   notify: reload kea firewall
+
+# Put the table back whenever Debian's nftables.service flushes the ruleset.
+- name: Create the nftables unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/nftables.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Reload the Kea table after nftables.service flushes the ruleset
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nftables.service.d/20-kea.conf
+    content: |
+      # Managed by Ansible (roles/kea): nftables.service flushes the whole ruleset on
+      # start, reload and stop; load the inet kea table again after each.
+      [Service]
+      ExecStartPost=/usr/sbin/nft -f {{ kea_firewall_file }}
+      ExecReload=/usr/sbin/nft -f {{ kea_firewall_file }}
+      ExecStopPost=-/usr/sbin/nft -f {{ kea_firewall_file }}
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Enable and start the Kea firewall
   ansible.builtin.systemd:

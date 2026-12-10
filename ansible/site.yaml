@@ -155,33 +155,6 @@
       vars:
         knot_mode: secondary
 
-# Kea DHCPv4 + DHCP-DDNS on the apartment resolver Pis, a HA hot-standby pair
-# (ns3 primary, ns4 standby). Its own play, so its `serial: 1` only paces Kea:
-# a Kea failure on one Pi ends this play (break_play) and skips only the other
-# Kea peer, which is the point, not dns-a1, Knot, the runners and Avahi below.
-# Passive until a VLAN is listed in kea_serve_vlans (group_vars). Keys:
-# KEA_HA_PASSWORD, KEA_DDNS_TSIG (and NETBOX_KEA_TOKEN when reservations are on).
-- name: Configure Kea on the apartment resolver Pis
-  hosts: dns_apartment_pis:!offline
-  become: true
-  # One host at a time: each host's handlers run and Kea is checked
-  # (roles/kea tasks/verify.yaml) before the other peer is touched, so the two
-  # never restart in the same flush. A failure on the first host stops this
-  # play before the second.
-  serial: 1
-  max_fail_percentage: 0
-  # Standby first: ns4, then ns3 (the primary), so the primary keeps serving
-  # while the standby restarts. Hosts are taken in sorted-name order reversed;
-  # a rename of the pair needs this rechecked (ansible-playbook --list-hosts).
-  order: reverse_sorted
-  # Kea flushes all pending handlers itself before its checks.
-  force_handlers: true
-
-  roles:
-    # Its checks and the optional NetBox read come before any write, so a
-    # failure leaves the running Kea on its last config.
-    - role: kea
-
 # The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the
 # Pis where they apply; the Pi-only ones (journald, armbian, raspberry-pi,
 # raspi-monitor, keepalived) are left out. The `pis` common play doesn't cover
@@ -366,3 +339,32 @@
         - name: Enable Avahi
           include_role:
             name: avahi
+
+# Kea DHCPv4 + DHCP-DDNS on the apartment resolver Pis, a HA hot-standby pair
+# (ns3 primary, ns4 standby). KEEP THIS PLAY LAST: with `serial`, a host that
+# fails here makes ansible-core's PlaybookExecutor break the loop over plays
+# (break_play), so every play after it would be skipped. Last, a Kea failure
+# ends the run and skips nothing else. Passive until a VLAN is listed in
+# kea_serve_vlans (group_vars). Keys: KEA_HA_PASSWORD, KEA_DDNS_TSIG (and
+# NETBOX_KEA_TOKEN when reservations are on).
+- name: Configure Kea on the apartment resolver Pis
+  hosts: dns_apartment_pis:!offline
+  become: true
+  # One host at a time: each host's handlers run and Kea is checked
+  # (roles/kea tasks/verify.yaml) before the other peer is touched, so the two
+  # never restart in the same flush. A failure on the first host stops the run
+  # before the second.
+  serial: 1
+  max_fail_percentage: 0
+  # Standby first: ns4, then ns3 (the primary), so the primary keeps serving
+  # while the standby restarts. The order is by name; whatever the names, the
+  # role itself refuses to touch the primary before the standby has been
+  # verified in the same run (tasks/preflight.yaml, kea_verified).
+  order: reverse_sorted
+  # Kea flushes all pending handlers itself before its checks.
+  force_handlers: true
+
+  roles:
+    # Its checks and the optional NetBox read come before any write, so a
+    # failure leaves the running Kea on its last config.
+    - role: kea

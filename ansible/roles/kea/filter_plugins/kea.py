@@ -127,7 +127,7 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
     return subnets
 
 
-def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices=None, vms=None):
+def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices=None, vms=None, guard_cluster="pve"):
     """Join NetBox's tagged IPs with their interfaces' primary MACs.
 
     ip_results: the IPs tagged dhcp-reservation (queried with status=active).
@@ -140,6 +140,7 @@ def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices=
         that slips through fails rather than reserves);
       - an IP with no interface, or whose interface's parent device or VM is
         missing or isn't `active` (discovery creates `planned` devices);
+      - a VM of the guard_cluster (Proxmox guests are core, static hosts);
       - an interface with no valid primary MAC;
       - an address or MAC reserved twice.
     The role fails on any. Problems are returned, not raised, so the role can
@@ -176,6 +177,9 @@ def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices=
         parent_status = _status(parent)
         if parent_status != "active":
             problems.append(f"{addr} ({host}): {kind} status is {parent_status or 'unknown'}, not active")
+            continue
+        if kind == "VM" and ((parent.get("cluster") or {}).get("name") == guard_cluster):
+            problems.append(f"{addr} ({host}): VM in cluster {guard_cluster} (a Proxmox guest is core, never DHCP)")
             continue
         mac = ((iface.get("primary_mac_address") or {}).get("mac_address") or "").lower().replace("-", ":")
         if not MAC_RE.match(mac):

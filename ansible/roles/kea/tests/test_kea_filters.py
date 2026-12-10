@@ -96,6 +96,16 @@ class Reservations(unittest.TestCase):
         self.assertEqual(r["reservations"], [])
         self.assertRegex(r["problems"][0], r"VM status is offline")
 
+    def test_proxmox_guest_is_a_problem(self):
+        args = dict(vms_ifaces=[vm_iface(7, 70, "vmx", "02:00:00:00:00:02")])
+        ips = [ip("172.21.250.9/16", 7, otype="virtualization.vminterface")]
+        r = self.join(ips, vms=[{"id": 70, "status": ACTIVE, "cluster": {"name": "pve"}}], **args)
+        self.assertEqual(r["reservations"], [])
+        self.assertRegex(r["problems"][0], r"VM in cluster pve")
+        self.assertNotIn("02:00", " ".join(r["problems"]))
+        ok = self.join(ips, vms=[{"id": 70, "status": ACTIVE, "cluster": {"name": "other"}}], **args)
+        self.assertEqual(ok["problems"], [])
+
     def test_missing_parent_is_a_problem(self):
         r = self.join([ip("172.23.250.9/16", 1)], [dcim_iface(1, 10, "tv", "02:00:00:00:00:01")], devices=[])
         self.assertRegex(r["problems"][0], r"not found")

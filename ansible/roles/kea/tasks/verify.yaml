@@ -51,3 +51,9 @@
     quiet: true
   vars:
     kea_partner_address: "{{ (kea_ha_peers | difference([inventory_hostname]) | map('extract', hostvars, 'address') | first) }}"
+
+# Last: the primary's preflight (tasks/preflight.yaml) reads this to be sure the
+# standby went first. Set only when every check above passed.
+- name: Record that this host was verified
+  ansible.builtin.set_fact:
+    kea_verified: true
