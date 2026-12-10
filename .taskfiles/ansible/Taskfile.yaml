@@ -81,6 +81,8 @@ tasks:
         vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "{{.FORKS}} upgrade.yaml --syntax-check"}
       - task: _play
         vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "proxmox.yaml --syntax-check"}
+      - task: _play
+        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "truenas.yaml --syntax-check"}
 
   check:
     desc: Dry-run the playbook against a host or group, showing diffs (HOST=ns2.rtrox.io; OFFLINE=true uses the snapshot)
@@ -138,3 +140,17 @@ tasks:
     cmds:
       - task: _play
         vars: {OFFLINE: "{{.OFFLINE}}", TAIL: "proxmox.yaml {{.CLI_ARGS}}"}
+
+  truenas-check:
+    desc: Dry-run the TrueNAS playbook (SSH keys and settings through midclt), showing diffs
+    deps: [_preconditions]
+    cmds:
+      - task: _play
+        vars: {OFFLINE: "{{.OFFLINE}}", TAIL: "truenas.yaml --check --diff {{.CLI_ARGS}}"}
+
+  truenas-apply:
+    desc: Apply the TrueNAS playbook (SSH keys and settings through midclt)
+    deps: [_preconditions]
+    cmds:
+      - task: _play
+        vars: {OFFLINE: "{{.OFFLINE}}", TAIL: "truenas.yaml {{.CLI_ARGS}}"}

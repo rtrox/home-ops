@@ -68,6 +68,30 @@ class Observed(unittest.TestCase):
         self.assertEqual(o["device_type"]["slug"], "acme-z")
 
 
+TRUENAS = dict(DEBIAN, distribution_version="12.9", distribution_major_version="12",
+               distribution_release="bookworm", system_vendor="Acme", product_name="Nas 15")
+
+
+class TrueNas(unittest.TestCase):
+    def test_platform_and_os_version_are_truenas_not_debian(self):
+        o = nf.observed(TRUENAS, {"variant": "truenas", "version": "25.04.2.1"})
+        self.assertEqual(o["platform"], {"name": "TrueNAS SCALE 25.04", "slug": "truenas-scale-25-04"})
+        self.assertEqual(o["os_version"], "TrueNAS SCALE 25.04.2.1")
+        self.assertEqual(o["device_type"]["slug"], "acme-nas-15")
+
+    def test_old_version_string(self):
+        o = nf.observed(TRUENAS, {"variant": "truenas", "version": "TrueNAS-SCALE-22.12.3"})
+        self.assertEqual(o["platform"]["slug"], "truenas-scale-22-12")
+        self.assertEqual(o["os_version"], "TrueNAS SCALE 22.12.3")
+
+    def test_unreadable_version_falls_back_to_debian(self):
+        o = nf.observed(TRUENAS, {"variant": "truenas", "version": ""})
+        self.assertEqual(o["platform"]["slug"], "debian-12")
+
+    def test_other_hosts_unchanged_by_the_new_probe_field(self):
+        self.assertEqual(nf.observed(DEBIAN, {"version": "25.04.2.1"})["platform"]["slug"], "debian-13")
+
+
 class Placeholders(unittest.TestCase):
     def test_placeholder_serials_and_hypervisors(self):
         for junk in ("0123456789", "123456789", "1234567890", "Default string", "System Serial Number", "Not Specified"):

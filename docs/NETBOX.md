@@ -90,6 +90,20 @@ plugin):
    (`task netbox:facts`): it fills in the MAC, serial, model and OS.
 3. **Set the status to `active`** once the host is in service.
 
+## An appliance host (TrueNAS: `nas.rtrox.io`)
+
+Ansible does only the basics there (SSH keys, key-only SSH, facts) through
+`midclt`; see `ansible/roles/truenas/README.md`. By hand: (1) in the TrueNAS UI,
+create the admin user (`rtrox`, sudo without password, one SSH key) and turn the
+SSH service on; (2) in NetBox, on the NAS device, set the **role to `truenas`**
+(creating the role if needed; the role slug is the Ansible group), add the tag
+`ansible-managed`, set the status `active`, and set the config context
+`{"proxmox_ssh_github_username": "<github account>"}`; (3) `task
+ansible:truenas-check`, then `task ansible:truenas-apply`, then `task
+netbox:facts-check` / `task netbox:facts` (the platform reads `TrueNAS SCALE
+25.04`, not Debian). Until the tag is set the NAS stays in `unmanaged`, which
+other plays read for its address.
+
 ## New VM (Proxmox)
 
 **Today:**

@@ -1,0 +1,23 @@
+---
+# TrueNAS owns its OS, and shell edits are wiped on update, so this role only
+# talks to the middleware (`midclt call ...`): read first, update on a
+# difference, never write under /etc, never apt, never touch units. See README.md.
+- name: Fail if the admin user or the GitHub account is not set
+  ansible.builtin.assert:
+    that:
+      - truenas_admin_user | length > 0
+      - truenas_ssh_github_username | length > 0
+    fail_msg: >-
+      Set the GitHub account (config context key proxmox_ssh_github_username on
+      the NAS's NetBox device) and connect as the admin user.
+    quiet: true
+  tags: [always]
+
+- name: Authorized keys of the admin user
+  ansible.builtin.import_tasks: keys.yaml
+  tags: [keys, ssh]
+
+- name: SSH service settings
+  ansible.builtin.import_tasks: ssh.yaml
+  when: truenas_ssh_manage_settings | bool
+  tags: [ssh]

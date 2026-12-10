@@ -1,0 +1,72 @@
+---
+- name: Read the SSH service settings from the middleware
+  ansible.builtin.command:
+    argv: [midclt, call, ssh.config]
+  register: truenas_ssh_raw
+  changed_when: false
+  check_mode: false # read-only
+  no_log: true
+
+- name: Parse them
+  ansible.builtin.set_fact:
+    truenas_ssh_cfg: "{{ truenas_ssh_raw.stdout | from_json }}"
+    truenas_ssh_diff: {}
+    truenas_ssh_wanted: "{{ truenas_ssh_settings.keys() | list + truenas_ssh_expect.keys() | list }}"
+  no_log: true
+
+# Names and booleans only (never host keys or free-text options), so a check run
+# shows which fields this release has, e.g. the root login switch.
+- name: Report the boolean ssh.config fields
+  ansible.builtin.debug:
+    msg: "REPORT ssh.config {{ item.key }}={{ item.value | lower }} on {{ inventory_hostname }}"
+  loop: "{{ truenas_ssh_cfg | dict2items | selectattr('value', 'in', [true, false]) | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Fail on a setting this release does not have
+  ansible.builtin.assert:
+    that: truenas_ssh_wanted | difference(truenas_ssh_cfg.keys() | list) | length == 0
+    fail_msg: >-
+      ssh.config has no field named
+      {{ truenas_ssh_wanted | difference(truenas_ssh_cfg.keys() | list) | join(', ') }}
+      (see the REPORT lines for the fields this release has).
+    quiet: true
+
+- name: Fail when an asserted setting differs
+  ansible.builtin.assert:
+    that: truenas_ssh_cfg[item.key] == item.value
+    fail_msg: "ssh.config {{ item.key }} is {{ truenas_ssh_cfg[item.key] }}, expected {{ item.value }}. Change it in the TrueNAS UI."
+    quiet: true
+  loop: "{{ truenas_ssh_expect | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Find the settings that differ
+  ansible.builtin.set_fact:
+    truenas_ssh_diff: "{{ truenas_ssh_diff | combine({item.key: item.value}) }}"
+  loop: "{{ truenas_ssh_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: truenas_ssh_cfg[item.key] != item.value
+
+# keys.yaml already ran in this play (and failed if the user has no key and
+# GitHub gave none), so after it the admin user holds at least one key.
+- name: Lockout guard, the admin user must have a key before password login goes off
+  ansible.builtin.assert:
+    that: (truenas_keys_have + truenas_keys_missing) | length > 0
+    fail_msg: "No SSH key for {{ truenas_admin_user }}; not changing SSH settings."
+    quiet: true
+  when: truenas_ssh_diff | length > 0
+
+- name: Report the settings that would change
+  ansible.builtin.debug:
+    msg: "would change {{ inventory_hostname }}: ssh.config {{ truenas_ssh_diff.keys() | list | join(', ') }}"
+  when: truenas_ssh_diff | length > 0 and ansible_check_mode
+  changed_when: true
+
+- name: Update the SSH service settings (ssh.update)
+  ansible.builtin.command:
+    argv: [midclt, call, ssh.update, "{{ truenas_ssh_diff | to_json }}"]
+  changed_when: true
+  when: truenas_ssh_diff | length > 0 and not ansible_check_mode
+  no_log: true

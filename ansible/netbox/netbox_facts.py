@@ -39,8 +39,19 @@ def norm_mac(mac) -> str:
     return clean(mac).upper().replace("-", ":")
 
 
-def _platform(facts: dict, variant: str) -> tuple[str, str, str]:
+def truenas_version(raw: str) -> str:
+    """The release from /etc/version ("25.04.2.1", or the older
+    "TrueNAS-SCALE-22.12.3"); "" when it doesn't look like one."""
+    m = re.search(r"(\d+\.\d+(?:\.\d+)*)", clean(raw))
+    return m.group(1) if m else ""
+
+
+def _platform(facts: dict, variant: str, tn_version: str = "") -> tuple[str, str, str]:
     """(display OS name, platform name, platform slug)."""
+    if variant == "truenas" and tn_version:
+        # The platform is the release train (25.04), not the point release.
+        train = ".".join(tn_version.split(".")[:2])
+        return "TrueNAS SCALE", f"TrueNAS SCALE {train}", f"truenas-scale-{slugify(train)}"
     distro = clean(facts.get("distribution"))
     major = clean(facts.get("distribution_major_version"))
     version = clean(facts.get("distribution_version"))
@@ -102,8 +113,13 @@ def observed(facts: dict, probe: dict | None) -> dict:
     """What the host says about itself. `facts` is ansible_facts, `probe` the
     device-tree/Pi probe (model, serial, variant), empty values where absent."""
     probe = probe or {}
-    osname, pname, pslug = _platform(facts, clean(probe.get("variant")))
+    variant = clean(probe.get("variant"))
+    tn = truenas_version(probe.get("version")) if variant == "truenas" else ""
+    osname, pname, pslug = _platform(facts, variant, tn)
     version, release = clean(facts.get("distribution_version")), clean(facts.get("distribution_release"))
+    if tn:
+        # TrueNAS's own release, not the Debian underneath it.
+        version, release = tn, ""
     os_version = " ".join(p for p in (osname, version) if p)
     if release and release.lower() not in ("na", "n/a"):
         os_version += f" ({release})"

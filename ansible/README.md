@@ -36,6 +36,15 @@ SSH access is by key only (`secure-ssh` disables password auth), and the `ansibl
 
 `ansible/netbox/facts.yaml` records each host's serial, platform, device type, OS, kernel, CPU, memory and (when NetBox has none) primary MAC in NetBox, through the controller, with its own read/limited-write token. It targets `all:!offline:!unmanaged` and is not part of `site.yaml`. Run `task netbox:facts-check`, then `task netbox:facts` (not `task ansible:*`); details in [netbox/README.md](netbox/README.md) and [docs/NETBOX.md](../docs/NETBOX.md).
 
+## TrueNAS
+
+`nas.rtrox.io` has its own playbook, `truenas.yaml`, with the `truenas` role: the admin user's GitHub keys and key-only SSH, all through `midclt` (TrueNAS owns its OS; the `truenas` Terraform stack owns its configuration). Not in `site.yaml`. The UI bootstrap, the NetBox role and tag, and the root-login caveat are in [roles/truenas/README.md](roles/truenas/README.md).
+
+```sh
+task ansible:truenas-check
+task ansible:truenas-apply
+```
+
 ## Proxmox
 
 `pve.rtrox.io` has its own playbook, `proxmox.yaml`, with the `proxmox` role. It is kept out of
