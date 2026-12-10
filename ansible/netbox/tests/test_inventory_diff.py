@@ -260,6 +260,19 @@ class OutputTest(unittest.TestCase):
         for secret in ("hunter2", "hunter3", "nope"):
             self.assertNotIn(secret, text)
 
+    def test_ssh_user_value_is_redacted(self):
+        # A host whose NetBox context sets ssh_user shows up as an ansible_user
+        # difference; the account name must never be printed.
+        y = copy.deepcopy(YAML_LIST)
+        nb = copy.deepcopy(NETBOX_LIST)
+        nb["_meta"]["hostvars"]["runner.rtrox.io"]["ansible_user"] = "nasadmin"
+        buf = io.StringIO()
+        found = idiff.report(run(y, nb), "hosts.yaml", "netbox", out=buf)
+        text = buf.getvalue()
+        self.assertTrue(found)
+        self.assertIn("ansible_user", text)
+        self.assertNotIn("nasadmin", text)
+
     def test_report_clean(self):
         buf = io.StringIO()
         self.assertFalse(idiff.report(run(YAML_LIST, NETBOX_LIST), "hosts.yaml", "netbox", out=buf))

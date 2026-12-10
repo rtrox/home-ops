@@ -105,6 +105,10 @@ DEVICES = [
     device(4, "pve.rtrox.io", "proxmox", 1, "172.21.1.21", ctx={"proxmox_ssh_github_username": "rtrox"}),
     device(5, "node01.mini.rtrox.io", "unmanaged", 1, "172.21.31.1", tags=[], ctx={"subnet": "mini-nodes"}),
     device(6, "nas.rtrox.io", "unmanaged", 1, "172.21.1.12", tags=[], ctx={"app_address": "172.21.1.13", "ssh_user": "nasadmin"}),
+    # An empty or null ssh_user must set nothing (group_vars' user applies).
+    device(11, "emptyuser.rtrox.io", "unmanaged", 1, "172.21.1.40", tags=[], ctx={"ssh_user": ""}),
+    device(12, "nulluser.rtrox.io", "unmanaged", 1, "172.21.1.41", tags=[], ctx={"ssh_user": None}),
+    device(13, "blankuser.rtrox.io", "unmanaged", 1, "172.21.1.42", tags=[], ctx={"ssh_user": "  "}),
     # Tagged-less host with a play role: must not get the play's group.
     device(7, "new-pi.rtrox.io", "dns", 1, "172.21.99.9", tags=[]),
     # Offline but unmanaged: not in `offline` (that group is managed hosts only).
@@ -198,7 +202,7 @@ class NetboxInventoryConfigTest(unittest.TestCase):
             vm = VariableManager(loader=loader, inventory=cls.inv)
             cls.all_vars = {
                 h: vm.get_vars(host=cls.inv.get_host(h), include_hostvars=False)
-                for h in ("ns1.rtrox.io", "ns3.rtrox.io")
+                for h in ("ns1.rtrox.io", "ns3.rtrox.io", "nas.rtrox.io", "emptyuser.rtrox.io", "nulluser.rtrox.io", "blankuser.rtrox.io")
             }
 
     def test_list_output_through_the_comparer(self):
@@ -257,6 +261,13 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         self.assertEqual(v["netbox_config_context"]["ansible_user"], "root")
         self.assertNotIn("vlan", v)  # not in ns1's context: nothing set
 
+    def test_empty_ssh_user_sets_no_host_var_and_group_vars_win(self):
+        for h in ("emptyuser", "nulluser", "blankuser"):
+            name = f"{h}.rtrox.io"
+            self.assertNotIn("ansible_user", self.hv(name), name)
+            self.assertEqual(self.all_vars[name]["ansible_user"], "rtrox", name)
+        self.assertEqual(self.all_vars["nas.rtrox.io"]["ansible_user"], "nasadmin")
+
     def test_role_groups_only_for_tagged_hosts(self):
         self.assertEqual(self.members("dns"), ["ns1.rtrox.io"])
         self.assertEqual(self.members("dns_apartment_pis"), ["ns3.rtrox.io"])
@@ -264,7 +275,10 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         self.assertEqual(self.members("runners"), ["runner.rtrox.io"])
         self.assertEqual(
             self.members("unmanaged"),
-            ["backup.rtrox.io", "nas.rtrox.io", "new-pi.rtrox.io", "node01.mini.rtrox.io"],
+            [
+                "backup.rtrox.io", "blankuser.rtrox.io", "emptyuser.rtrox.io", "nas.rtrox.io",
+                "new-pi.rtrox.io", "node01.mini.rtrox.io", "nulluser.rtrox.io",
+            ],
         )
 
     def test_meta_groups(self):
