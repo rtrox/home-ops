@@ -66,7 +66,7 @@ HOSTS = [
 
 class Reservations(unittest.TestCase):
     def join(self, ips, dcim=(), vms_ifaces=(), devices=(), vms=()):
-        return kea.kea_netbox_reservations(list(ips), list(dcim), list(vms_ifaces), list(devices), list(vms))
+        return kea.kea_netbox_reservations(list(ips), list(dcim), list(vms_ifaces), list(devices), list(vms), "pve")
 
     def test_active_ip_on_active_device_is_reserved(self):
         r = self.join([ip("172.23.250.9/16", 1)], [dcim_iface(1, 10, "tv", "02:00:00:00:00:01")],
@@ -105,6 +105,16 @@ class Reservations(unittest.TestCase):
         self.assertNotIn("02:00", " ".join(r["problems"]))
         ok = self.join(ips, vms=[{"id": 70, "status": ACTIVE, "cluster": {"name": "other"}}], **args)
         self.assertEqual(ok["problems"], [])
+
+    def test_vm_without_cluster_is_a_problem(self):
+        ips = [ip("172.21.250.9/16", 7, otype="virtualization.vminterface")]
+        for vm in ({"id": 70, "status": ACTIVE}, {"id": 70, "status": ACTIVE, "cluster": None}):
+            r = self.join(ips, vms_ifaces=[vm_iface(7, 70, "vmx", "02:00:00:00:00:02")], vms=[vm])
+            self.assertEqual(r["reservations"], [])
+            self.assertRegex(r["problems"][0], r"no cluster")
+
+    def test_empty_guard_cluster_is_a_problem(self):
+        self.assertIn("kea_guard_vm_cluster is empty", kea.kea_netbox_reservations([], [], [], [], [], "")["problems"][0])
 
     def test_missing_parent_is_a_problem(self):
         r = self.join([ip("172.23.250.9/16", 1)], [dcim_iface(1, 10, "tv", "02:00:00:00:00:01")], devices=[])
