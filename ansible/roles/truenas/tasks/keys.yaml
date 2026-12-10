@@ -51,6 +51,8 @@
     that:
       - truenas_user.sshpubkey is string
       - truenas_user.sshpubkey | trim | length > 0
+      # At least one real key line: a comment-only value is no key.
+      - truenas_user.sshpubkey.splitlines() | map('trim') | reject('match', '^(#|$)') | select('search', truenas_key_any_re) | list | length > 0
     fail_msg: >-
       {{ truenas_admin_user }} has no sshpubkey in TrueNAS. Paste the key you
       connect with in the UI first (README.md, "Bootstrap").

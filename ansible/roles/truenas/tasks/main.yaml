@@ -17,6 +17,12 @@
   ansible.builtin.import_tasks: keys.yaml
   tags: [keys, ssh]
 
+# Always, so root's state is checked under any --tags and with
+# truenas_ssh_manage_settings off.
+- name: Root login check
+  ansible.builtin.import_tasks: root.yaml
+  tags: [always]
+
 - name: SSH service settings
   ansible.builtin.import_tasks: ssh.yaml
   when: truenas_ssh_manage_settings | bool

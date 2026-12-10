@@ -23,46 +23,6 @@
   loop_control:
     label: "{{ item.key }}"
 
-# Root login, checked on the root user so it works across releases (the
-# ssh.config field for it has changed names). Read-only; names and booleans
-# are reported, never a key.
-- name: Read the root user from the middleware
-  ansible.builtin.command:
-    argv:
-      - midclt
-      - call
-      - user.query
-      - '[["username", "=", "root"]]'
-      - '{"select": ["ssh_password_enabled", "password_disabled", "sshpubkey"]}'
-  register: truenas_root_raw
-  changed_when: false
-  check_mode: false # read-only
-  no_log: true
-
-- name: Take the root user
-  ansible.builtin.set_fact:
-    truenas_root: "{{ (truenas_root_raw.stdout | from_json | first) | default({}) }}"
-  no_log: true
-
-- name: Fail if root can log in over SSH with a password
-  ansible.builtin.assert:
-    that:
-      - truenas_root.ssh_password_enabled is defined
-      - not truenas_root.ssh_password_enabled
-    fail_msg: >-
-      root has SSH password login enabled (or the release has no
-      ssh_password_enabled field). Turn it off in the TrueNAS UI (Credentials >
-      Local Users > root). Not changed by this role.
-    quiet: true
-
-- name: Report root's state
-  ansible.builtin.debug:
-    msg: >-
-      REPORT root on {{ inventory_hostname }}:
-      ssh_password_enabled={{ truenas_root.ssh_password_enabled | lower }},
-      password_disabled={{ (truenas_root.password_disabled | default('unknown')) | string | lower }},
-      has_ssh_keys={{ (truenas_root.sshpubkey | default('') or '') | trim | length > 0 }}
-
 - name: Fail on a setting this release does not have
   ansible.builtin.assert:
     that: truenas_ssh_wanted | difference(truenas_ssh_cfg.keys() | list) | length == 0
