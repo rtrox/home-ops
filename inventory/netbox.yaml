@@ -1,8 +1,8 @@
 ---
-# Ansible's inventory from NetBox (issue #2573, step 4). NOT in use yet:
-# ansible/ansible.cfg and the ansible:* tasks still read hosts.yaml (next to
-# this file). `task netbox:inventory-diff` compares the two; see
-# docs/NETBOX.md, "Ansible inventory from NetBox". It lives here, next to
+# Ansible's inventory from NetBox (issue #2573, step 4). IN USE: ansible.cfg,
+# the ansible:* tasks and the netbox:facts tasks read it. hosts.yaml stays for
+# Terraform and the inventory checks; `task netbox:inventory-diff` compares the
+# two; see docs/NETBOX.md, "Ansible inventory from NetBox". It lives here, next to
 # hosts.yaml, so group_vars/ and the `inventory_dir + '/sites.yaml'` lookups
 # work for it the same way. The `auto` inventory plugin picks it up by its
 # `plugin:` key.
@@ -32,7 +32,8 @@
 # Token: NETBOX_INVENTORY_TOKEN (Doppler ansible/prd), the view-only
 # `ansible-inventory` NetBox user. v2 tokens (nbt_...) take Bearer, v1 Token.
 #
-# No cache: every run reads NetBox. The switch PR designs the offline mode.
+# No cache: every run reads NetBox, and a failure fails the run (ansible.cfg).
+# Offline: `OFFLINE=true` uses inventory/.netbox-snapshot.yaml (docs/NETBOX.md).
 plugin: netbox.netbox.nb_inventory
 api_endpoint: https://netbox.rtrox.io
 validate_certs: true

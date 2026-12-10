@@ -17,11 +17,11 @@ Configuration for the non-Kubernetes machines: the Raspberry Pi / Orange Pi boxe
 
 ## Setup
 
-The hosts live in the committed [`inventory/hosts.yaml`](../inventory/hosts.yaml) (see [inventory/README.md](../inventory/README.md)); `ansible.cfg` points at it. That's the inventory today. An inventory read from NetBox ([`inventory/netbox.yaml`](../inventory/netbox.yaml)) is being verified with `task netbox:inventory-diff` and isn't used by any play yet (see [docs/NETBOX.md](../docs/NETBOX.md), "Ansible inventory from NetBox"). Hosts in its `unmanaged` group need DNS but run no plays, and the plays exclude them. Before running anything you need:
+The hosts come from NetBox: [`inventory/netbox.yaml`](../inventory/netbox.yaml) is an `nb_inventory` config and `ansible.cfg` points at it (see [docs/NETBOX.md](../docs/NETBOX.md), "Ansible inventory from NetBox"). To add or change a host for Ansible, edit NetBox; keep [`inventory/hosts.yaml`](../inventory/hosts.yaml) in step too (Terraform still reads it) and check with `task netbox:inventory-diff`. Hosts in the `unmanaged` group need DNS but run no plays, and the plays exclude them. A NetBox failure fails the run, and `preflight.yaml` (first in every playbook) stops it if a group the plays target is empty, a host is both `offline` and in a role group, a role-group host has no `ansible_host`, or the inventory isn't NetBox's. The `ansible:*` tasks run ansible-core through `uv` (pins in `netbox/requirements.txt`). When NetBox is down, `OFFLINE=true` (e.g. `task ansible:check HOST=ns2.rtrox.io OFFLINE=true`) uses `inventory/.netbox-snapshot.yaml`, which each NetBox-backed `check`, `apply` and `upgrade` refreshes; it prints the snapshot's age. Before running anything you need:
 
 - **The SSH user** is `rtrox` everywhere (committed in `inventory/group_vars/all.yaml`). The `admin-user` role creates it with a locked password, passwordless sudo and the GitHub keys. On a brand-new host, bootstrap once as its original user: `task ansible:apply HOST=<host> -- -e ansible_user=<user>`.
 
-- **Doppler**: `doppler login`; the tasks read `ansible/prd` and `hosts-at-home/prd`.
+- **Doppler**: `doppler login`; the tasks read `ansible/prd` (including `NETBOX_INVENTORY_TOKEN`) and `hosts-at-home/prd`.
 
 The `geerlingguy.docker` role is installed from Galaxy, not vendored:
 

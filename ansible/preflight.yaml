@@ -1,0 +1,63 @@
+---
+# Pre-flight checks, imported first by site.yaml, upgrade.yaml and proxmox.yaml.
+# The inventory comes from NetBox, so an edit there (a removed tag, a changed
+# role) or a wrong -i must stop the run instead of quietly dropping hosts from it.
+# Failures name a group or a host, never host vars (they hold serials).
+- name: Pre-flight checks on the inventory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    # Groups the playbooks target or read (site.yaml, upgrade.yaml, proxmox.yaml).
+    # avahi is left out on purpose: it is offline until rebuilt.
+    preflight_required_groups:
+      - pis
+      - dns
+      - dns_apartment_pis
+      - dns_apartment
+      - dns_primary
+      - runners
+      - proxmox
+      - vms
+    # Groups that aren't roles; every other group is a role group.
+    preflight_structural_groups: [all, ungrouped, offline, unmanaged, vms, pis]
+    # The only inventory sources a run may use.
+    preflight_allowed_sources:
+      - "{{ playbook_dir }}/../inventory/netbox.yaml"
+      - "{{ playbook_dir }}/../inventory/.netbox-snapshot.yaml"
+    preflight_role_groups: "{{ groups.keys() | list | difference(preflight_structural_groups) }}"
+    preflight_role_hosts: >-
+      {{ preflight_role_groups | map('extract', groups) | flatten | unique | list }}
+    preflight_both: "{{ preflight_role_hosts | intersect(groups['offline'] | default([])) }}"
+  tasks:
+    - name: The inventory is NetBox or its offline snapshot, never hosts.yaml
+      ansible.builtin.assert:
+        that:
+          - ansible_inventory_sources | length == 1
+          - (ansible_inventory_sources[0] | realpath) in (preflight_allowed_sources | map('realpath') | list)
+        fail_msg: >-
+          Use inventory/netbox.yaml (task ansible:*) or, with OFFLINE=true,
+          inventory/.netbox-snapshot.yaml. Not
+          {{ ansible_inventory_sources | map('basename') | join(', ') }}.
+        quiet: true
+
+    - name: Every group the playbooks target is not empty
+      ansible.builtin.assert:
+        that: groups[item] | default([]) | length > 0
+        fail_msg: "Group {{ item }} is empty or missing in the inventory (NetBox tags, status or role changed?)"
+        quiet: true
+      loop: "{{ preflight_required_groups }}"
+
+    - name: No host is both offline and in a role group
+      ansible.builtin.assert:
+        that: preflight_both | length == 0
+        fail_msg: "Hosts in both offline and a role group: {{ preflight_both | join(', ') }}"
+        quiet: true
+
+    - name: Every host in a role group has ansible_host
+      ansible.builtin.assert:
+        that: hostvars[item].ansible_host | default('') | length > 0
+        fail_msg: "Host {{ item }} is in a role group but has no ansible_host"
+        quiet: true
+      loop: "{{ preflight_role_hosts }}"

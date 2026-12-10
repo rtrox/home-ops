@@ -7,15 +7,26 @@ vars:
   # Plays run under doppler run, so roles can read secrets with
   # lookup('env', ...). The SSH user is
   # rtrox everywhere (inventory/group_vars/all.yaml). Two nested runs, so every
-  # play gets both configs: ansible/prd (passwords the dns stack generates) and
-  # hosts-at-home/prd (everything else). Their key names are distinct, so
-  # nesting order doesn't matter.
+  # play gets both configs: ansible/prd (passwords the dns stack generates, and
+  # NETBOX_INVENTORY_TOKEN for the inventory) and hosts-at-home/prd (everything
+  # else). Their key names are distinct, so nesting order doesn't matter.
   DOPPLER_RUN: doppler run -p ansible -c prd -- doppler run -p hosts-at-home -c prd --
+  # The inventory is NetBox (inventory/netbox.yaml). OFFLINE=true reads the last
+  # snapshot instead (break-glass when NetBox is down; see ansible/README.md).
+  # ansible.cfg makes a NetBox failure fail the run.
+  INVENTORY: >-
+    {{if eq (.OFFLINE | default "false") "true"}}../inventory/.netbox-snapshot.yaml{{else}}../inventory/netbox.yaml{{end}}
   # --forks 1 applies to one host at a time, so a group target like `dns` never
   # restarts Docker (and drops DNS) on both name servers at once.
   ANSIBLE_ARGS: >-
-    -i ../inventory/hosts.yaml
+    -i {{.INVENTORY}}
     --forks 1
+  # ansible-core, pytz and pynetbox as pinned in ansible/netbox/requirements.txt,
+  # not whatever is on PATH. ansible.cfg's collections_path puts the netbox
+  # collection first and keeps the default paths, so community.general and the
+  # roles in ~/.ansible (geerlingguy.docker) resolve as before.
+  ANSIBLE_UV_RUN: uv run --no-project --with-requirements {{.ANSIBLE_DIR}}/netbox/requirements.txt
+  PLAYBOOK: "{{.DOPPLER_RUN}} {{.ANSIBLE_UV_RUN}} ansible-playbook"
 
 tasks:
   # The usernames, needed by every play (the Proxmox playbook included).
@@ -25,38 +36,63 @@ tasks:
       - sh: test -n "$(doppler configure get token --plain)"
         msg: "doppler isn't logged in (run: doppler login)"
 
-  # site.yaml and upgrade.yaml also need ansible on PATH.
   _preconditions:
     internal: true
     dir: "{{.ANSIBLE_DIR}}"
     deps: [_doppler-preconditions]
     preconditions:
-      - sh: which ansible-playbook
-        msg: "ansible-playbook not found on PATH"
+      - sh: which uv
+        msg: "uv not found on PATH (mise install)"
+
+  # Before a play: OFFLINE=true checks the snapshot exists and prints its age;
+  # otherwise the snapshot is refreshed from NetBox (a NetBox failure stops the run).
+  _inventory:
+    internal: true
+    dir: "{{.ANSIBLE_DIR}}"
+    cmds:
+      - task: :netbox:inventory-snapshot
+        if: '{{ne (.OFFLINE | default "false") "true"}}'
+      - cmd: |
+          python3 -I - ../inventory/.netbox-snapshot.yaml <<'PY'
+          import os, sys, time
+          p = sys.argv[1]
+          if not os.path.isfile(p):
+              sys.exit("OFFLINE: no snapshot at inventory/.netbox-snapshot.yaml (run task netbox:inventory-snapshot while NetBox is up)")
+          print(f"OFFLINE: using the NetBox snapshot, {int((time.time() - os.stat(p).st_mtime) / 60)} minutes old")
+          PY
+        silent: true
+        if: '{{eq (.OFFLINE | default "false") "true"}}'
 
   syntax:
-    desc: Syntax-check the Ansible playbooks
+    desc: Syntax-check the Ansible playbooks (reads NetBox; OFFLINE=true uses the snapshot)
     dir: "{{.ANSIBLE_DIR}}"
     deps: [_preconditions]
     cmds:
-      - "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} site.yaml --syntax-check"
-      - "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} upgrade.yaml --syntax-check"
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} site.yaml --syntax-check"
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} upgrade.yaml --syntax-check"
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} proxmox.yaml --syntax-check"
 
   check:
-    desc: Dry-run the playbook against a host or group, showing diffs (HOST=ns2.rtrox.io)
+    desc: Dry-run the playbook against a host or group, showing diffs (HOST=ns2.rtrox.io; OFFLINE=true uses the snapshot)
     dir: "{{.ANSIBLE_DIR}}"
     deps: [_preconditions]
     requires:
       vars: [HOST]
-    cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} site.yaml --limit {{.HOST}} --check --diff {{.CLI_ARGS}}"
+    cmds:
+      - task: _inventory
+        vars: {OFFLINE: "{{.OFFLINE}}"}
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} site.yaml --limit {{.HOST}} --check --diff {{.CLI_ARGS}}"
 
   apply:
-    desc: Apply the playbook to a host or group (HOST=ns2.rtrox.io)
+    desc: Apply the playbook to a host or group (HOST=ns2.rtrox.io; OFFLINE=true uses the snapshot)
     dir: "{{.ANSIBLE_DIR}}"
     deps: [_preconditions]
     requires:
       vars: [HOST]
-    cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} site.yaml --limit {{.HOST}} {{.CLI_ARGS}}"
+    cmds:
+      - task: _inventory
+        vars: {OFFLINE: "{{.OFFLINE}}"}
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} site.yaml --limit {{.HOST}} {{.CLI_ARGS}}"
 
   upgrade:
     desc: Upgrade OS packages and reboot, one host at a time (HOST=ns2.rtrox.io; add -- --check for a dry run)
@@ -64,7 +100,10 @@ tasks:
     deps: [_preconditions]
     requires:
       vars: [HOST]
-    cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} upgrade.yaml --limit {{.HOST}} {{.CLI_ARGS}}"
+    cmds:
+      - task: _inventory
+        vars: {OFFLINE: "{{.OFFLINE}}"}
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} upgrade.yaml --limit {{.HOST}} {{.CLI_ARGS}}"
 
   # Same as check/apply with HOST fixed to the Knot primary, so a run can't
   # reach another host by a typo.
@@ -72,22 +111,34 @@ tasks:
     desc: Dry-run the play for the Knot primary (knot-primary.rtrox.io), showing diffs
     dir: "{{.ANSIBLE_DIR}}"
     deps: [_preconditions]
-    cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} site.yaml --limit dns_primary --check --diff {{.CLI_ARGS}}"
+    cmds:
+      - task: _inventory
+        vars: {OFFLINE: "{{.OFFLINE}}"}
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} site.yaml --limit dns_primary --check --diff {{.CLI_ARGS}}"
 
   knot-apply:
     desc: Apply the play for the Knot primary (knot-primary.rtrox.io)
     dir: "{{.ANSIBLE_DIR}}"
     deps: [_preconditions]
-    cmd: "{{.DOPPLER_RUN}} ansible-playbook {{.ANSIBLE_ARGS}} site.yaml --limit dns_primary {{.CLI_ARGS}}"
+    cmds:
+      - task: _inventory
+        vars: {OFFLINE: "{{.OFFLINE}}"}
+      - "{{.PLAYBOOK}} {{.ANSIBLE_ARGS}} site.yaml --limit dns_primary {{.CLI_ARGS}}"
 
   proxmox-check:
     desc: Dry-run the Proxmox playbook, showing diffs (extra args after --, e.g. -e proxmox_ssh_harden=true)
     dir: "{{.ANSIBLE_DIR}}"
-    deps: [_doppler-preconditions]
-    cmd: "{{.DOPPLER_RUN}} mise exec -- ansible-playbook -i ../inventory/hosts.yaml proxmox.yaml --check --diff {{.CLI_ARGS}}"
+    deps: [_preconditions]
+    cmds:
+      - task: _inventory
+        vars: {OFFLINE: "{{.OFFLINE}}"}
+      - "{{.PLAYBOOK}} -i {{.INVENTORY}} proxmox.yaml --check --diff {{.CLI_ARGS}}"
 
   proxmox-apply:
     desc: Apply the Proxmox playbook (extra args after --, e.g. -e proxmox_ssh_harden=true)
     dir: "{{.ANSIBLE_DIR}}"
-    deps: [_doppler-preconditions]
-    cmd: "{{.DOPPLER_RUN}} mise exec -- ansible-playbook -i ../inventory/hosts.yaml proxmox.yaml {{.CLI_ARGS}}"
+    deps: [_preconditions]
+    cmds:
+      - task: _inventory
+        vars: {OFFLINE: "{{.OFFLINE}}"}
+      - "{{.PLAYBOOK}} -i {{.INVENTORY}} proxmox.yaml {{.CLI_ARGS}}"

@@ -92,6 +92,13 @@ repos:
         entry: python -m unittest discover -s ansible/netbox/tests
         files: ^(ansible/netbox/.*\.(py|yaml)|inventory/.*\.yaml)$
         pass_filenames: false
+      # The offline NetBox inventory snapshot holds host data; it is gitignored,
+      # and this stops a forced add.
+      - id: no-netbox-snapshot
+        name: The NetBox inventory snapshot is never committed
+        language: fail
+        entry: inventory/.netbox-snapshot.yaml is generated host data; unstage it
+        files: (^|/)\.netbox-snapshot\.yaml$
       # Workflow run: steps are bash -e; a bare `rc=$?` after a command that
       # exits non-zero on purpose (tofu plan -detailed-exitcode) never runs.
       - id: check-workflow-exitcode

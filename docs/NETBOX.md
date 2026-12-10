@@ -10,7 +10,7 @@ same PR as each migration step.
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` | Terraform stacks, Ansible, `task inventory:check` |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Ansible (`ansible.cfg`), Terraform (`dns`, `proxmox`, ...). The NetBox inventory is being verified against it ("Ansible inventory from NetBox" below). |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); keep hosts.yaml in step until Terraform moves. |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -192,11 +192,39 @@ bump (Renovate) or any change to that file or the OIDC settings:
 
 ## Ansible inventory from NetBox
 
-**Status: built, being verified, not in use** (#2573 step 4). `ansible/ansible.cfg`
-and every `task ansible:*` and `task netbox:facts*` still read
-`inventory/hosts.yaml`. The NetBox inventory replaces it only once
-`task netbox:inventory-diff` reports no differences and the switch items below
-are done.
+**Status: in use** (#2573 step 4). `ansible/ansible.cfg`, every
+`task ansible:*` and `task netbox:facts*` read `inventory/netbox.yaml`. Adding or
+changing a host for Ansible is now NetBox-only. `inventory/hosts.yaml` stays for
+Terraform and `task inventory:check` (and Kea later), so **also keep it in step**
+until they move, and run `task netbox:inventory-diff` to check the two agree.
+
+**How a run works** (`.taskfiles/ansible/Taskfile.yaml`):
+
+- The tasks run `ansible-playbook` through `uv run` with the pins in
+  `ansible/netbox/requirements.txt` (ansible-core, pytz, pynetbox), not the one on
+  PATH. `ansible.cfg`'s `collections_path` puts the `netbox.netbox` collection
+  (`ansible/netbox/.collections`, installed by `netbox:_collections`) first and
+  keeps `~/.ansible/collections`, so `community.general` and the
+  `geerlingguy.docker` role resolve as before.
+- A NetBox failure fails the run: `ansible.cfg` sets `unparsed_is_failed` and
+  `any_unparsed_is_failed`, and the netbox tasks set the same by environment.
+- **Pre-flight** (`ansible/preflight.yaml`, first in `site.yaml`, `upgrade.yaml`
+  and `proxmox.yaml`) stops the run unless: the inventory source is `netbox.yaml`
+  or the snapshot (never hosts.yaml); `pis`, `dns`, `dns_apartment_pis`,
+  `dns_apartment`, `dns_primary`, `runners`, `proxmox` and `vms` are not empty
+  (`avahi` may be, it is offline); no host is in `offline` and a role group; every
+  host in a role group has `ansible_host`. It names groups and hosts only.
+- **Offline mode.** Every NetBox-backed `ansible:check`, `apply`, `upgrade` (and
+  the `knot-` and `proxmox-` variants) first runs `task netbox:inventory-snapshot`,
+  which writes `inventory/.netbox-snapshot.yaml` (mode 0600, gitignored; a
+  pre-commit hook refuses it; the plugin's serial and asset-tag vars are stripped;
+  an empty inventory is never written). When NetBox is down, add `OFFLINE=true`
+  (`task ansible:check HOST=ns2.rtrox.io OFFLINE=true`): the task uses the
+  snapshot, prints its age in minutes, and fails if there is none. The snapshot
+  sits in `inventory/` so `group_vars/` and the `sites.yaml` lookups still work.
+  A snapshot is only as new as the last good run; if it is too old or missing,
+  rebuild the inventory from the nightly `netbox-inventory.json` export by hand
+  ("Backups and break-glass").
 
 **The config** is `inventory/netbox.yaml` (`netbox.netbox.nb_inventory`, the
 collection version pinned in `ansible/netbox/requirements.yaml`), next to
@@ -333,23 +361,11 @@ Later, each a separate change:
 - `proxmox_ssh_github_username` could move to
   `inventory/group_vars/proxmox.yaml`.
 
-### Before the switch
+### Still open after the switch
 
-- **The `ansible:*` tasks** run the `ansible-playbook` on PATH, which needs the
-  `netbox.netbox` collection and `pytz`; or they move to `NETBOX_UV_RUN` like
-  the `netbox:*` tasks.
-- **Offline mode** (designed in the switch PR): normal runs always read NetBox.
-  When NetBox is down, an explicit opt-in uses the last saved inventory, or the
-  break-glass export, and prints its age.
-- **A pre-flight assert play** runs before every play. It fails the run unless:
-  - each group the playbooks target or read (`dns`, `dns_apartment_pis`,
-    `dns_apartment`, `dns_primary`, `runners`, `proxmox`, `pis`) is non-empty;
-  - every host tagged `ansible-managed` with status `active` is in exactly one
-    role group.
-
-  A NetBox edit (a removed tag, a changed role) then stops the run instead of
-  silently dropping hosts from it.
-- **`task netbox:facts*`** pass `-i ../../inventory/hosts.yaml` explicitly.
+- **Done in the switch:** the `ansible:*` tasks run through `uv run`, offline mode
+  and the pre-flight play exist (above), and `task netbox:facts*` pass
+  `-i ../../inventory/netbox.yaml`.
 - **Terraform** reads hosts.yaml itself, not through Ansible; it moves in
   step 5.
 

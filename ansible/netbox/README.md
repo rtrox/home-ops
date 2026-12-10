@@ -26,7 +26,7 @@ task netbox:facts-check   # --check --diff: names the fields it would change per
 task netbox:facts         # writes them
 ```
 
-- **Controller-side writes:** hosts only gather facts (`hardware`, `network`); every NetBox call is `delegate_to: localhost` with `NETBOX_FACTS_TOKEN` (Doppler `ansible/prd`, the only secret the task exposes). The inventory is the same as the `ansible:*` tasks'; hosts in `offline` or `unmanaged` are skipped.
+- **Controller-side writes:** hosts only gather facts (`hardware`, `network`); every NetBox call is `delegate_to: localhost` with `NETBOX_FACTS_TOKEN` (Doppler `ansible/prd`). The inventory is the same as the `ansible:*` tasks' (`inventory/netbox.yaml`, so the task also exposes `NETBOX_INVENTORY_TOKEN`); hosts in `offline` or `unmanaged` are skipped.
 - **Partial PATCHes:** a GET, then a PATCH of only the fields that differ (`netbox_facts.py` and `filter_plugins/netbox_facts_filter.py` compute it; the netbox.netbox modules send whole objects and replace tag lists, so only `uri` is used). A second run is a no-op.
 - **Physical devices:** `serial` (DMI, or the Pi's device tree), `platform` (created if missing), `device_type` only while it is the seed's `generic` (manufacturer and type created if missing, once per run before the per-host writes, so hosts sharing a model don't race; VMs and hypervisor DMI vendors never get one; DMI placeholders like "To Be Filled By O.E.M." are ignored), custom fields `os_version`, `kernel`, `cpu_model`, `memory_mb`, `facts_updated` (stamped only when another fact changed). The primary MAC is set only when the interface holding the primary IP has none (MAC object tagged `ansible-managed`); a different one is reported as `MAC differs on <host> <iface>`, never replaced, a MAC is also reported and left when the interface already has MAC objects without a primary, when the MAC exists on another NetBox object, or when the interface is a bridge or bond (pve's `vmbr0`: its NIC's MAC comes from the router import or the UI). A failed write stops the host with the HTTP status and the response's field names.
 - **VMs:** `os_version`, `kernel` and `facts_updated`. `vcpus` or `memory` differing from NetBox (memory beyond 15%, since the guest sees a little less) is reported only; no MAC is written.
@@ -34,14 +34,17 @@ task netbox:facts         # writes them
 - **Output safety:** tasks are `no_log` and `diff: false`; the report lines carry host and field names only. A failing NetBox call therefore shows as "censored".
 - **Tests:** `tests/test_netbox_facts.py` (part of `task netbox:test`).
 
-## Inventory from NetBox (not in use yet)
+## Inventory from NetBox
 
-[`inventory/netbox.yaml`](../../inventory/netbox.yaml) is an `nb_inventory` config that rebuilds `inventory/hosts.yaml`'s groups and host vars from NetBox, read with the view-only `NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`). Nothing uses it yet; `ansible.cfg` still points at hosts.yaml.
+[`inventory/netbox.yaml`](../../inventory/netbox.yaml) is an `nb_inventory` config that rebuilds `inventory/hosts.yaml`'s groups and host vars from NetBox, read with the view-only `NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`). `ansible.cfg`, the `ansible:*` tasks and the fact play read it; hosts.yaml stays for Terraform and the inventory checks.
 
 ```sh
 task netbox:inventory-test   # the config through the real plugin, against a fake NetBox (no network)
 task netbox:inventory-diff   # NetBox against hosts.yaml: hosts, groups, every host var incl. group_vars; exit 1 on differences
+task netbox:inventory-snapshot  # save the inventory for OFFLINE=true runs (inventory/.netbox-snapshot.yaml, 0600, gitignored)
 ```
+
+`inventory_snapshot.py` writes the snapshot (strips `netbox_serial` and `netbox_asset_tag`, refuses an empty inventory; `tests/test_inventory_snapshot.py`). `ansible:check`, `apply` and `upgrade` refresh it before each run; `OFFLINE=true` uses it when NetBox is down. See docs/NETBOX.md.
 
 `inventory_diff.py` is the comparer (standard library; `tests/test_inventory_diff.py`). The mapping, the comparer's rules and the data NetBox still needs are in [docs/NETBOX.md](../../docs/NETBOX.md), "Ansible inventory from NetBox".
 
