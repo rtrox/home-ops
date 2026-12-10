@@ -83,6 +83,38 @@
       ({{ kea_ha_primary }}) one of them
     quiet: true
 
+# The standby goes first, whatever the host names say (the play's `order` is
+# only by name): the primary doesn't restart anything until the standby, if it
+# is in this run, has been configured and verified (tasks/verify.yaml sets
+# kea_verified). A standby that is in the play but didn't get there (failed,
+# unreachable, ordered after the primary) stops the primary. Only when the
+# standby isn't in the run at all (a limit to the primary alone, or it is in
+# the offline group) does the primary proceed, with a warning. Not in --check:
+# nothing is restarted there, and verify doesn't run.
+- name: Work out the standby's state in this run
+  ansible.builtin.set_fact:
+    kea_standby: "{{ kea_ha_peers | difference([inventory_hostname]) | first }}"
+  when: inventory_hostname == kea_ha_primary and not ansible_check_mode
+
+- name: Check that the standby was verified before the primary
+  ansible.builtin.assert:
+    that: >-
+      kea_standby not in ansible_play_hosts_all
+      or hostvars[kea_standby].kea_verified | default(false) | bool
+    fail_msg: >-
+      {{ kea_standby }} (the HA standby) is in this run but hasn't been configured and verified yet
+      (it failed, was unreachable or ran later): not touching the primary {{ inventory_hostname }}
+      before it. Fix the standby first, or limit the run to the primary alone on purpose.
+    quiet: true
+  when: inventory_hostname == kea_ha_primary and not ansible_check_mode
+
+- name: Warn that the standby isn't part of this run
+  ansible.builtin.debug:
+    msg: >-
+      {{ kea_standby }} (the HA standby) isn't in this run (limited, or offline): configuring the
+      primary {{ inventory_hostname }} without the standby going first
+  when: inventory_hostname == kea_ha_primary and not ansible_check_mode and kea_standby not in ansible_play_hosts_all
+
 # D2 has no setting for its source address: the kernel picks it from the route
 # to the primary. The ACL on Knot lists ns3's and ns4's own addresses, never
 # the VIP, so check the route picks this host's address (the VIP is a /32 and
@@ -132,12 +164,54 @@
   check_mode: false
   when: kea_serve_vlans | length > 0
 
+# The name alone proves nothing: the revert recipe keeps the connection's name
+# while handing the address back to DHCP. The profile's IPv4 method must be manual.
+- name: Read the profile's IPv4 method
+  ansible.builtin.command: nmcli -g ipv4.method connection show {{ kea_static_profile }}
+  register: kea_static_method
+  changed_when: false
+  # A missing profile gives an empty method; the check below says so.
+  failed_when: false
+  check_mode: false
+  when: kea_serve_vlans | length > 0
+
+# The stored profile can say manual while the NIC still holds a DHCP lease (the
+# static-network role loads the keyfile without activating it). The kernel's
+# view: the host's address must be permanent, with no lease (dynamic, or a
+# finite valid lifetime).
+- name: Read the addresses the kernel holds on {{ kea_interface }}
+  ansible.builtin.command: ip -j -4 addr show dev {{ kea_interface }}
+  register: kea_ip_addr
+  changed_when: false
+  check_mode: false
+  when: kea_serve_vlans | length > 0
+
+- name: Check that the host's address is permanent in the kernel
+  ansible.builtin.assert:
+    that:
+      - kea_own_addr | length == 1
+      - not (kea_own_addr[0].dynamic | default(false))
+      - kea_own_addr[0].valid_life_time | default(4294967295) == 4294967295
+    fail_msg: >-
+      {{ address }} on {{ kea_interface }} is missing or a DHCP lease (dynamic or with a finite
+      lifetime), though the profile may say manual: reboot onto the static profile
+      ({{ kea_static_profile }}) before listing a VLAN in kea_serve_vlans.
+    quiet: true
+  vars:
+    kea_own_addr: >-
+      {{ (kea_ip_addr.stdout | from_json) | map(attribute='addr_info') | flatten
+      | selectattr('local', 'eq', address) | list }}
+  when: kea_serve_vlans | length > 0
+
 - name: Check that the host's address is static before serving DHCP
   ansible.builtin.assert:
-    that: kea_active_connection.stdout | trim == kea_static_profile
+    that:
+      - kea_active_connection.stdout | trim == kea_static_profile
+      - kea_static_method.stdout | trim == 'manual'
     fail_msg: >-
-      {{ kea_interface }} runs connection '{{ kea_active_connection.stdout | trim }}', not
-      {{ kea_static_profile }} (roles/static-network): a DHCP server must not get its own
-      address from DHCP. Activate the static profile (reboot) before listing a VLAN in kea_serve_vlans.
+      {{ kea_interface }} runs connection '{{ kea_active_connection.stdout | trim }}' (profile
+      {{ kea_static_profile }}, ipv4.method '{{ kea_static_method.stdout | trim }}'); it must be
+      {{ kea_static_profile }} with method manual (roles/static-network): a DHCP server must not
+      get its own address from DHCP. Activate the static profile (reboot) before listing a VLAN in kea_serve_vlans.
     quiet: true
   when: kea_serve_vlans | length > 0

@@ -1,14 +1,16 @@
 ---
-# The dns_apartment_pis play runs with serial: 1, so each host's handlers are
+# The Kea play (site.yaml) runs with serial: 1, so each host's handlers are
 # flushed (tasks/main.yaml) and checked (tasks/verify.yaml) before the other
 # HA peer is touched: the two peers never restart in the same flush. A restart
 # re-reads the lease file; HA then re-syncs with the partner. Defined in this
 # order on purpose (handlers run in definition order): the firewall is loaded
 # before kea-dhcp4 restarts.
+# A reload (ExecReload loads the rules file again), not a restart: kea-dhcp4
+# Requires this unit, so a restart would bounce DHCP on a firewall-only change.
 - name: reload kea firewall
   ansible.builtin.systemd:
     name: "{{ kea_firewall_unit }}"
-    state: restarted
+    state: reloaded
     daemon_reload: true
   when: not (ansible_check_mode and (kea_nft_install is changed or kea_fw_unit is changed))
 

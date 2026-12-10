@@ -7,6 +7,9 @@
 #     offline host keeps its address), or whose NetBox role is in
 #     kea_guard_roles, or named in kea_guard_hosts (the NAS): their address,
 #     ansible_host and app_address;
+#   - every Proxmox guest (the `vms` group: is_virtual in NetBox cluster pve),
+#     tagged or not: their address, ansible_host and app_address (defence in
+#     depth: guests are core infrastructure and never DHCP clients);
 #   - every host's keepalived VIPs (group_vars);
 #   - whole infrastructure subnets from sites.yaml (kea_guard_subnets, all
 #     sites): this covers VIPs, KVMs and any core host NetBox doesn't list;
@@ -32,6 +35,7 @@
             'name': h,
             'role': hv.netbox_role | default('') | string,
             'managed': hv.netbox_ansible_managed | default(false) | bool,
+            'virtual': h in groups['vms'] | default([]),
             'addresses': [hv.address | default(''), hv.ansible_host | default(''), hv.app_address | default('')]
                          | map('string') | select | unique | list,
             'vips': [hv.keepalived_vip_address | default(''), hv.keepalived_vip_address_v6 | default('')]
