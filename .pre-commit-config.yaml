@@ -98,7 +98,7 @@ repos:
         name: The NetBox inventory snapshot is never committed
         language: fail
         entry: inventory/.netbox-snapshot.yaml is generated host data; unstage it
-        files: (^|/)\.netbox-snapshot\.yaml$
+        files: (^|/)\.netbox-snapshot
       # Workflow run: steps are bash -e; a bare `rc=$?` after a command that
       # exits non-zero on purpose (tofu plan -detailed-exitcode) never runs.
       - id: check-workflow-exitcode

@@ -86,12 +86,12 @@ tasks:
     cmd: "{{.NETBOX_FACTS_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i ../../inventory/netbox.yaml facts.yaml {{.CLI_ARGS}}"
 
   inventory-test:
-    desc: Run inventory/netbox.yaml through the real nb_inventory plugin against a fake NetBox (no network)
+    desc: Run inventory/netbox.yaml through the real nb_inventory plugin against a fake NetBox, and the pre-flight and snapshot through real ansible (no network)
     dir: "{{.NETBOX_DIR}}"
     deps: [_collections]
     env:
       ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
-    cmd: "{{.NETBOX_UV_RUN}} python -m unittest -v tests/test_inventory_netbox_config.py"
+    cmd: "{{.NETBOX_UV_RUN}} python -m unittest -v tests/test_inventory_netbox_config.py tests/test_ansible_checks.py"
 
   inventory-diff:
     desc: Compare inventory/netbox.yaml with inventory/hosts.yaml (hosts, groups, every host var incl. group_vars); exits 1 on any difference

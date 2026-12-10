@@ -50,4 +50,4 @@ __pycache__/
 ansible/netbox/.collections/
 
 # Offline copy of the NetBox inventory (task netbox:inventory-snapshot; host data, mode 0600)
-inventory/.netbox-snapshot.yaml
+inventory/.netbox-snapshot*

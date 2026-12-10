@@ -1,0 +1,24 @@
+---
+# Read by preflight.yaml (vars_files) and by ansible/netbox/inventory_snapshot.py,
+# so the pre-flight and the snapshot writer check the same thing.
+#
+# Groups the playbooks target or read (site.yaml, upgrade.yaml, proxmox.yaml).
+# avahi is left out on purpose: it is offline until rebuilt. A play that targets
+# a new group needs it added here.
+preflight_required_groups:
+  - pis
+  - dns
+  - dns_apartment_pis
+  - dns_apartment
+  - dns_primary
+  - runners
+  - proxmox
+  - vms
+# Groups that aren't roles; every other group is a role group.
+preflight_structural_groups:
+  - all
+  - ungrouped
+  - offline
+  - unmanaged
+  - vms
+  - pis

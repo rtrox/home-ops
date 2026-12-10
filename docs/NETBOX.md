@@ -213,17 +213,28 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
   or the snapshot (never hosts.yaml); `pis`, `dns`, `dns_apartment_pis`,
   `dns_apartment`, `dns_primary`, `runners`, `proxmox` and `vms` are not empty
   (`avahi` may be, it is offline); no host is in `offline` and a role group; every
-  host in a role group has `ansible_host`. It names groups and hosts only.
+  host in a role group has `ansible_host`; and, under `--limit`, every host the
+  limit names is in a role group and not `offline` or `unmanaged` (so a `HOST=`
+  that NetBox moved to offline fails instead of skipping every play). It is
+  `hosts: all` with `run_once`, because a limit drops the implicit localhost. The
+  required groups are listed once, in `ansible/preflight_groups.yaml`, which the
+  snapshot writer reads too. It names groups and hosts only.
 - **Offline mode.** Every NetBox-backed `ansible:check`, `apply`, `upgrade` (and
   the `knot-` and `proxmox-` variants) first runs `task netbox:inventory-snapshot`,
   which writes `inventory/.netbox-snapshot.yaml` (mode 0600, gitignored; a
-  pre-commit hook refuses it; the plugin's serial and asset-tag vars are stripped;
-  an empty inventory is never written). When NetBox is down, add `OFFLINE=true`
-  (`task ansible:check HOST=ns2.rtrox.io OFFLINE=true`): the task uses the
+  pre-commit hook refuses `inventory/.netbox-snapshot*`). The snapshot keeps only
+  the host vars the plays read (an allowlist: no serials, custom fields or config
+  contexts), drops group vars (they load from `inventory/group_vars`), and tags
+  every string `!unsafe`, so a `{{ }}` typed into NetBox is never templated. The
+  writer runs the pre-flight's checks first; if they fail it exits non-zero and
+  **keeps the old file**, so a good snapshot is never replaced by a bad one. When
+  NetBox is down, run e.g. `task ansible:check HOST=ns2.rtrox.io OFFLINE=true`
+  (also `OFFLINE=1` or `yes`; as an argument or an environment variable; any other
+  value but false, 0, no or empty fails, never silently online): the task uses the
   snapshot, prints its age in minutes, and fails if there is none. The snapshot
   sits in `inventory/` so `group_vars/` and the `sites.yaml` lookups still work.
-  A snapshot is only as new as the last good run; if it is too old or missing,
-  rebuild the inventory from the nightly `netbox-inventory.json` export by hand
+  It is as new as the last good online run; if it is missing, rebuild the
+  inventory from the nightly `netbox-inventory.json` export by hand
   ("Backups and break-glass").
 
 **The config** is `inventory/netbox.yaml` (`netbox.netbox.nb_inventory`, the

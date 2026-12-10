@@ -44,7 +44,7 @@ task netbox:inventory-diff   # NetBox against hosts.yaml: hosts, groups, every h
 task netbox:inventory-snapshot  # save the inventory for OFFLINE=true runs (inventory/.netbox-snapshot.yaml, 0600, gitignored)
 ```
 
-`inventory_snapshot.py` writes the snapshot (strips `netbox_serial` and `netbox_asset_tag`, refuses an empty inventory; `tests/test_inventory_snapshot.py`). `ansible:check`, `apply` and `upgrade` refresh it before each run; `OFFLINE=true` uses it when NetBox is down. See docs/NETBOX.md.
+`inventory_snapshot.py` writes the snapshot (host vars by allowlist, no group vars, strings tagged `!unsafe`; runs the pre-flight's checks from `ansible/preflight_groups.yaml` and keeps the old file if they fail; `tests/test_inventory_snapshot.py`, and `tests/test_ansible_checks.py` through real ansible). `ansible:check`, `apply` and `upgrade` refresh it before each run; `OFFLINE=true` uses it when NetBox is down. See docs/NETBOX.md.
 
 `inventory_diff.py` is the comparer (standard library; `tests/test_inventory_diff.py`). The mapping, the comparer's rules and the data NetBox still needs are in [docs/NETBOX.md](../../docs/NETBOX.md), "Ansible inventory from NetBox".
 
