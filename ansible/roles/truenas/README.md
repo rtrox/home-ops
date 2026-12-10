@@ -36,17 +36,19 @@ only on a difference (check mode reads, then reports "would change" lines and ca
 
 ## Bootstrap (by hand, once)
 
-1. In the TrueNAS UI create the admin user matching `ansible_user` (`rtrox`): its home directory
+1. In the TrueNAS UI create the admin user matching `ansible_user` (`rtrox`, or an existing admin
+   account named in the config context key `ssh_user`, step 3): its home directory
    lives under a pool (`/mnt/<pool>/...`), shell `bash`/`sh`, **Allow all sudo commands with no
    password** (the repo convention; the fact play also needs root for DMI serials), and at least
    one SSH public key (paste the one you connect with). Keep `truenas_admin` as the UI/break-glass
    account. (`system.dmidecode_info` might one day replace the sudo need for DMI; unverified.)
-2. System > Services: turn SSH on (start automatically). Confirm `ssh rtrox@nas.rtrox.io` works with
-   the key.
+2. System > Services: turn SSH on (start automatically). Confirm `ssh <that user>@nas.rtrox.io` works
+   with the key.
 3. In NetBox, on the NAS device: role slug `truenas`, tag `ansible-managed`, status `active`, and
-   **add** the key `proxmox_ssh_github_username` to the existing Local Config Context Data, **keeping
-   `app_address`** (replacing the context breaks the github-runner role, which reads it), so it reads
-   `{"app_address": "172.21.1.13", "proxmox_ssh_github_username": "<github account>"}`.
+   **add** the key `proxmox_ssh_github_username` (and `ssh_user`, the SSH account Ansible connects
+   as, when it isn't `rtrox`) to the existing Local Config Context Data, **keeping `app_address`**
+   (replacing the context breaks the github-runner role, which reads it), so it reads
+   `{"app_address": "172.21.1.13", "proxmox_ssh_github_username": "<github account>", "ssh_user": "<nas admin>"}`.
 4. `task ansible:truenas-check`, read the output, then `task ansible:truenas-apply`.
    `task netbox:facts-check` then covers the NAS too.
 
