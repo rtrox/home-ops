@@ -113,6 +113,9 @@ class Reservations(unittest.TestCase):
             self.assertEqual(r["reservations"], [])
             self.assertRegex(r["problems"][0], r"no cluster")
 
+    def test_empty_guard_cluster_is_a_problem(self):
+        self.assertIn("kea_guard_vm_cluster is empty", kea.kea_netbox_reservations([], [], [], [], [], "")["problems"][0])
+
     def test_missing_parent_is_a_problem(self):
         r = self.join([ip("172.23.250.9/16", 1)], [dcim_iface(1, 10, "tv", "02:00:00:00:00:01")], devices=[])
         self.assertRegex(r["problems"][0], r"not found")

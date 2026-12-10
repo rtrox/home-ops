@@ -127,7 +127,7 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
     return subnets
 
 
-def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices=None, vms=None, guard_cluster=None):
+def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices, vms, guard_cluster):
     """Join NetBox's tagged IPs with their interfaces' primary MACs.
 
     ip_results: the IPs tagged dhcp-reservation (queried with status=active).
@@ -147,11 +147,14 @@ def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices=
     The role fails on any. Problems are returned, not raised, so the role can
     print them from a task that holds no MACs.
     """
+    problems = []
+    if not guard_cluster:
+        problems.append("kea_guard_vm_cluster is empty (fail closed: Proxmox guests couldn't be told apart)")
     devices = {d["id"]: d for d in (devices or [])}
     vms = {v["id"]: v for v in (vms or [])}
     ifaces = {("dcim.interface", i["id"]): i for i in dcim_interfaces}
     ifaces.update({("virtualization.vminterface", i["id"]): i for i in vm_interfaces})
-    out, problems = [], []
+    out = []
     for ip in ip_results:
         addr = str(_ip(ip["address"]))
         ip_status = _status(ip)
