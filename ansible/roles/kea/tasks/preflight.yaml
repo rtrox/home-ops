@@ -88,9 +88,9 @@
 # is in this run, has been configured and verified (tasks/verify.yaml sets
 # kea_verified). A standby that is in the play but didn't get there (failed,
 # unreachable, ordered after the primary) stops the primary. Only when the
-# standby isn't in the run at all (a limit to the primary alone, or it is in
-# the offline group) does the primary proceed, with a warning. Not in --check:
-# nothing is restarted there, and verify doesn't run.
+# standby isn't in the run at all (a limit to the primary alone) does the
+# primary proceed, with a warning. Not in --check: nothing is restarted there,
+# and verify doesn't run.
 - name: Work out the standby's state in this run
   ansible.builtin.set_fact:
     kea_standby: "{{ kea_ha_peers | difference([inventory_hostname]) | first }}"
@@ -111,7 +111,7 @@
 - name: Warn that the standby isn't part of this run
   ansible.builtin.debug:
     msg: >-
-      {{ kea_standby }} (the HA standby) isn't in this run (limited, or offline): configuring the
+      {{ kea_standby }} (the HA standby) isn't in this run (limited to the primary): configuring the
       primary {{ inventory_hostname }} without the standby going first
   when: inventory_hostname == kea_ha_primary and not ansible_check_mode and kea_standby not in ansible_play_hosts_all
 

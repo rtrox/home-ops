@@ -162,7 +162,8 @@
          (kea_nb_dcim.json.results if kea_nb_dcim is not skipped else []),
          (kea_nb_vm.json.results if kea_nb_vm is not skipped else []),
          (kea_nb_devices.json.results if kea_nb_devices is not skipped else []),
-         (kea_nb_vms.json.results if kea_nb_vms is not skipped else [])) }}
+         (kea_nb_vms.json.results if kea_nb_vms is not skipped else []),
+         kea_guard_vm_cluster) }}
   no_log: true
 
 # Names and addresses only.

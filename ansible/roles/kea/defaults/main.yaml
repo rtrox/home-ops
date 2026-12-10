@@ -146,6 +146,9 @@ kea_guard_roles:
 # Core hosts the guard names explicitly: the NAS (its address and app_address),
 # whether NetBox lists it as `unmanaged` or, once tagged, in the `truenas` role.
 kea_guard_hosts: [nas.rtrox.io]
+# A reservation whose parent VM is in this NetBox cluster (the Proxmox guests)
+# fails the play; a VM with no cluster at all fails it too.
+kea_guard_vm_cluster: pve
 # Whole infrastructure subnets of sites.yaml (every site): no address in them
 # is ever a DHCP client. The client ranges (iot's home-automation,
 # printers-scanners, streaming, printers-3d, cameras) are left out: those are
