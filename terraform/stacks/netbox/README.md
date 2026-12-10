@@ -25,7 +25,7 @@ task tf:apply STACK=netbox -- <same path>
 | User | Permissions | Token written to |
 | --- | --- | --- |
 | `netbox-export` | view on the 15 object types the nightly export reads | `k8s-at-home/min` `NETBOX_EXPORT_TOKEN` |
-| `ansible-facts` | view on dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses, platforms, manufacturers and device types; nothing on ipam | `ansible/prd` `NETBOX_FACTS_TOKEN` |
+| `ansible-facts` | view on dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses, platforms, manufacturers and device types; nothing on ipam | `tf-at-home/prd` `NETBOX_FACTS_TOKEN` (laptop only: it can steer the NetBox inventory) |
 | `ci-read` | view on dcim, ipam and virtualization models and tags | `tf-at-home/ci` `NETBOX_READ_TOKEN` (nothing reads it yet) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
 | `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |

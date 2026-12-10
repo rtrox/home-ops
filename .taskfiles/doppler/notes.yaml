@@ -27,7 +27,7 @@ ansible:
     written_by: "foundation"
     read_by: "the Knot role's primary mode (knot-primary)"
   NETBOX_FACTS_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. Readable by CI plan and apply jobs (the ansible/prd config)"
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. In tf-at-home/prd, which only the laptop reads: it can change which hosts the NetBox inventory targets, so it stays out of CI-readable configs"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
     read_by: "ansible/netbox/facts.yaml (`task netbox:facts`)"
   NETBOX_INVENTORY_TOKEN:
