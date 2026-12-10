@@ -220,8 +220,9 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
   required groups are listed once, in `ansible/preflight_groups.yaml`, which the
   snapshot writer reads too. It names groups and hosts only.
   - It is tagged `always`, so `--tags` runs it. **`--start-at-task` skips it**
-    (it starts after the pre-flight's tasks), so don't use that flag, or run the
-    pre-flight first (`ansible-playbook -i ../inventory/netbox.yaml preflight.yaml`).
+    (it starts after the pre-flight's tasks), so don't use that flag, or run
+    `task ansible:check HOST=<host>` first, which runs the pre-flight through the
+    Doppler and uv wrappers a bare `ansible-playbook` lacks.
   - The limit check is per role group, not per playbook: `HOST=pve.rtrox.io`
     passes it, though `site.yaml` has no play for `proxmox` (use `proxmox-apply`).
   - **`HOST=all` fails** (it names offline and unmanaged hosts). Use
