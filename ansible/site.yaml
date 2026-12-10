@@ -1,4 +1,7 @@
 ---
+- name: Pre-flight checks on the inventory
+  ansible.builtin.import_playbook: preflight.yaml
+
 - name: Common configuration for the Raspberry Pis
   # Pi-oriented roles (Armbian, Raspberry Pi, raspi-monitor, Docker). Proxmox
   # has its own playbook; the VMs get theirs in later migration items.

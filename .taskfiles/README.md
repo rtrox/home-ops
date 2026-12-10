@@ -206,7 +206,7 @@ This will:
 
 ## Ansible Tasks
 
-Tasks for the Ansible-managed single-board computers (see [ansible/README.md](../ansible/README.md)). They run under `doppler run` for both `ansible/prd` and `hosts-at-home/prd` (so roles can read secrets from the environment), and always run with `--forks 1` so group targets are applied one host at a time.
+Tasks for the Ansible-managed single-board computers (see [ansible/README.md](../ansible/README.md)). They run under `doppler run` for both `ansible/prd` and `hosts-at-home/prd` (so roles can read secrets from the environment), and always run with `--forks 1` so group targets are applied one host at a time. The inventory is NetBox (`inventory/netbox.yaml`); ansible-core runs through `uv` with the pins in `ansible/netbox/requirements.txt`. `check`, `apply`, `upgrade` and the `knot-`/`proxmox-` variants refresh `inventory/.netbox-snapshot.yaml` first (`task netbox:inventory-snapshot`); add `OFFLINE=true` to use that snapshot when NetBox is down (it fails if there is none, and prints its age).
 
 ### `ansible:syntax`
 

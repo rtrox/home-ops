@@ -1,4 +1,7 @@
 ---
+- name: Pre-flight checks on the inventory
+  ansible.builtin.import_playbook: preflight.yaml
+
 # Upgrade OS packages and reboot, one host at a time.
 #
 #   task ansible:upgrade HOST=ns2.rtrox.io

@@ -1,0 +1,80 @@
+---
+# Pre-flight checks, imported first by site.yaml, upgrade.yaml and proxmox.yaml.
+# The inventory comes from NetBox, so an edit there (a removed tag, a changed
+# role) or a wrong -i must stop the run instead of quietly dropping hosts from it.
+# Failures name a group or a host, never host vars (they hold serials).
+#
+# `hosts: all`, not localhost: --limit (every task passes one) drops the implicit
+# localhost, so a localhost play would be skipped. `groups` and `hostvars` are
+# not limited, and assert never connects. run_once, and any_errors_fatal so the
+# first failure stops the whole run.
+- name: Pre-flight checks on the inventory
+  hosts: all
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  # Runs under --tags too (task ansible:proxmox-apply -- --tags static-hosts).
+  # --start-at-task skips it; see docs/NETBOX.md.
+  tags: [always]
+  vars_files:
+    - preflight_groups.yaml
+  vars:
+    # The only inventory sources a run may use.
+    preflight_allowed_sources:
+      - "{{ playbook_dir }}/../inventory/netbox.yaml"
+      - "{{ playbook_dir }}/../inventory/.netbox-snapshot.yaml"
+    preflight_role_groups: "{{ groups.keys() | list | difference(preflight_structural_groups) }}"
+    preflight_role_hosts: >-
+      {{ preflight_role_groups | map('extract', groups) | flatten | unique | list }}
+    preflight_both: "{{ preflight_role_hosts | intersect(groups['offline'] | default([])) }}"
+    # Hosts the run targets that no play would touch.
+    preflight_idle: >-
+      {{ ansible_play_hosts_all | difference(preflight_role_hosts)
+         | union(ansible_play_hosts_all | intersect(groups['offline'] | default([])))
+         | union(ansible_play_hosts_all | intersect(groups['unmanaged'] | default([]))) | unique | list }}
+  tasks:
+    - name: Pre-flight
+      run_once: true
+      block:
+        - name: The inventory is NetBox or its offline snapshot, never hosts.yaml
+          ansible.builtin.assert:
+            that:
+              - ansible_inventory_sources | length == 1
+              - (ansible_inventory_sources[0] | realpath) in (preflight_allowed_sources | map('realpath') | list)
+            fail_msg: >-
+              Use inventory/netbox.yaml (task ansible:*) or, with OFFLINE=true,
+              inventory/.netbox-snapshot.yaml. Not
+              {{ ansible_inventory_sources | map('basename') | join(', ') }}.
+            quiet: true
+
+        - name: Every group the playbooks target is not empty
+          ansible.builtin.assert:
+            that: groups[item] | default([]) | length > 0
+            fail_msg: "Group {{ item }} is empty or missing in the inventory (NetBox tags, status or role changed?)"
+            quiet: true
+          loop: "{{ preflight_required_groups }}"
+
+        - name: No host is both offline and in a role group
+          ansible.builtin.assert:
+            that: preflight_both | length == 0
+            fail_msg: "Hosts in both offline and a role group: {{ preflight_both | join(', ') }}"
+            quiet: true
+
+        - name: Every host in a role group has ansible_host
+          ansible.builtin.assert:
+            that: hostvars[item].ansible_host | default('') | length > 0
+            fail_msg: "Host {{ item }} is in a role group but has no ansible_host"
+            quiet: true
+          loop: "{{ preflight_role_hosts }}"
+
+        # A HOST= that NetBox has moved to offline would otherwise skip every play
+        # and exit 0.
+        - name: Every host named by --limit will get plays
+          ansible.builtin.assert:
+            that: preflight_idle | length == 0
+            fail_msg: >-
+              Hosts named by --limit that are in no role group, or are offline or
+              unmanaged: {{ preflight_idle | join(', ') }}
+            quiet: true
+          when: ansible_limit is defined
