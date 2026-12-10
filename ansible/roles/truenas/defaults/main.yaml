@@ -22,7 +22,9 @@ truenas_ssh_expect: {}
 # An authorized-keys line (optional options, then "<type> <body> [comment]"),
 # and the "<type> <body>" part of one, for comparing keys.
 truenas_key_re: '^(ssh-|ecdsa-|sk-)\S+\s+\S+'
-truenas_key_id_re: '^(?:.*?\s)?((?:ssh-|ecdsa-|sk-)\S+\s+\S+).*$'
+# Same, found after an option prefix (from="...") too.
+truenas_key_any_re: '(^|\s)(ssh-|ecdsa-|sk-)\S+\s+\S+'
+truenas_key_id_re: '^(?:.*?\s)??((?:ssh-|ecdsa-|sk-)\S+\s+\S+).*$'
 
 # Set false to skip the SSH settings and manage only the keys.
 truenas_ssh_manage_settings: true
