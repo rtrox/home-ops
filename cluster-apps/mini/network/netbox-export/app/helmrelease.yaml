@@ -76,7 +76,7 @@ spec:
             # Client major version matches the cluster's (postgres17).
             image:
               repository: docker.io/library/postgres
-              tag: 17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+              tag: 19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
             command: ["/bin/sh", "-c"]
             args:
               - |
