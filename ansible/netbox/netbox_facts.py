@@ -50,8 +50,10 @@ def _platform(facts: dict, variant: str, tn_version: str = "") -> tuple[str, str
     """(display OS name, platform name, platform slug)."""
     if variant == "truenas" and tn_version:
         # The platform is the release train (25.04), not the point release.
+        # 25.04 dropped "SCALE" from the name; older builds keep it.
         train = ".".join(tn_version.split(".")[:2])
-        return "TrueNAS SCALE", f"TrueNAS SCALE {train}", f"truenas-scale-{slugify(train)}"
+        name = "TrueNAS" if int(train.split(".")[0]) >= 25 else "TrueNAS SCALE"
+        return name, f"{name} {train}", slugify(f"{name} {train}")
     distro = clean(facts.get("distribution"))
     major = clean(facts.get("distribution_major_version"))
     version = clean(facts.get("distribution_version"))

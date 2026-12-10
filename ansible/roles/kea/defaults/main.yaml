@@ -143,8 +143,8 @@ kea_netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_KEA_TOKEN') }}"
 # ansible-managed, plus these NetBox roles and host names.
 kea_guard_roles:
   [dns, dns_apartment, dns_apartment_pis, dns_primary, proxmox, runners, avahi]
-# Core hosts NetBox lists as `unmanaged` (no Ansible role): the NAS (its
-# address and app_address).
+# Core hosts the guard names explicitly: the NAS (its address and app_address),
+# whether NetBox lists it as `unmanaged` or, once tagged, in the `truenas` role.
 kea_guard_hosts: [nas.rtrox.io]
 # Whole infrastructure subnets of sites.yaml (every site): no address in them
 # is ever a DHCP client. The client ranges (iot's home-automation,

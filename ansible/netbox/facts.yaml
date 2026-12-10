@@ -60,7 +60,7 @@
         # TrueNAS is Debian underneath (ansible_distribution says Debian);
         # /etc/version holds its own release, and midclt only exists there.
         tv=
-        if [ -x /usr/bin/midclt ] && [ -r /etc/version ]; then v=truenas; tv=$(head -n1 /etc/version); fi
+        if command -v midclt >/dev/null 2>&1 && [ -r /etc/version ]; then v=truenas; tv=$(head -n1 /etc/version); fi
         printf '%s\n%s\n%s\n%s\n' "$m" "$s" "$v" "$tv"
       register: tree_probe
       changed_when: false

@@ -2,9 +2,29 @@
 - name: Pre-flight checks on the inventory
   ansible.builtin.import_playbook: preflight.yaml
 
+# `truenas` is not in preflight_required_groups on purpose: an offline or
+# untagged NAS must not stop the other playbooks. The price is that a missing
+# group would make the play below match no host and exit 0, so this play fails
+# unless the group has exactly one host.
+- name: The truenas group has exactly one host
+  hosts: all
+  connection: local
+  gather_facts: false
+  become: false
+  run_once: true
+  tags: [always]
+  tasks:
+    - name: Exactly one active, tagged NAS
+      ansible.builtin.assert:
+        that: groups['truenas'] | default([]) | length == 1
+        fail_msg: >-
+          Group truenas has {{ groups['truenas'] | default([]) | length }} hosts,
+          expected 1. In NetBox the NAS needs role truenas, the tag
+          ansible-managed and status active.
+        quiet: true
+
 # Basics only: SSH keys and settings, through the TrueNAS middleware. Not in
-# site.yaml, and `truenas` is not a preflight-required group: an offline or
-# untagged NAS must not stop the other playbooks.
+# site.yaml.
 - name: Configure the TrueNAS host
   hosts: truenas:!offline
   become: true

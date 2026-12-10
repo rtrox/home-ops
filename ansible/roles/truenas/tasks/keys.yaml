@@ -1,7 +1,8 @@
 ---
-# Keys are compared by "<type> <body>" (comment ignored). Existing keys are
-# never removed, so the key this run connected with always stays; GitHub keys
-# are added when missing. Removing a stale key is done by hand in the UI.
+# Keys are compared by "<type> <body>" (comment and any option prefix such as
+# from="..." on an existing line ignored). Existing keys are never removed, so
+# the key this run connected with always stays; GitHub keys are added when
+# missing. Removing a stale key is done by hand in the UI.
 - name: Fetch the GitHub SSH keys
   ansible.builtin.uri:
     url: "https://github.com/{{ truenas_ssh_github_username }}.keys"
@@ -14,6 +15,8 @@
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
   no_log: true
 
+# No `select`, so no computed field comes back nulled; user.update below sends
+# sshpubkey only.
 - name: Read the admin user from the middleware
   ansible.builtin.command:
     argv:
@@ -21,7 +24,6 @@
       - call
       - user.query
       - "{{ [['username', '=', truenas_admin_user]] | to_json }}"
-      - '{"select": ["id", "username", "sshpubkey"]}'
   register: truenas_user_raw
   changed_when: false
   check_mode: false # read-only
@@ -41,10 +43,23 @@
       first (README.md, "Bootstrap").
     quiet: true
 
+# The update replaces sshpubkey as a whole. A null or empty value would read as
+# "no keys" and could drop the key this run connected with (the bootstrap puts
+# one there), so refuse to write anything then.
+- name: Fail unless the admin user already has a key
+  ansible.builtin.assert:
+    that:
+      - truenas_user.sshpubkey is string
+      - truenas_user.sshpubkey | trim | length > 0
+    fail_msg: >-
+      {{ truenas_admin_user }} has no sshpubkey in TrueNAS. Paste the key you
+      connect with in the UI first (README.md, "Bootstrap").
+    quiet: true
+
 - name: Split the key lists
   ansible.builtin.set_fact:
-    truenas_keys_have: "{{ (truenas_user.sshpubkey or '').splitlines() | map('trim') | reject('equalto', '') | list }}"
-    truenas_keys_github: "{{ truenas_github_keys.content.splitlines() | map('trim') | reject('equalto', '') | reject('match', '^#') | list }}"
+    truenas_keys_have: "{{ truenas_user.sshpubkey.splitlines() | map('trim') | reject('equalto', '') | list }}"
+    truenas_keys_github: "{{ truenas_github_keys.content.splitlines() | map('trim') | select('match', truenas_key_re) | list }}"
   no_log: true
 
 - name: Find the GitHub keys TrueNAS lacks
@@ -54,15 +69,7 @@
   loop_control:
     label: key
   when: (item | regex_replace(truenas_key_id_re, '\\1')) not in (truenas_keys_have | map('regex_replace', truenas_key_id_re, '\\1') | list)
-  vars:
-    truenas_key_id_re: '^(\S+\s+\S+).*$'
   no_log: true
-
-- name: Fail if the user would have no key at all
-  ansible.builtin.assert:
-    that: (truenas_keys_have + truenas_keys_missing) | length > 0
-    fail_msg: "No key for {{ truenas_admin_user }}: none in TrueNAS, none from GitHub."
-    quiet: true
 
 - name: Report the keys that would be added
   ansible.builtin.debug:

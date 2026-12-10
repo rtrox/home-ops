@@ -14,11 +14,15 @@ truenas_ssh_github_username: "{{ proxmox_ssh_github_username | default('') }}"
 truenas_ssh_settings:
   passwordauth: false
 
-# ssh.config fields the role only asserts: it fails the play when one differs,
-# and never changes them. Empty by default: the field name for "root login"
-# differs between TrueNAS releases, so read the REPORT lines of a check run,
-# then add the name you see here (e.g. `rootlogin: false`).
+# Further ssh.config fields the role only asserts (never changes): it fails the
+# play when one differs. Optional, empty by default. Root login is checked on
+# the root user itself (tasks/ssh.yaml), not here.
 truenas_ssh_expect: {}
+
+# An authorized-keys line (optional options, then "<type> <body> [comment]"),
+# and the "<type> <body>" part of one, for comparing keys.
+truenas_key_re: '^(ssh-|ecdsa-|sk-)\S+\s+\S+'
+truenas_key_id_re: '^(?:.*?\s)?((?:ssh-|ecdsa-|sk-)\S+\s+\S+).*$'
 
 # Set false to skip the SSH settings and manage only the keys.
 truenas_ssh_manage_settings: true

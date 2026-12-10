@@ -2,6 +2,7 @@
 # Pre-flight checks, imported first by site.yaml, upgrade.yaml and proxmox.yaml.
 # The inventory comes from NetBox, so an edit there (a removed tag, a changed
 # role) or a wrong -i must stop the run instead of quietly dropping hosts from it.
+# (truenas.yaml's group is not required here; it checks its own, see there.)
 # Failures name a group or a host, never host vars (they hold serials).
 #
 # `hosts: all`, not localhost: --limit (every task passes one) drops the implicit

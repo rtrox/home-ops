@@ -75,8 +75,8 @@ TRUENAS = dict(DEBIAN, distribution_version="12.9", distribution_major_version="
 class TrueNas(unittest.TestCase):
     def test_platform_and_os_version_are_truenas_not_debian(self):
         o = nf.observed(TRUENAS, {"variant": "truenas", "version": "25.04.2.1"})
-        self.assertEqual(o["platform"], {"name": "TrueNAS SCALE 25.04", "slug": "truenas-scale-25-04"})
-        self.assertEqual(o["os_version"], "TrueNAS SCALE 25.04.2.1")
+        self.assertEqual(o["platform"], {"name": "TrueNAS 25.04", "slug": "truenas-25-04"})
+        self.assertEqual(o["os_version"], "TrueNAS 25.04.2.1")
         self.assertEqual(o["device_type"]["slug"], "acme-nas-15")
 
     def test_old_version_string(self):

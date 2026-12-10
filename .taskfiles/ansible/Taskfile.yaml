@@ -142,7 +142,7 @@ tasks:
         vars: {OFFLINE: "{{.OFFLINE}}", TAIL: "proxmox.yaml {{.CLI_ARGS}}"}
 
   truenas-check:
-    desc: Dry-run the TrueNAS playbook (SSH keys and settings through midclt), showing diffs
+    desc: Dry-run the TrueNAS playbook (reads through midclt, prints 'would change' lines, writes nothing)
     deps: [_preconditions]
     cmds:
       - task: _play

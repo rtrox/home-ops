@@ -1,6 +1,6 @@
 # truenas role
 
-Basics for `nas.rtrox.io` (TrueNAS SCALE): the admin user's authorized keys and key-only SSH.
+Basics for `nas.rtrox.io` (TrueNAS): the admin user's authorized keys and key-only SSH.
 Playbook: `ansible/truenas.yaml` (`task ansible:truenas-check`, then `task ansible:truenas-apply`).
 
 ## What it does not do
@@ -9,37 +9,55 @@ Ansible never configures TrueNAS itself. The `truenas` Terraform stack owns data
 cloud sync and the network through the API, and TrueNAS's middleware owns the OS (shell edits are
 unsupported and wiped on update). So the role never runs apt, never edits files under `/etc` and
 never touches systemd units. Every change goes through `midclt call ...`, read first and updated
-only on a difference (check mode reports and calls nothing but reads).
+only on a difference (check mode reads, then reports "would change" lines and calls no update).
 
 ## What it does
 
 - **Keys** (`tasks/keys.yaml`): `user.query` for the admin user (`truenas_admin_user`, default the
   connecting `ansible_user`), then `user.update` with `sshpubkey` = the existing keys plus the
-  GitHub keys that are missing (compared by type and key body). **Existing keys are never removed**,
-  so the key a run connects with can't be dropped; remove a stale key by hand in the UI. The GitHub
-  account is the NetBox config context key `proxmox_ssh_github_username` of the NAS device (the
-  same host var the Proxmox role reads; never in git).
+  GitHub keys that are missing (compared by type and key body; an option prefix like `from="..."`
+  on an existing line is ignored; only `ssh-`, `ecdsa-` and `sk-` lines from GitHub count).
+  **Existing keys are never removed**, so the key a run connects with can't be dropped; remove a
+  stale key by hand in the UI. The play refuses to write unless the user already has a non-empty
+  `sshpubkey` (the bootstrap puts one there). The GitHub account is the key
+  `proxmox_ssh_github_username` in the NAS device's NetBox config context (the same host var the
+  Proxmox role reads; never in git).
 - **SSH settings** (`tasks/ssh.yaml`): `ssh.config`, then `ssh.update` for the fields that differ in
   `truenas_ssh_settings` (default `passwordauth: false`). Lockout guard: nothing changes unless the
-  admin user holds at least one key after the key step.
-- **Root login** is only asserted, not changed: the switch's field name differs between TrueNAS
-  releases (`rootlogin` on older ones, `adminlogin` in newer), and the role doesn't guess. Every check
-  run prints `REPORT ssh.config <field>=<bool>` lines; once you've read the right name, add it to
-  `truenas_ssh_expect` (for instance `{rootlogin: false}`), and the play fails if it ever differs.
-  A name that doesn't exist in `ssh.config` fails the play. Verify against the API docs of the
-  installed release (`ssh.update`).
+  admin user holds a key and the run isn't connecting with a password (`ansible_password` and
+  `ansible_ssh_pass` undefined). **`passwordauth: false` is global: it covers every TrueNAS user,
+  including the built-in `truenas_admin`**, which then can't SSH by password (it stays the
+  UI/break-glass account, as TrueNAS ships it).
+- **Root login** is checked on the root user itself, which works on every release: `user.query` for
+  `root` (`ssh_password_enabled`, `password_disabled`, `sshpubkey`). The play fails if root has
+  password SSH enabled, and reports (never prints a key) whether root has keys. It doesn't change
+  root. `truenas_ssh_expect` can additionally assert other `ssh.config` fields; a name the release
+  doesn't have fails the play. Every run prints the boolean `ssh.config` fields (`REPORT ...`).
 
 ## Bootstrap (by hand, once)
 
-1. In the TrueNAS UI create the admin user matching `ansible_user` (`rtrox`): a home directory, shell
-   `bash`/`sh`, **Allow all sudo commands with no password**, and at least one SSH public key (paste
-   it). The play uses `become` for `midclt`, DMI and the fact play's serial.
+1. In the TrueNAS UI create the admin user matching `ansible_user` (`rtrox`): its home directory
+   lives under a pool (`/mnt/<pool>/...`), shell `bash`/`sh`, **Allow all sudo commands with no
+   password** (the repo convention; the fact play also needs root for DMI serials), and at least
+   one SSH public key (paste the one you connect with). Keep `truenas_admin` as the UI/break-glass
+   account. (`system.dmidecode_info` might one day replace the sudo need for DMI; unverified.)
 2. System > Services: turn SSH on (start automatically). Confirm `ssh rtrox@nas.rtrox.io` works with
    the key.
-3. In NetBox, on the NAS device: role slug `truenas`, tag `ansible-managed`, status `active`, config
-   context `{"proxmox_ssh_github_username": "<github account>"}`.
-4. `task ansible:truenas-check`, read the REPORT lines and the diff, then `task ansible:truenas-apply`.
+3. In NetBox, on the NAS device: role slug `truenas`, tag `ansible-managed`, status `active`, and
+   **add** the key `proxmox_ssh_github_username` to the existing Local Config Context Data, **keeping
+   `app_address`** (replacing the context breaks the github-runner role, which reads it), so it reads
+   `{"app_address": "172.21.1.13", "proxmox_ssh_github_username": "<github account>"}`.
+4. `task ansible:truenas-check`, read the output, then `task ansible:truenas-apply`.
    `task netbox:facts-check` then covers the NAS too.
 
+## What tagging the NAS changes
+
+- `auto_upgrade_slot` counts hosts outside `unmanaged`, sorted: the NAS (`nas`) sorts before `ns1`,
+  so the hosts after it (ns1 to ns4) move 30 minutes later at their next apply.
+- `task netbox:inventory-diff` flags the NAS until `inventory/hosts.yaml` moves it out of
+  `unmanaged` (a separate, owner-merged change).
+- The fact play now includes the NAS.
+
 Not in `site.yaml` or `upgrade.yaml`: those target specific groups (`pis`, `dns`, ...). `truenas` is not
-in `preflight_required_groups`, so an offline or untagged NAS stops nothing else.
+in `preflight_required_groups`, so an offline or untagged NAS stops nothing else; instead `truenas.yaml`
+fails itself unless the group has exactly one host.
