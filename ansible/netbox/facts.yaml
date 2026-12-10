@@ -3,8 +3,8 @@
 # Run it with `task netbox:facts-check` (--check --diff) and `task netbox:facts`.
 #
 # - Hosts never see the token: they only gather facts. Every NetBox call runs
-#   on the controller (delegate_to: localhost) with Doppler ansible/prd
-#   NETBOX_FACTS_TOKEN, the `ansible-facts` user (terraform/stacks/netbox/users.tf).
+#   on the controller (delegate_to: localhost) with Doppler tf-at-home/prd
+#   NETBOX_FACTS_TOKEN (laptop only), the `ansible-facts` user (terraform/stacks/netbox/users.tf).
 # - Writes are PATCHes of only the fields that differ, after a GET (the
 #   netbox.netbox modules replace tag lists and send whole objects, so they
 #   aren't used here). A second run changes nothing.

@@ -26,10 +26,6 @@ ansible:
     what: "All five TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan, kea-ddns. Holds update keys; readable by CI plan jobs"
     written_by: "foundation"
     read_by: "the Knot role's primary mode (knot-primary)"
-  NETBOX_FACTS_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. In tf-at-home/prd, which only the laptop reads: it can change which hosts the NetBox inventory targets, so it stays out of CI-readable configs"
-    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
-    read_by: "ansible/netbox/facts.yaml (`task netbox:facts`)"
   NETBOX_INVENTORY_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-inventory user: view only, on the dcim, ipam and virtualization inventory models, tags and config contexts. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-inventory"])'
@@ -348,6 +344,10 @@ tf-at-home:
     what: "B2 key (application_key_id, application_key) for the Kopia off-site job: list, read, write, no delete; the same in prd, ci and ci-apply"
     written_by: "foundation"
     read_by: "truenas, as TF_VAR_kopia_offsite_b2_key, into KOPIA_OFFSITE"
+  NETBOX_FACTS_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ansible-facts user: view on the dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses (dcim interfaces only), platforms, manufacturers and device types; nothing on ipam. In tf-at-home/prd, which only the laptop reads: it can change which hosts the NetBox inventory targets, so it stays out of CI-readable configs"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
+    read_by: "ansible/netbox/facts.yaml (`task netbox:facts`)"
   NETBOX_READ_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'

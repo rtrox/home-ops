@@ -1,6 +1,6 @@
 stack {
   name        = "netbox"
-  description = "NetBox's own configuration: the tags and custom fields the tooling relies on, and one least-privilege user, group, permission and API token per writer (netbox-export, ansible-facts, ci-read), with each token written to Doppler"
+  description = "NetBox's own configuration: the tags and custom fields the tooling relies on, and one least-privilege user, group, permission and API token per writer (netbox-export, ansible-facts, ci-read, kea, ansible-inventory), with each token written to Doppler"
   id          = "bbecac0f-c3c1-440e-bfad-a7472c29b832"
 
   # Applied from the owner's laptop only: it needs the owner's NetBox admin
@@ -18,7 +18,8 @@ globals {
   providers = ["netbox"]
 
   # The tokens' Doppler homes. The write tokens come from foundation. The
-  # `ci-read` token goes to tf-at-home/ci with the default Doppler provider
-  # (the owner's token, as in foundation): tf-at-home has no write token.
+  # `ci-read` token goes to tf-at-home/ci and the `ansible-facts` token to
+  # tf-at-home/prd (laptop only), both with the default Doppler provider (the
+  # owner's token, as in foundation): tf-at-home has no write token.
   doppler_writes = ["ansible/prd", "k8s-at-home/min"]
 }
