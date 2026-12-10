@@ -48,7 +48,7 @@
 
   tasks:
     # Read-only probe for the model, serial and OS variant that DMI doesn't
-    # give on a Raspberry Pi or other device-tree board.
+    # give on a Raspberry Pi or other device-tree board, and for TrueNAS.
     - name: Probe the device tree (read-only)
       ansible.builtin.shell: |
         m=$(tr -d '\000' </proc/device-tree/model 2>/dev/null)
@@ -57,7 +57,11 @@
         v=
         [ -e /etc/rpi-issue ] && v=raspios
         [ -e /etc/armbian-release ] && v=armbian
-        printf '%s\n%s\n%s\n' "$m" "$s" "$v"
+        # TrueNAS is Debian underneath (ansible_distribution says Debian);
+        # /etc/version holds its own release, and midclt only exists there.
+        tv=
+        if command -v midclt >/dev/null 2>&1 && [ -r /etc/version ]; then v=truenas; tv=$(head -n1 /etc/version); fi
+        printf '%s\n%s\n%s\n%s\n' "$m" "$s" "$v" "$tv"
       register: tree_probe
       changed_when: false
       failed_when: false
@@ -70,7 +74,8 @@
           {{ ansible_facts | nbf_observed({
                'model': (tree_probe.stdout_lines | default([]))[0] | default(''),
                'serial': (tree_probe.stdout_lines | default([]))[1] | default(''),
-               'variant': (tree_probe.stdout_lines | default([]))[2] | default('')}) }}
+               'variant': (tree_probe.stdout_lines | default([]))[2] | default(''),
+               'version': (tree_probe.stdout_lines | default([]))[3] | default('')}) }}
 
     - name: Find the device in NetBox
       ansible.builtin.uri:

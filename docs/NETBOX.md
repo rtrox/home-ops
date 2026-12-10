@@ -90,6 +90,25 @@ plugin):
    (`task netbox:facts`): it fills in the MAC, serial, model and OS.
 3. **Set the status to `active`** once the host is in service.
 
+## An appliance host (TrueNAS: `nas.rtrox.io`)
+
+Ansible does only the basics there (SSH keys, key-only SSH, facts) through
+`midclt`; see `ansible/roles/truenas/README.md`. By hand: (1) in the TrueNAS UI,
+create the admin user (`rtrox`, home under a pool, sudo without password, one SSH
+key; keep `truenas_admin` as the break-glass account) and turn the SSH service on; (2) in NetBox, on the NAS device, set the **role to `truenas`**
+(creating the role if needed; the role slug is the Ansible group), add the tag
+`ansible-managed`, set the status `active`, and **add** `proxmox_ssh_github_username`
+to the NAS's existing Local Config Context Data, **keeping `app_address`**
+(`{"app_address": "172.21.1.13", "proxmox_ssh_github_username": "<github account>"}`;
+replacing it breaks the github-runner role); (3) `task
+ansible:truenas-check`, then `task ansible:truenas-apply`, then `task
+netbox:facts-check` / `task netbox:facts` (the platform reads `TrueNAS
+25.04`, not Debian). Until the tag is set the NAS stays in `unmanaged`; once set,
+`auto_upgrade_slot` shifts ns1-ns4 by 30 minutes (the NAS sorts before them) and
+`task netbox:inventory-diff` flags the NAS until `inventory/hosts.yaml` moves it
+out of `unmanaged` (a separate change). Other plays still read its address
+through `hostvars`.
+
 ## New VM (Proxmox)
 
 **Today:**
@@ -292,9 +311,9 @@ git):
 | `vlan` | static-network (ns3, ns4) | Per host | Config context (ns3, ns4) |
 | `subnet` | knot `knot_mini_nodes`: unmanaged hosts whose subnet is `mini-nodes` | Per host | Config context (node01-03) |
 | `keepalived_state` | keepalived | ns1-ns4 | Config context |
-| `app_address` | github-runner firewall (`nas.rtrox.io`, unmanaged) | nas | Config context |
+| `app_address` | github-runner firewall (`nas.rtrox.io`) | nas | Config context |
 | `vlan_interfaces` | vlans role | avahi | Config context |
-| `proxmox_ssh_github_username` | proxmox role | pve | Config context |
+| `proxmox_ssh_github_username` | proxmox role, truenas role | pve, nas | Config context |
 | `dns_name` | No play; the `dns` and `proxmox` stacks read it from hosts.yaml (step 5) | Per host | The primary IP's DNS name |
 | `purpose`, `moves_to`, `extra_addresses` | No play (Terraform, `inventory:check`, the seed) | Per host | Not in the inventory: description, nothing (NetBox keeps current addresses only), extra IPs |
 | Group vars (`inventory/group_vars/*`) | Roles and plays | Loaded next to hosts.yaml | Loaded the same way, next to `netbox.yaml` |
@@ -367,7 +386,8 @@ confirms them.
    - the knot role reads the mini nodes' `address` and `subnet` through
      `hostvars`;
    - github-runner and the proxmox role read `nas.rtrox.io`'s `address` and
-     `app_address` the same way;
+     `app_address` the same way (the NAS stops being unmanaged once it is tagged
+     for the `truenas` role, but they read it through `hostvars` either way);
    - the IoT devices are in `unmanaged` too, but no play reads them.
 5. **Anything else the diff shows** is drift between NetBox and hosts.yaml
    since the seed (a status, a role, a removed host): fix whichever side is

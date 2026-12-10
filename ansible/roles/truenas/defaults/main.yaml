@@ -1,0 +1,28 @@
+---
+# The account whose authorized keys are managed: the user Ansible connects as.
+# Created by hand in the TrueNAS UI (see README.md, "Bootstrap").
+truenas_admin_user: "{{ ansible_user }}"
+
+# GitHub account whose public keys are added to that user. Same host var as the
+# Proxmox role: it comes from the device's NetBox config context
+# (proxmox_ssh_github_username), never from git.
+truenas_ssh_github_username: "{{ proxmox_ssh_github_username | default('') }}"
+
+# ssh.config fields the role sets (through `midclt call ssh.update`, only on a
+# difference). Every name must exist in this release's ssh.config, or the play
+# fails. Applied only when the admin user has at least one key (lockout guard).
+truenas_ssh_settings:
+  passwordauth: false
+
+# Further ssh.config fields the role only asserts (never changes): it fails the
+# play when one differs. Optional, empty by default. Root login is checked on
+# the root user itself (tasks/ssh.yaml), not here.
+truenas_ssh_expect: {}
+
+# An authorized-keys line (optional options, then "<type> <body> [comment]"),
+# and the "<type> <body>" part of one, for comparing keys.
+truenas_key_re: '^(ssh-|ecdsa-|sk-)\S+\s+\S+'
+truenas_key_id_re: '^(?:.*?\s)?((?:ssh-|ecdsa-|sk-)\S+\s+\S+).*$'
+
+# Set false to skip the SSH settings and manage only the keys.
+truenas_ssh_manage_settings: true
