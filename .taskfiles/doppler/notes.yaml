@@ -365,8 +365,8 @@ tf-at-home:
     written_by: "by hand (the owner creates the token in the NetBox UI)"
     read_by: "task netbox:sync and netbox:sync-check, as NETBOX_TOKEN; the netbox stack, as NETBOX_API_TOKEN"
   POCKETID_API_TOKEN:
-    what: "pocket-id API key, a different one per config; they expire Nov 25, 2027"
-    written_by: "by hand (pocket-id admin UI)"
+    what: "pocket-id API key, a different one per config; they expire Nov 25, 2027. ci: read only on users, groups, clients, claim mappings, APIs, configuration and audit log; ci-apply: read and write on users, groups, clients, claim mappings and configuration; neither has admin-access:write or account:*; prd: full scopes"
+    written_by: "by hand (pocket-id account settings, API Keys)"
     read_by: "clusters/mini-services"
   R2_STATE_READONLY:
     what: "Read-only R2 key for the state bucket"
