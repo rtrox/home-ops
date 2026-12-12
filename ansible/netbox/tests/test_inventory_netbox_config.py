@@ -175,7 +175,7 @@ class NetboxInventoryConfigTest(unittest.TestCase):
 
         def fake_docs(plugin):
             plugin.api_version = version.parse("4.5")
-            params = ["has_primary_ip", "status__n", "status", "tag", "role"]
+            params = ["has_primary_ip", "status__n", "status", "tag", "role", "role__n"]
             plugin.allowed_device_query_parameters = params
             plugin.allowed_vm_query_parameters = params
 
@@ -237,6 +237,9 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         dev = next(u for u in self.urls if "/api/dcim/devices/" in u)
         self.assertIn("has_primary_ip=true", dev)
         self.assertIn("status__n=decommissioning", dev)
+        # Drafts (role discovered) never reach the inventory: the cluster's
+        # discovery token can create one with a real host's name.
+        self.assertIn("role__n=discovered", dev)
         self.assertNotIn("exclude=config_context", dev)
         for skipped in ("/api/dcim/interfaces/", "/api/ipam/services/", "/api/dcim/racks/", "/api/ipam/prefixes"):
             self.assertFalse([u for u in self.urls if skipped in u], skipped)

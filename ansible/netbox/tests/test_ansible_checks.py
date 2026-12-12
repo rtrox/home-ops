@@ -8,8 +8,10 @@ Needs ansible-core, so it is skipped by the stdlib-only run; `task
 netbox:inventory-test` runs it.
 """
 
+import http.server
 import importlib.util
 import json
+import threading
 import os
 import pathlib
 import subprocess
@@ -64,6 +66,57 @@ class AnsibleChecksTest(unittest.TestCase):
         if limit:
             args += ["--limit", limit]
         return run("ansible-playbook", *args)
+
+    def names_server(self, devices, vms):
+        """A fake NetBox that returns only names, for the duplicate-hostname check."""
+        bodies = {"/api/dcim/devices/": devices, "/api/virtualization/virtual-machines/": vms}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                names = bodies.get(self.path.split("?", 1)[0])
+                code, body = (200, {"count": len(names), "next": None, "results": [{"name": n} for n in names]}) \
+                    if names is not None else (404, {})
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_port}"
+
+    def names_preflight(self, devices, vms):
+        path = self.inventory()
+        url = self.names_server(devices, vms)
+        return run(
+            "ansible-playbook", "-i", str(path), "preflight.yaml", "--limit", "h-dns",
+            "-e", json.dumps({"preflight_allowed_sources": [str(path)], "preflight_check_names": True,
+                              "preflight_netbox_url": url}),
+            env={"NETBOX_INVENTORY_TOKEN": "nbt_fakekey.fakesecret"},
+        )
+
+    def test_unique_hostnames_pass(self):
+        r = self.names_preflight(["ns1", "ns3"], ["runner"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_duplicate_hostname_fails_and_is_named(self):
+        # A draft or a VM that reuses a real host's name would overwrite its vars.
+        r = self.names_preflight(["ns1", "ns3"], ["ns3"])
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("share a hostname", r.stdout + r.stderr)
+        self.assertIn("ns3", r.stdout + r.stderr)
+        self.assertNotIn("nbt_fakekey", r.stdout + r.stderr)
+
+    def test_no_names_returned_fails(self):
+        r = self.names_preflight([], [])
+        self.assertNotEqual(r.returncode, 0, r.stdout)
 
     def test_runs_under_limit_and_passes(self):
         r = self.preflight(self.inventory(), limit="h-dns")

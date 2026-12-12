@@ -25,6 +25,10 @@
     preflight_allowed_sources:
       - "{{ playbook_dir }}/../inventory/netbox.yaml"
       - "{{ playbook_dir }}/../inventory/.netbox-snapshot.yaml"
+    # The duplicate-name check reads NetBox, so it runs only against the live
+    # inventory (the offline snapshot is made from it and can't show a clash).
+    preflight_check_names: "{{ (ansible_inventory_sources[0] | basename) == 'netbox.yaml' }}"
+    preflight_netbox_url: https://netbox.rtrox.io
     preflight_role_groups: "{{ groups.keys() | list | difference(preflight_structural_groups) }}"
     preflight_role_hosts: >-
       {{ preflight_role_groups | map('extract', groups) | flatten | unique | list }}
@@ -48,6 +52,46 @@
               inventory/.netbox-snapshot.yaml. Not
               {{ ansible_inventory_sources | map('basename') | join(', ') }}.
             quiet: true
+
+        # Ansible keys hosts by NetBox name, and a name is unique only per site
+        # and tenant, so a second object with a real host's name would overwrite
+        # that host's vars (ansible_host and the rest). The inventory filters
+        # drafts out (role__n: discovered); this fails closed on any other clash.
+        # no_log: a failure must not echo the token or the response.
+        - name: Fetch the names of the objects the inventory is made of
+          ansible.builtin.uri:
+            url: "{{ preflight_netbox_url }}/api/{{ item }}&limit=0&brief=1"
+            headers:
+              Authorization: >-
+                {{ 'Bearer' if (lookup('env', 'NETBOX_INVENTORY_TOKEN') | string).startswith('nbt_') else 'Token' }}
+                {{ lookup('env', 'NETBOX_INVENTORY_TOKEN') }}
+              Accept: application/json
+            return_content: true
+            timeout: 30
+          register: preflight_names
+          loop:
+            - "dcim/devices/?has_primary_ip=true&status__n=decommissioning&role__n=discovered"
+            - "virtualization/virtual-machines/?has_primary_ip=true"
+          check_mode: false
+          no_log: true
+          when: preflight_check_names | bool
+
+        - name: No two inventory objects share a hostname
+          vars:
+            preflight_all_names: >-
+              {{ preflight_names.results | map(attribute='json.results') | flatten | map(attribute='name') | list }}
+            preflight_dupes: >-
+              dupes:{% for n in preflight_all_names | unique %}{% if preflight_all_names.count(n) > 1 %} {{ n }}{% endif %}{% endfor %}
+          ansible.builtin.assert:
+            that:
+              - preflight_all_names | length > 0
+              - preflight_names.results | map(attribute='json.next') | select | list | length == 0
+              - preflight_dupes == 'dupes:'
+            fail_msg: >-
+              Two NetBox objects share a hostname (Ansible would merge them):
+              {{ preflight_dupes | replace('dupes:', '') | trim }}
+            quiet: true
+          when: preflight_check_names | bool
 
         - name: Every group the playbooks target is not empty
           ansible.builtin.assert:

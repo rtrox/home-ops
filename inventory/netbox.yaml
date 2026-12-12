@@ -8,7 +8,10 @@
 # `plugin:` key.
 #
 # What it produces, so group names and host vars match hosts.yaml:
-#   - every device and VM with a primary IP, except `decommissioning` ones;
+#   - every device and VM with a primary IP, except `decommissioning` ones and
+#     devices with role `discovered` (drafts, which the discovery CronJob's
+#     token can create and edit: a draft sharing a real host's name must never
+#     reach the inventory);
 #   - one group per device role slug, for hosts tagged `ansible-managed` with
 #     status `active`. A tagged host with any other status (planned, staged,
 #     failed, inventory, offline), or with no role, goes in `offline` and in
@@ -58,9 +61,11 @@ flatten_config_context: false
 device_query_filters:
   - has_primary_ip: "true"
   - status__n: decommissioning
+  - role__n: discovered
 vm_query_filters:
   - has_primary_ip: "true"
   - status__n: decommissioning
+  - role__n: discovered
 
 rename_variables:
   - pattern: "^(status|tags|role|platform|site|tenant|cluster|cluster_group|cluster_type|cluster_device|device_type|manufacturer|serial|asset_tag|custom_fields|local_context_data|config_context|regions|site_groups|locations|disk|memory|vcpus|is_virtual|primary_ip4|primary_ip6|oob_ip|time_zone|utc_offset|facility|services|interfaces|virtual_disks|rack|rack_role|rack_groups)$"

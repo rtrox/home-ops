@@ -274,7 +274,12 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
   (`avahi` may be, it is offline); no host is in `offline` and a role group; every
   host in a role group has `ansible_host`; and, under `--limit`, every host the
   limit names is in a role group and not `offline` or `unmanaged` (so a `HOST=`
-  that NetBox moved to offline fails instead of skipping every play). It is
+  that NetBox moved to offline fails instead of skipping every play); against
+  the live NetBox (not the snapshot) no two devices and VMs in the inventory
+  share a name (Ansible keys hosts by name and NetBox names are unique only per
+  site, so a clash would overwrite a host's vars; `inventory/netbox.yaml` also
+  filters out devices with role `discovered`, which the discovery token can
+  create). It is
   `hosts: all` with `run_once`, because a limit drops the implicit localhost. The
   required groups are listed once, in `ansible/preflight_groups.yaml`, which the
   snapshot writer reads too. It names groups and hosts only.
