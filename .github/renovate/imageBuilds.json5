@@ -1,0 +1,44 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Packages installed by the images built in this repo (images/<name>/Dockerfile), e.g. ISC's isc-stork-server deb",
+      managerFilePatterns: ["/^images/[^/]+/Dockerfile$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) registryUrl=(?<registryUrl>\\S+)\\nARG \\w+=(?<currentValue>\\S+)",
+      ],
+    },
+    {
+      customType: "regex",
+      description: "BuildKit image pinned in setup-buildx-action's driver-opts (tag and digest bumped together)",
+      managerFilePatterns: ["/^\\.github/workflows/stork-image\\.yaml$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*driver-opts: image=[^:\\s]+:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
+      ],
+    },
+  ],
+  // A merged bump makes .github/workflows/stork-image.yaml push the new
+  // version; the app's digest pin then gets its own update.
+  // This preset is extended after autoMerge.json5, so these rules come after
+  // its "Auto merge all patches" and win.
+  packageRules: [
+    {
+      // Stork's server migrates its database at start, with no way back but a
+      // restore, so an upgrade is a manual merge after reading ISC's release
+      // notes. Covers the deb (the image build) and the image (the app's pin).
+      description: "Never Automerge Stork",
+      matchPackageNames: ["isc-stork-server", "ghcr.io/rtrox/home-ops/stork-server"],
+      automerge: false,
+    },
+    {
+      // A merge under these paths pushes a new image with valid provenance
+      // (stork-image.yaml), so nothing there merges without review: action
+      // pins, the BuildKit pin, base image digests. Keep the paths in step
+      // with stork-image.yaml's `on.push.paths`.
+      description: "Never Automerge anything that triggers an image build",
+      matchFileNames: [".github/workflows/stork-image.yaml", "images/**"],
+      automerge: false,
+    },
+  ],
+}
