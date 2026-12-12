@@ -5,10 +5,13 @@
 """Validate inventory/sites.yaml and inventory/hosts.yaml.
 
 Run with `task inventory:check`. Checks the JSON Schemas in schema/, then the
-sheet's own rules: each address inside its VLAN's CIDR and its subnet, no
+sheet's own rules: each address inside its VLAN's CIDR and its subnet, DHCP DNS
+servers valid IPv4, a router (inside the VLAN) on every VLAN that declares DHCP
+options, no
 duplicate addresses or names (reserved LoadBalancer addresses and moves_to
-destinations included), every site block inside the supernet, every host has a site and a vlan that exist.
-Exits non-zero on any error. Warnings (e.g. a router outside its VLAN) don't fail.
+destinations included), every site block inside the supernet, every host has a site and a vlan that exist,
+no host or reserved address in a /24 that a DHCP pool touches (Kea owns those PTRs).
+Exits non-zero on any error. Warnings (a router outside a VLAN that has no DHCP options) don't fail.
 """
 
 from __future__ import annotations
@@ -26,6 +29,10 @@ errors: list[str] = []
 # (address, owner, moves_to address or None) for every reserved LoadBalancer address,
 # filled by check_sites and claimed alongside the hosts' addresses.
 reserved_claims: list[tuple[ip.IPv4Address, str, ip.IPv4Address | None]] = []
+# (a /24 a VLAN's DHCP pool touches, the pool's label), filled by check_sites.
+# Kea's DDNS key may write any PTR in these /24s (Knot ACL kea-ddns-reverse,
+# issue #2556), so no claimed address may sit in one.
+pool_nets: list[tuple[ip.IPv4Network, str]] = []
 warnings: list[str] = []
 
 
@@ -98,7 +105,14 @@ def check_sites(sites: dict, supernet_cidr: str) -> dict:
             if "router" in vlan:
                 r = addr(vlan["router"], f"{where}.router")
                 if r and r not in vnet:
-                    warnings.append(f"{where}.router: {r} is outside {vnet} (see the TODO in sites.yaml)")
+                    # An error once the VLAN declares DHCP options (Kea reads the router
+                    # with them); otherwise a warning (the house's known TODO).
+                    if "dns_servers" in vlan or "lease_time" in vlan:
+                        err(f"{where}.router: {r} is outside {vnet}")
+                    else:
+                        warnings.append(f"{where}.router: {r} is outside {vnet} (see the TODO in sites.yaml)")
+            elif "dns_servers" in vlan or "lease_time" in vlan:
+                err(f"{where}: dns_servers/lease_time need a router")
             if "dhcp" in vlan:
                 s = addr(vlan["dhcp"]["start"], f"{where}.dhcp.start")
                 e = addr(vlan["dhcp"]["end"], f"{where}.dhcp.end")
@@ -107,6 +121,19 @@ def check_sites(sites: dict, supernet_cidr: str) -> dict:
                         err(f"{where}.dhcp.{label}: {a} is outside {vnet}")
                 if s and e and s > e:
                     err(f"{where}.dhcp: start {s} is after end {e}")
+                elif s and e:
+                    first = ip.ip_network(f"{s}/24", strict=False)
+                    last = ip.ip_network(f"{e}/24", strict=False)
+                    n = first
+                    while True:
+                        pool_nets.append((n, f"{where}.dhcp"))
+                        if n == last:
+                            break
+                        n = ip.ip_network(f"{n.broadcast_address + 1}/24")
+            for i, d in enumerate(vlan.get("dns_servers", [])):
+                a = addr(d, f"{where}.dns_servers[{i}]")  # lease_time's range is the schema's
+                if a and a.version != 4:
+                    err(f"{where}.dns_servers[{i}]: {a} is not IPv4")
             if "ipv6" in vlan:
                 v6 = net(vlan["ipv6"], f"{where}.ipv6")
                 if v6 and he_net and not v6.subnet_of(he_net):
@@ -191,6 +218,11 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
         if a in seen_addr:
             err(f"duplicate address {a}: {seen_addr[a]} and {owner}")
         seen_addr[a] = owner
+        # A static address in a pool's /24 would have its PTR written by Kea
+        # (the kea-ddns key may update every name there), not the dns stack.
+        for pnet, plabel in pool_nets:
+            if a in pnet:
+                err(f"{owner}: {a} is in {pnet}, a /24 that {plabel} touches (Kea writes its PTRs; issue #2556)")
 
     for hname, (gname, h) in sorted(hosts.items()):
         label = f"hosts.{hname}"

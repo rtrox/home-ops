@@ -1,0 +1,69 @@
+#!/bin/bash
+# Managed by Ansible (roles/low-write).
+#
+# Writes the eMMC's wear indicators as a node-exporter textfile metric. A no-op
+# (and removes a stale file) on a host without an eMMC. The textfile directory
+# is the first argument.
+#
+# EXT_CSD fields (JEDEC): DEVICE_LIFE_TIME_EST_TYP_A/B are 0x01 (0-10% used)
+# to 0x0A (90-100%), 0x0B = exceeded; PRE_EOL_INFO is 0x01 normal, 0x02
+# warning (80% of reserved blocks used), 0x03 urgent. 0x00 = not defined.
+set -euo pipefail
+
+dir="${1:?textfile directory}"
+out="$dir/emmc.prom"
+
+# The eMMC is the mmcblkN whose device type is MMC; an SD card says SD. Don't
+# assume mmcblk0: the SD slot can take either number. The regex skips the
+# mmcblkNbootM and rpmb partitions.
+dev=""
+for path in /sys/block/mmcblk*; do
+  name="${path##*/}"
+  [[ "$name" =~ ^mmcblk[0-9]+$ ]] || continue
+  if [[ "$(cat "$path/device/type" 2>/dev/null)" == "MMC" ]]; then
+    dev="$name"
+    break
+  fi
+done
+
+if [[ -z "$dev" ]]; then
+  rm -f "$out"
+  exit 0
+fi
+
+extcsd="$(mmc extcsd read "/dev/$dev")"
+
+# Lines look like "eMMC Life Time Estimation A [EXT_CSD_DEVICE_LIFE_TIME_EST_TYP_A]: 0x01".
+field() {
+  local v
+  v="$(grep -F "[EXT_CSD_$1]" <<<"$extcsd" | head -n1 | sed 's/.*: *//' | tr -d '[:space:]')"
+  [[ "$v" =~ ^0x[0-9a-fA-F]+$ ]] || { echo "emmc-wear-metrics: no $1 in mmc output for /dev/$dev" >&2; exit 1; }
+  echo $((v))
+}
+
+a="$(field DEVICE_LIFE_TIME_EST_TYP_A)"
+b="$(field DEVICE_LIFE_TIME_EST_TYP_B)"
+eol="$(field PRE_EOL_INFO)"
+
+mkdir -p "$dir"
+# Same directory, and a name the collector ignores (it reads *.prom), then an
+# atomic rename: node-exporter never sees a half-written file.
+tmp="$(mktemp "$dir/.emmc.XXXXXX.tmp")"
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp" <<PROM
+# HELP emmc_life_time_est_typ_a EXT_CSD DEVICE_LIFE_TIME_EST_TYP_A: 1 = 0-10% of the life used ... 10 = 90-100%, 11 = exceeded.
+# TYPE emmc_life_time_est_typ_a gauge
+emmc_life_time_est_typ_a{device="$dev"} $a
+# HELP emmc_life_time_est_typ_b EXT_CSD DEVICE_LIFE_TIME_EST_TYP_B (same scale, the other memory type).
+# TYPE emmc_life_time_est_typ_b gauge
+emmc_life_time_est_typ_b{device="$dev"} $b
+# HELP emmc_pre_eol_info EXT_CSD PRE_EOL_INFO: 1 normal, 2 warning, 3 urgent.
+# TYPE emmc_pre_eol_info gauge
+emmc_pre_eol_info{device="$dev"} $eol
+# HELP emmc_wear_metrics_last_success_timestamp_seconds When emmc-wear-metrics last read the eMMC.
+# TYPE emmc_wear_metrics_last_success_timestamp_seconds gauge
+emmc_wear_metrics_last_success_timestamp_seconds $(date +%s)
+PROM
+chmod 0644 "$tmp"
+mv "$tmp" "$out"
+trap - EXIT

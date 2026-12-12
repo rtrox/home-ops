@@ -18,6 +18,8 @@ spec:
     - 172.30.99.1/32 # ns1
     - 172.30.99.2/32 # ns2
     - 172.21.99.1/32 # dns-a1 (the apartment resolver, a Proxmox VM; its Alloy ships Blocky's query log)
+    - 172.21.99.3/32 # ns3 (apartment resolver Pi)
+    - 172.21.99.4/32 # ns4 (apartment resolver Pi)
   selector:
     app.kubernetes.io/name: loki
     app.kubernetes.io/instance: loki

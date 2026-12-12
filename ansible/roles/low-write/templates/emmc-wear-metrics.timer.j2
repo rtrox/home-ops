@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/low-write).
+[Unit]
+Description=Daily eMMC wear metric
+
+[Timer]
+# The textfile directory is on tmpfs, so write it at boot too.
+OnBootSec=2min
+OnCalendar=daily
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

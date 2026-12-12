@@ -109,8 +109,8 @@ globals {
   #
   # The foundation stack creates one read/write service token per entry and
   # writes it to that secret (in tf-at-home/prd), so a config Terraform writes
-  # to is one line here. None for tf-at-home: only foundation writes there, with
-  # the owner's token. terraform-record's MinIO stack reads the same secret names
+  # to is one line here. None for tf-at-home: only laptop-only stacks (foundation,
+  # netbox) write there, with the owner's token. terraform-record's MinIO stack reads the same secret names
   # until phase 4 removes it.
   #
   # NOTE for CI: a stack with doppler_writes needs these same key names in
@@ -179,6 +179,12 @@ globals {
     garage = [
       { env = "TF_VAR_garage_admin_token", project = "tf-at-home", key = "GARAGE_ADMIN_TOKEN" },
     ]
+    # NetBox (e-breuninger/netbox) reads NETBOX_API_TOKEN itself. prd: the
+    # owner's admin token (made by hand in the NetBox UI); only the laptop-only
+    # netbox stack uses it, so there is no ci row yet.
+    netbox = [
+      { env = "NETBOX_API_TOKEN", project = "tf-at-home", key = "NETBOX_WRITE_TOKEN" },
+    ]
     # The token is written to hosts-at-home by the Ansible proxmox role.
     proxmox = [
       { env = "PROXMOX_VE_API_TOKEN", project = "hosts-at-home", key = "PVE_TERRAFORM_API_TOKEN" },
@@ -194,6 +200,10 @@ globals {
   github_owner = "rtrox"
 
   pocketid_base_url = "https://auth.rtrox.io"
+
+  # NetBox's own API (the netbox stack). When NetBox moves to a Pi, this is the
+  # only line that changes.
+  netbox_url = "https://netbox.rtrox.io"
 
   proxmox_endpoint = "https://pve.rtrox.io:8006/"
 
@@ -347,6 +357,15 @@ generate_hcl "_providers.tf" {
         update {
           server = global.dns_primary_address
         }
+      }
+    }
+
+    # The netbox provider (e-breuninger/netbox) reads NETBOX_API_TOKEN itself.
+    tm_dynamic "provider" {
+      for_each = tm_contains(global.providers, "netbox") ? [1] : []
+      labels   = ["netbox"]
+      attributes = {
+        server_url = global.netbox_url
       }
     }
 

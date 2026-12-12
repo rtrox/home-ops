@@ -42,7 +42,7 @@ spec:
               # Same release as ansible/roles/knot (knot_version 3.6.2), pinned by
               # digest (the manifest list).
               repository: docker.io/cznic/knot
-              tag: v3.6.2@sha256:174b0fcb24c6c3bc5065c9d1ce46b588eec607a5f32bc40ff0cda60150f00bd9
+              tag: v3.6.3@sha256:6cba878086fbf555ab19cfd3eed4991caf2521373c23fee495e33550e7ffb775
             # Overrides the image's default command, so the config path is ours.
             command:
               - knotd

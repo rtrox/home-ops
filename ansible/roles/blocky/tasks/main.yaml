@@ -3,7 +3,7 @@
 # connect to Valkey unauthenticated (or fail to), silently.
 - name: Fail if the Valkey password is empty
   fail:
-    msg: "blocky_redis_password is empty: run through task ansible:* (Doppler ansible/prd VALKEY_HOUSE_PASSWORD or VALKEY_APARTMENT_PASSWORD)"
+    msg: "blocky_redis_password is empty: run through task ansible:* (Doppler ansible/prd VALKEY_HOUSE_PASSWORD, VALKEY_APARTMENT_PASSWORD or VALKEY_APARTMENT_PIS_PASSWORD)"
   when: blocky_redis_password | default('') | length == 0
 
 - name: Fail if the Valkey address is empty

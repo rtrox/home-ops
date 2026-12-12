@@ -10,20 +10,25 @@
 #                                                              ns1, ns2; in mini: from min-ci)
 # tf-apply         update                                      the dns stack's applies
 # tf-plan          query only (signed reads, no AXFR)          the dns stack's CI plans
+# kea-ddns         update: only A/AAAA/DHCID/TXT under         Kea DHCP-DDNS on ns3/ns4 (Ansible,
+#                  apt.rtrox.io, and PTR/DHCID/TXT under the   a later role, issue #2556)
+#                  DHCP pools' reverse /24s (172.20-23)
 #
 # The rights are Knot's ACLs (the Ansible Knot role); a key grants nothing by
 # itself. A signed query is allowed by ANY ACL entry whose key and address
 # match, and gets NOTAUTH when none does; the hashicorp/dns provider signs its
 # reads, so `tf-plan` needs its own entry, `key: tf-plan, action: query` (from
 # the runner). `tf-apply`'s entry (update, from the runner) already covers its
-# own reads. The primary needs all four keys to verify them.
+# own reads. The primary needs all five keys to verify them.
 #
 # Destinations (Doppler project/config: key):
 #   ansible/prd:        KNOT_TSIG, a JSON object keyed by Knot name, each
-#                       {name, algorithm, secret} (all four, read by the Knot
+#                       {name, algorithm, secret} (all five, read by the Knot
 #                       role on the primary VM);
 #                       KNOT_TRANSFER_TSIG, {name, algorithm, secret} (the transfer
-#                       key only, for the Ansible secondaries)
+#                       key only, for the Ansible secondaries);
+#                       KEA_DDNS_TSIG, {name, algorithm, secret} (the kea-ddns key
+#                       only, for the future Kea role on ns3/ns4)
 #   k8s-at-home/min-ci: EXTERNAL_DNS_TSIG, {name, algorithm, secret} (external-dns);
 #                       KNOT_TRANSFER_TSIG, the same transfer key (the in-cluster
 #                       Knot secondary)
@@ -41,7 +46,7 @@
 locals {
   tsig_algorithm = "hmac-sha256"
 
-  tsig_keys = toset(["external-dns", "transfer", "tf-apply", "tf-plan"])
+  tsig_keys = toset(["external-dns", "transfer", "tf-apply", "tf-plan", "kea-ddns"])
 
   # Knot's key name -> {name, algorithm, secret}.
   tsig = {
@@ -98,6 +103,13 @@ resource "doppler_secret" "tsig_transfer_ansible" {
   config  = local.doppler_config_ref["ansible/prd"].name
   name    = "KNOT_TRANSFER_TSIG"
   value   = jsonencode(local.tsig["transfer"])
+}
+
+resource "doppler_secret" "tsig_kea_ddns_ansible" {
+  project = local.doppler_config_ref["ansible/prd"].project
+  config  = local.doppler_config_ref["ansible/prd"].name
+  name    = "KEA_DDNS_TSIG"
+  value   = jsonencode(local.tsig["kea-ddns"])
 }
 
 resource "doppler_secret" "tsig_transfer_min_ci" {

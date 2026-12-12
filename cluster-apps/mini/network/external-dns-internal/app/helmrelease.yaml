@@ -39,6 +39,12 @@ spec:
 
     domainFilters:
       - rtrox.io
+    # apt.rtrox.io and everything below it are Kea's DHCP client names (issue
+    # #2556). Knot denies external-dns updates there (ACL apt-not-static), but
+    # only for an update made entirely of such names; excluding the domain
+    # keeps external-dns from ever putting one in a batch.
+    excludeDomains:
+      - apt.rtrox.io
 
     triggerLoopOnEvent: true
 

@@ -1,0 +1,196 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: netbox
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: netbox
+  interval: 30m
+  values:
+    # Reloader restarts the Deployments (and the worker) when the Secrets or
+    # the pipeline ConfigMap change.
+    commonAnnotations:
+      secret.reloader.stakater.com/reload: netbox-secret,netbox-oidc-secret
+      configmap.reloader.stakater.com/reload: netbox-oidc-groups
+    image:
+      registry: ghcr.io
+      repository: netbox-community/netbox
+      tag: v4.7.7@sha256:7d19f1abc91d3819b110b387a6610614274d90bfa106ef33c9f30ec46e52bb43
+    # Shared Postgres (database/postgres17) and Valkey (database/valkey)
+    # instead of the chart's bundled ones.
+    postgresql:
+      enabled: false
+    valkey:
+      enabled: false
+    externalDatabase:
+      host: postgres17-rw.database.svc.cluster.local
+      port: 5432
+      database: netbox
+      username: netbox
+      existingSecretName: netbox-secret
+      existingSecretKey: postgres_password
+    # Valkey is shared and unauthenticated: sure uses DB 1, so NetBox takes 2
+    # (RQ tasks) and 3 (cache).
+    tasksDatabase:
+      host: valkey.database.svc.cluster.local
+      port: 6379
+      database: 2
+    cachingDatabase:
+      host: valkey.database.svc.cluster.local
+      port: 6379
+      database: 3
+    existingSecret: netbox-secret
+    superuser:
+      existingSecret: netbox-secret
+    allowedHosts:
+      - netbox.rtrox.io
+    timeZone: America/Los_Angeles
+    # SSO through pocket-id (python-social-auth's OIDC backend). Local login
+    # stays: NetBox always appends ObjectPermissionBackend after these. New SSO
+    # users start with no permissions; an admin grants them in the UI, except
+    # that membership in the pocket-id group `admins` grants is_superuser (and
+    # is_staff where the model has it) at each login and removal revokes them at the next one (the
+    # `groups` scope; set_superuser in config/netbox_oidc_groups.py, a ConfigMap
+    # mounted into web and worker, run by SOCIAL_AUTH_PIPELINE). A login with no
+    # groups claim leaves the flags alone. The local `admin` is unaffected
+    # (break-glass). Grant and revoke happen only at an SSO login; the pocket-id
+    # client admits `admins` and `family`, so a removed admin can still sign in
+    # and be demoted. Until they next log in they keep their sessions and API
+    # tokens: revoke those by hand if it's urgent. SOCIAL_AUTH_PIPELINE is
+    # NetBox v4.7.6's default (netbox/settings.py) plus that step after
+    # user_details: re-check it against NetBox's default on every NetBox upgrade.
+    remoteAuth:
+      backends:
+        - social_core.backends.open_id_connect.OpenIdConnectAuth
+    extraConfig:
+      - values:
+          SOCIAL_AUTH_OIDC_OIDC_ENDPOINT: https://auth.rtrox.io
+          SOCIAL_AUTH_OIDC_SCOPE:
+            - openid
+            - profile
+            - email
+            - groups
+          SOCIAL_AUTH_OIDC_SUPERUSER_GROUP: admins
+          SOCIAL_AUTH_PIPELINE:
+            - social_core.pipeline.social_auth.social_details
+            - social_core.pipeline.social_auth.social_uid
+            - social_core.pipeline.social_auth.auth_allowed
+            - social_core.pipeline.social_auth.social_user
+            - social_core.pipeline.user.get_username
+            - social_core.pipeline.user.create_user
+            - social_core.pipeline.social_auth.associate_user
+            - netbox.authentication.user_default_groups_handler
+            - social_core.pipeline.social_auth.load_extra_data
+            - social_core.pipeline.user.user_details
+            - netbox_oidc_groups.set_superuser
+          SOCIAL_AUTH_REDIRECT_IS_HTTPS: true
+          # The pocket-id client requires PKCE; the backend defaults it off.
+          SOCIAL_AUTH_OIDC_USE_PKCE: true
+      # Holds SOCIAL_AUTH_OIDC_KEY and _SECRET (../externalsecret.yaml).
+      - secret:
+          secretName: netbox-oidc-secret
+          items:
+            - key: oidc.yaml
+              path: oidc.yaml
+    extraVolumes:
+      - name: oidc-groups
+        configMap:
+          name: netbox-oidc-groups
+    extraVolumeMounts:
+      - name: oidc-groups
+        mountPath: /opt/netbox/netbox/netbox_oidc_groups.py
+        subPath: netbox_oidc_groups.py
+        readOnly: true
+    # Media lives on the Volsync-backed claim (the component's PVC, `netbox`).
+    # It is RWO, so web and worker are replaced rather than rolled, the worker
+    # and housekeeping pods must run on the web pod's node, and the web pod
+    # prefers the worker's node (so a restart of both can't split them).
+    persistence:
+      enabled: true
+      existingClaim: netbox
+    updateStrategy:
+      type: Recreate
+    affinity:
+      podAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: netbox
+                  app.kubernetes.io/component: worker
+    resources:
+      requests:
+        cpu: 100m
+        memory: 384Mi
+      limits:
+        memory: 1Gi
+    init:
+      image:
+        registry: docker.io
+        repository: busybox
+        tag: 1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 64Mi
+    worker:
+      enabled: true
+      extraVolumes:
+        - name: oidc-groups
+          configMap:
+            name: netbox-oidc-groups
+      extraVolumeMounts:
+        - name: oidc-groups
+          mountPath: /opt/netbox/netbox/netbox_oidc_groups.py
+          subPath: netbox_oidc_groups.py
+          readOnly: true
+      updateStrategy:
+        type: Recreate
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          memory: 768Mi
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: netbox
+                  app.kubernetes.io/component: netbox
+      waitForBackend:
+        image:
+          registry: docker.io
+          repository: rancher/kubectl
+          tag: v1.36.2@sha256:06c7a7a9772737494ae1e0c3af90f1b5385630c147e47c1c7cea92f4bed55fbe
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+    housekeeping:
+      enabled: true
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/instance: netbox
+                  app.kubernetes.io/component: netbox

@@ -89,3 +89,7 @@
     backup: yes
     validate: /usr/sbin/sshd -t -f %s
   notify: Reload SSH service
+
+# Post-quantum key exchange only; shared with roles/proxmox.
+- name: Post-quantum key exchange (see tasks/sshd-pq-kex.yaml)
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/sshd-pq-kex.yaml"

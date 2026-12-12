@@ -2,3 +2,8 @@
 # Pinned by digest; Renovate bumps tag and digest together (.github/renovate/ansibleImages.json5).
 # renovate: datasource=docker
 node_exporter_image: "prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe"
+
+# Directory of *.prom files for the textfile collector (mounted read-only at
+# /textfile). Under /run, so it's tmpfs: writers must recreate their file at
+# boot (roles/low-write does, from a timer).
+node_exporter_textfile_dir: /run/node-exporter-textfile

@@ -1,5 +1,5 @@
 ---
-# Secondaries (dns-a1, ns1, ns2). They get only the `transfer` key
+# Secondaries (dns-a1, ns1, ns2, ns3, ns4). They get only the `transfer` key
 # (KNOT_TRANSFER_TSIG in ansible/prd, {name, algorithm, secret}), never the
 # update keys. Blocky keeps :53; Knot listens on 8053.
 - name: Write the Knot config
