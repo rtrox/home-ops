@@ -145,9 +145,10 @@ globals {
     github = [
       { env = "GITHUB_TOKEN", project = "tf-at-home", key = "GITHUB_TERRAFORM_TOKEN" },
     ]
-    # A pocket-id API key, made by hand in pocket-id's admin UI. Its keys
-    # have no scopes, so this is an admin key, and tf-at-home/ci holds one too
-    # (the owner accepted that, so CI can plan clusters/mini-services).
+    # A pocket-id API key, made by hand in pocket-id's account settings (API
+    # Keys). prd (the laptop) holds a full-scope key; tf-at-home/ci only the
+    # non-admin read scopes and ci-apply the non-admin read and write scopes,
+    # so CI can plan and apply clusters/mini-services.
     pocketid = [
       { env = "POCKETID_API_TOKEN", project = "tf-at-home", key = "POCKETID_API_TOKEN" },
     ]
