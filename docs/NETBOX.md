@@ -181,6 +181,33 @@ primary IPv4's address, never by interface name.
 - **Never written:** names, IPs, roles, site, status, tags (the MAC object is
   tagged `ansible-managed`), or anything in ipam.
 
+## Discovery (draft devices)
+
+`task netbox:discover-check` (plans, writes nothing) and `task netbox:discover`
+read the routers' DHCP leases and ARP table (RouterOS 7 REST, read-only user
+`netbox-ro`) and compare them with NetBox. Both print counts and device names,
+never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN` and `ROUTEROS_NETBOX_RO` in
+Doppler `tf-at-home/prd`; export `ROUTEROS_TLS_FINGERPRINT` (the router
+certificate's SHA-256) before running.
+
+- **How drafts appear:** an unknown MAC on an unknown IP inside a prefix NetBox
+  knows becomes a device with status `planned`, tag `discovered`, role
+  `discovered`, type `generic`, the site of the most specific prefix, an
+  interface with the MAC and the IP, and the DHCP hostname as its name
+  (`disc-<ip>` if none; `-disc-<last octet>` appended on a name collision). Each
+  run updates its custom field `discovered_last_seen`. Drafts reach nothing:
+  Ansible takes only active `ansible-managed` hosts, and Kea reservations need
+  an active IP and parent.
+- **Promote:** edit in place. Set name, role, type (and maybe `ansible-managed`),
+  set the status `active`, remove the `discovered` tag, and set the primary IP.
+  Discovery then writes only `discovered_last_seen`.
+- **Ignore junk:** add the tag `discovery-ignore` (never delete it, or discovery
+  recreates it).
+- **Field ownership:** discovery creates the device and fills `discovered_last_seen`
+  and nothing else; it never changes name, role, status, site, type or tags, and
+  anything on a device without the `discovered` tag besides last-seen. It can't
+  delete (no permission). Kea leases are a later source (#2670).
+
 ## Decommissioning a host
 
 **Today:**

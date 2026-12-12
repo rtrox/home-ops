@@ -17,6 +17,10 @@ vars:
   # The NetBox inventory (inventory/netbox.yaml): the view-only ansible-inventory
   # user's token, nothing else.
   NETBOX_INVENTORY_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
+  # Discovery: the discovery token and the read-only RouterOS password (both in
+  # tf-at-home/prd, laptop only); optionally ROUTEROS_TLS_FINGERPRINT and
+  # ROUTEROS_HOSTS from the caller's environment.
+  NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN ROUTEROS_NETBOX_RO --
   NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
   NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
   # What the netbox:* tasks run from ansible/netbox/ (which has no ansible.cfg)
@@ -148,3 +152,15 @@ tasks:
       - sh: case {{.FILE | q}} in {{.ROOT_DIR | q}}/*) exit 1 ;; esac
         msg: "FILE is inside the repo; move it out (it holds MACs)"
     cmd: "{{.NETBOX_DOPPLER_RUN}} python3 -I import_macs.py {{.FILE | q}} {{if eq .APPLY \"true\"}}--apply{{end}}"
+
+  discover-check:
+    desc: "Plan NetBox discovery (RouterOS leases and ARP): counts and device names only, writes nothing (ROUTEROS_TLS_FINGERPRINT pins the routers certificate)"
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_DISCOVERY_DOPPLER_RUN}} python3 -I discovery.py --check {{.CLI_ARGS}}"
+
+  discover:
+    desc: "Draft devices (status planned, tag discovered) for hosts the routers see and NetBox does not know; stamps discovered_last_seen on known ones"
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_DISCOVERY_DOPPLER_RUN}} python3 -I discovery.py {{.CLI_ARGS}}"

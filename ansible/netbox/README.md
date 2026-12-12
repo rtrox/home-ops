@@ -35,6 +35,16 @@ task netbox:facts         # writes them
 - **Output safety:** tasks are `no_log` and `diff: false`; the report lines carry host and field names only. A failing NetBox call therefore shows as "censored".
 - **Tests:** `tests/test_netbox_facts.py` (part of `task netbox:test`).
 
+## Discovery
+
+`discovery.py` (`task netbox:discover-check`, `task netbox:discover`) drafts devices for hosts the network sees and NetBox doesn't know, with the `netbox-discovery` user (view on the inventory models; add on devices, interfaces, IPs and dcim MACs; change on devices, interfaces and VMs; no delete). Sources: RouterOS 7 REST (`/rest/ip/dhcp-server/lease`, `/rest/ip/arp`, user `netbox-ro`, password `ROUTEROS_NETBOX_RO`), routers from `ROUTEROS_HOSTS` (default the apartment router; routers aren't NetBox devices); Kea leases are a stub (#2670).
+
+- **New MAC and new IP**, inside a prefix NetBox knows: a device with status `planned`, tag `discovered`, role `discovered`, type `generic`, the site of the most specific prefix, interface `eth0` with the MAC (primary) and the IP (status `dhcp`). Named after the DHCP hostname (sanitized; `-disc-<last octet>` on a collision), else `disc-<a>-<b>-<c>-<d>`.
+- **Known MAC** (any device or VM interface): only `discovered_last_seen` is stamped, on that device or VM. Nothing else is ever changed, so a promoted device is untouched. `discovery-ignore` devices are skipped. An unknown MAC on an IP NetBox already has is skipped (fill the MAC with `task netbox:import-macs`).
+- **TLS:** set `ROUTEROS_TLS_FINGERPRINT` (SHA-256 of the router's self-signed certificate) to pin it; without it the certificate must verify normally. Never an unchecked connection.
+- **Output** is counts by kind and device names; never a MAC, IP or token.
+- **Tests:** `tests/test_discovery.py` (part of `task netbox:test`).
+
 ## Inventory from NetBox
 
 [`inventory/netbox.yaml`](../../inventory/netbox.yaml) is an `nb_inventory` config that rebuilds `inventory/hosts.yaml`'s groups and host vars from NetBox, read with the view-only `NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`). `ansible.cfg`, the `ansible:*` tasks and the fact play read it; hosts.yaml stays for Terraform and the inventory checks.
