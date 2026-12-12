@@ -1,0 +1,151 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: stork-image
+
+# Builds the ISC Stork server image from images/stork-server (ISC's Debian
+# package; ISC publishes no server image) and pushes it to
+# ghcr.io/rtrox/home-ops/stork-server as :<version> (the package's upstream
+# version, e.g. 2.6.1) and :sha-<short commit>, with a signed SLSA build
+# provenance attestation. Verify with `gh attestation verify
+# oci://ghcr.io/rtrox/home-ops/stork-server@<digest> --repo rtrox/home-ops
+# --source-ref refs/heads/main`. linux/amd64 only: mini's nodes.
+#
+# Pushes only from main: on a merge that touches images/stork-server or this
+# file, or by hand (a dispatch from any other ref is skipped). A pull request
+# touching those paths only builds (no login, no push, no attestation), so a
+# broken Dockerfile or Renovate bump fails before merge. A rebuild of the same
+# version re-tags :<version> to the new digest; the cluster pins the digest
+# (cluster-apps/mini/network/stork), so nothing moves until that pin changes.
+# Only GITHUB_TOKEN, on GitHub-hosted runners.
+#
+# After the first build the owner sets the package `home-ops/stork-server` to
+# public (package settings on GitHub): the cluster has no ghcr pull secret,
+# and the image holds no secrets.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - images/stork-server/**
+      - .github/workflows/stork-image.yaml
+  pull_request:
+    paths:
+      - images/stork-server/**
+      - .github/workflows/stork-image.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stork-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Build (no push)
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # renovate: datasource=docker depName=moby/buildkit
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/stork-server
+          platforms: linux/amd64
+          push: false
+          provenance: false
+          sbom: false
+
+  build:
+    name: Build and push
+    if: ${{ github.repository == 'rtrox/home-ops' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/rtrox/home-ops/stork-server
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tags
+        id: tags
+        run: |
+          set -euo pipefail
+          # ARG STORK_VERSION is the full Debian version (2.6.1.<build stamp>);
+          # the tag is its first three fields.
+          full=$(sed -n 's/^ARG STORK_VERSION=//p' images/stork-server/Dockerfile)
+          version=$(printf '%s' "$full" | cut -d. -f1-3)
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::cannot read STORK_VERSION from the Dockerfile"
+            exit 1
+          fi
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE}:${version}"
+            echo "${IMAGE}:sha-${GITHUB_SHA::7}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # renovate: datasource=docker depName=moby/buildkit
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/stork-server
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          # The attestation below is the provenance; BuildKit's own would add
+          # an unknown/unknown entry to the index.
+          provenance: false
+          sbom: false
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Summary
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "Pushed \`${IMAGE}@${DIGEST}\`"
+            echo
+            echo "Pin this digest in cluster-apps/mini/network/stork/app/helmrelease.yaml."
+          } >> "$GITHUB_STEP_SUMMARY"

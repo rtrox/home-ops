@@ -1,0 +1,21 @@
+---
+# The Kea play (site.yaml) runs with serial: 1, and this role flushes its
+# handlers (tasks/main.yaml) and checks the agent (tasks/verify.yaml) before
+# the play moves on to the other Pi. Neither handler touches Kea. Defined in
+# this order on purpose (handlers run in definition order): the firewall is
+# loaded before the agent restarts.
+# A reload (ExecReload loads the rules file again), not a restart: the agent
+# Requires this unit, so a restart would bounce it on a firewall-only change.
+- name: reload stork-agent firewall
+  ansible.builtin.systemd:
+    name: "{{ stork_agent_firewall_unit }}"
+    state: reloaded
+    daemon_reload: true
+  when: not (ansible_check_mode and (stork_agent_nft_install is changed or stork_agent_fw_unit is changed))
+
+- name: restart stork-agent
+  ansible.builtin.systemd:
+    name: "{{ stork_agent_service }}"
+    state: restarted
+    daemon_reload: true
+  when: not (ansible_check_mode and stork_agent_install is changed)

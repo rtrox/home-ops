@@ -48,6 +48,7 @@ fact play's custom fields, and writes each token to Doppler; change a writer's
 permissions there, not in the UI.
 - **Terraform:** changes VMs and their IPs, not roles or config contexts.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
+- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only. No VM changes, no delete.
 - **Importers:** add only.
 - **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
@@ -180,6 +181,43 @@ primary IPv4's address, never by interface name.
   nothing (`facts_updated` moves only when another fact does).
 - **Never written:** names, IPs, roles, site, status, tags (the MAC object is
   tagged `ansible-managed`), or anything in ipam.
+
+## Discovery (draft devices)
+
+`task netbox:discover-check` (plans, writes nothing) and `task netbox:discover`
+read the routers' DHCP leases and ARP table (RouterOS 7 REST, read-only user
+`netbox-ro`) and compare them with NetBox. Both print counts and device names,
+never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN` and `ROUTEROS_NETBOX_RO` in
+Doppler `tf-at-home/prd`; export `ROUTEROS_TLS_FINGERPRINT` (the router
+certificate's SHA-256) before running.
+
+- **How drafts appear:** an unknown MAC on an unknown IP inside a prefix NetBox
+  knows becomes a device with status `planned`, tag `discovered`, role
+  `discovered`, type `generic`, an
+  interface with the MAC and the IP (the site and the mask come from the IP's
+  VLAN-level prefix, the least specific one that has a VLAN; a `container` or
+  an address with no VLAN prefix is skipped), and the DHCP hostname as its name
+  (`disc-<ip>` if none; `-disc-<last octet>` appended on a name collision). Each
+  run updates its custom field `discovered_last_seen` (devices only; a MAC known on a VM is skipped). Drafts reach nothing:
+  Ansible takes only active `ansible-managed` hosts, and Kea reservations need
+  an active IP and parent.
+- **Skipped on purpose:** the `guest` VLAN gets no drafts (`--exclude-vlan`,
+  `DISCOVERY_EXCLUDE_VLANS`; known MACs there still get last-seen). Locally
+  administered (private) MACs are kept: phones use one per network, and on a
+  trusted VLAN you may want them as devices (tag junk `discovery-ignore`).
+- **Stale drafts:** when an unknown MAC appears on an address a draft still
+  holds, the summary says `stale-draft-ip: <draft name>`; nothing is changed.
+  Delete or ignore the old draft. An interrupted run is resumed by the next.
+  Terraform must never manage `discovered_last_seen`.
+- **Promote:** edit in place. Set name, role, type (and maybe `ansible-managed`),
+  set the status `active`, remove the `discovered` tag, and set the primary IP.
+  Discovery then writes only `discovered_last_seen`.
+- **Ignore junk:** add the tag `discovery-ignore` (never delete it, or discovery
+  recreates it).
+- **Field ownership:** discovery creates the device and fills `discovered_last_seen`
+  and nothing else; it never changes name, role, status, site, type or tags, and
+  anything on a device without the `discovered` tag besides last-seen. It can't
+  delete (no permission). Kea leases are a later source (#2670).
 
 ## Decommissioning a host
 

@@ -322,10 +322,12 @@ runner_case "resource_changes wrong type" touches '{"format_version":"1.2","reso
 runner_case "runner change without actions" touches "{\"format_version\":\"1.2\",\"resource_changes\":[{\"address\":\"$runner\",\"change\":{}}]}"
 rm -f "$tmp/run.json"
 
-# VM names are public (vms.tf): their keys show in the summary headers.
+# VM names are public (vms.tf): their keys show in the summary headers. Other
+# keys stay redacted, including a cloudflare_dns_record.vm key (proxmox has no
+# such resource any more, so it gets no exception).
 printf '  # proxmox_virtual_environment_vm.vm["runner"] will be updated in-place\n  # cloudflare_dns_record.vm["dns-a1"] will be created\n  # cloudflare_dns_record.other["secret"] will be created\nPlan: 1 to add, 1 to change, 0 to destroy.\n' >"$tmp/vm.log"
 vmh=$(tf_summary_headers "$tmp/vm.log")
-if grep -qF 'proxmox_virtual_environment_vm.vm["runner"] will be updated' <<<"$vmh" && grep -qF 'cloudflare_dns_record.vm["dns-a1"] will be created' <<<"$vmh" && ! grep -qF secret <<<"$vmh"; then check "summary: VM names show, other keys stay redacted" ok; else check "summary: VM names show, other keys stay redacted" no; fi
+if grep -qF 'proxmox_virtual_environment_vm.vm["runner"] will be updated' <<<"$vmh" && ! grep -qF 'dns-a1' <<<"$vmh" && ! grep -qF secret <<<"$vmh"; then check "summary: VM names show, other keys stay redacted" ok; else check "summary: VM names show, other keys stay redacted" no; fi
 
 unset -f terramate rg
 
