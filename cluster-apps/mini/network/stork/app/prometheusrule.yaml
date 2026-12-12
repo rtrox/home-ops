@@ -1,0 +1,41 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: stork
+spec:
+  groups:
+    - name: stork.rules
+      rules:
+        # Warning: Discord only. A Kea host that's down pages through its own
+        # alerts; this says Stork lost an agent.
+        - alert: StorkMachineUnreachable
+          annotations:
+            summary: Stork can't reach {{ $value }} of its agents.
+            description: >-
+              The Stork server reports {{ $value }} authorized machine(s)
+              unreachable for 15 minutes (Services > Machines shows which and
+              the error). Check the agent (isc-stork-agent) on the host and the
+              firewall from mini's nodes to its port 8080.
+          expr: storkserver_auth_unreachable_machine_total > 0
+          for: 15m
+          labels:
+            severity: warning
+        # StorkMachineUnreachable is silent while the server itself is down
+        # (no series), so this covers that. The ServiceMonitor's job label is
+        # the Service's app.kubernetes.io/name, `stork`.
+        - alert: StorkServerDown
+          annotations:
+            summary: The Stork server isn't being scraped.
+            description: >-
+              Prometheus has had no successful scrape of the Stork server
+              (network/stork) for 10 minutes, so Stork's agent alerts can't
+              fire. Check the pod, its init containers (db-up, set-admin) and
+              Postgres.
+          expr: |-
+            up{namespace="network", job="stork"} == 0
+              or absent(up{namespace="network", job="stork"})
+          for: 10m
+          labels:
+            severity: warning
