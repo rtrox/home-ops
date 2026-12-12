@@ -81,6 +81,10 @@ compose:
   site: site.slug
   netbox_ansible_managed: "'ansible-managed' in (tags | map(attribute='slug') | list)"
   netbox_active: status.value == 'active'
+  # True for a draft (role discovered). The query filters keep drafts out; this is
+  # the second check, which preflight.yaml asserts on (a filter name the NetBox
+  # schema lacks is dropped with only a warning).
+  netbox_discovered: "(role.slug | default('')) == 'discovered'"
   # The config context keys that become host vars. Add a key here (and to
   # docs/NETBOX.md) before using it in NetBox.
   keepalived_state: config_context.keepalived_state

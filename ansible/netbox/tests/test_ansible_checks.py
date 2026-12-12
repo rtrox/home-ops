@@ -102,6 +102,17 @@ class AnsibleChecksTest(unittest.TestCase):
             env={"NETBOX_INVENTORY_TOKEN": "nbt_fakekey.fakesecret"},
         )
 
+    def test_a_draft_in_the_inventory_fails(self):
+        # If the query filter were dropped, a draft would arrive with
+        # netbox_discovered set: the pre-flight stops the run, under --limit.
+        def draft(data):
+            data["all"]["children"]["dns"]["hosts"]["h-dns"]["netbox_discovered"] = True
+
+        r = self.preflight(self.inventory(draft=draft), limit="h-dns")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("Draft devices", r.stdout + r.stderr)
+        self.assertIn("h-dns", r.stdout + r.stderr)
+
     def test_unique_hostnames_pass(self):
         r = self.names_preflight(["ns1", "ns3"], ["runner"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

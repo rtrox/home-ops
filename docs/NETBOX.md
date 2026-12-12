@@ -279,7 +279,9 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
   share a name (Ansible keys hosts by name and NetBox names are unique only per
   site, so a clash would overwrite a host's vars; `inventory/netbox.yaml` also
   filters out devices with role `discovered`, which the discovery token can
-  create). It is
+  create), and no inventory host is a draft (`netbox_discovered`, composed from
+  the role; nb_inventory only warns when a query filter isn't in NetBox's
+  schema, so the filter alone isn't trusted). It is
   `hosts: all` with `run_once`, because a limit drops the implicit localhost. The
   required groups are listed once, in `ansible/preflight_groups.yaml`, which the
   snapshot writer reads too. It names groups and hosts only.

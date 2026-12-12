@@ -71,7 +71,7 @@
           register: preflight_names
           loop:
             - "dcim/devices/?has_primary_ip=true&status__n=decommissioning&role__n=discovered"
-            - "virtualization/virtual-machines/?has_primary_ip=true"
+            - "virtualization/virtual-machines/?has_primary_ip=true&status__n=decommissioning&role__n=discovered"
           check_mode: false
           no_log: true
           when: preflight_check_names | bool
@@ -92,6 +92,18 @@
               {{ preflight_dupes | replace('dupes:', '') | trim }}
             quiet: true
           when: preflight_check_names | bool
+
+        # The inventory query excludes drafts (role discovered), but nb_inventory
+        # drops a filter name the NetBox schema lacks and only warns. A draft can
+        # share a real host's name, so none may be in the inventory at all.
+        - name: No inventory host is a draft (role discovered)
+          vars:
+            preflight_drafts: >-
+              {% for h in groups['all'] %}{% if hostvars[h].netbox_discovered | default(false) | bool %} {{ h }}{% endif %}{% endfor %}
+          ansible.builtin.assert:
+            that: (preflight_drafts | default('', true) | string | trim) == ''
+            fail_msg: "Draft devices (role discovered) are in the inventory: {{ preflight_drafts | trim }}"
+            quiet: true
 
         - name: Every group the playbooks target is not empty
           ansible.builtin.assert:
