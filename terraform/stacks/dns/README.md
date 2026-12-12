@@ -12,8 +12,9 @@ waits for the owner's approval in `tofu-apply-gated`.
 
 Split horizon: internal clients get `rtrox.io` from Knot (a hidden primary,
 `knot-primary.rtrox.io`, 172.21.99.5, with secondaries in front of it), the
-internet gets Cloudflare's, which holds no private-address names. This stack writes the zone's static records into
-Knot with the `hashicorp/dns` provider (RFC 2136 dynamic updates, TSIG-signed).
+internet gets Cloudflare's, which holds no private-address names. This stack
+writes the zone's static records into Knot with the `hashicorp/dns` provider
+(RFC 2136 dynamic updates, TSIG-signed).
 The primary itself is Ansible's (`ansible/roles/knot`); the keys are
 foundation's (`tsig_keys.tf`).
 
@@ -72,9 +73,10 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
   records exist in the public `rtrox.io` set.
 - Not mirrored here: other zones' records (Knot serves `rtrox.io` only) and
   Kubernetes route hostnames (the internal external-dns's). The names other
-  stacks own (they have no public record any more) are written to Knot by those stacks, each name
-  by one writer: the truenas stack's `metrics.nas`, `kopia.nas`, `s3.nas` and
-  `garage-admin.nas` (`truenas/internal_records.tf`) and `mini.rtrox.io`
+  stacks own (they have no public record any more) are written to Knot by
+  those stacks, each name by one writer: the truenas stack's `metrics.nas`,
+  `kopia.nas`, `s3.nas` and `garage-admin.nas` (`truenas/internal_records.tf`)
+  and `mini.rtrox.io`
   (3 A records, `clusters/mini/internal_records.tf`). Proxmox's `pve` and VM
   names are inventory hosts, so this stack writes them. Curt's custom domains
   are other zones. These names must be in Knot before any resolver forwards

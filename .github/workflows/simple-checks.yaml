@@ -68,6 +68,7 @@ jobs:
             inventory:
               - "inventory/**"
               - "ansible/netbox/**"
+              - "ansible/roles/truenas/**"
               - ".github/workflows/simple-checks.yaml"
 
       - uses: astral-sh/setup-uv@v10.4.2

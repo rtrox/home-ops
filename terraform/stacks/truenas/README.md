@@ -1,8 +1,9 @@
 # truenas
 
 What the two TrueNAS hosts need from outside themselves: the main NAS's
-internal service names (the hosts' own A records are the `dns` stack's; none are in Cloudflare) and the main
-TrueNAS's Cloud Sync bucket `nas-rtrox-io-truenas-backup-locked` and task.
+internal service names (the hosts' own A records are the `dns` stack's; none
+are in Cloudflare) and the main TrueNAS's Cloud Sync bucket
+`nas-rtrox-io-truenas-backup-locked` and task.
 The bucket's key, and its copy in Doppler `hosts-at-home/prd`
 (`TRUENAS_BACKUP_BUCKET`), are `foundation`'s since Dec 2026 (see
 "Credentials"), as are the Kopia off-site keys. Moved from
