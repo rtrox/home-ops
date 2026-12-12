@@ -25,7 +25,7 @@ This repository implements a GitOps-managed Kubernetes infrastructure using Flux
 11. **Prefer Helm charts** over raw manifests for easier management
 12. **Keep CLAUDE.md updated** with each significant change to patterns or architecture
 13. **No device fingerprints in git**: no MAC addresses, Wi-Fi SSIDs, AP BSSIDs, or the sites' own WAN and tunnel endpoint addresses (public service IPs such as the ZTNet droplet's are fine) anywhere in the repo (code, docs, comments, commit messages). MAC addresses live in NetBox (#2573).
-14. **Core infrastructure never depends on DHCP**: ns3/ns4, mini's nodes, pve, the NAS and the VMs must have static addresses. ns3/ns4 get theirs from the Ansible `static-network` role (from the inventory) and become static at their next reboot after the apply; mini's nodes are still on DHCP and move in a separate Talos PR.
+14. **Core infrastructure never depends on DHCP**: ns3/ns4, mini's nodes, pve, the NAS and the VMs must have static addresses. ns3/ns4 get theirs from the Ansible `static-network` role (from the inventory) and become static at their next reboot after the apply; mini's nodes have static-address patches merged (#2591; rollout in `clusters/mini/talos/STATIC-ADDRESSES.md`).
 
 ## Infrastructure Migration (in progress)
 
@@ -113,6 +113,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
   - 172.19.32.1: envoy-internal (default, local network)
   - 172.19.32.2: envoy-external (internet via a dedicated `cloudflared` Cloudflare Tunnel, external hostname `min-ext.rtrox.io`). Its tunnel ingress covers `rtrox.io`/`*.rtrox.io` -- this won't collide with another cluster's tunnel, since each hostname's DNS record (managed per-HTTPRoute by external-dns) only points at whichever cluster's tunnel is actually serving it.
   - 172.19.32.3-.6: assigned automatically (lowest free address) to LoadBalancer Services that don't request one: scrypted-nvr, qbittorrent-gluetun, owncast-rtmp, minecraft-vanilla. Not pinned, so they can change if a Service is recreated
+  - 172.19.32.53: blocky, dns-a2's Blocky for the apartment's DNS (TCP+UDP 53 and TCP 80)
   - 172.19.32.200: loki-lan, Loki's push endpoint for Alloy on the Ansible DNS hosts (source-restricted to ns1, ns2, ns3, ns4 and dns-a1)
   - 172.19.32.201: graphite-exporter, Graphite (2003) from the NAS's reporting exporter
   - 172.19.32.203: knot-secondary, the in-cluster Knot secondary of the internal `rtrox.io` zone (UDP+TCP 53; `loadBalancerSourceRanges` limit it to the primary 172.21.99.5, dns-a1 172.21.99.1, mini's nodes and pods; CoreDNS and dns-a2's Blocky forward `rtrox.io` here)
@@ -122,13 +123,13 @@ These model and effort levels are deliberate; the lead may set them explicitly w
 
 - `ceph-block` - Default for persistent data (Rook-Ceph, 3x replication, all 3 nodes' 4TB storage NVMes via `useAllDevices: true`)
 - `openebs-hostpath` - Local cache/temp storage (Volsync operations)
-- NFS mounts: `nas.rtrox.io:/mnt/rusty/media/*`
+- NFS mounts: `nas.rtrox.io:/mnt/rusty/{media,documents}/*`
 - `cephClusterSpec.security.cephx` is pinned to the `aes` key type (not the v1.20 default `aes256k`), since Talos v1.14.5 still ships kernel 6.18, below the 7.0+ aes256k requires
 - Rook-Ceph chart/image versions are never auto-merged by Renovate (see `.github/renovate/autoMerge.json5`) -- check the Rook/Ceph support matrix before merging one, same rule for every cluster
 
 **Key Capabilities:**
 
-- GPU support: every node has the AMD `amdgpu` iGPU (`siderolabs/amdgpu` + `siderolabs/amd-ucode`, applied in the cluster-wide `schematic.yaml`, referenced by `schematicId` in `clusters/mini/talos/topf.yaml`). **node03 additionally has an NVIDIA RTX 3050** (`siderolabs/nonfree-kmod-nvidia-production` + `siderolabs/nvidia-container-toolkit-production` + `nvidia`/`nvidia_uvm`/`nvidia_drm`/`nvidia_modeset` kernel modules), applied as a **node-level override** on node03 only: `schematicId: "@schematic-node03.yaml"` on its entry in `clusters/mini/talos/topf.yaml`, plus the kernel modules in `node/node03.mini.rtrox.io/`. A node-level schematic *replaces* (does not merge with) the cluster one, so `schematic-node03.yaml` repeats the full AMD extension list alongside the NVIDIA additions. **If more GPUs are added to other mini nodes, give that node its own `schematicId` and `node/<host>/` patch** — it won't inherit from node03 or from the cluster schematic automatically. `nvidia-device-plugin` (`cluster-apps/mini/system/nvidia-device-plugin`) self-targets node03 via the NFD label `feature.node.kubernetes.io/pci-0300_10de.present: "true"`, so no manual node pinning is needed there.
+- GPU support: every node has the AMD `amdgpu` iGPU (`siderolabs/amdgpu` + `siderolabs/amd-ucode`, applied in the cluster-wide `schematic.yaml`, referenced by `schematicId` in `clusters/mini/talos/topf.yaml`). **node03 additionally has an NVIDIA RTX 3050** (`siderolabs/nonfree-kmod-nvidia-production` + `siderolabs/nvidia-container-toolkit-production` + `nvidia`/`nvidia_uvm`/`nvidia_drm`/`nvidia_modeset` kernel modules), applied as a **node-level override** on node03 only: `schematicId: "@schematic-node03.yaml"` on its entry in `clusters/mini/talos/topf.yaml`, plus the kernel modules in `node/node03.mini.rtrox.io/`. A node-level schematic *replaces* (does not merge with) the cluster one, so `schematic-node03.yaml` repeats the full cluster extension list (amd-ucode, amdgpu, iscsi-tools) alongside the NVIDIA additions. **If more GPUs are added to other mini nodes, give that node its own `schematicId` and `node/<host>/` patch** — it won't inherit from node03 or from the cluster schematic automatically. `nvidia-device-plugin` (`cluster-apps/mini/system/nvidia-device-plugin`) self-targets node03 via the NFD label `feature.node.kubernetes.io/pci-0300_10de.present: "true"`, so no manual node pinning is needed there.
 - Talos machine config is managed with [topf](https://github.com/postfinance/topf) (talhelper was archived upstream on 2026-08-26, so it can't support Talos 1.14): `clusters/mini/talos/topf.yaml` (nodes, versions, schematics, secureboot) plus strategic-merge patches in `all/`, `control-plane/`, `node/<host>/` and secrets in `secrets.sops.yaml`. `task talos:generate-clusterconfig` renders, `task talos:apply-clusterconfig DRY_RUN=true` previews (must say "no changes to apply" on every node). tuppr stays the only thing that upgrades Talos. No JSON patches (topf rejects them); use `$patch: delete`. Talos 1.14 config uses the new documents (`KubeNodeConfig`, `ResolverConfig`, `KubeletConfig`, `KubeAPIServerConfig`, ...), not the legacy `.machine.kubelet`/`.cluster.apiServer` fields; Talos rejects a config that sets both, so run `task talos:validate-clusterconfig` after any change. `topf.yaml`'s `talosVersion` must match what the nodes run when you `apply`: bump it with the tuppr upgrade, and apply only once the nodes have finished upgrading. **etcd encryption is owned by two permanent control-plane patches** (rotation, #2461): `13-etcd-encryption-delete.yaml` deletes the `KubeEtcdEncryptionConfig` Talos generates from the bundle (always one key named `key2`), and `14-etcd-encryption.sops.yaml` supplies the real one (key `key3`). The bundle's `secrets.secretboxencryptionsecret` no longer reaches the rendered config, so rotating that key means editing 14 (add, reorder, re-encrypt Secrets, remove), not the bundle. Never delete 13 or 14: without both, the generated `key2` config decrypts no Secret.
 - Install disk: boot disk selected via the `UnattendedInstallConfig` CEL selector `disk.size < 3u * TB` (`clusters/mini/talos/all/02-install.yaml`) (picks the 2TB NVMe over the 4TB storage NVMe, which is reserved for Rook-Ceph)
 - Cilium CNI with Gateway API
@@ -174,7 +175,7 @@ cluster-apps/mini/
 /home/rtrox/home-ops/
 ├── .archive/                   # Archived config, not deployed, ignored by Renovate
 │   └── bitty/                 # Decommissioned Bitty cluster (clusters/ + cluster-apps/)
-├── ansible/                    # Non-k8s machines (Raspberry Pis), see ansible/README.md
+├── ansible/                    # Non-k8s machines (Raspberry Pis, Proxmox and its VMs, the NAS), see ansible/README.md
 │   └── roles/
 ├── cluster-apps/               # Main FluxCD source (ACTIVE)
 │   ├── base/                   # Shared across clusters
@@ -189,6 +190,7 @@ cluster-apps/mini/
 │   │   ├── system/            # "system" namespace (privileged)
 │   │   └── observability/     # "observability" namespace
 │   └── components/            # Reusable Kustomize components
+│       ├── blocky/            # Shared Blocky config (network/blocky)
 │       ├── flux/alerts/       # Flux error notifications
 │       ├── namespace/         # Basic namespace template
 │       ├── privileged-namespace/  # Privileged workload namespace
@@ -203,10 +205,12 @@ cluster-apps/mini/
 │       │   └── cluster/
 │       └── talos/             # Talos configuration
 │           └── clusterconfig/
+├── terraform/                  # OpenTofu stacks (Terramate), see Infrastructure Migration
+├── inventory/                  # Host and site inventory
+├── docs/                       # Runbooks
 └── .taskfiles/                # Operational automation
-    ├── k8s-bootstrap/
-    ├── sops/
-    └── talos/
+    ├── ansible/, dns/, doppler/, flux/, inventory/, k8s-bootstrap/
+    └── netbox/, sops/, talos/, terraform/, volsync/
 ```
 
 ## Application Structure
@@ -270,7 +274,7 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
 - **Preferred Pattern**: Single Doppler secret key per app with JSON structure
   - Extract entire JSON object using `dataFrom.extract`
   - Use `target.template` to expand individual values
-  - Example: `BOOKLORE` key in Doppler contains `{"mariadb_password": "...", "mariadb_root_password": "..."}`
+  - Example: `GRIMMORY` key in Doppler contains `{"mariadb_password": "...", "mariadb_root_password": "..."}`
 - Every Doppler key has a note (purpose, writer, reader) from `.taskfiles/doppler/notes.yaml`, except `*_POCKETID_CLIENT`: add or remove its entry with the key; the owner pushes them with `task doppler:notes` (`DRY_RUN=true` to preview)
 - SOPS only for bootstrap secrets (considered tech debt)
 - NO postBuild substitution from SOPS secrets
@@ -292,6 +296,12 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
 - `openebs-hostpath`: Local cache/temp storage
 - NFS mounts: Direct to NAS (nas.rtrox.io)
 
+### HelmRelease Pattern
+
+```yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
   name: app-name
 spec:
   interval: 1h
@@ -452,12 +462,15 @@ route:
 ### Component Usage
 
 ```yaml
-# In Flux Kustomization
+# In the namespace kustomization.yaml (paths relative to cluster-apps/mini/<ns>/)
 components:
-  - ../../../components/namespace            # Basic namespace
-  - ../../../components/privileged-namespace # For privileged workloads
-  - ../../../components/volsync              # PVC + backup
-  - ../../../components/flux/alerts          # Error notifications
+  - ../../components/namespace            # Basic namespace
+  - ../../components/privileged-namespace # For privileged workloads (instead of namespace)
+  - ../../components/flux/alerts          # Error notifications
+
+# In an app's ks.yaml (relative to spec.path, e.g. .../<app>/app)
+components:
+  - ../../../../components/volsync        # PVC + backup
 ```
 
 ### CloudNativePG & Valkey (`database` namespace)
@@ -506,7 +519,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Dual-backend**: B2 (daily) + Garage (hourly)
 - **Cache storage**: openebs-hostpath (4Gi per app)
 - **Source storage**: ceph-block with snapshots
-- **Restoration**: Manual trigger via `restore-once` annotation
+- **Restoration**: Manual trigger via `spec.trigger.manual: restore-once` on the ReplicationDestination (`${APP}-dst`)
 - **Status**: Active, preferred backup mechanism for all stateful workloads
 
 ### Doppler export
@@ -579,7 +592,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Storage**: 55Gi ceph-block
 - **Scrape interval**: 1m
 - **Thanos**: S3 backend (Garage on the NAS) with compression
-- **Resources**: 100m CPU request, 2Gi memory limit
+- **Resources**: 100m CPU request, 2000M memory limit
 
 ### Components
 
@@ -587,7 +600,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Grafana**: Separate deployment
 - **Loki**: Log aggregation
 - **Alloy**: Log collection
-- **Exporters**: blackbox, node, kube-state-metrics, custom (awair, graphite)
+- **Exporters**: blackbox, node, kube-state-metrics, graphite (the awair exporter is disabled until about May 2027)
 
 ### Alerts
 
@@ -595,7 +608,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **PrometheusRule**: Custom rules for Volsync, CNPG, Flux
 - **NAS disks and pools**: the `nas-exporters` app on the main NAS (`terraform/stacks/truenas/nas_exporters.tf`: smartctl_exporter plus node-exporter, no cron job: pool state is live from ZFS kstats, percent full an estimate from dataset space that leaves out snapshots) is scraped through `metrics.nas.rtrox.io` (ScrapeConfigs `nas-smartctl`, `nas-node`); the `nas-disks` PrometheusRule alerts on failing S.M.A.R.T., failed self-tests, a pool not online or missing (critical) and on sectors, temperature, pool capacity and a down exporter (warning)
 - **Dead-man's switch**: the always-firing `Watchdog` alert routes to healthchecks.io about once a minute (`healthchecks-watchdog` receiver, URL from the `alertmanager-healthchecks` ExternalSecret, Doppler `HEALTHCHECKS` / `watchdog_ping_url`). The check (5m period, 5m grace) alerts if pings stop. Created by hand; imported into Terraform in migration phase 7
-- **Routing**: every alert goes to Discord (`ALERTMANAGER_DISCORD` webhook). Pushover (the phone) gets only `severity=critical` alerts plus `KubePodCrashLooping` and `LastFailedArchiveTime`, firing at priority 0 and resolved at -1 (silent). Nothing uses priority 1 or 2: the owner doesn't want to be woken, and those bypass Quiet Hours. Watchdog goes only to healthchecks.io. Keep critical for things that need action
+- **Routing**: every alert except Watchdog and InfoInhibitor goes to Discord (`ALERTMANAGER_DISCORD` webhook). Pushover (the phone) gets only `severity=critical` alerts plus `KubePodCrashLooping` and `LastFailedArchiveTime`, firing at priority 0 and resolved at -1 (silent). Nothing uses priority 1 or 2: the owner doesn't want to be woken, and those bypass Quiet Hours. Watchdog goes only to healthchecks.io. Keep critical for things that need action
 
 ## Testing and Validation
 
@@ -794,7 +807,7 @@ Bitty was decommissioned, so there's no live cluster to migrate from. To reuse s
 ## Naming Conventions
 
 - **Applications**: kebab-case (paperless-ngx, kube-prometheus-stack)
-- **Namespaces**: single-word lowercase (default, observability, system)
+- **Namespaces**: lowercase, hyphenated when needed (default, observability, system, rook-ceph)
 - **Variables**: SCREAMING_SNAKE_CASE (APP, VOLSYNC_CAPACITY)
 - **Labels**: Kubernetes standard (app.kubernetes.io/name)
 - **Files**: lowercase with extension (helmrelease.yaml, ks.yaml)
