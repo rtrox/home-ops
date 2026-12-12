@@ -1,11 +1,13 @@
-# syntax=docker/dockerfile:1
-# ISC Stork server (stork-server and stork-tool) from ISC's signed Debian
-# package; ISC publishes no server image. Built and pushed to
+# ISC Stork server (stork-server and stork-tool) from ISC's Debian package;
+# ISC publishes no server image. Built and pushed to
 # ghcr.io/rtrox/home-ops/stork-server by .github/workflows/stork-image.yaml,
 # run by cluster-apps/mini/network/stork.
 
-# Fetches ISC's Cloudsmith signing key and checks it against the pinned
-# checksum and fingerprint, so a swapped key fails the build.
+# Fetches the signing key of ISC's Cloudsmith repository and checks it against
+# the pinned checksum and fingerprint, so a swapped key fails the build. It is
+# Cloudsmith's repository key (it signs the repo's InRelease, which carries
+# each deb's checksum), pinned on first use after fetching it over TLS; ISC
+# doesn't sign the debs separately.
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS key
 ARG STORK_SIGNER_URL=https://dl.cloudsmith.io/public/isc/stork/gpg.key
 ARG STORK_SIGNER_SHA256=ba7714baafbb9764f0645cdf996e297f8fe7bf37d909c912ca593136f1c066dc
