@@ -123,10 +123,21 @@ class Discovery(unittest.TestCase):
         self.assertEqual(nb.writes, [("PATCH", "dcim/devices/1/", {"custom_fields": {d.CF: NOW}})])
         self.assertIn("update-last-seen=1", out)
 
-    def test_known_mac_on_vm(self):
+    def test_known_mac_on_vm_skipped(self):
         nb = Stub(vms=[device(3, "vm1")], macs=[mac_obj(M[0], vm=3)], prefixes=P)
+        rc, out = go(nb, [sight(M[0], "172.20.1.5")])
+        self.assertEqual(nb.writes, [])
+        self.assertIn("skip-vm=1", out)
+
+    def test_never_sets_primary_ip_and_ip_is_assigned_on_create(self):
+        nb = Stub(devices=[device(1, "other")], prefixes=P)
         go(nb, [sight(M[0], "172.20.1.5")])
-        self.assertEqual(nb.writes[0][1], "virtualization/virtual-machines/3/")
+        ip = [w for w in nb.writes if w[1] == "ipam/ip-addresses/"][0][2]
+        self.assertEqual((ip["assigned_object_type"], ip["assigned_object_id"]), ("dcim.interface", 102))
+        for w in nb.writes:
+            self.assertNotIn("primary_ip4", w[2])
+            self.assertNotIn("primary_ip", w[2])
+        self.assertFalse([w for w in nb.writes if w[0] == "PATCH" and "devices" in w[1]])
 
     def test_promoted_device_untouched_except_last_seen(self):
         promoted = device(1, "real-name", tags=["ansible-managed"])

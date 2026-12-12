@@ -48,6 +48,7 @@ fact play's custom fields, and writes each token to Doppler; change a writer's
 permissions there, not in the UI.
 - **Terraform:** changes VMs and their IPs, not roles or config contexts.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
+- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only. No VM changes, no delete.
 - **Importers:** add only.
 - **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
@@ -195,7 +196,7 @@ certificate's SHA-256) before running.
   `discovered`, type `generic`, the site of the most specific prefix, an
   interface with the MAC and the IP, and the DHCP hostname as its name
   (`disc-<ip>` if none; `-disc-<last octet>` appended on a name collision). Each
-  run updates its custom field `discovered_last_seen`. Drafts reach nothing:
+  run updates its custom field `discovered_last_seen` (devices only; a MAC known on a VM is skipped). Drafts reach nothing:
   Ansible takes only active `ansible-managed` hosts, and Kea reservations need
   an active IP and parent.
 - **Promote:** edit in place. Set name, role, type (and maybe `ansible-managed`),

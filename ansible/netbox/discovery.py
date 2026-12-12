@@ -253,12 +253,12 @@ class NetBox:
 
 @dataclass
 class Action:
-    kind: str  # create | update-last-seen | skip-ignored | skip-unknown-prefix | skip-ip-known | skip-no-owner
+    kind: str  # create | update-last-seen | skip-ignored | skip-unknown-prefix | skip-ip-known | skip-no-owner | skip-vm
     name: str  # device or VM name (the new name for a create); printable
     detail: dict
 
 
-KINDS = ("create", "update-last-seen", "skip-ignored", "skip-unknown-prefix", "skip-ip-known", "skip-no-owner")
+KINDS = ("create", "update-last-seen", "skip-ignored", "skip-unknown-prefix", "skip-ip-known", "skip-no-owner", "skip-vm")
 
 
 def sanitize_name(hostname: str) -> str:
@@ -341,7 +341,10 @@ def build_plan(sightings: list[Sighting], data: dict) -> list[Action]:
             if owner is None:
                 actions.append(Action("skip-no-owner", "-", {}))
                 continue
-            obj = (devices if owner[0] == "device" else vms)[owner[1]]
+            if owner[0] == "vm":  # VMs are Terraform's and the fact play's: not stamped
+                actions.append(Action("skip-vm", vms[owner[1]]["name"], {}))
+                continue
+            obj = devices[owner[1]]
             if TAG_IGNORE in tag_slugs(obj):
                 actions.append(Action("skip-ignored", obj["name"], {}))
             elif owner not in stamped and CF in (obj.get("custom_fields") or {}):
@@ -394,9 +397,7 @@ def lookup_ids(nb: NetBox) -> dict:
 def execute(nb: NetBox, actions: list[Action], now: str, ids: dict | None) -> None:
     for a in actions:
         if a.kind == "update-last-seen":
-            kind, oid = a.detail["owner"]
-            path = "dcim/devices" if kind == "device" else "virtualization/virtual-machines"
-            nb.patch(f"{path}/{oid}/", {"custom_fields": {CF: now}})
+            nb.patch(f"dcim/devices/{a.detail['owner'][1]}/", {"custom_fields": {CF: now}})
         elif a.kind == "create":
             d = a.detail
             body = {
@@ -412,6 +413,10 @@ def execute(nb: NetBox, actions: list[Action], now: str, ids: dict | None) -> No
             try:
                 dev = nb.post("dcim/devices/", body)
                 iface = nb.post("dcim/interfaces/", {"device": dev["id"], "name": IFACE_NAME, "type": "other"})
+                # Created already assigned to the draft's interface, in this one
+                # request: the token's constraint (draft interfaces only) is
+                # checked on the new object. Never assign later; never set a
+                # primary IP on any device.
                 nb.post(
                     "ipam/ip-addresses/",
                     {
