@@ -85,7 +85,8 @@ spec:
           # plain value is written; the flag is system_user.change_password
           # (60_user_change_password); local users have auth_method 'internal'.
           # The password goes in through \getenv (never on argv) and is sent as
-          # a bind parameter (\bind :'var'), not in the SQL text, so neither a
+          # a bind parameter (\bind :var, unquoted: :'var' would send the
+          # quotes as part of the value), not in the SQL text, so neither a
           # failed statement in Postgres's log nor psql's error output (terse)
           # can show it; nothing prints it. Rewrites the hash only when it no
           # longer matches, and fails unless the admin then matches. Re-check
@@ -102,6 +103,19 @@ spec:
               - |
                 set -eu
                 [ -n "${STORK_ADMIN_PASSWORD:-}" ] || { echo "admin_password is empty" >&2; exit 1; }
+                # Independent check, before anything is written: the parameter
+                # Postgres receives must be exactly as long (in bytes; dash's
+                # ${#} counts bytes) as the value in the environment. Catches a
+                # quoting or encoding bug the self-matching verify below can't.
+                len=$(psql -X -q -t -A -v ON_ERROR_STOP=1 <<'SQL'
+                \set VERBOSITY terse
+                \set SHOW_CONTEXT never
+                \getenv admin_password STORK_ADMIN_PASSWORD
+                SELECT octet_length($1::text)
+                \bind :admin_password \g
+                SQL
+                )
+                [ "$len" = "${#STORK_ADMIN_PASSWORD}" ] || { echo "the bound password's length differs from the Secret's" >&2; exit 1; }
                 ok=$(psql -X -q -t -A -v ON_ERROR_STOP=1 <<'SQL'
                 \set VERBOSITY terse
                 \set SHOW_CONTEXT never
@@ -115,7 +129,7 @@ spec:
                    AND u.auth_method = 'internal'
                    AND u.login = 'admin'
                    AND p.password_hash IS DISTINCT FROM crypt($1::text, p.password_hash)
-                \bind :'admin_password' \g
+                \bind :admin_password \g
                 UPDATE system_user
                    SET change_password = false
                  WHERE auth_method = 'internal'
@@ -129,7 +143,7 @@ spec:
                    AND u.login = 'admin'
                    AND NOT u.change_password
                    AND p.password_hash = crypt($1::text, p.password_hash)
-                \bind :'admin_password' \g
+                \bind :admin_password \g
                 \o /dev/null
                 COMMIT;
                 SQL

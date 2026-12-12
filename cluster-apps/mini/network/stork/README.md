@@ -14,6 +14,13 @@ zone only).
   (`database/cloudnative-pg/cluster/database-stork.yaml`), including Stork's
   own CA, server key and certificate and server token. No PVC, no Volsync: the
   CNPG backups cover it. Losing the database means re-registering every agent.
+- **The database holds Kea's secrets:** Stork stores each Kea daemon's full
+  configuration, including the HA basic-auth password (`KEA_HA_PASSWORD`) and
+  the `kea-ddns` TSIG secret. So the `stork` database, and its backups (CNPG's
+  Barman backups to Garage, then the off-site copy to B2), carry those
+  secrets. `HideSensitiveData` only masks them in Stork's API output, not in
+  the database. Rotating either secret leaves the old value in the backups
+  until they expire.
 - **Schema:** the `db-up` init container runs `stork-tool db-up` before each
   start; the server would migrate at start anyway. Migrations only go forward,
   so a Stork upgrade is undone only by a restore (Renovate never automerges
@@ -24,6 +31,13 @@ zone only).
   `infra.yaml`.
 
 ## Before the first deploy: Doppler `STORK`
+
+**Merge precondition:** `STORK` must exist in `k8s-at-home/min`, with both
+`postgres_password` and `admin_password`, before this app merges. The
+`stork-postgres-role` ExternalSecret is part of `cloudnative-pg-cluster`
+(`wait: true`): without the key that Kustomization goes Ready=False and stalls
+everything that depends on it (netbox, sure, n8n) until the key exists, when it
+heals by itself.
 
 The owner creates it once. Values travel only through pipes, nothing is
 printed and nothing lands on a command line:
@@ -70,7 +84,7 @@ registers with the **agent-token** flow: no shared registration secret.
 ### Approving an agent
 
 1. Start the agent. Its log ends with `registration completed successfully`;
-   its token is in its log and `/var/lib/stork-agent/token.txt`.
+   its token is in its log and `/var/lib/stork-agent/tokens/agent-token.txt`.
 2. In Stork: Services > Machines > **Unauthorized**. Check that the agent token
    shown matches the host's, then Action > **Authorize**.
 3. Repeat for the other host.
@@ -83,9 +97,15 @@ registers with the **agent-token** flow: no shared registration secret.
 `STORK_SERVER_ENABLE_METRICS=true`: `/metrics` (no auth) is scraped through the
 Service by the chart's ServiceMonitor. The HTTPRoute answers 404 for any path
 starting with `/metrics` (an Envoy Gateway `HTTPRouteFilter` direct response),
-since Stork matches that prefix as a plain string. `StorkMachineUnreachable`
-(warning, Discord only) fires when `storkserver_auth_unreachable_machine_total`
-stays above 0 for 15 minutes.
+since Stork matches that prefix as a plain string. That 404 is best-effort
+hygiene, not a security boundary: Envoy may not decode a percent-encoded path
+(`/%6Detrics`) that Stork does decode and serve. The route is internal only,
+and the metrics are counts any pod in the cluster can scrape anyway.
+
+Alerts (warning, Discord only): `StorkMachineUnreachable` fires when
+`storkserver_auth_unreachable_machine_total` stays above 0 for 15 minutes;
+`StorkServerDown` fires when the server's scrape target is down or missing for
+10 minutes (the first alert is silent then).
 
 ## Upgrading
 

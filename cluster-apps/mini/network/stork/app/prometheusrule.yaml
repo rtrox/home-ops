@@ -22,3 +22,20 @@ spec:
           for: 15m
           labels:
             severity: warning
+        # StorkMachineUnreachable is silent while the server itself is down
+        # (no series), so this covers that. The ServiceMonitor's job label is
+        # the Service's app.kubernetes.io/name, `stork`.
+        - alert: StorkServerDown
+          annotations:
+            summary: The Stork server isn't being scraped.
+            description: >-
+              Prometheus has had no successful scrape of the Stork server
+              (network/stork) for 10 minutes, so Stork's agent alerts can't
+              fire. Check the pod, its init containers (db-up, set-admin) and
+              Postgres.
+          expr: |-
+            up{namespace="network", job="stork"} == 0
+              or absent(up{namespace="network", job="stork"})
+          for: 10m
+          labels:
+            severity: warning
