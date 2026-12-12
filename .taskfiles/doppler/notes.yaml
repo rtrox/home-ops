@@ -136,9 +136,9 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "default/grimmory"
   HEALTHCHECKS:
-    what: "healthchecks.io ping URLs, one field per check (watchdog_ping_url, doppler_export_ping_url, netbox_export_ping_url, ...)"
+    what: "healthchecks.io ping URLs, one field per check (watchdog_ping_url, doppler_export_ping_url, netbox_export_ping_url, netbox_discovery_ping_url, ...)"
     written_by: "by hand (healthchecks.io)"
-    read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, netbox-export, tofu-state-copy"
+    read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, netbox-discovery, netbox-export, tofu-state-copy"
   KNOT_TRANSFER_TSIG:
     what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) for zone transfers of the internal zone, the same key as `transfer` in ansible/prd's KNOT_TSIG (min-ci)"
     written_by: "foundation"
@@ -203,6 +203,14 @@ k8s-at-home:
     what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
     written_by: "by hand"
     read_by: "the volsync component"
+  ROUTEROS_NETBOX_RO:
+    what: "Password of the read-only RouterOS user `netbox-ro` (REST: DHCP leases and ARP) that NetBox discovery reads. The same value as in tf-at-home/prd"
+    written_by: "the owner, by hand (RouterOS user and Doppler)"
+    read_by: "network/netbox-discovery"
+  ROUTEROS_TLS_FINGERPRINT:
+    what: "SHA-256 fingerprint of the apartment router's self-signed certificate; NetBox discovery pins it for the RouterOS REST API. Not secret, but kept with the password. The same value as in tf-at-home/prd"
+    written_by: "the owner, by hand (read from the router)"
+    read_by: "network/netbox-discovery"
   SABNZBD:
     what: "SABnzbd API key"
     written_by: "by hand"
@@ -353,9 +361,13 @@ tf-at-home:
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-discovery"])'
     read_by: "ansible/netbox/discovery.py (`task netbox:discover`)"
   ROUTEROS_NETBOX_RO:
-    what: "Password of the read-only RouterOS user `netbox-ro` (REST: DHCP leases and ARP) that NetBox discovery reads. In tf-at-home/prd, laptop only"
+    what: "Password of the read-only RouterOS user `netbox-ro` (REST: DHCP leases and ARP) that NetBox discovery reads. In tf-at-home/prd for the laptop tasks; the same value is in k8s-at-home/min for the nightly CronJob"
     written_by: "the owner, by hand (RouterOS user and Doppler)"
-    read_by: "ansible/netbox/discovery.py (`task netbox:discover`, `task netbox:discover-check`)"
+    read_by: "ansible/netbox/discovery.py (`task netbox:discover`, `task netbox:discover-check`), network/netbox-discovery"
+  ROUTEROS_TLS_FINGERPRINT:
+    what: "SHA-256 fingerprint of the apartment router's self-signed certificate; NetBox discovery pins it for the RouterOS REST API. The same value as in k8s-at-home/min"
+    written_by: "the owner, by hand (read from the router)"
+    read_by: "ansible/netbox/discovery.py (`task netbox:discover`, `task netbox:discover-check`), network/netbox-discovery"
   NETBOX_READ_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'

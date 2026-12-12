@@ -48,7 +48,7 @@ fact play's custom fields, and writes each token to Doppler; change a writer's
 permissions there, not in the UI.
 - **Terraform:** changes VMs and their IPs, not roles or config contexts.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
-- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only. No VM changes, no delete.
+- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; the laptop tasks and the nightly CronJob (`network/netbox-discovery`) both hold it. No VM changes, no delete.
 - **Importers:** add only.
 - **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
@@ -187,9 +187,23 @@ primary IPv4's address, never by interface name.
 `task netbox:discover-check` (plans, writes nothing) and `task netbox:discover`
 read the routers' DHCP leases and ARP table (RouterOS 7 REST, read-only user
 `netbox-ro`) and compare them with NetBox. Both print counts and device names,
-never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN` and `ROUTEROS_NETBOX_RO` in
-Doppler `tf-at-home/prd`; export `ROUTEROS_TLS_FINGERPRINT` (the router
-certificate's SHA-256) before running.
+never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN`, `ROUTEROS_NETBOX_RO` and
+`ROUTEROS_TLS_FINGERPRINT` (the router certificate's SHA-256) in Doppler
+`tf-at-home/prd`, read by the tasks.
+
+- **Nightly run:** the CronJob `network/netbox-discovery` runs `discovery.py`
+  (no `--check`) at 10:30 UTC (02:30 Pacific), with the same three keys from
+  `k8s-at-home/min` and a healthchecks.io check (`netbox_discovery_ping_url` in
+  `HEALTHCHECKS`, period 1 day, grace 2h). The script is the one file
+  `cluster-apps/mini/network/netbox-discovery/app/discovery.py` (Flux can't read
+  files outside an app's directory); `ansible/netbox/discovery.py`, which the
+  tasks run, is a symlink to it. **When it fails:** healthchecks.io alerts; read
+  the Job's log (`kubectl -n network logs job/<name>`: counts and device names
+  only, never MACs or IPs). Usual causes: the router unreachable from the
+  cluster, the router certificate changed (update `ROUTEROS_TLS_FINGERPRINT` in
+  both Doppler configs), the RouterOS password or the NetBox token rotated and
+  not yet in `k8s-at-home/min`. A failed run changes nothing that the next run
+  doesn't repeat.
 
 - **How drafts appear:** an unknown MAC on an unknown IP inside a prefix NetBox
   knows becomes a device with status `planned`, tag `discovered`, role

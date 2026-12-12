@@ -17,10 +17,11 @@ vars:
   # The NetBox inventory (inventory/netbox.yaml): the view-only ansible-inventory
   # user's token, nothing else.
   NETBOX_INVENTORY_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
-  # Discovery: the discovery token and the read-only RouterOS password (both in
-  # tf-at-home/prd, laptop only); optionally ROUTEROS_TLS_FINGERPRINT and
-  # ROUTEROS_HOSTS from the caller's environment.
-  NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN,ROUTEROS_NETBOX_RO --
+  # Discovery: the discovery token, the read-only RouterOS password and the
+  # router certificate's fingerprint (all in tf-at-home/prd); optionally
+  # ROUTEROS_HOSTS from the caller's environment. The nightly CronJob
+  # (network/netbox-discovery) reads the same three from k8s-at-home/min.
+  NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN,ROUTEROS_NETBOX_RO,ROUTEROS_TLS_FINGERPRINT --
   NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
   NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
   # What the netbox:* tasks run from ansible/netbox/ (which has no ansible.cfg)
