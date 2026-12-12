@@ -47,7 +47,7 @@
         state: present
       when:
         - proxmox_dns_differs | bool
-        - not proxmox_dns_skip_soa_check
+        - not (proxmox_dns_skip_soa_check | bool)
 
     - name: Check whether dig is on the host
       command: sh -c 'command -v dig'
@@ -70,7 +70,7 @@
         (proxmox_dns_soa.stdout | trim) is not regex('^\S+\.\s+\S+\.\s+\d+')
       when:
         - proxmox_dns_differs | bool
-        - not proxmox_dns_skip_soa_check
+        - not (proxmox_dns_skip_soa_check | bool)
         - proxmox_dns_dig.rc == 0 or not ansible_check_mode
 
     - name: Show the resolvers a real run would set
