@@ -10,7 +10,9 @@ servers valid IPv4, a router (inside the VLAN) on every VLAN that declares DHCP
 options, no
 duplicate addresses or names (reserved LoadBalancer addresses and moves_to
 destinations included), every site block inside the supernet, every host has a site and a vlan that exist,
-no host or reserved address in a /24 that a DHCP pool touches (Kea owns those PTRs).
+no host or reserved address in a /24 that a DHCP pool touches (Kea owns those PTRs),
+and the static copies of the apartment's reverse-zone list (cluster-apps) equal the list
+derived from sites.yaml (the same derivation as dns_apartment_reverse_zones in group_vars/all.yaml).
 Exits non-zero on any error. Warnings (a router outside a VLAN that has no DHCP options) don't fail.
 """
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import ipaddress as ip
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -25,6 +28,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
 errors: list[str] = []
 # (address, owner, moves_to address or None) for every reserved LoadBalancer address,
 # filled by check_sites and claimed alongside the hosts' addresses.
@@ -307,6 +311,48 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
             err(f"{owner}.moves_to: {a} is already used by {seen_addr[a]}")
 
 
+# The static copies of dns_apartment_reverse_zones that Ansible can't template:
+# (file relative to the repo root, a regex with one group per zone, who reads it).
+# A fifth apartment VLAN that misses one gives flaky REFUSED answers on that zone.
+REVERSE_ZONE_COPIES = [
+    (
+        "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml",
+        r"^\s*- domain: (\d+\.\d+\.in-addr\.arpa)\s*$",
+        "mini's knot-secondary",
+    ),
+    (
+        "cluster-apps/mini/network/blocky/app/externalsecret.yaml",
+        r"^\s*(\d+\.\d+\.in-addr\.arpa):",
+        "dns-a2's Blocky conditional mapping",
+    ),
+]
+
+
+def derived_reverse_zones(sites: dict) -> set[str]:
+    """One zone per apartment VLAN /16, as dns_apartment_reverse_zones derives it."""
+    zones = set()
+    for vlan in sites.get("apartment", {}).get("vlans", {}).values():
+        o = vlan["cidr"].split("/")[0].split(".")
+        zones.add(f"{o[1]}.{o[0]}.in-addr.arpa")
+    return zones
+
+
+def check_reverse_zone_copies(sites: dict, texts: dict[str, str]) -> None:
+    """texts: {file: contents} for REVERSE_ZONE_COPIES; a missing file is an error."""
+    want = derived_reverse_zones(sites)
+    for rel, pattern, who in REVERSE_ZONE_COPIES:
+        if rel not in texts:
+            err(f"{rel}: not found (the reverse-zone list of {who})")
+            continue
+        have = set(re.findall(pattern, texts[rel], re.M))
+        if have != want:
+            err(
+                f"{rel}: {who} lists {sorted(have)} but sites.yaml derives {sorted(want)} "
+                f"(missing {sorted(want - have)}, extra {sorted(have - want)}); "
+                "update the static list with dns_apartment_reverse_zones"
+            )
+
+
 def main() -> int:
     sites_doc, hosts_doc = load("sites.yaml"), load("hosts.yaml")
     ok = validate_schema(sites_doc, "sites.schema.json", "sites.yaml")
@@ -314,6 +360,10 @@ def main() -> int:
     if ok:
         parsed = check_sites(sites_doc["sites"], sites_doc["supernet"])
         check_hosts(flatten_hosts(hosts_doc), parsed)
+        check_reverse_zone_copies(
+            sites_doc["sites"],
+            {rel: (REPO / rel).read_text() for rel, _, _ in REVERSE_ZONE_COPIES if (REPO / rel).is_file()},
+        )
     for w in warnings:
         print(f"warning: {w}")
     for e in errors:
