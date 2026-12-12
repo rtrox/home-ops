@@ -68,6 +68,25 @@ spec:
         - https://garage-admin.nas.rtrox.io/health
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
+# The TrueNAS UI (nas.rtrox.io): up if TLS works and the UI answers (it
+# redirects to /ui/, which answers 200). Watches the UI's certificate, which
+# TrueNAS renews itself (#2408). Warning alerts only, NASUICertificateExpiring
+# and NASUIProbeFailed (helmrelease.yaml); excluded from the critical
+# BlackboxProbeFailed and BlackboxCertExpiringSoon.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: nas-ui
+spec:
+  module: https_auth
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      static:
+        - https://nas.rtrox.io/
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # S3 endpoints: up if TLS works and the API answers an unsigned request with
 # 403. Also feeds BlackboxCertExpiringSoon (helmrelease.yaml).
 apiVersion: monitoring.coreos.com/v1

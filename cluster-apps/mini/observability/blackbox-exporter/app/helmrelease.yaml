@@ -128,10 +128,12 @@ spec:
         # are probed for rtrox.io, whose failures page already, and a reverse
         # zone lagging or missing on a secondary warns through
         # KnotSecondaryReverseSerialLag. One outage should not page twice, and
-        # dns-a1 covers a loss of mini's secondary for the apartment.
+        # dns-a1 covers a loss of mini's secondary for the apartment. Nor the
+        # NAS UI probe (nas-ui): the NAS itself is probed by ICMP (hosts), and
+        # this probe's own failures warn through NASUIProbeFailed.
         - alert: BlackboxProbeFailed
           expr: |-
-            probe_success{job!~"probe/observability/dns-knot-.*-reverse"} == 0
+            probe_success{job!~"probe/observability/(dns-knot-.*-reverse|nas-ui)"} == 0
           for: 15m
           labels:
             severity: critical
@@ -171,12 +173,43 @@ spec:
           annotations:
             summary: |-
               The Knot secondary {{ $labels.instance }} is behind the primary's serial for the apartment's reverse zones
+        # Not the NAS UI certificate (nas-ui): TrueNAS renews it itself, at its
+        # own window, so it has its own warning below (NASUICertificateExpiring).
         - alert: BlackboxCertExpiringSoon
           expr: |-
-            probe_ssl_earliest_cert_expiry - time() < 14 * 86400
+            probe_ssl_earliest_cert_expiry{job!="probe/observability/nas-ui"} - time() < 14 * 86400
           for: 1h
           labels:
             severity: critical
           annotations:
             summary: |-
               The certificate for {{ $labels.target }} expires in less than 14 days; its renewal is probably failing
+        # The TrueNAS UI certificate (nas.rtrox.io) is a Let's Encrypt ACME
+        # certificate that TrueNAS requests itself (DNS-01), with a 90-day life
+        # and (its default, not checked on the NAS) a renewal window of 10 days
+        # before expiry. 9 days left therefore means a renewal attempt has
+        # already failed; 6h absorbs the daily check. Warning only: the UI
+        # certificate is not worth waking anyone for, and it can be renewed by
+        # hand in the UI (Credentials > Certificates).
+        - alert: NASUICertificateExpiring
+          expr: |-
+            probe_ssl_earliest_cert_expiry{job="probe/observability/nas-ui"} - time() < 9 * 86400
+          for: 6h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The TrueNAS UI certificate (nas.rtrox.io) expires in under 9 days; its ACME renewal is probably failing. Renew it in the UI.
+        # An expired or invalid certificate fails the TLS handshake, which
+        # leaves probe_ssl_earliest_cert_expiry absent, so the rule above
+        # stays quiet; this one catches that (and the UI being down while the
+        # NAS still answers ICMP).
+        - alert: NASUIProbeFailed
+          expr: |-
+            probe_success{job="probe/observability/nas-ui"} == 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The TrueNAS UI (https://nas.rtrox.io) fails its HTTPS probe: the certificate is expired or invalid, or the UI is down.
