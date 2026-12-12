@@ -127,7 +127,9 @@ spec:
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # The apartment's reverse zones (issue #2556) on the primary: 21.172.in-addr.arpa
 # stands in for 20-23 (the same primary, the same transfers). The reference
-# serial for KnotSecondaryReverseSerialLag (helmrelease.yaml).
+# serial for KnotSecondaryReverseSerialLag (helmrelease.yaml). Not part of
+# BlackboxProbeFailed (excluded by job name); the primary itself pages through
+# the dns-knot-primary probe.
 apiVersion: monitoring.coreos.com/v1
 kind: Probe
 metadata:
@@ -143,9 +145,10 @@ spec:
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/probe_v1.json
 # The apartment's secondaries that carry the reverse zones (never ns1/ns2).
-# Failures alert through BlackboxProbeFailed; a lagging one through
-# KnotSecondaryReverseSerialLag (both in helmrelease.yaml, which names this
-# Probe's job).
+# A lagging or failing one warns through KnotSecondaryReverseSerialLag
+# (helmrelease.yaml, which names this Probe's job). This job is excluded from
+# BlackboxProbeFailed: the same hosts are in dns-knot-secondaries, so a host
+# that is down still pages through that probe.
 apiVersion: monitoring.coreos.com/v1
 kind: Probe
 metadata:

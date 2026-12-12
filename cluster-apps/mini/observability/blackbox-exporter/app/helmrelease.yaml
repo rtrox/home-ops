@@ -101,9 +101,9 @@ spec:
         # One of the apartment's reverse zones (issue #2556), standing in for all
         # four: they come from the same primary in the same transfers. Known gap:
         # a zone that is missing from one secondary's config is not seen by this
-        # probe; `task inventory:check` compares the static zone lists in
-        # cluster-apps with the zones derived from sites.yaml, so a new VLAN's
-        # zone can't be left out of them unnoticed.
+        # probe; the inventory check of the static zone lists in cluster-apps
+        # against the zones derived from sites.yaml (inventory/check.py, #2615)
+        # guards the copies, so a new VLAN's zone can't be left out unnoticed.
         dns_soa_reverse_apartment:
           prober: dns
           timeout: 5s
