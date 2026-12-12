@@ -10,10 +10,9 @@ stack {
 
   # host_records.tf and internal_zone.tf read them; an inventory change must
   # re-plan the stack. (sites.yaml: the apex's address, envoy-external's.)
-  # Changing the address or dns_name of ns1, ns2, avahi or unifi in
-  # inventory/hosts.yaml updates their public A record on merge, ungated. A
-  # removed or renamed host fails a precondition instead. Any inventory host's
-  # change also updates its record in the internal zone (internal_zone.tf).
+  # Any inventory host's address or dns_name change updates its record in the
+  # internal zone (internal_zone.tf) on merge, ungated. Since the public
+  # cleanup (#2531) no inventory host has a public record.
   watch = [
     "/inventory/hosts.yaml",
     "/inventory/sites.yaml",

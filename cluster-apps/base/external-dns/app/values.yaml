@@ -9,14 +9,25 @@ env:
 extraArgs:
   # This is the public (Cloudflare) instance. A second, internal instance
   # (RFC2136 to Knot) writes the internal rtrox.io zone; both zones share the
-  # name, so --domain-filter can't separate them. Isolation is by label
-  # dns.rtrox.io/zone: objects labelled "internal" belong to the other instance
-  # and are ignored here. Objects without the label stay public, so nothing
-  # needs relabelling. Applies to Services, HTTPRoutes (the route, not its
-  # gateway) and DNSEndpoints. With policy sync, labelling an object that is
-  # already public "internal" deletes its Cloudflare record on the next loop.
-  # The internal instance takes the complement for DNSEndpoints and Services
-  # (zone!=public): unlabelled routes belong in both zones.
+  # name, so --domain-filter can't separate them. Two filters split the work.
+  #
+  # --gateway-name=envoy-external: only routes on the envoy-external gateway
+  # get a public record; internal names (envoy-internal routes) live only in
+  # Knot. With policy sync, this instance deletes the records it already owns
+  # (and their k8s. registry TXTs) for envoy-internal routes and for Services.
+  # The service source is off for the same reason: every Service with a
+  # hostname is a private LoadBalancer IP (min-int, mc, owncast-stream,
+  # nvr-svc, graphite-exporter), and --gateway-name doesn't filter that
+  # source. The internal instance still writes them all to Knot.
+  # What stays public: envoy-external routes (flux-mini, the apex) and the
+  # cloudflared DNSEndpoint (min-ext, labelled public).
+  #
+  # --label-filter: objects labelled dns.rtrox.io/zone=internal belong to the
+  # other instance and are ignored here; unlabelled ones are public. Applies to
+  # HTTPRoutes (the route, not its gateway) and DNSEndpoints. Labelling an
+  # object that is already public "internal" deletes its Cloudflare record on
+  # the next loop. The internal instance takes the complement (zone!=public).
+  - --gateway-name=envoy-external
   - --label-filter=dns.rtrox.io/zone!=internal
   - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
   - --crd-source-kind=DNSEndpoint
@@ -40,7 +51,6 @@ serviceMonitor:
   enabled: true
 
 sources:
-  - service
   - gateway-httproute
   - crd
 
