@@ -60,6 +60,9 @@ spec:
             env:
               HOME: /tmp
               PYTHONDONTWRITEBYTECODE: "1"
+              # The cluster's token can change only drafts (role discovered,
+              # status planned): promoted devices are counted, not written.
+              DISCOVERY_SCOPE: drafts
               # NetBox's ALLOWED_HOSTS only accepts its own hostname, which the
               # script can't send to the in-cluster Service, so it goes through
               # the internal gateway.

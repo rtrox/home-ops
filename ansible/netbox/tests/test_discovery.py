@@ -18,8 +18,9 @@ M = [f"02:00:00:00:00:{i:02x}".upper() for i in range(1, 12)]
 NOW = "2026-12-12T00:00:00Z"
 
 
-def device(i, name, tags=(), cf=True, role="discovered"):
+def device(i, name, tags=(), cf=True, role="discovered", status="planned"):
     return {"id": i, "name": name, "tags": [{"slug": t} for t in tags], "role": {"slug": role},
+            "status": {"value": status},
             "custom_fields": {d.CF: None} if cf else {}}
 
 
@@ -83,10 +84,10 @@ def go(nb, rows, check=False):
     return go_ex(nb, rows, None, check)
 
 
-def go_ex(nb, rows, exclude, check=False):
+def go_ex(nb, rows, exclude, check=False, drafts_only=False):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        rc = d.run([Src(rows)], nb, check, NOW, exclude)
+        rc = d.run([Src(rows)], nb, check, NOW, exclude, drafts_only)
     return rc, out.getvalue()
 
 
@@ -161,6 +162,33 @@ class Discovery(unittest.TestCase):
         go(nb, [sight(M[0], "172.20.1.5", "dhcp-name")])
         self.assertEqual([w[1] for w in nb.writes], ["dcim/devices/1/"])
         self.assertEqual(list(nb.writes[0][2]), ["custom_fields"])
+
+    def test_drafts_only_stamps_a_draft(self):
+        nb = Stub(devices=[device(1, "draft")], macs=[mac_obj(M[0], dev=1)], prefixes=P)
+        rc, out = go_ex(nb, [sight(M[0], "172.20.1.5")], None, drafts_only=True)
+        self.assertEqual(nb.writes, [("PATCH", "dcim/devices/1/", {"custom_fields": {d.CF: NOW}})])
+        self.assertIn("update-last-seen=1", out)
+
+    def test_drafts_only_skips_promoted_without_writing(self):
+        # Active with the draft role still set, and an active server: both are promoted.
+        nb = Stub(devices=[device(1, "a", status="active"), device(2, "b", role="server", status="active")],
+                  macs=[mac_obj(M[0], dev=1, oid=60), mac_obj(M[1], dev=2, oid=61)], prefixes=P)
+        rc, out = go_ex(nb, [sight(M[0], "172.20.1.5"), sight(M[1], "172.20.1.6")], None, drafts_only=True)
+        self.assertEqual(nb.writes, [])
+        self.assertIn("skip-promoted=2", out)
+        self.assertIn("update-last-seen=0", out)
+        self.assertIn("skip-promoted: a, b", out)
+
+    def test_drafts_only_still_creates_drafts(self):
+        nb = Stub(devices=[device(9, "other")], prefixes=P)
+        go_ex(nb, [sight(M[0], "172.20.1.5", "new")], None, drafts_only=True)
+        self.assertTrue([w for w in nb.writes if w[1] == "dcim/devices/" and w[0] == "POST"])
+
+    def test_full_mode_still_stamps_promoted(self):
+        nb = Stub(devices=[device(1, "real", role="server", status="active")], macs=[mac_obj(M[0], dev=1)], prefixes=P)
+        rc, out = go(nb, [sight(M[0], "172.20.1.5")])
+        self.assertEqual([w[1] for w in nb.writes], ["dcim/devices/1/"])
+        self.assertIn("skip-promoted=0", out)
 
     def test_missing_custom_field_skipped(self):
         nb = Stub(devices=[device(1, "x", cf=False)], macs=[mac_obj(M[0], dev=1)], prefixes=P)

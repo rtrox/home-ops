@@ -2,7 +2,7 @@
 """NetBox discovery, phase A (issue #2573): draft devices for hosts the network
 sees but NetBox doesn't know.
 
-Usage: discovery.py [--check] [--router HOST ...] [--exclude-vlan NAME ...]
+Usage: discovery.py [--check] [--drafts-only] [--router HOST ...] [--exclude-vlan NAME ...]
 
 Sources: RouterOS DHCP leases and ARP (read-only REST); Kea leases later (stub).
 For each sighting (MAC + IPv4):
@@ -24,7 +24,10 @@ For each sighting (MAC + IPv4):
     name, a draft with a MAC is completed). Locally administered (private) MACs
     are kept: phones use one per network.
 
-Promotion is the owner's edit in place; nothing here changes name, role,
+--drafts-only (or DISCOVERY_SCOPE=drafts) is the cluster CronJob's mode: its token can
+change only devices that are still drafts, so a known device that was promoted is
+counted as `skip-promoted` and not written; last-seen on those comes only from a
+laptop run. Promotion is the owner's edit in place; nothing here changes name, role,
 status, site, type or tags afterwards, and nothing is ever deleted. One writer
 per field (docs/NETBOX.md). --check plans without writing. Output is counts and
 device names, never a MAC, an IP or a token.
@@ -269,8 +272,9 @@ class Action:
 KINDS = (
     "create", "update-last-seen", "skip-ignored", "skip-unknown-prefix", "skip-excluded-vlan",
     "skip-ip-known", "skip-no-owner", "skip-vm", "skip-promoted-partial", "stale-draft-ip",
+    "skip-promoted",
 )
-NAMED_KINDS = ("create", "update-last-seen", "skip-ignored", "skip-promoted-partial", "stale-draft-ip")
+NAMED_KINDS = ("create", "update-last-seen", "skip-ignored", "skip-promoted-partial", "stale-draft-ip", "skip-promoted")
 DEFAULT_EXCLUDE_VLANS = "guest"
 
 
@@ -286,10 +290,6 @@ def sanitize_name(hostname: str) -> str:
 
 def disc_name(ip: str) -> str:
     return "disc-" + ip.replace(".", "-")
-
-
-def wanted_name(hostname: str, ip: str) -> str:
-    return sanitize_name(hostname) or disc_name(ip)
 
 
 def choose_name(hostname: str, ip: str, taken: set[str]) -> str:
@@ -340,6 +340,13 @@ def is_draft(obj: dict) -> bool:
     return TAG_NEW in tag_slugs(obj) and (obj.get("role") or {}).get("slug") == ROLE_SLUG
 
 
+def is_planned_draft(obj: dict) -> bool:
+    """Role `discovered` and status `planned`: what the cluster's drafts-only token may change."""
+    status = obj.get("status")
+    status = status.get("value") if isinstance(status, dict) else status
+    return (obj.get("role") or {}).get("slug") == ROLE_SLUG and status == "planned"
+
+
 def collision_names(hostname: str, ip: str) -> list[str]:
     """Every name choose_name can give a device for this sighting."""
     base = sanitize_name(hostname)
@@ -353,8 +360,13 @@ def tag_slugs(obj: dict) -> set[str]:
     return {t.get("slug") for t in obj.get("tags") or []}
 
 
-def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | None = None) -> list[Action]:
-    """The actions for these sightings against what NetBox holds. Pure."""
+def build_plan(
+    sightings: list[Sighting], data: dict, exclude_vlans: set[str] | None = None, drafts_only: bool = False,
+) -> list[Action]:
+    """The actions for these sightings against what NetBox holds. Pure.
+
+    drafts_only: stamp last-seen only on drafts (role `discovered`, status `planned`); a
+    known device that was promoted is counted as `skip-promoted`, never written."""
     exclude = {v.lower() for v in (exclude_vlans if exclude_vlans is not None else {DEFAULT_EXCLUDE_VLANS})}
     devices = {d["id"]: d for d in data["devices"]}
     vms = {v["id"]: v for v in data["vms"]}
@@ -414,7 +426,11 @@ def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | 
                         "mac_id": owner["mac_id"], "ip": s.ip if need_ip else None,
                         "plen": found[1] if found else None, "set_primary": bool(need_mac), "stamp": False,
                     }))
-            if owner["id"] not in stamped and CF in (obj.get("custom_fields") or {}):
+            if drafts_only and not is_planned_draft(obj):
+                if owner["id"] not in stamped:
+                    stamped.add(owner["id"])
+                    actions.append(Action("skip-promoted", obj["name"], {}))
+            elif owner["id"] not in stamped and CF in (obj.get("custom_fields") or {}):
                 stamped.add(owner["id"])
                 actions.append(Action("update-last-seen", obj["name"], {"owner": owner["id"]}))
             continue
@@ -438,7 +454,6 @@ def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | 
         if found[2] in exclude:
             actions.append(Action("skip-excluded-vlan", "-", {}))
             continue
-        want = wanted_name(s.hostname, s.ip)
         orphan = None
         for cand in collision_names(s.hostname, s.ip):
             orphan = orphans.pop(cand.lower(), None)
@@ -567,7 +582,13 @@ def main(argv: list[str] | None = None) -> int:
         "--exclude-vlan", action="append",
         help=f"VLAN name whose addresses never get a new draft (repeatable; default DISCOVERY_EXCLUDE_VLANS or {DEFAULT_EXCLUDE_VLANS!r}; '' for none)",
     )
+    ap.add_argument(
+        "--drafts-only", action="store_true",
+        help="stamp last-seen only on drafts (role discovered, status planned); promoted devices are skip-promoted, "
+             "never written (also DISCOVERY_SCOPE=drafts; for the cluster's token, which can change only drafts)",
+    )
     args = ap.parse_args(argv)
+    drafts_only = args.drafts_only or os.environ.get("DISCOVERY_SCOPE", "") == "drafts"
 
     token = os.environ.get("NETBOX_DISCOVERY_TOKEN", "")
     password = os.environ.get("ROUTEROS_NETBOX_RO", "")
@@ -578,10 +599,11 @@ def main(argv: list[str] | None = None) -> int:
     sources.append(KeaLeases())
     raw = args.exclude_vlan if args.exclude_vlan is not None else os.environ.get("DISCOVERY_EXCLUDE_VLANS", DEFAULT_EXCLUDE_VLANS).split(",")
     exclude = {v.strip().lower() for v in raw if v.strip()}
-    return run(sources, NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token), args.check, exclude_vlans=exclude)
+    return run(sources, NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token), args.check, exclude_vlans=exclude, drafts_only=drafts_only)
 
 
-def run(sources: list[Source], nb: NetBox, check: bool, now: str | None = None, exclude_vlans: set[str] | None = None) -> int:
+def run(sources: list[Source], nb: NetBox, check: bool, now: str | None = None, exclude_vlans: set[str] | None = None,
+        drafts_only: bool = False) -> int:
     seen: list[Sighting] = []
     failed = 0
     for src in sources:
@@ -593,7 +615,7 @@ def run(sources: list[Source], nb: NetBox, check: bool, now: str | None = None, 
     seen = merge(seen)
     data = load(nb)
     ids = lookup_ids(nb)  # read-only: a missing role, type or tag shows up in --check too
-    actions = build_plan(seen, data, exclude_vlans)
+    actions = build_plan(seen, data, exclude_vlans, drafts_only)
     if not check:
         now = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         execute(nb, actions, now, ids)
