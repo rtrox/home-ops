@@ -18,8 +18,8 @@ M = [f"02:00:00:00:00:{i:02x}".upper() for i in range(1, 12)]
 NOW = "2026-12-12T00:00:00Z"
 
 
-def device(i, name, tags=(), cf=True):
-    return {"id": i, "name": name, "tags": [{"slug": t} for t in tags],
+def device(i, name, tags=(), cf=True, role="discovered"):
+    return {"id": i, "name": name, "tags": [{"slug": t} for t in tags], "role": {"slug": role},
             "custom_fields": {d.CF: None} if cf else {}}
 
 
@@ -225,6 +225,30 @@ class Discovery(unittest.TestCase):
         self.assertEqual([x[2] for x in nb.writes if x[1] == "dcim/interfaces/70/"], [{"primary_mac_address": 61}])
         self.assertEqual([x[2]["assigned_object_id"] for x in nb.writes if x[1] == "ipam/ip-addresses/"], [70])
         self.assertNotIn("dcim/mac-addresses/", [x[1] for x in nb.writes])
+
+    def test_resume_skips_promoted_partial(self):
+        half = device(5, "kept-tag", tags=["discovered"], role="server")
+        nb = Stub(devices=[half], macs=[mac_obj(M[0], dev=5, iface=70, oid=61)], prefixes=P,
+                  ifaces=[{"id": 70, "device": {"id": 5}, "primary_mac_address": None}])
+        rc, out = go(nb, [sight(M[0], "172.20.1.5")])
+        self.assertIn("skip-promoted-partial=1", out)
+        self.assertIn("skip-promoted-partial: kept-tag", out)
+        self.assertEqual([w[1] for w in nb.writes], ["dcim/devices/5/"])  # only last-seen
+
+    def test_orphan_with_other_role_not_reused(self):
+        orphan = device(5, "printer", tags=["discovered"], role="server")
+        nb = Stub(devices=[orphan], prefixes=P)
+        go(nb, [sight(M[0], "172.20.1.5", "printer")])
+        self.assertEqual(nb.writes[0][2]["name"], "printer-disc-5")
+
+    def test_orphan_matches_collision_name(self):
+        real = device(1, "printer")
+        orphan = device(5, "printer-disc-5", tags=["discovered"])
+        nb = Stub(devices=[real, orphan], prefixes=P, ifaces=[{"id": 70, "device": {"id": 5}}])
+        go(nb, [sight(M[0], "172.20.1.5", "printer")])
+        paths = [w[1] for w in nb.writes]
+        self.assertNotIn("dcim/devices/", paths)
+        self.assertEqual(nb.writes[0][2]["assigned_object_id"], 70)
 
     def test_stale_draft_ip_reported_not_changed(self):
         draft = device(5, "old", tags=["discovered"])

@@ -268,9 +268,9 @@ class Action:
 # stale-draft-ip: a pool address reused while a draft still holds it (reported, never changed).
 KINDS = (
     "create", "update-last-seen", "skip-ignored", "skip-unknown-prefix", "skip-excluded-vlan",
-    "skip-ip-known", "skip-no-owner", "skip-vm", "stale-draft-ip",
+    "skip-ip-known", "skip-no-owner", "skip-vm", "skip-promoted-partial", "stale-draft-ip",
 )
-NAMED_KINDS = ("create", "update-last-seen", "skip-ignored", "stale-draft-ip")
+NAMED_KINDS = ("create", "update-last-seen", "skip-ignored", "skip-promoted-partial", "stale-draft-ip")
 DEFAULT_EXCLUDE_VLANS = "guest"
 
 
@@ -335,6 +335,20 @@ def vlan_prefix_for(ip: str, prefixes: list[dict]):
     return best
 
 
+def is_draft(obj: dict) -> bool:
+    """Tagged `discovered` and still in role `discovered` (the token can only write to those)."""
+    return TAG_NEW in tag_slugs(obj) and (obj.get("role") or {}).get("slug") == ROLE_SLUG
+
+
+def collision_names(hostname: str, ip: str) -> list[str]:
+    """Every name choose_name can give a device for this sighting."""
+    base = sanitize_name(hostname)
+    if not base:
+        return [disc_name(ip)]
+    suffix = "-disc-" + ip.rsplit(".", 1)[-1]
+    return [base, base[: NAME_MAX - len(suffix)].rstrip("-._") + suffix, disc_name(ip)]
+
+
 def tag_slugs(obj: dict) -> set[str]:
     return {t.get("slug") for t in obj.get("tags") or []}
 
@@ -366,9 +380,8 @@ def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | 
     # Drafts a run died on before their MAC existed: reused by name, not duplicated.
     orphans = {
         d["name"].lower(): d for d in devices.values()
-        if TAG_NEW in tag_slugs(d) and d["id"] not in owners_with_mac
+        if is_draft(d) and d["id"] not in owners_with_mac
     }
-    seen_macs = {s.mac for s in sightings}
 
     actions: list[Action] = []
     stamped: set[int] = set()
@@ -388,10 +401,14 @@ def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | 
             # A draft whose run died after the MAC: finish its IP and primary MAC.
             iface = ifaces.get(owner.get("iface"), {})
             if TAG_NEW in tag_slugs(obj) and owner.get("iface") and s.ip not in ip_objs:
+                promoted = not is_draft(obj)
                 found = vlan_prefix_for(s.ip, data["prefixes"])
                 need_ip = owner["iface"] not in iface_with_ip and found is not None
                 need_mac = not iface.get("primary_mac_address") and iface
-                if need_ip or need_mac:
+                if (need_ip or need_mac) and promoted:
+                    # Role changed but the tag stayed: the token can't write here.
+                    actions.append(Action("skip-promoted-partial", obj["name"], {}))
+                elif need_ip or need_mac:
                     actions.append(Action("create", obj["name"], {
                         "device": obj["id"], "iface": owner["iface"], "mac": s.mac, "new_mac": False,
                         "mac_id": owner["mac_id"], "ip": s.ip if need_ip else None,
@@ -422,7 +439,11 @@ def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | 
             actions.append(Action("skip-excluded-vlan", "-", {}))
             continue
         want = wanted_name(s.hostname, s.ip)
-        orphan = orphans.pop(want.lower(), None)
+        orphan = None
+        for cand in collision_names(s.hostname, s.ip):
+            orphan = orphans.pop(cand.lower(), None)
+            if orphan:
+                break
         if orphan is not None:
             name = orphan["name"]
             detail = {"device": orphan["id"], "iface": None, "mac": s.mac, "new_mac": True, "ip": s.ip,
