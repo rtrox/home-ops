@@ -1,0 +1,97 @@
+---
+# The host's resolvers, set through Proxmox's own API: pve owns
+# /etc/resolv.conf and rewrites it from this setting. With proxmox_dns_servers
+# empty the host's DNS is left alone.
+- name: Set the host's DNS resolvers
+  when: proxmox_dns_servers | length > 0
+  block:
+    - name: Check the resolver list is safe to apply
+      assert:
+        that:
+          - proxmox_dns_servers | length == 3
+          - proxmox_dns_servers | unique | length == 3
+          - proxmox_dns_servers | map('regex_search', proxmox_dns_ipv4_regex) | select('string') | list | length == 3
+          - proxmox_dns_servers | intersect(proxmox_dns_forbidden) | length == 0
+        fail_msg: >-
+          proxmox_dns_servers must be three distinct IPv4 addresses, none of
+          them dns-a1 (a VM on this host) or 1.1.1.1.
+      vars:
+        proxmox_dns_ipv4_regex: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
+        proxmox_dns_forbidden: "{{ [hostvars['dns-a1.rtrox.io'].address, '1.1.1.1'] }}"
+
+    - name: Read the node name
+      command: hostname -s
+      register: proxmox_dns_node
+      changed_when: false
+      check_mode: false # read-only
+
+    - name: Read the current DNS settings
+      command: "pvesh get /nodes/{{ proxmox_dns_node.stdout | trim }}/dns --output-format json"
+      register: proxmox_dns_current
+      changed_when: false
+      check_mode: false # read-only
+
+    - name: Compare with the wanted settings
+      set_fact:
+        proxmox_dns_differs: >-
+          {{ [have.dns1 | default(''), have.dns2 | default(''), have.dns3 | default('')] != proxmox_dns_servers
+          or have.search | default('') != proxmox_dns_search }}
+      vars:
+        have: "{{ proxmox_dns_current.stdout | from_json }}"
+
+    # Fail closed: the SOA check must run before any change, so install dig
+    # (reports "changed" in check mode without installing).
+    - name: Install dig
+      apt:
+        name: bind9-dnsutils
+        state: present
+      when:
+        - proxmox_dns_differs | bool
+        - not (proxmox_dns_skip_soa_check | bool)
+
+    - name: Check whether dig is on the host
+      command: sh -c 'command -v dig'
+      register: proxmox_dns_dig
+      changed_when: false
+      failed_when: false
+      check_mode: false # read-only
+
+    # dig exits non-zero and prints its error to stdout when a server doesn't
+    # answer, so require rc 0 and an SOA line (mname rname serial ...).
+    # Only skipped in check mode when dig is not installed yet.
+    - name: Every resolver answers the internal zone's SOA
+      command: "dig +short +time=2 +tries=1 SOA {{ proxmox_dns_zone }} @{{ item }}"
+      loop: "{{ proxmox_dns_servers }}"
+      register: proxmox_dns_soa
+      changed_when: false
+      check_mode: false # read-only
+      failed_when: >-
+        proxmox_dns_soa.rc != 0 or
+        (proxmox_dns_soa.stdout | trim) is not regex('^\S+\.\s+\S+\.\s+\d+')
+      when:
+        - proxmox_dns_differs | bool
+        - not (proxmox_dns_skip_soa_check | bool)
+        - proxmox_dns_dig.rc == 0 or not ansible_check_mode
+
+    - name: Show the resolvers a real run would set
+      debug:
+        msg: "would set resolvers to {{ proxmox_dns_servers | join(', ') }}, search {{ proxmox_dns_search }}"
+      when:
+        - proxmox_dns_differs | bool
+        - ansible_check_mode
+
+    - name: Set the DNS resolvers
+      command:
+        argv:
+          - pvesh
+          - set
+          - "/nodes/{{ proxmox_dns_node.stdout | trim }}/dns"
+          - --dns1
+          - "{{ proxmox_dns_servers[0] }}"
+          - --dns2
+          - "{{ proxmox_dns_servers[1] }}"
+          - --dns3
+          - "{{ proxmox_dns_servers[2] }}"
+          - --search
+          - "{{ proxmox_dns_search }}"
+      when: proxmox_dns_differs | bool

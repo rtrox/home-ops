@@ -56,7 +56,9 @@ task ansible:proxmox-check -- -e proxmox_ssh_harden=true   # dry run
 task ansible:proxmox-apply
 ```
 
-The role also pins `nas.rtrox.io` in `/etc/hosts` (`proxmox_static_hosts`, address from the inventory): the `truenas-nfs` storage mounts from it, and the host resolves only through 1.1.1.1 (`task ansible:proxmox-apply -- --tags static-hosts` runs just that, plus the config check).
+The role also pins `nas.rtrox.io` in `/etc/hosts` (`proxmox_static_hosts`, address from the inventory): the `truenas-nfs` storage mounts from it, and the host's resolvers are the apartment Pis, which can be down at boot (`task ansible:proxmox-apply -- --tags static-hosts` runs just that, plus the config check).
+
+It also sets the host's resolvers through `pvesh set /nodes/<node>/dns` (`proxmox_dns_servers` in `inventory/group_vars/proxmox.yaml`, tag `dns`): the apartment's keepalived VIP, then ns3 and ns4's own addresses, all from the inventory (an ns3 or ns4 that isn't active in NetBox fails the whole proxmox play, not only the `dns` tag), search domain `rtrox.io`. Not dns-a1: it is a VM on this host, so that would be circular. The task refuses a list that isn't three distinct IPv4 addresses or contains dns-a1 or 1.1.1.1, and (installing `bind9-dnsutils`; `proxmox_dns_skip_soa_check: true` skips it) checks each answers the zone's SOA before switching; it changes only when the current setting differs. Leaving `proxmox_dns_servers` empty skips the task but does not revert; to roll back run `pvesh set /nodes/<node>/dns --dns1 1.1.1.1 --search rtrox.io` on the host (and `--delete dns2,dns3`). Check, then apply: `task ansible:proxmox-check -- --tags dns`, `task ansible:proxmox-apply -- --tags dns`.
 
 On a fresh host, connect as root once with `-e proxmox_ssh_harden=false`, confirm the admin user
 can log in by key, then run again with hardening on.
