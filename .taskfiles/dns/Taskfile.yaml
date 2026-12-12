@@ -19,3 +19,17 @@ tasks:
     cmd: >-
       mise exec -- uv run --script {{.TASKFILE_DIR}}/check-internal-zone.py
       {{if .SERVER}}--server {{.SERVER}}{{end}}
+
+  check-internal-names:
+    desc: Fail unless every Knot server answers the names the Terraform stacks write from the inventory, with exactly those addresses (hosts, apex, *.nas, mini; SERVER=host:port replaces the default secondaries)
+    summary: |
+      The private names are not in the public Cloudflare zone any more, so
+      check-internal-zone no longer covers them: a lost internal-only record
+      (nas, say) passes that task. This one builds the expected names and
+      addresses from inventory/hosts.yaml and sites.yaml (the same rules as the
+      dns, truenas and clusters/mini stacks' internal records) and asks each
+      server. No Cloudflare token or Doppler login needed. Prints names and
+      PASS/FAIL, never a value. Exits non-zero on any FAIL.
+    cmd: >-
+      mise exec -- uv run --script {{.TASKFILE_DIR}}/check-internal-zone.py --inventory
+      {{if .SERVER}}--server {{.SERVER}}{{end}}

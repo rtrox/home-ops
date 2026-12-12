@@ -243,6 +243,7 @@ kdig @172.30.99.1 -p 8053 rtrox.io SOA    # ns1 (and .2 for ns2)
 kdig @172.21.99.3 -p 8053 rtrox.io SOA    # ns3 (and .4 for ns4)
 kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
 task dns:check-internal-zone              # every name and type of the public zone is present
+task dns:check-internal-names             # the names built from the inventory (hosts, apex, *.nas, mini), exact addresses
 kdig @172.21.99.3 -p 8053 21.172.in-addr.arpa SOA   # a reverse zone (dns-a1, ns3, ns4, mini only)
 ```
 
