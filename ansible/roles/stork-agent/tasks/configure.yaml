@@ -1,0 +1,20 @@
+---
+# agent.env is the package's conffile: apt keeps this version on upgrades
+# (Ansible's apt module runs dpkg with --force-confold). Readable by the agent
+# only (it holds no secret, but nothing else needs it).
+- name: Write the Stork agent settings
+  ansible.builtin.template:
+    src: agent.env.j2
+    dest: "{{ stork_agent_env_file }}"
+    owner: root
+    group: stork-agent
+    mode: "0640"
+  notify: restart stork-agent
+
+- name: Enable and start the Stork agent
+  ansible.builtin.systemd:
+    name: "{{ stork_agent_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not (ansible_check_mode and stork_agent_install is changed)

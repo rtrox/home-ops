@@ -1,0 +1,23 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (roles/stork-agent). Only the Stork agent's ports are
+# filtered: gRPC for the Stork server (tcp/{{ stork_agent_port }}) and the Kea exporter
+# (tcp/{{ stork_agent_exporter_port }}) are open to mini's nodes (the server's and
+# Prometheus's pods are SNATed to them) and loopback, nothing else. Its own
+# table, input policy accept, so DNS, SSH, Docker, Kea (table inet kea) and
+# everything else on the host are untouched. Loaded by {{ stork_agent_firewall_unit }}.service.
+#
+# `table` then `delete table` then the full table: one atomic transaction that
+# replaces the table whether or not it exists (idempotent reloads).
+table inet stork
+delete table inet stork
+
+table inet stork {
+    chain input {
+        type filter hook input priority filter; policy accept;
+{% for port in [stork_agent_port, stork_agent_exporter_port] %}
+        tcp dport {{ port }} iif "lo" accept
+        tcp dport {{ port }} ip saddr { {{ stork_agent_allowed_addresses | sort | join(', ') }} } accept
+        tcp dport {{ port }} drop
+{% endfor %}
+    }
+}
