@@ -269,10 +269,23 @@ resource "doppler_secret" "read_token" {
   value   = local.token_value["ci-read"]
 }
 
-# In tf-at-home/prd, laptop only, like facts_token: it can create devices.
+# In tf-at-home/prd for the laptop tasks (`task netbox:discover`): it creates
+# draft devices.
 resource "doppler_secret" "discovery_token" {
   project = "tf-at-home"
   config  = "prd"
+  name    = "NETBOX_DISCOVERY_TOKEN"
+  value   = local.token_value["netbox-discovery"]
+}
+
+# The same token in k8s-at-home/min, for the nightly discovery CronJob
+# (network/netbox-discovery). The cluster reads that config, so the token's
+# device-change gap (see the README) is reachable from there too.
+resource "doppler_secret" "discovery_token_min" {
+  provider = doppler.k8s_at_home_min
+
+  project = "k8s-at-home"
+  config  = "min"
   name    = "NETBOX_DISCOVERY_TOKEN"
   value   = local.token_value["netbox-discovery"]
 }
