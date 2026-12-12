@@ -73,7 +73,7 @@
         name:
           - htop
           - vim
-          - dnsutils # Provides dig
+          - bind9-dnsutils # Provides dig (dnsutils is transitional on trixie)
           - whois
           - curl
           - wget
@@ -219,7 +219,7 @@
     - name: Install common packages
       apt:
         name:
-          - dnsutils # Provides dig
+          - bind9-dnsutils # Provides dig (dnsutils is transitional on trixie)
           - curl
           - htop
           - vim
