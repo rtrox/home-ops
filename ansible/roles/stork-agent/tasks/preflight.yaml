@@ -19,11 +19,13 @@
   ansible.builtin.assert:
     that:
       - stork_agent_host is match('^([0-9]{1,3}[.]){3}[0-9]{1,3}$')
+      - stork_agent_exporter_address is match('^([0-9]{1,3}[.]){3}[0-9]{1,3}$')
       - stork_agent_host != keepalived_vip_address | default('')
       - stork_agent_exporter_address != keepalived_vip_address | default('')
     fail_msg: >-
-      The agent's gRPC listener ({{ stork_agent_host }}) must be this host's own IPv4 address,
-      never the keepalived VIP
+      The agent's gRPC listener ({{ stork_agent_host }}) and Kea exporter
+      ({{ stork_agent_exporter_address }}) must be this host's own IPv4 address, never the
+      keepalived VIP
     quiet: true
 
 - name: Check the server URL

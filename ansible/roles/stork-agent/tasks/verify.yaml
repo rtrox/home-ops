@@ -14,6 +14,32 @@
   delay: 3
   until: stork_agent_active.stdout | trim == 'active'
 
+# The hardening in the unit's drop-in (tasks/install.yaml) took effect: no
+# capabilities, no new privileges, and no journal group.
+- name: Read the Stork agent's privileges
+  ansible.builtin.command: >-
+    systemctl show {{ stork_agent_service }} -p AmbientCapabilities -p CapabilityBoundingSet -p NoNewPrivileges
+  register: stork_agent_privs
+  changed_when: false
+
+- name: Read the stork-agent user's groups
+  ansible.builtin.command: id -nG stork-agent
+  register: stork_agent_groups
+  changed_when: false
+
+- name: Check that the Stork agent runs without capabilities or the journal
+  ansible.builtin.assert:
+    that:
+      - "'AmbientCapabilities=' in stork_agent_privs.stdout_lines"
+      - "'CapabilityBoundingSet=' in stork_agent_privs.stdout_lines"
+      - "'NoNewPrivileges=yes' in stork_agent_privs.stdout_lines"
+      - "'systemd-journal' not in stork_agent_groups.stdout.split()"
+      - "stork_agent_kea_group in stork_agent_groups.stdout.split()"
+    fail_msg: >-
+      The Stork agent isn't confined as expected: {{ stork_agent_privs.stdout_lines }};
+      groups {{ stork_agent_groups.stdout }} (want {{ stork_agent_kea_group }}, not systemd-journal)
+    quiet: true
+
 # The agent looks for Kea every 10s and asks each DHCP daemon for
 # statistic-get-all at each scrape. monitored_dhcp4_daemons_total counts the
 # kea-dhcp4 daemons that answered; Kea's packet counters exist from its start

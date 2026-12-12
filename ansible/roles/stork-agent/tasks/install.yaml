@@ -87,15 +87,54 @@
     group: root
     mode: "0755"
 
-# The package's unit restarts on failure 100ms apart; space the retries out so
-# a boot where the address isn't up yet can't exhaust systemd's start limit.
-- name: Make the Stork agent restart on any failure, 5s apart
+# The postinst also puts stork-agent in systemd-journal (on every install and
+# upgrade), for BIND 9 zone-transfer tracking in the journal. No BIND here,
+# and the agent's log tail reads only log files Kea's config names (Kea logs
+# to stdout), so it needs no journal: take the group away again after each
+# install (the unit also hides the journal, below).
+- name: Read the systemd-journal group
+  ansible.builtin.getent:
+    database: group
+    key: systemd-journal
+    fail_key: false
+  check_mode: false
+
+- name: Take stork-agent out of the systemd-journal group
+  ansible.builtin.command: gpasswd -d stork-agent systemd-journal
+  when: >-
+    (ansible_facts.getent_group['systemd-journal'] | default(none)) is not none
+    and 'stork-agent' in (ansible_facts.getent_group['systemd-journal'][2] | default('')).split(',')
+  notify: restart stork-agent
+
+# Hardening the package's unit:
+# - ISC's unit grants CAP_SYS_PTRACE (ambient), only to read another
+#   process's /proc/<pid>/cwd and exe when Kea runs with a relative path. Ours
+#   runs as /usr/sbin/kea-dhcp4 -c /etc/kea/... (absolute), and the process
+#   name and command line are world-readable. Without Yama, ptrace would make
+#   the agent effectively root, so it gets no capabilities at all.
+# - No journal (see above).
+# - The firewall table must be loaded when the agent starts (Requires on the
+#   firewall unit only says the oneshot ran once; a manual `nft flush ruleset`
+#   or a failed nftables.service drop-in can remove the table later). `+`: as
+#   root, outside the restrictions; -t (terse) keeps set contents out of the
+#   journal.
+# - Restarts: the package restarts on failure 100ms apart; 5s apart, so a boot
+#   where the host's address isn't up yet can't exhaust systemd's start limit.
+#   That covers the gRPC listener (a bind failure there exits the agent). A
+#   bind failure of the Prometheus exporter is only logged and the agent keeps
+#   running, so no restart helps there; Prometheus's TargetDown catches it.
+- name: Harden the Stork agent's unit and restart it 5s apart
   ansible.builtin.copy:
     dest: "/etc/systemd/system/{{ stork_agent_service }}.service.d/10-ansible.conf"
     content: |
       [Service]
       Restart=on-failure
       RestartSec=5s
+      AmbientCapabilities=
+      CapabilityBoundingSet=
+      NoNewPrivileges=yes
+      InaccessiblePaths=-/run/log/journal -/var/log/journal
+      ExecStartPre=+/usr/sbin/nft -t list table inet stork
     owner: root
     group: root
     mode: "0644"
