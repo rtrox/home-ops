@@ -1,0 +1,68 @@
+---
+# After this host's handlers have run (tasks/main.yaml flushes them): the agent
+# and its firewall must be up, and the exporter must carry Kea's statistics,
+# before the play moves on to the other Pi. Read-only; skipped in --check.
+
+- name: Check that the Stork agent and its firewall are running
+  ansible.builtin.command: systemctl is-active {{ item }}
+  loop: ["{{ stork_agent_firewall_unit }}", "{{ stork_agent_service }}"]
+  register: stork_agent_active
+  changed_when: false
+  failed_when: stork_agent_active.stdout | trim != 'active'
+  # A crash shows up a moment later (Restart=on-failure, 5s apart).
+  retries: 5
+  delay: 3
+  until: stork_agent_active.stdout | trim == 'active'
+
+# The agent looks for Kea every 10s and asks each DHCP daemon for
+# statistic-get-all at each scrape. monitored_dhcp4_daemons_total counts the
+# kea-dhcp4 daemons that answered; Kea's packet counters exist from its start
+# (zero while passive). From the host itself, to its own address (loopback,
+# which the firewall lets in).
+- name: Read the agent's Kea metrics
+  ansible.builtin.uri:
+    url: "http://{{ stork_agent_exporter_address }}:{{ stork_agent_exporter_port }}/metrics"
+    return_content: true
+  register: stork_agent_metrics
+  retries: 12
+  delay: 5
+  until: >-
+    stork_agent_metrics.status | default(0) == 200
+    and stork_agent_metrics.content is search('(?m)^storkagent_promkeaexporter_monitored_dhcp4_daemons_total [1-9]')
+    and stork_agent_metrics.content is search('(?m)^kea_dhcp4_packets_received_total[{]')
+
+- name: List the agent's listening sockets
+  ansible.builtin.command: ss -H -lnt -p "( sport = :{{ stork_agent_port }} or sport = :{{ stork_agent_exporter_port }} )"
+  register: stork_agent_listeners
+  changed_when: false
+
+# gRPC only once registered (without a certificate it runs exporters only).
+- name: Check that the agent listens on this host's own address only
+  ansible.builtin.assert:
+    that:
+      - stork_agent_listeners.stdout is search(stork_agent_exporter_address | regex_escape ~ ':' ~ stork_agent_exporter_port ~ '[ ]')
+      - (not stork_agent_registered | bool)
+        or stork_agent_listeners.stdout is search(stork_agent_host | regex_escape ~ ':' ~ stork_agent_port ~ '[ ]')
+      - stork_agent_listeners.stdout_lines | select('search', '(0[.]0[.]0[.]0|[*]|[[]::[]]):(' ~ stork_agent_port ~ '|' ~ stork_agent_exporter_port ~ ')[ ]') | list | length == 0
+    fail_msg: "The Stork agent's listeners aren't on {{ address }} alone: {{ stork_agent_listeners.stdout_lines }}"
+    quiet: true
+
+- name: Read the Stork agent firewall table
+  ansible.builtin.command: nft list table inet stork
+  register: stork_agent_nft_table
+  changed_when: false
+
+# For each port: loopback accepted, every mini node accepted, the rest dropped.
+- name: Check that the Stork agent firewall only lets mini's nodes and loopback in
+  ansible.builtin.assert:
+    that:
+      - stork_agent_nft_table.stdout is search('tcp dport ' ~ item ~ ' drop')
+      - stork_agent_nft_lines | select('search', 'iif "lo"') | list | length == 1
+      - stork_agent_allowed_addresses | difference(stork_agent_nft_lines | select('search', 'ip saddr') | join(' ')
+        | regex_findall('[0-9]+(?:[.][0-9]+){3}')) | length == 0
+    fail_msg: "table inet stork doesn't hold the expected rules for tcp/{{ item }}: run nft list table inet stork"
+    quiet: true
+  loop: ["{{ stork_agent_port }}", "{{ stork_agent_exporter_port }}"]
+  vars:
+    stork_agent_nft_lines: >-
+      {{ stork_agent_nft_table.stdout_lines | select('search', 'dport ' ~ item ~ ' ') | select('search', 'accept') | list }}

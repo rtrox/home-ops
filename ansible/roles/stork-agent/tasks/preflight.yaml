@@ -1,0 +1,67 @@
+---
+# Read-only checks, before any install or write; they run in --check on a
+# fresh host too.
+
+# The firewall's allow list comes from the inventory (mini's nodes, NetBox's
+# `mini-nodes` subnet), never literals. Empty would leave only loopback, so
+# the server and Prometheus would be locked out: say so before writing.
+- name: Check mini's node addresses
+  ansible.builtin.assert:
+    that:
+      - stork_agent_allowed_addresses | length > 0
+      - stork_agent_allowed_addresses | reject('match', '^([0-9]{1,3}[.]){3}[0-9]{1,3}$') | list | length == 0
+    fail_msg: >-
+      stork_agent_allowed_addresses ({{ stork_agent_allowed_addresses }}) must list mini's node
+      IPv4 addresses (hosts in the `unmanaged` group with subnet mini-nodes)
+    quiet: true
+
+- name: Check the listening addresses
+  ansible.builtin.assert:
+    that:
+      - stork_agent_host is match('^([0-9]{1,3}[.]){3}[0-9]{1,3}$')
+      - stork_agent_host != keepalived_vip_address | default('')
+      - stork_agent_exporter_address != keepalived_vip_address | default('')
+    fail_msg: >-
+      The agent's gRPC listener ({{ stork_agent_host }}) must be this host's own IPv4 address,
+      never the keepalived VIP
+    quiet: true
+
+- name: Check the server URL
+  ansible.builtin.assert:
+    that: stork_agent_server_url is match('^https://[^/ ]+/?$')
+    fail_msg: "stork_agent_server_url ({{ stork_agent_server_url }}) must be https://<host>[/]"
+    quiet: true
+  when: stork_agent_server_url | length > 0
+
+# The agent monitors the kea role's daemons; without Kea it has nothing to
+# export and verify.yaml would fail after the writes.
+- name: Look for Kea
+  ansible.builtin.stat:
+    path: "{{ stork_agent_kea_binary }}"
+  register: stork_agent_kea_bin
+  check_mode: false
+
+- name: Check that Kea is installed
+  ansible.builtin.assert:
+    that: stork_agent_kea_bin.stat.exists or ansible_check_mode
+    fail_msg: "{{ stork_agent_kea_binary }} is missing: apply the kea role first (the Kea play runs it before this one)"
+    quiet: true
+
+# The firewall drops the agent's ports from everything but mini and loopback:
+# anything else on them would be cut off, and the agent couldn't bind.
+- name: Look for other listeners on the agent's ports
+  ansible.builtin.command: >-
+    ss -H -lnt -p "( sport = :{{ stork_agent_port }} or sport = :{{ stork_agent_exporter_port }}
+    or sport = :{{ stork_agent_bind9_exporter_port }} )"
+  register: stork_agent_port_listeners
+  changed_when: false
+  check_mode: false
+
+- name: Check that nothing but the Stork agent holds its ports
+  ansible.builtin.assert:
+    that: stork_agent_port_listeners.stdout_lines | reject('search', '"stork-agent"') | list | length == 0
+    fail_msg: >-
+      Something other than the Stork agent listens on port {{ stork_agent_port }},
+      {{ stork_agent_exporter_port }} or {{ stork_agent_bind9_exporter_port }}:
+      {{ stork_agent_port_listeners.stdout_lines | reject('search', '"stork-agent"') | list }}
+    quiet: true

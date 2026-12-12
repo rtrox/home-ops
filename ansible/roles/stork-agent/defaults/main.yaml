@@ -1,0 +1,95 @@
+---
+# The ISC Stork agent on the apartment resolver Pis (ns3, ns4; issue #2556
+# section E), beside the kea role. It finds the local Kea daemons itself (it
+# reads their configs and talks to their unix control sockets), serves the
+# Stork server in mini over gRPC (mTLS) and exports Kea's statistics to
+# Prometheus. It never changes or restarts Kea.
+
+# Off switch: false skips the whole role (nothing is installed or removed).
+stork_agent_enabled: true
+
+# --- Packages ---
+# ISC's Stork 2.6 (the stable series; odd minors are development releases)
+# from ISC's Cloudsmith apt repo, native. Same version as the Stork server in
+# mini (cluster-apps/mini); bump both together after reading the release
+# notes. 2.6 talks to Kea 3.0 daemons directly over their control sockets (no
+# kea-ctrl-agent). An apt preference holds the series, so `apt upgrade`,
+# `task ansible:upgrade` and unattended-upgrades (which never allows ISC's
+# origin) never move it.
+stork_agent_version: "2.6.1"
+# ISC stamps each architecture's build with its own build time, so the full
+# version differs per architecture (checked against the trixie Packages files,
+# 2026-12-12: the chain key -> InRelease -> Packages -> .deb sha256 verifies).
+# install.yaml stops on an architecture not listed here. No Renovate
+# annotation: the repo's Ansible manager only understands container images.
+stork_agent_package_versions:
+  arm64: "2.6.1.261127154051"
+  amd64: "2.6.1.261127154219"
+stork_agent_supported_releases: [trixie]
+# The key is ASCII-armoured, so it keeps the .asc name (apt's signed-by reads
+# armoured keys only from a .asc file).
+stork_agent_apt_key_url: https://dl.cloudsmith.io/public/isc/stork/gpg.key
+stork_agent_apt_key_path: /usr/share/keyrings/isc-stork.asc
+# Pins the key file's content. Its fingerprint is
+# 7AB5 064B 08F0 69A1 A5CC 500C 77F6 4EC2 8053 D1FB
+# (Cloudsmith Package (isc/stork)); it verifies the trixie InRelease.
+stork_agent_apt_key_sha256: "ba7714baafbb9764f0645cdf996e297f8fe7bf37d909c912ca593136f1c066dc" # gitleaks:allow (a public file hash)
+stork_agent_apt_repo: "https://dl.cloudsmith.io/public/isc/stork/deb/debian {{ ansible_facts['distribution_release'] }} main"
+stork_agent_package: isc-stork-agent
+# The unit the package ships (the package neither enables nor starts it).
+stork_agent_service: isc-stork-agent
+stork_agent_env_file: /etc/stork/agent.env
+# Written by the registration (CertStore in Stork's source): the agent's key
+# and certificate, signed by the server's CA, and the agent token the owner
+# compares in the UI before authorizing the machine.
+stork_agent_state_dir: /var/lib/stork-agent
+stork_agent_cert_file: "{{ stork_agent_state_dir }}/certs/cert.pem"
+stork_agent_token_file: "{{ stork_agent_state_dir }}/tokens/agent-token.txt"
+
+# --- Kea ---
+# The agent reads each Kea daemon's config (0640 _kea:_kea) and uses its
+# control sockets in config order: the unix socket first (/run/kea, created
+# 0770 _kea:_kea by Kea 3.0.5), the HTTP one only if that fails. The package's
+# postinst adds stork-agent to _kea; the role makes sure of it.
+stork_agent_kea_group: _kea
+stork_agent_kea_binary: /usr/sbin/kea-dhcp4
+
+# --- Listening ---
+# gRPC for the Stork server, on the host's own address (never the keepalived
+# VIP). The server dials this address, and the agent's certificate names it.
+stork_agent_host: "{{ address }}"
+stork_agent_port: 8080
+# The Kea exporter, on the host's own address too, at Stork's default port.
+stork_agent_exporter_address: "{{ address }}"
+stork_agent_exporter_port: 9547
+# The BIND 9 exporter always starts with the Kea one; no BIND here, so it
+# listens on loopback only.
+stork_agent_bind9_exporter_address: 127.0.0.1
+stork_agent_bind9_exporter_port: 9119
+stork_agent_log_level: INFO
+
+# --- Registration (agent token) ---
+# Once, when the host has no agent certificate: `stork-agent register` without
+# a server token sends a CSR to the server, which signs it; the machine then
+# waits, unauthorized, until the owner authorizes it in the Stork UI after
+# comparing the agent token (stork_agent_token_file). Nothing shared is
+# stored. The server URL is used for this only, never written to agent.env:
+# with STORK_AGENT_SERVER_URL set the agent re-registers at every start and
+# exits if the server refuses, which would take the exporter down with it.
+# Empty: no registration, the agent runs as a Prometheus exporter only.
+stork_agent_server_url: ""
+# A failed registration (server not up yet) only warns: the agent runs as an
+# exporter only and the next apply tries again. true makes it fail the play.
+stork_agent_registration_required: false
+
+# --- Firewall ---
+# Its own nftables table (`inet stork`), input policy accept, as the kea role
+# does for its control port: the gRPC port and the exporter port are open to
+# mini's nodes (pod traffic leaving the cluster is SNATed to the node's
+# address, cluster-apps/mini/kube-system/cilium) and loopback, dropped from
+# everything else. Nothing else on the host is filtered.
+stork_agent_allowed_addresses: >-
+  {{ groups['unmanaged'] | default([]) | map('extract', hostvars) | selectattr('subnet', 'defined')
+  | selectattr('subnet', 'equalto', 'mini-nodes') | map(attribute='address') | list }}
+stork_agent_firewall_file: /etc/stork-agent-firewall.nft
+stork_agent_firewall_unit: stork-agent-firewall

@@ -346,7 +346,8 @@
 # (break_play), so every play after it would be skipped. Last, a Kea failure
 # ends the run and skips nothing else. Passive until a VLAN is listed in
 # kea_serve_vlans (group_vars). Keys: KEA_HA_PASSWORD, KEA_DDNS_TSIG (and
-# NETBOX_KEA_TOKEN when reservations are on).
+# NETBOX_KEA_TOKEN when reservations are on). The Stork agent follows Kea on
+# each host, in this play, so it inherits the standby-first order.
 - name: Configure Kea on the apartment resolver Pis
   hosts: dns_apartment_pis:!offline
   become: true
@@ -368,3 +369,8 @@
     # Its checks and the optional NetBox read come before any write, so a
     # failure leaves the running Kea on its last config.
     - role: kea
+    # The ISC Stork agent (issue #2556 section E): reads Kea's configs and
+    # unix control sockets, serves the Stork server in mini and exports Kea's
+    # statistics. After kea, so Kea is verified first; it never changes or
+    # restarts Kea. Off with stork_agent_enabled: false. No secrets.
+    - role: stork-agent
