@@ -20,7 +20,7 @@ vars:
   # Discovery: the discovery token and the read-only RouterOS password (both in
   # tf-at-home/prd, laptop only); optionally ROUTEROS_TLS_FINGERPRINT and
   # ROUTEROS_HOSTS from the caller's environment.
-  NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN ROUTEROS_NETBOX_RO --
+  NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN,ROUTEROS_NETBOX_RO --
   NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
   NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
   # What the netbox:* tasks run from ansible/netbox/ (which has no ansible.cfg)
