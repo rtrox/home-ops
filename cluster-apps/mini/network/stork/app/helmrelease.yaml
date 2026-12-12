@@ -39,7 +39,7 @@ spec:
               # TODO: the digest is a placeholder; set it to the first build's
               # digest (the workflow's run summary) before merging.
               repository: ghcr.io/rtrox/home-ops/stork-server
-              tag: 2.6.1@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              tag: 2.6.1@sha256:1e09adb644ff323911838328d4647a21f804edd5dabcc07354e08790210f0da4
             command:
               - cp
               - -R
