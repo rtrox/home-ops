@@ -5,21 +5,6 @@
 # (home-ops-ci-plan-readonly). CI's B2 apply key and the B2 keys the stack
 # hands on (KOPIA_OFFSITE_B2_KEY, TRUENAS_BACKUP_B2_KEY) are in b2_keys.tf.
 
-# Cloudflare: the real token for applies, the read-only CI token for plans.
-resource "doppler_secret" "truenas_token_ci_apply" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
-  name    = "CLOUDFLARE_TRUENAS_TOKEN"
-  value   = cloudflare_api_token.truenas.value
-}
-
-resource "doppler_secret" "truenas_token_ci" {
-  project = "tf-at-home"
-  config  = "ci"
-  name    = "CLOUDFLARE_TRUENAS_TOKEN"
-  value   = cloudflare_api_token.ci_readonly.value
-}
-
 # Doppler hosts-at-home/prd, which the stack writes TRUENAS_BACKUP_BUCKET to:
 # read-only for plans, read/write for applies. A known gap, accepted: that
 # config holds every host's secrets (the Proxmox API token among them), so
