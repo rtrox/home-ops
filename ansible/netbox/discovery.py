@@ -438,7 +438,6 @@ def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | 
         if found[2] in exclude:
             actions.append(Action("skip-excluded-vlan", "-", {}))
             continue
-        want = wanted_name(s.hostname, s.ip)
         orphan = None
         for cand in collision_names(s.hostname, s.ip):
             orphan = orphans.pop(cand.lower(), None)
