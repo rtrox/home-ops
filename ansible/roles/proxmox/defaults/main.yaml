@@ -12,6 +12,15 @@ proxmox_ssh_github_username: ""
 proxmox_static_hosts:
   - nas.rtrox.io
 
+# The host's resolvers (tasks/dns.yaml): exactly three IPv4 addresses, or []
+# to leave the host's DNS alone. Set in inventory/group_vars/proxmox.yaml.
+# Never dns-a1 (a VM on this host) or 1.1.1.1; the task refuses both.
+proxmox_dns_servers: []
+proxmox_dns_search: rtrox.io
+# Zone each resolver must answer an SOA for before the switch (when dig is on
+# the host).
+proxmox_dns_zone: rtrox.io
+
 # Hardening is a separate switch so a first bootstrap run (as root, with
 # -e proxmox_ssh_harden=false) can create the admin user and prove key login
 # works before password SSH is turned off.

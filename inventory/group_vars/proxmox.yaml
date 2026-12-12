@@ -2,3 +2,12 @@
 # The Proxmox admin account. Literal, not "{{ ansible_user }}": a bootstrap run
 # with -e ansible_user=root must not make root the admin.
 proxmox_admin_user: rtrox
+
+# The host resolves through the apartment's Pis: the keepalived VIP, then ns3
+# and ns4 on their own addresses. Not dns-a1: it is a VM on this host, so
+# resolving through it would be circular (at boot, before it is up). The
+# addresses come from the inventory (roles/proxmox/tasks/dns.yaml).
+proxmox_dns_servers:
+  - "{{ hostvars['ns3.rtrox.io'].keepalived_vip_address }}"
+  - "{{ hostvars['ns3.rtrox.io'].address }}"
+  - "{{ hostvars['ns4.rtrox.io'].address }}"
