@@ -263,6 +263,28 @@ class Discovery(unittest.TestCase):
         self.assertIn("skip-promoted-partial: kept-tag", out)
         self.assertEqual([w[1] for w in nb.writes], ["dcim/devices/5/"])  # only last-seen
 
+    def test_drafts_only_does_not_complete_an_active_device_with_the_draft_role(self):
+        # Promoted to active but still role discovered and tagged discovered: the
+        # cluster token can't write it, so nothing is completed or reused.
+        half = device(5, "kept-role", tags=["discovered"], status="active")
+        nb = Stub(devices=[half], macs=[mac_obj(M[0], dev=5, iface=70, oid=61)], prefixes=P,
+                  ifaces=[{"id": 70, "device": {"id": 5}, "primary_mac_address": None}])
+        rc, out = go_ex(nb, [sight(M[0], "172.20.1.5")], None, drafts_only=True)
+        self.assertIn("skip-promoted-partial=1", out)
+        self.assertEqual(nb.writes, [])
+        # Control: the full mode still completes it.
+        nb = Stub(devices=[half], macs=[mac_obj(M[0], dev=5, iface=70, oid=61)], prefixes=P,
+                  ifaces=[{"id": 70, "device": {"id": 5}, "primary_mac_address": None}])
+        go(nb, [sight(M[0], "172.20.1.5")])
+        self.assertTrue(nb.writes)
+
+    def test_drafts_only_does_not_reuse_an_active_orphan(self):
+        orphan = device(7, "host", tags=["discovered"], status="active")
+        nb = Stub(devices=[orphan], prefixes=P)
+        go_ex(nb, [sight(M[0], "172.20.1.5", "host")], None, drafts_only=True)
+        self.assertNotIn("dcim/devices/7/", [w[1] for w in nb.writes])
+        self.assertTrue([w for w in nb.writes if w[0] == "POST" and w[1] == "dcim/devices/"])
+
     def test_orphan_with_other_role_not_reused(self):
         orphan = device(5, "printer", tags=["discovered"], role="server")
         nb = Stub(devices=[orphan], prefixes=P)

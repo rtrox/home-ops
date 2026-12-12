@@ -90,7 +90,7 @@ repos:
         language: python
         additional_dependencies: ["pyyaml==6.0.4"]
         entry: python -m unittest discover -s ansible/netbox/tests
-        files: ^(ansible/netbox/.*\.(py|yaml)|ansible/roles/truenas/.*\.yaml|inventory/.*\.yaml)$
+        files: ^(ansible/netbox/.*\.(py|yaml)|cluster-apps/mini/network/netbox-discovery/app/discovery\.py|ansible/roles/truenas/.*\.yaml|inventory/.*\.yaml)$
         pass_filenames: false
       # Unit tests for the kea role's filters (reservations, guard, subnets).
       - id: test-kea-filters

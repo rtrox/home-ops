@@ -189,7 +189,8 @@ read the routers' DHCP leases and ARP table (RouterOS 7 REST, read-only user
 `netbox-ro`) and compare them with NetBox. Both print counts and device names,
 never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN`, `ROUTEROS_NETBOX_RO` and
 `ROUTEROS_TLS_FINGERPRINT` (the router certificate's SHA-256) in Doppler
-`tf-at-home/prd`, read by the tasks.
+`tf-at-home/prd`, read by the tasks; all three must exist there (the tasks stop
+if `ROUTEROS_TLS_FINGERPRINT` is missing, since `--only-secrets` requires it).
 
 - **Nightly run:** the CronJob `network/netbox-discovery` runs `discovery.py`
   (no `--check`, `DISCOVERY_SCOPE=drafts`) at 10:30 UTC (02:30 Pacific), with the

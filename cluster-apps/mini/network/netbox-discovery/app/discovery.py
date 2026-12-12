@@ -389,10 +389,14 @@ def build_plan(
         elif (ao.get("virtual_machine") or {}).get("id") in vms:
             owner = {"kind": "vm", "id": ao["virtual_machine"]["id"]}
         macs[norm_mac(m["mac_address"])] = owner
+    def writable_draft(obj: dict) -> bool:
+        """A draft this run may write to: in drafts-only mode it must also still be `planned`."""
+        return is_draft(obj) and (not drafts_only or is_planned_draft(obj))
+
     # Drafts a run died on before their MAC existed: reused by name, not duplicated.
     orphans = {
         d["name"].lower(): d for d in devices.values()
-        if is_draft(d) and d["id"] not in owners_with_mac
+        if writable_draft(d) and d["id"] not in owners_with_mac
     }
 
     actions: list[Action] = []
@@ -413,7 +417,7 @@ def build_plan(
             # A draft whose run died after the MAC: finish its IP and primary MAC.
             iface = ifaces.get(owner.get("iface"), {})
             if TAG_NEW in tag_slugs(obj) and owner.get("iface") and s.ip not in ip_objs:
-                promoted = not is_draft(obj)
+                promoted = not writable_draft(obj)
                 found = vlan_prefix_for(s.ip, data["prefixes"])
                 need_ip = owner["iface"] not in iface_with_ip and found is not None
                 need_mac = not iface.get("primary_mac_address") and iface

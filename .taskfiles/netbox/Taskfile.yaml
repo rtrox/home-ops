@@ -158,10 +158,16 @@ tasks:
     desc: "Plan NetBox discovery (RouterOS leases and ARP): counts and device names only, writes nothing (ROUTEROS_TLS_FINGERPRINT pins the routers certificate)"
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
+    preconditions:
+      - sh: doppler secrets get ROUTEROS_TLS_FINGERPRINT -p tf-at-home -c prd --plain >/dev/null 2>&1
+        msg: "ROUTEROS_TLS_FINGERPRINT must exist in Doppler tf-at-home/prd (the router certificate's SHA-256; --only-secrets fails without it)"
     cmd: "{{.NETBOX_DISCOVERY_DOPPLER_RUN}} python3 -I discovery.py --check {{.CLI_ARGS}}"
 
   discover:
     desc: "Draft devices (status planned, tag discovered) for hosts the routers see and NetBox does not know; stamps discovered_last_seen on known ones"
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
+    preconditions:
+      - sh: doppler secrets get ROUTEROS_TLS_FINGERPRINT -p tf-at-home -c prd --plain >/dev/null 2>&1
+        msg: "ROUTEROS_TLS_FINGERPRINT must exist in Doppler tf-at-home/prd (the router certificate's SHA-256; --only-secrets fails without it)"
     cmd: "{{.NETBOX_DISCOVERY_DOPPLER_RUN}} python3 -I discovery.py {{.CLI_ARGS}}"
