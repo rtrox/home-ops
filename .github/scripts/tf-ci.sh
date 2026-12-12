@@ -186,12 +186,12 @@ tf_excludes() {
 # public place; everything else in the plan is dropped. The one exception is
 # mini-services' clients, keyed by app names that are already public in this
 # repo, so an approver can see which client a delete is for; likewise the VM
-# names in proxmox's vms.tf (its VMs and their DNS records).
+# names in proxmox's vms.tf.
 tf_summary_headers() {
   sed -E \
-    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm|cloudflare_dns_record\.vm)\["([a-z0-9-]+)"\]/\1<\3>/g' \
+    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm)\["([a-z0-9-]+)"\]/\1<\3>/g' \
     -e 's/\[[^]]*\]/[…]/g' \
-    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm|cloudflare_dns_record\.vm)<([a-z0-9-]+)>/\1["\3"]/g' "$1" \
+    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm)<([a-z0-9-]+)>/\1["\3"]/g' "$1" \
     | grep -E '^  # [^ ]+ (will|must|has) ' || true
 }
 
