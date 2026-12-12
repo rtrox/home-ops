@@ -13,8 +13,8 @@
 # drift checks).
 #
 # ci holds the real token, not a read-only stand-in: the value is part of the
-# compose, so a different value in ci would show the app changing in every PR plan and in every drift check. That
-# exposes nothing new: the compose, token included, is in the truenas state,
+# compose, so a different value in ci would show the app changing in every PR
+# plan and in every drift check. That exposes nothing new: the compose, token included, is in the truenas state,
 # which CI's plan jobs decrypt, and the same permissions already sit in
 # hosts-at-home/prd (TRUENAS_CLOUDFLARE_TOKEN), which they read. A known gap,
 # accepted (truenas README, "In CI").

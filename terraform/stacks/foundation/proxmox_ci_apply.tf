@@ -7,6 +7,7 @@
 #   hosts-at-home/ci-apply, where Ansible writes the Proxmox API token CI's
 #   applies use. Named as .github/workflows/terraform-apply.yaml's header and
 #   tf_read_credentials expect.
+
 # Read-only: the apply job only reads the Proxmox API token. A new token is
 # created before the old one is revoked.
 resource "doppler_service_token" "hosts_apply_read" {
