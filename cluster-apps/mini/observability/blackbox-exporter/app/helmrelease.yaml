@@ -99,7 +99,11 @@ spec:
               fail_if_none_matches_regexp:
                 - ".*\tIN\tSOA\t.*"
         # One of the apartment's reverse zones (issue #2556), standing in for all
-        # four: they come from the same primary in the same transfers.
+        # four: they come from the same primary in the same transfers. Known gap:
+        # a zone that is missing from one secondary's config is not seen by this
+        # probe; `task inventory:check` compares the static zone lists in
+        # cluster-apps with the zones derived from sites.yaml, so a new VLAN's
+        # zone can't be left out of them unnoticed.
         dns_soa_reverse_apartment:
           prober: dns
           timeout: 5s
@@ -120,9 +124,14 @@ spec:
     prometheusRule:
       enabled: true
       rules:
+        # Not the reverse-zone probes (jobs ending in -reverse): the same hosts
+        # are probed for rtrox.io, whose failures page already, and a reverse
+        # zone lagging or missing on a secondary warns through
+        # KnotSecondaryReverseSerialLag. One outage should not page twice, and
+        # dns-a1 covers a loss of mini's secondary for the apartment.
         - alert: BlackboxProbeFailed
           expr: |-
-            probe_success == 0
+            probe_success{job!~"probe/observability/dns-knot-.*-reverse"} == 0
           for: 15m
           labels:
             severity: critical
