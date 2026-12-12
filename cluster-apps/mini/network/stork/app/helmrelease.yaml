@@ -84,6 +84,9 @@ spec:
           # UPDATE trigger with pgcrypto's crypt(.., gen_salt('bf')), so the
           # plain value is written; the flag is system_user.change_password
           # (60_user_change_password); local users have auth_method 'internal'.
+          # The table is always written public."system_user": unquoted,
+          # system_user is Postgres 16+'s SYSTEM_USER function (one text row),
+          # so `FROM system_user AS u` has no u.id.
           # The password goes in through \getenv (never on argv) and is sent as
           # a bind parameter (\bind :var, unquoted: :'var' would send the
           # quotes as part of the value), not in the SQL text, so neither a
@@ -124,20 +127,20 @@ spec:
                 BEGIN;
                 UPDATE system_user_password AS p
                    SET password_hash = $1::text
-                  FROM system_user AS u
+                  FROM public."system_user" AS u
                  WHERE u.id = p.id
                    AND u.auth_method = 'internal'
                    AND u.login = 'admin'
                    AND p.password_hash IS DISTINCT FROM crypt($1::text, p.password_hash)
                 \bind :admin_password \g
-                UPDATE system_user
+                UPDATE public."system_user"
                    SET change_password = false
                  WHERE auth_method = 'internal'
                    AND login = 'admin'
                    AND change_password;
                 \o
                 SELECT count(*)
-                  FROM system_user AS u
+                  FROM public."system_user" AS u
                   JOIN system_user_password AS p ON p.id = u.id
                  WHERE u.auth_method = 'internal'
                    AND u.login = 'admin'
