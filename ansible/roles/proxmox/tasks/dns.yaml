@@ -20,7 +20,7 @@
         proxmox_dns_forbidden: "{{ [hostvars['dns-a1.rtrox.io'].address, '1.1.1.1'] }}"
 
     - name: Read the node name
-      command: hostname
+      command: hostname -s
       register: proxmox_dns_node
       changed_when: false
       check_mode: false # read-only
@@ -39,6 +39,16 @@
       vars:
         have: "{{ proxmox_dns_current.stdout | from_json }}"
 
+    # Fail closed: the SOA check must run before any change, so install dig
+    # (reports "changed" in check mode without installing).
+    - name: Install dig
+      apt:
+        name: bind9-dnsutils
+        state: present
+      when:
+        - proxmox_dns_differs | bool
+        - not proxmox_dns_skip_soa_check
+
     - name: Check whether dig is on the host
       command: sh -c 'command -v dig'
       register: proxmox_dns_dig
@@ -46,17 +56,29 @@
       failed_when: false
       check_mode: false # read-only
 
-    # Skipped (not installed) when dig is missing: this role installs nothing.
+    # dig exits non-zero and prints its error to stdout when a server doesn't
+    # answer, so require rc 0 and an SOA line (mname rname serial ...).
+    # Only skipped in check mode when dig is not installed yet.
     - name: Every resolver answers the internal zone's SOA
       command: "dig +short +time=2 +tries=1 SOA {{ proxmox_dns_zone }} @{{ item }}"
       loop: "{{ proxmox_dns_servers }}"
       register: proxmox_dns_soa
       changed_when: false
       check_mode: false # read-only
-      failed_when: proxmox_dns_soa.stdout | default('') | trim | length == 0
+      failed_when: >-
+        proxmox_dns_soa.rc != 0 or
+        (proxmox_dns_soa.stdout | trim) is not regex('^\S+\.\s+\S+\.\s+\d+')
       when:
         - proxmox_dns_differs | bool
-        - proxmox_dns_dig.rc == 0
+        - not proxmox_dns_skip_soa_check
+        - proxmox_dns_dig.rc == 0 or not ansible_check_mode
+
+    - name: Show the resolvers a real run would set
+      debug:
+        msg: "would set resolvers to {{ proxmox_dns_servers | join(', ') }}, search {{ proxmox_dns_search }}"
+      when:
+        - proxmox_dns_differs | bool
+        - ansible_check_mode
 
     - name: Set the DNS resolvers
       command:
