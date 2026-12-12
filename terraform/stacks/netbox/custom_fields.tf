@@ -48,3 +48,27 @@ resource "netbox_custom_field" "facts" {
   object_types = each.value.object_types
   group_name   = "Ansible facts"
 }
+
+# What the discovery tool (ansible/netbox/discovery.py) stamps each time it
+# sees a device on the network. Interfaces aren't stamped: the device carries it.
+resource "netbox_custom_field" "discovered_last_seen" {
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  name         = "discovered_last_seen"
+  type         = "datetime"
+  label        = "Discovered last seen"
+  description  = "When discovery last saw this device on the network (router leases or ARP)"
+  object_types = ["dcim.device", "virtualization.virtualmachine"]
+  group_name   = "Discovery"
+}
+
+# Drafts need a role (NetBox requires one on every device). The owner replaces
+# it on promotion. The `generic` manufacturer and device type a draft gets
+# already exist (seeded by `task netbox:sync`), so they are not managed here.
+resource "netbox_device_role" "discovered" {
+  name      = "discovered"
+  slug      = "discovered"
+  color_hex = "00bcd4"
+}

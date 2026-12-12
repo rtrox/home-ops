@@ -19,6 +19,10 @@ locals {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
       write_enabled = false
     }
+    netbox-discovery = {
+      description   = "task netbox:discover: creates draft devices for unknown hosts and stamps last-seen (never deletes)"
+      write_enabled = true
+    }
     ansible-inventory = {
       description   = "Ansible's inventory (netbox.netbox.nb_inventory): reads hosts, roles, IPs and config contexts (read only)"
       write_enabled = false
@@ -94,6 +98,35 @@ locals {
         assigned_object_type__app_label = "dcim"
         assigned_object_type__model     = "interface"
       })
+    }
+    netbox-discovery-view = {
+      writer  = "netbox-discovery"
+      actions = ["view"]
+      types   = local.inventory_read_types
+    }
+    # Drafts: a device, its interface, its IP and its MAC. The MAC add is
+    # constrained to dcim interfaces, as for the fact play (VM MACs are
+    # Terraform's).
+    netbox-discovery-add = {
+      writer  = "netbox-discovery"
+      actions = ["add"]
+      types   = ["dcim.device", "dcim.interface", "ipam.ipaddress"]
+    }
+    netbox-discovery-add-mac = {
+      writer  = "netbox-discovery"
+      actions = ["add"]
+      types   = ["dcim.macaddress"]
+      constraints = jsonencode({
+        assigned_object_type__app_label = "dcim"
+        assigned_object_type__model     = "interface"
+      })
+    }
+    # Change: the interface's primary MAC on a new draft, and the last-seen
+    # stamp on a known device or VM. No delete anywhere, and no change on ipam.
+    netbox-discovery-change = {
+      writer  = "netbox-discovery"
+      actions = ["change"]
+      types   = ["dcim.device", "dcim.interface", "virtualization.virtualmachine"]
     }
     ci-read-view = {
       writer  = "ci-read"
@@ -210,6 +243,14 @@ resource "doppler_secret" "read_token" {
   config  = "ci"
   name    = "NETBOX_READ_TOKEN"
   value   = local.token_value["ci-read"]
+}
+
+# In tf-at-home/prd, laptop only, like facts_token: it can create devices.
+resource "doppler_secret" "discovery_token" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_DISCOVERY_TOKEN"
+  value   = local.token_value["netbox-discovery"]
 }
 
 resource "doppler_secret" "kea_token" {
