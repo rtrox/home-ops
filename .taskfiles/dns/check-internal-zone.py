@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["dnspython>=2.7"]
+# dependencies = ["dnspython>=2.7", "pyyaml>=6"]
 # ///
 """Completeness gate for the internal rtrox.io zone (migration phase 5).
 
@@ -15,6 +15,18 @@ can't answer is a FAIL, and a lookup that errors or times out is a FAIL too.
 Read-only: GETs the Cloudflare API with the read-only CI token (Doppler
 tf-at-home/ci, key CLOUDFLARE_DNS_TOKEN) and sends unsigned queries to Knot.
 Prints names and types only, never record values or the token.
+
+--inventory is a second, separate check (no Cloudflare token): since the public
+cleanup (#2531) the public zone holds no private names, so the comparison above
+no longer covers them. It builds the names the Terraform stacks write into Knot
+from inventory/hosts.yaml and sites.yaml and requires every server to answer each
+name with exactly that address set: the hosts' dns_name A records and
+knot-primary (dns stack), the apex (envoy-external's address), the NAS service
+names (kopia, s3, garage-admin, metrics .nas, all at nas.rtrox.io's app_address;
+truenas stack) and mini (the three control-plane nodes; clusters/mini stack).
+Keep the lists in this function in step with those stacks' internal_*.tf files.
+Names a stack builds from outside the inventory (ztnet, the mail records,
+Kubernetes route hostnames) are not covered.
 
 Servers: every --server host:port (repeatable) must answer authoritatively (aa)
 and agree on the SOA serial with each other and with the primary
@@ -43,6 +55,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import yaml
+
 import dns.flags
 import dns.message
 import dns.query
@@ -50,6 +64,7 @@ import dns.rcode
 import dns.rdatatype
 
 ZONE = "rtrox.io"
+REPO = __import__("pathlib").Path(__file__).resolve().parents[2]
 TOKEN_PROJECT, TOKEN_CONFIG, TOKEN_KEY = "tf-at-home", "ci", "CLOUDFLARE_DNS_TOKEN"
 
 # Default secondaries (addresses from inventory/hosts.yaml): dns-a1, ns1, ns2,
@@ -279,8 +294,59 @@ def check_record(server, name, rtype, recs):
     return "PASS", "; ".join(notes)
 
 
+def expected_names():
+    """{name: set(addresses)} the Terraform stacks write into Knot, from the
+    inventory. Mirrors dns/internal_zone.tf, truenas/internal_records.tf and
+    clusters/mini/internal_records.tf."""
+    hosts_doc = yaml.safe_load((REPO / "inventory/hosts.yaml").read_text())
+    sites_doc = yaml.safe_load((REPO / "inventory/sites.yaml").read_text())
+    hosts = {}
+    for group in hosts_doc["all"]["children"].values():
+        hosts.update(group.get("hosts") or {})
+    want = {}
+    # dns stack: every host with an rtrox.io dns_name and an address, plus
+    # knot-primary (no dns_name; looked up by its inventory name).
+    for h in hosts.values():
+        h = h or {}
+        n = h.get("dns_name")
+        if n and n.endswith("." + ZONE) and h.get("address"):
+            want.setdefault(n, set()).add(h["address"])
+    want.setdefault(f"knot-primary.{ZONE}", set()).add(hosts[f"knot-primary.{ZONE}"]["address"])
+    # dns stack: the apex A record at envoy-external.
+    pools = sites_doc["sites"]["apartment"]["loadbalancer_pools"]
+    want[ZONE] = {pools["mini"]["reserved"]["envoy-external"]["address"]}
+    # truenas stack: the NAS's service names, at nas.rtrox.io's app_address.
+    app = hosts[f"nas.{ZONE}"]["app_address"]
+    for n in ("kopia", "s3", "garage-admin", "metrics"):
+        want[f"{n}.nas.{ZONE}"] = {app}
+    # clusters/mini stack: mini.rtrox.io, one A per control-plane node.
+    want[f"mini.{ZONE}"] = {hosts[f"node0{i}.mini.{ZONE}"]["address"] for i in (1, 2, 3)}
+    return want
+
+
+def check_inventory(servers, label, emit):
+    want = expected_names()
+    for name, addrs in sorted(want.items()):
+        worst, notes = "PASS", []
+        for sv in servers:
+            st, _, ans = query(sv, name, "A")
+            have = {r for _, t, r in ans if t == "A"}
+            if st != "NOERROR":
+                level, note = "FAIL", f"A lookup {st}"
+            elif have != addrs:
+                level, note = "FAIL", f"{len(addrs - have)} address(es) missing, {len(have - addrs)} unexpected"
+            else:
+                continue
+            worst = level
+            notes.append(note if len(servers) == 1 else f"{label(sv)}: {note}")
+        emit(worst, name, "A", "; ".join(dict.fromkeys(notes)))
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--inventory", action="store_true",
+                    help="check the names the Terraform stacks write from the inventory "
+                    "(exact addresses) instead of the public Cloudflare zone")
     ap.add_argument("--server", action="append", metavar="HOST[:PORT]",
                     help="repeatable; replaces the defaults")
     a = ap.parse_args()
@@ -310,6 +376,14 @@ def main():
     if len(set(serials.values())) > 1:
         for k in serials:
             emit("FAIL", k, "SOA", "serial differs between servers")
+
+    if a.inventory:
+        check_inventory(servers, label, emit)
+        print(
+            "summary: " + " ".join(f"{k}={v}" for k, v in counts.items())
+            + f" (servers {', '.join(label(s) for s in servers)})"
+        )
+        sys.exit(1 if counts["FAIL"] else 0)
 
     tok = subprocess.run(
         ["doppler", "secrets", "get", TOKEN_KEY, "-p", TOKEN_PROJECT,
