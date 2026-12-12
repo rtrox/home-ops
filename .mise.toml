@@ -15,6 +15,12 @@ _.python.venv = { path = "{{config_root}}/.venv", create = true }
 "github:home-operations/flate" = ["0.8.0"]
 "pipx:ansible-core" = ["latest"]
 "pipx:pre-commit" = ["latest"]
+# Linters, so reviewers and implementers can run them locally with
+# `mise exec -- yamllint -c .github/lint/.yamllint.yaml <paths>` and
+# `mise exec -- ansible-lint` (pre-commit and CI run their own yamllint).
+# Pinned: Renovate's mise manager bumps them.
+"pipx:yamllint" = ["1.38.0"]
+"pipx:ansible-lint" = ["26.11.1"]
 # Terraform (migration phase 1). Pinned: Renovate's mise manager bumps them.
 "aqua:opentofu/opentofu" = ["1.13.11"]
 "aqua:terramate-io/terramate" = ["0.17.4"]
