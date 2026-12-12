@@ -23,20 +23,29 @@ def device(i, name, tags=(), cf=True):
             "custom_fields": {d.CF: None} if cf else {}}
 
 
-def mac_obj(mac, dev=None, vm=None):
-    ao = {"device": {"id": dev}} if dev else {"virtual_machine": {"id": vm}}
-    return {"mac_address": mac.lower(), "assigned_object": ao}
+def mac_obj(mac, dev=None, vm=None, iface=50, oid=60):
+    ao = {"id": iface, "device": {"id": dev}} if dev else {"id": iface, "virtual_machine": {"id": vm}}
+    return {"id": oid, "mac_address": mac.lower(), "assigned_object": ao}
 
 
-def prefix(cidr, site, vrf=None):
-    return {"prefix": cidr, "_site": {"id": site}, "vrf": vrf}
+def prefix(cidr, site, vlan=None, vrf=None):
+    """A prefix as NetBox 4.7 returns it: scope_type/scope_id (no `_site`), a nested vlan."""
+    return {"prefix": cidr, "scope_type": "dcim.site", "scope_id": site,
+            "vlan": {"id": 1, "name": vlan} if vlan else None, "vrf": vrf}
+
+
+def ip_obj(addr, dev=None, iface=50):
+    o = {"address": addr, "assigned_object_type": "dcim.interface", "assigned_object_id": iface}
+    o["assigned_object"] = {"id": iface, "device": {"id": dev}} if dev else None
+    return o
 
 
 class Stub:
-    def __init__(self, devices=(), vms=(), macs=(), ips=(), prefixes=()):
+    def __init__(self, devices=(), vms=(), macs=(), ips=(), prefixes=(), ifaces=()):
         self.data = {
             "dcim/devices/": list(devices), "virtualization/virtual-machines/": list(vms),
-            "dcim/mac-addresses/": list(macs), "ipam/ip-addresses/": [{"address": a} for a in ips],
+            "dcim/mac-addresses/": list(macs), "ipam/ip-addresses/": [ip_obj(a) if isinstance(a, str) else a for a in ips],
+            "dcim/interfaces/": list(ifaces),
             "ipam/prefixes/": list(prefixes),
             "dcim/device-roles/": [{"id": 7}], "dcim/device-types/": [{"id": 8}], "extras/tags/": [{"id": 9}],
         }
@@ -71,13 +80,19 @@ def sight(mac, ip, host=""):
 
 
 def go(nb, rows, check=False):
+    return go_ex(nb, rows, None, check)
+
+
+def go_ex(nb, rows, exclude, check=False):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        rc = d.run([Src(rows)], nb, check, NOW)
+        rc = d.run([Src(rows)], nb, check, NOW, exclude)
     return rc, out.getvalue()
 
 
-P = [prefix("172.20.0.0/14", 1), prefix("172.20.1.0/24", 2)]
+# The live shape: a container (no VLAN) over a VLAN /16 with role /24s inside, and a guest /16.
+P = [prefix("172.16.0.0/14", 4), prefix("172.20.0.0/14", 2), prefix("172.20.0.0/16", 2, "trusted"),
+     prefix("172.20.1.0/24", 2, "trusted"), prefix("172.23.0.0/16", 2, "guest")]
 
 
 class Discovery(unittest.TestCase):
@@ -94,10 +109,10 @@ class Discovery(unittest.TestCase):
         self.assertEqual(dev[2]["tags"], [{"slug": "discovered"}])
         self.assertEqual(dev[2]["custom_fields"], {d.CF: NOW})
         paths = [w[1] for w in nb.writes]
-        self.assertEqual(paths, ["dcim/devices/", "dcim/interfaces/", "ipam/ip-addresses/",
-                                 "dcim/mac-addresses/", "dcim/interfaces/102/"])
-        self.assertEqual(nb.writes[2][2]["address"], "172.20.1.5/24")
-        self.assertEqual(nb.writes[4][2], {"primary_mac_address": 104})
+        self.assertEqual(paths, ["dcim/devices/", "dcim/interfaces/", "dcim/mac-addresses/",
+                                 "dcim/interfaces/102/", "ipam/ip-addresses/"])
+        self.assertEqual(nb.writes[4][2]["address"], "172.20.1.5/16")  # the VLAN /16, not the role /24
+        self.assertEqual(nb.writes[3][2], {"primary_mac_address": 103})
         self.assertIn("create=1", out)
         self.assertIn("My-Laptop_01", out)
 
@@ -134,6 +149,7 @@ class Discovery(unittest.TestCase):
         go(nb, [sight(M[0], "172.20.1.5")])
         ip = [w for w in nb.writes if w[1] == "ipam/ip-addresses/"][0][2]
         self.assertEqual((ip["assigned_object_type"], ip["assigned_object_id"]), ("dcim.interface", 102))
+        self.assertEqual(ip["address"], "172.20.1.5/16")
         for w in nb.writes:
             self.assertNotIn("primary_ip4", w[2])
             self.assertNotIn("primary_ip", w[2])
@@ -164,10 +180,71 @@ class Discovery(unittest.TestCase):
         self.assertIn("skip-unknown-prefix=1", out)
 
     def test_known_ip_skipped(self):
-        nb = Stub(ips=["172.20.1.5/24"], prefixes=P)
+        nb = Stub(ips=["172.20.1.5/16"], prefixes=P)
         rc, out = go(nb, [sight(M[0], "172.20.1.5")])
         self.assertEqual(nb.writes, [])
         self.assertIn("skip-ip-known=1", out)
+
+    def test_container_only_is_unknown(self):
+        nb = Stub(prefixes=P)
+        rc, out = go(nb, [sight(M[0], "172.21.9.9"), sight(M[1], "172.16.3.3")])
+        self.assertEqual(nb.writes, [])
+        self.assertIn("skip-unknown-prefix=2", out)
+
+    def test_guest_vlan_excluded_by_default(self):
+        nb = Stub(devices=[device(1, "o")], prefixes=P)
+        rc, out = go(nb, [sight(M[0], "172.23.4.4", "phone")])
+        self.assertEqual(nb.writes, [])
+        self.assertIn("skip-excluded-vlan=1", out)
+        rc, out = go_ex(nb, [sight(M[0], "172.23.4.4", "phone")], set())
+        self.assertEqual(nb.writes[0][2]["name"], "phone")
+
+    def test_locally_administered_mac_kept(self):
+        nb = Stub(prefixes=P)
+        go(nb, [sight("0A:00:00:00:00:01", "172.20.1.5", "phone")])
+        self.assertEqual(nb.writes[0][2]["name"], "phone")
+
+    def test_resume_orphan_draft(self):
+        orphan = device(5, "printer", tags=["discovered"])
+        nb = Stub(devices=[orphan], prefixes=P, ifaces=[{"id": 70, "device": {"id": 5}}])
+        go(nb, [sight(M[0], "172.20.1.5", "printer")])
+        paths = [w[1] for w in nb.writes]
+        self.assertNotIn("dcim/devices/", paths)  # not duplicated
+        self.assertNotIn("dcim/interfaces/", paths)  # existing interface reused
+        self.assertEqual(nb.writes[0][1], "dcim/mac-addresses/")
+        self.assertEqual(nb.writes[0][2]["assigned_object_id"], 70)
+        self.assertEqual(nb.writes[-1][1], "dcim/devices/5/")
+
+    def test_resume_draft_with_mac_but_no_ip(self):
+        draft = device(5, "disc-x", tags=["discovered"])
+        nb = Stub(devices=[draft], macs=[mac_obj(M[0], dev=5, iface=70, oid=61)], prefixes=P,
+                  ifaces=[{"id": 70, "device": {"id": 5}, "primary_mac_address": None}])
+        go(nb, [sight(M[0], "172.20.1.5")])
+        w = [(x[0], x[1]) for x in nb.writes]
+        self.assertIn(("PATCH", "dcim/interfaces/70/"), w)
+        self.assertEqual([x[2] for x in nb.writes if x[1] == "dcim/interfaces/70/"], [{"primary_mac_address": 61}])
+        self.assertEqual([x[2]["assigned_object_id"] for x in nb.writes if x[1] == "ipam/ip-addresses/"], [70])
+        self.assertNotIn("dcim/mac-addresses/", [x[1] for x in nb.writes])
+
+    def test_stale_draft_ip_reported_not_changed(self):
+        draft = device(5, "old", tags=["discovered"])
+        nb = Stub(devices=[draft], ips=[ip_obj("172.20.1.5/16", dev=5)], prefixes=P)
+        rc, out = go(nb, [sight(M[0], "172.20.1.5", "new")])
+        self.assertEqual(nb.writes, [])
+        self.assertIn("stale-draft-ip=1", out)
+        self.assertIn("stale-draft-ip: old", out)
+
+    def test_ip_on_real_device_is_just_known(self):
+        real = device(5, "real")
+        nb = Stub(devices=[real], ips=[ip_obj("172.20.1.5/16", dev=5)], prefixes=P)
+        rc, out = go(nb, [sight(M[0], "172.20.1.5")])
+        self.assertIn("skip-ip-known=1", out)
+
+    def test_check_looks_up_ids(self):
+        nb = Stub(prefixes=P)
+        nb.data["extras/tags/"] = []
+        with self.assertRaises(SystemExit):
+            go(nb, [sight(M[0], "172.20.1.5")], check=True)
 
     def test_check_writes_nothing(self):
         nb = Stub(devices=[device(1, "nas")], macs=[mac_obj(M[0], dev=1)], prefixes=P)

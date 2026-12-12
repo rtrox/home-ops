@@ -2,21 +2,27 @@
 """NetBox discovery, phase A (issue #2573): draft devices for hosts the network
 sees but NetBox doesn't know.
 
-Usage: discovery.py [--check] [--router HOST ...]
+Usage: discovery.py [--check] [--router HOST ...] [--exclude-vlan NAME ...]
 
 Sources: RouterOS DHCP leases and ARP (read-only REST); Kea leases later (stub).
 For each sighting (MAC + IPv4):
 
-  * the MAC is already on any device or VM interface in NetBox: only the
-    custom field `discovered_last_seen` of that device or VM is updated
-    (never on one tagged `discovery-ignore`: skipped);
+  * the MAC is already on a device interface in NetBox: only the device's
+    custom field `discovered_last_seen` is updated (never on one tagged
+    `discovery-ignore`: skipped); on a VM interface it is skipped (VMs are
+    Terraform's);
   * the MAC is unknown but the IP is already in NetBox: skipped (probably a
-    seeded device with no MAC yet: `task netbox:import-macs` fills it);
-  * both unknown and the IP is inside a prefix NetBox knows: a draft device is
+    seeded device with no MAC yet: `task netbox:import-macs` fills it); if only
+    a `discovered` draft holds it, reported as `stale-draft-ip` (never changed);
+  * both unknown: the IP's VLAN-level prefix (the least specific prefix that has
+    a VLAN, so never a `container`) gives the site and the mask; no such prefix,
+    or its VLAN is excluded (default `guest`): skipped. Otherwise a draft is
     created: status `planned`, tag `discovered`, role `discovered`, type
-    `generic`, the site of the most specific prefix, one interface with the MAC
-    and the IP, named after the DHCP hostname (or `disc-<ip>`);
-  * anything else is skipped.
+    `generic`, one interface with the MAC and the IP, named after the DHCP
+    hostname (or `disc-<ip>`). Made in the order device, interface, MAC, IP, so
+    an interrupted run is resumed by the next (an orphan draft is reused by
+    name, a draft with a MAC is completed). Locally administered (private) MACs
+    are kept: phones use one per network.
 
 Promotion is the owner's edit in place; nothing here changes name, role,
 status, site, type or tags afterwards, and nothing is ever deleted. One writer
@@ -253,12 +259,19 @@ class NetBox:
 
 @dataclass
 class Action:
-    kind: str  # create | update-last-seen | skip-ignored | skip-unknown-prefix | skip-ip-known | skip-no-owner | skip-vm
-    name: str  # device or VM name (the new name for a create); printable
+    kind: str
+    name: str  # device name (the new name for a create); printable
     detail: dict
 
 
-KINDS = ("create", "update-last-seen", "skip-ignored", "skip-unknown-prefix", "skip-ip-known", "skip-no-owner", "skip-vm")
+# create: a new draft (or the missing pieces of a half-made one, "resume");
+# stale-draft-ip: a pool address reused while a draft still holds it (reported, never changed).
+KINDS = (
+    "create", "update-last-seen", "skip-ignored", "skip-unknown-prefix", "skip-excluded-vlan",
+    "skip-ip-known", "skip-no-owner", "skip-vm", "stale-draft-ip",
+)
+NAMED_KINDS = ("create", "update-last-seen", "skip-ignored", "stale-draft-ip")
+DEFAULT_EXCLUDE_VLANS = "guest"
 
 
 def sanitize_name(hostname: str) -> str:
@@ -275,6 +288,10 @@ def disc_name(ip: str) -> str:
     return "disc-" + ip.replace(".", "-")
 
 
+def wanted_name(hostname: str, ip: str) -> str:
+    return sanitize_name(hostname) or disc_name(ip)
+
+
 def choose_name(hostname: str, ip: str, taken: set[str]) -> str:
     """`taken` holds lower-cased names (existing devices and this run's creates)."""
     base = sanitize_name(hostname)
@@ -288,28 +305,33 @@ def choose_name(hostname: str, ip: str, taken: set[str]) -> str:
 
 
 def prefix_site(p: dict):
-    """(site id, prefix length) of a prefix, or None if it has no site."""
-    site = (p.get("_site") or {}).get("id") if isinstance(p.get("_site"), dict) else None
-    if site is None and p.get("scope_type") == "dcim.site":
-        site = p.get("scope_id")
-    if site is None and isinstance(p.get("site"), dict):  # NetBox before 4.2
-        site = p["site"].get("id")
-    return site
+    """The site id of a prefix: NetBox 4.2+ gives `scope_type`/`scope_id` (and
+    `_site` on some versions); before 4.2 `site`. None if the scope isn't a site."""
+    if isinstance(p.get("_site"), dict) and p["_site"].get("id") is not None:
+        return p["_site"]["id"]
+    if p.get("scope_type") == "dcim.site":
+        return p.get("scope_id")
+    if isinstance(p.get("site"), dict):
+        return p["site"].get("id")
+    return None
 
 
-def site_for(ip: str, prefixes: list[dict]):
-    """(site id, prefix length) of the most specific global-table prefix with a site that holds `ip`."""
+def vlan_prefix_for(ip: str, prefixes: list[dict]):
+    """(site id, prefix length, VLAN name) from the VLAN-level prefix of `ip`:
+    the least specific global-table prefix holding it that has a VLAN (the live
+    NetBox has role /24s and /23s inside each VLAN /16, and `container`
+    prefixes, which have no VLAN, above them). None if there is none."""
     addr = ipaddress.ip_address(ip)
     best = None
     for p in prefixes:
-        if p.get("vrf") or ":" in p["prefix"]:
+        if p.get("vrf") or ":" in p["prefix"] or not p.get("vlan"):
             continue
         net = ipaddress.ip_network(p["prefix"], strict=False)
         site = prefix_site(p)
         if site is None or addr not in net:
             continue
-        if best is None or net.prefixlen > best[1]:
-            best = (site, net.prefixlen)
+        if best is None or net.prefixlen < best[1]:
+            best = (site, net.prefixlen, str((p["vlan"] or {}).get("name") or "").lower())
     return best
 
 
@@ -317,53 +339,106 @@ def tag_slugs(obj: dict) -> set[str]:
     return {t.get("slug") for t in obj.get("tags") or []}
 
 
-def build_plan(sightings: list[Sighting], data: dict) -> list[Action]:
+def build_plan(sightings: list[Sighting], data: dict, exclude_vlans: set[str] | None = None) -> list[Action]:
     """The actions for these sightings against what NetBox holds. Pure."""
+    exclude = {v.lower() for v in (exclude_vlans if exclude_vlans is not None else {DEFAULT_EXCLUDE_VLANS})}
     devices = {d["id"]: d for d in data["devices"]}
     vms = {v["id"]: v for v in data["vms"]}
     taken = {d["name"].lower() for d in devices.values()} | {v["name"].lower() for v in vms.values()}
-    ips = {i["address"].split("/")[0] for i in data["ips"]}
-    macs: dict[str, tuple[str, int] | None] = {}
+    ip_objs: dict[str, list[dict]] = {}
+    for i in data["ips"]:
+        ip_objs.setdefault(i["address"].split("/")[0], []).append(i)
+    ifaces = {i["id"]: i for i in data.get("interfaces", [])}
+    iface_with_ip = {
+        (i.get("assigned_object_id")) for i in data["ips"] if i.get("assigned_object_type") == "dcim.interface"
+    }
+    macs: dict[str, dict | None] = {}
+    owners_with_mac: set[int] = set()
     for m in data["macs"]:
         ao = m.get("assigned_object") or {}
         owner = None
         if (ao.get("device") or {}).get("id") in devices:
-            owner = ("device", ao["device"]["id"])
+            owner = {"kind": "device", "id": ao["device"]["id"], "iface": ao.get("id"), "mac_id": m.get("id")}
+            owners_with_mac.add(owner["id"])
         elif (ao.get("virtual_machine") or {}).get("id") in vms:
-            owner = ("vm", ao["virtual_machine"]["id"])
+            owner = {"kind": "vm", "id": ao["virtual_machine"]["id"]}
         macs[norm_mac(m["mac_address"])] = owner
+    # Drafts a run died on before their MAC existed: reused by name, not duplicated.
+    orphans = {
+        d["name"].lower(): d for d in devices.values()
+        if TAG_NEW in tag_slugs(d) and d["id"] not in owners_with_mac
+    }
+    seen_macs = {s.mac for s in sightings}
 
     actions: list[Action] = []
-    stamped: set[tuple[str, int]] = set()
+    stamped: set[int] = set()
     for s in sightings:
         if s.mac in macs:
             owner = macs[s.mac]
             if owner is None:
                 actions.append(Action("skip-no-owner", "-", {}))
                 continue
-            if owner[0] == "vm":  # VMs are Terraform's and the fact play's: not stamped
-                actions.append(Action("skip-vm", vms[owner[1]]["name"], {}))
+            if owner["kind"] == "vm":  # VMs are Terraform's and the fact play's: not stamped
+                actions.append(Action("skip-vm", vms[owner["id"]]["name"], {}))
                 continue
-            obj = devices[owner[1]]
+            obj = devices[owner["id"]]
             if TAG_IGNORE in tag_slugs(obj):
                 actions.append(Action("skip-ignored", obj["name"], {}))
-            elif owner not in stamped and CF in (obj.get("custom_fields") or {}):
-                stamped.add(owner)
-                actions.append(Action("update-last-seen", obj["name"], {"owner": owner}))
+                continue
+            # A draft whose run died after the MAC: finish its IP and primary MAC.
+            iface = ifaces.get(owner.get("iface"), {})
+            if TAG_NEW in tag_slugs(obj) and owner.get("iface") and s.ip not in ip_objs:
+                found = vlan_prefix_for(s.ip, data["prefixes"])
+                need_ip = owner["iface"] not in iface_with_ip and found is not None
+                need_mac = not iface.get("primary_mac_address") and iface
+                if need_ip or need_mac:
+                    actions.append(Action("create", obj["name"], {
+                        "device": obj["id"], "iface": owner["iface"], "mac": s.mac, "new_mac": False,
+                        "mac_id": owner["mac_id"], "ip": s.ip if need_ip else None,
+                        "plen": found[1] if found else None, "set_primary": bool(need_mac), "stamp": False,
+                    }))
+            if owner["id"] not in stamped and CF in (obj.get("custom_fields") or {}):
+                stamped.add(owner["id"])
+                actions.append(Action("update-last-seen", obj["name"], {"owner": owner["id"]}))
             continue
-        if s.ip in ips:
-            actions.append(Action("skip-ip-known", "-", {}))
+        if s.ip in ip_objs:
+            # Known only on a draft whose MAC is not among this run's sightings: a
+            # reused pool address. Reported, never changed.
+            holders = []
+            for i in ip_objs[s.ip]:
+                dev = ((i.get("assigned_object") or {}).get("device") or {}).get("id")
+                if dev in devices and TAG_NEW in tag_slugs(devices[dev]):
+                    holders.append(devices[dev]["name"])
+            if holders and len(holders) == len(ip_objs[s.ip]):
+                actions.append(Action("stale-draft-ip", holders[0], {}))
+            else:
+                actions.append(Action("skip-ip-known", "-", {}))
             continue
-        found = site_for(s.ip, data["prefixes"])
+        found = vlan_prefix_for(s.ip, data["prefixes"])
         if found is None:
             actions.append(Action("skip-unknown-prefix", "-", {}))
             continue
-        name = choose_name(s.hostname, s.ip, taken)
-        taken.add(name.lower())
-        ips.add(s.ip)  # two MACs on one address in a run: only the first is drafted
-        actions.append(
-            Action("create", name, {"mac": s.mac, "ip": s.ip, "site": found[0], "plen": found[1], "has_cf": data["device_cf"]})
-        )
+        if found[2] in exclude:
+            actions.append(Action("skip-excluded-vlan", "-", {}))
+            continue
+        want = wanted_name(s.hostname, s.ip)
+        orphan = orphans.pop(want.lower(), None)
+        if orphan is not None:
+            name = orphan["name"]
+            detail = {"device": orphan["id"], "iface": None, "mac": s.mac, "new_mac": True, "ip": s.ip,
+                      "plen": found[1], "set_primary": True, "stamp": data["device_cf"]}
+            for i in ifaces.values():
+                dev = (i.get("device") or {}).get("id")
+                if dev == orphan["id"]:
+                    detail["iface"] = i["id"]
+                    break
+        else:
+            name = choose_name(s.hostname, s.ip, taken)
+            taken.add(name.lower())
+            detail = {"site": found[0], "plen": found[1], "mac": s.mac, "ip": s.ip, "new_mac": True,
+                      "set_primary": True, "has_cf": data["device_cf"]}
+        ip_objs[s.ip] = [{"address": s.ip}]  # two MACs on one address in a run: only the first is drafted
+        actions.append(Action("create", name, detail))
     return actions
 
 
@@ -376,6 +451,7 @@ def load(nb: NetBox) -> dict:
         "macs": nb.list("dcim/mac-addresses/"),
         "ips": nb.list("ipam/ip-addresses/"),
         "prefixes": nb.list("ipam/prefixes/"),
+        "interfaces": nb.list("dcim/interfaces/"),
         # The custom field exists once any device carries its key (NetBox lists
         # every field, null when unset); avoids needing view on custom fields.
         "device_cf": any(CF in (d.get("custom_fields") or {}) for d in devices),
@@ -395,54 +471,64 @@ def lookup_ids(nb: NetBox) -> dict:
 
 
 def execute(nb: NetBox, actions: list[Action], now: str, ids: dict | None) -> None:
+    """A draft is made in the order device, interface, MAC, IP (the IP is
+    created already assigned to the interface, never set primary on a device),
+    so a run that dies halfway is resumed by the next one."""
     for a in actions:
         if a.kind == "update-last-seen":
-            nb.patch(f"dcim/devices/{a.detail['owner'][1]}/", {"custom_fields": {CF: now}})
+            nb.patch(f"dcim/devices/{a.detail['owner']}/", {"custom_fields": {CF: now}})
         elif a.kind == "create":
             d = a.detail
-            body = {
-                "name": a.name,
-                "role": ids["role"],
-                "device_type": ids["type"],
-                "site": d["site"],
-                "status": "planned",
-                "tags": [{"slug": TAG_NEW}],
-            }
-            if d["has_cf"]:
-                body["custom_fields"] = {CF: now}
             try:
-                dev = nb.post("dcim/devices/", body)
-                iface = nb.post("dcim/interfaces/", {"device": dev["id"], "name": IFACE_NAME, "type": "other"})
-                # Created already assigned to the draft's interface, in this one
-                # request: the token's constraint (draft interfaces only) is
-                # checked on the new object. Never assign later; never set a
-                # primary IP on any device.
-                nb.post(
-                    "ipam/ip-addresses/",
-                    {
-                        "address": f"{d['ip']}/{d['plen']}",
-                        "status": "dhcp",
-                        "assigned_object_type": "dcim.interface",
-                        "assigned_object_id": iface["id"],
+                dev_id, iface_id = d.get("device"), d.get("iface")
+                if dev_id is None:
+                    body = {
+                        "name": a.name,
+                        "role": ids["role"],
+                        "device_type": ids["type"],
+                        "site": d["site"],
+                        "status": "planned",
                         "tags": [{"slug": TAG_NEW}],
-                    },
-                )
-                mac = nb.post(
-                    "dcim/mac-addresses/",
-                    {"mac_address": d["mac"], "assigned_object_type": "dcim.interface", "assigned_object_id": iface["id"]},
-                )
-                nb.patch(f"dcim/interfaces/{iface['id']}/", {"primary_mac_address": mac["id"]})
+                    }
+                    if d["has_cf"]:
+                        body["custom_fields"] = {CF: now}
+                    dev_id = nb.post("dcim/devices/", body)["id"]
+                if iface_id is None:
+                    iface_id = nb.post("dcim/interfaces/", {"device": dev_id, "name": IFACE_NAME, "type": "other"})["id"]
+                mac_id = d.get("mac_id")
+                if d["new_mac"]:
+                    mac_id = nb.post(
+                        "dcim/mac-addresses/",
+                        {"mac_address": d["mac"], "assigned_object_type": "dcim.interface", "assigned_object_id": iface_id},
+                    )["id"]
+                if d["set_primary"]:
+                    nb.patch(f"dcim/interfaces/{iface_id}/", {"primary_mac_address": mac_id})
+                if d["ip"]:
+                    nb.post(
+                        "ipam/ip-addresses/",
+                        {
+                            "address": f"{d['ip']}/{d['plen']}",
+                            "status": "dhcp",
+                            "assigned_object_type": "dcim.interface",
+                            "assigned_object_id": iface_id,
+                            "tags": [{"slug": TAG_NEW}],
+                        },
+                    )
             except SystemExit as e:
-                raise SystemExit(f"{e} (while drafting {safe_label(a.name)}; it may be partly created: finish or delete it in NetBox)") from None
+                raise SystemExit(f"{e} (while drafting {safe_label(a.name)}; the next run resumes it)") from None
+            if d.get("stamp"):
+                nb.patch(f"dcim/devices/{dev_id}/", {"custom_fields": {CF: now}})
 
 
-def report(actions: list[Action], check: bool) -> str:
+def report(actions: list[Action], check: bool, cf_missing: bool = False) -> str:
     counts = Counter(a.kind for a in actions)
     lines = [("planned" if check else "done") + ": " + ", ".join(f"{k}={counts.get(k, 0)}" for k in KINDS)]
-    for kind in ("create", "update-last-seen", "skip-ignored"):
+    for kind in NAMED_KINDS:
         names = sorted(safe_label(a.name) for a in actions if a.kind == kind)
         if names:
             lines.append(f"{kind}: " + ", ".join(names))
+    if cf_missing:
+        lines.append(f"warning: custom field {CF} does not exist on devices; last-seen is not recorded")
     return "\n".join(lines)
 
 
@@ -456,6 +542,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="plan only; write nothing")
     ap.add_argument("--router", action="append", help="RouterOS host (repeatable; default ROUTEROS_HOSTS)")
+    ap.add_argument(
+        "--exclude-vlan", action="append",
+        help=f"VLAN name whose addresses never get a new draft (repeatable; default DISCOVERY_EXCLUDE_VLANS or {DEFAULT_EXCLUDE_VLANS!r}; '' for none)",
+    )
     args = ap.parse_args(argv)
 
     token = os.environ.get("NETBOX_DISCOVERY_TOKEN", "")
@@ -465,10 +555,12 @@ def main(argv: list[str] | None = None) -> int:
     fingerprint = os.environ.get("ROUTEROS_TLS_FINGERPRINT", "")
     sources: list[Source] = [RouterOS(h, password, fingerprint) for h in routers_from(args.router)]
     sources.append(KeaLeases())
-    return run(sources, NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token), args.check)
+    raw = args.exclude_vlan if args.exclude_vlan is not None else os.environ.get("DISCOVERY_EXCLUDE_VLANS", DEFAULT_EXCLUDE_VLANS).split(",")
+    exclude = {v.strip().lower() for v in raw if v.strip()}
+    return run(sources, NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token), args.check, exclude_vlans=exclude)
 
 
-def run(sources: list[Source], nb: NetBox, check: bool, now: str | None = None) -> int:
+def run(sources: list[Source], nb: NetBox, check: bool, now: str | None = None, exclude_vlans: set[str] | None = None) -> int:
     seen: list[Sighting] = []
     failed = 0
     for src in sources:
@@ -479,12 +571,12 @@ def run(sources: list[Source], nb: NetBox, check: bool, now: str | None = None) 
             print(f"source {src.name}: failed ({type(e).__name__})", file=sys.stderr)
     seen = merge(seen)
     data = load(nb)
-    actions = build_plan(seen, data)
+    ids = lookup_ids(nb)  # read-only: a missing role, type or tag shows up in --check too
+    actions = build_plan(seen, data, exclude_vlans)
     if not check:
-        ids = lookup_ids(nb) if any(a.kind == "create" for a in actions) else None
         now = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         execute(nb, actions, now, ids)
-    print(report(actions, check))
+    print(report(actions, check, not data["device_cf"]))
     return 1 if failed else 0
 
 
