@@ -345,7 +345,7 @@ tf-at-home:
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ansible-facts"])'
     read_by: "ansible/netbox/facts.yaml (`task netbox:facts`)"
   NETBOX_DISCOVERY_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-discovery user: view on the dcim, ipam and virtualization models and tags; add on devices, interfaces, IP addresses and MAC addresses (dcim interfaces only); change on devices, interfaces and VMs; no delete. In tf-at-home/prd, laptop only: it creates draft devices"
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-discovery user: view on the dcim, ipam and virtualization models and tags; add on devices, interfaces, IP addresses and MAC addresses, each only for a draft (role `discovered`); change on devices and on draft interfaces; no delete, nothing on VMs. In tf-at-home/prd, laptop only: it creates draft devices"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-discovery"])'
     read_by: "ansible/netbox/discovery.py (`task netbox:discover`)"
   NETBOX_READ_TOKEN:

@@ -60,7 +60,7 @@ resource "netbox_custom_field" "discovered_last_seen" {
   type         = "datetime"
   label        = "Discovered last seen"
   description  = "When discovery last saw this device on the network (router leases or ARP)"
-  object_types = ["dcim.device", "virtualization.virtualmachine"]
+  object_types = ["dcim.device"]
   group_name   = "Discovery"
 }
 

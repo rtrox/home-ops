@@ -104,29 +104,53 @@ locals {
       actions = ["view"]
       types   = local.inventory_read_types
     }
-    # Drafts: a device, its interface, its IP and its MAC. The MAC add is
-    # constrained to dcim interfaces, as for the fact play (VM MACs are
-    # Terraform's).
-    netbox-discovery-add = {
-      writer  = "netbox-discovery"
-      actions = ["add"]
-      types   = ["dcim.device", "dcim.interface", "ipam.ipaddress"]
+    # Drafts only. Every add is constrained to a draft (role `discovered`), so
+    # the token can't add an address to a real host's interface (and make it
+    # primary), create an active or ansible-managed device, or add a Kea
+    # reservation. Constraints are Django ORM filters on the new object; the
+    # draft's device is created first, and each IP and MAC is created already
+    # assigned to the draft's interface, in the same request, so the filter
+    # matches. `interface` is the related_query_name of the GenericRelation on
+    # dcim.Interface (for ip_addresses and mac_addresses).
+    netbox-discovery-add-device = {
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ status = "planned", role__slug = "discovered" })
+    }
+    netbox-discovery-add-interface = {
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-add-ip = {
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["ipam.ipaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
     }
     netbox-discovery-add-mac = {
-      writer  = "netbox-discovery"
-      actions = ["add"]
-      types   = ["dcim.macaddress"]
-      constraints = jsonencode({
-        assigned_object_type__app_label = "dcim"
-        assigned_object_type__model     = "interface"
-      })
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["dcim.macaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
     }
-    # Change: the interface's primary MAC on a new draft, and the last-seen
-    # stamp on a known device or VM. No delete anywhere, and no change on ipam.
-    netbox-discovery-change = {
+    # Change: a draft interface's primary MAC (constrained), and the last-seen
+    # stamp on any device, promoted ones included, so the device change is
+    # unconstrained: the same power the fact play's token has (it can change a
+    # device's role, tags, status or primary IP). No change on VMs (Terraform's
+    # and the fact play's), none on ipam, no delete anywhere.
+    netbox-discovery-change-interface = {
+      writer      = "netbox-discovery"
+      actions     = ["change"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-change-device = {
       writer  = "netbox-discovery"
       actions = ["change"]
-      types   = ["dcim.device", "dcim.interface", "virtualization.virtualmachine"]
+      types   = ["dcim.device"]
     }
     ci-read-view = {
       writer  = "ci-read"
