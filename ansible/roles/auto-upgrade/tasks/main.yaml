@@ -62,7 +62,9 @@
 
     - name: Install dig for the DNS peer check
       ansible.builtin.apt:
-        name: dnsutils
+        # Not `dnsutils`: on trixie that is a transitional package which apt
+        # removes as unneeded, so installing it reported changed on every run.
+        name: bind9-dnsutils
         state: present
       when: auto_upgrade_dns_peer_check | bool
 

@@ -207,25 +207,3 @@ resource "truenas_app" "nas_ingress" {
     truenas_app.garage,
   ]
 }
-
-# garage-admin.nas.rtrox.io -> the NAS's apps address, DNS-only, from
-# inventory (records.tf). s3.nas.rtrox.io is garage.tf's record.
-resource "cloudflare_dns_record" "garage_admin" {
-  zone_id = local.zone_id
-  name    = local.nas_ingress_garage_admin_hostname
-  type    = "A"
-  content = local.nas_app_address
-  comment = "Garage admin API on the NAS (Traefik)"
-  proxied = false
-  ttl     = 1
-
-  lifecycle {
-    precondition {
-      condition = (
-        can(cidrhost("${local.nas_app_address}/32", 0)) &&
-        !strcontains(coalesce(local.nas_app_address, ":"), ":")
-      )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
-    }
-  }
-}

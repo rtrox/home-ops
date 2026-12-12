@@ -18,7 +18,7 @@ spec:
     image:
       registry: ghcr.io
       repository: netbox-community/netbox
-      tag: v4.7.7@sha256:2a402dc8cbe692b89eb778cfaf183cea349e222e5a96c3fbe809c2ef75e9aca7
+      tag: v4.7.7@sha256:7d19f1abc91d3819b110b387a6610614274d90bfa106ef33c9f30ec46e52bb43
     # Shared Postgres (database/postgres17) and Valkey (database/valkey)
     # instead of the chart's bundled ones.
     postgresql:
@@ -106,7 +106,7 @@ spec:
         readOnly: true
     # Media lives on the Volsync-backed claim (the component's PVC, `netbox`).
     # It is RWO, so web and worker are replaced rather than rolled, the worker
-    # and housekeeping pods must run on the web pod's node, and the web pod
+    # pod must run on the web pod's node, and the web pod
     # prefers the worker's node (so a restart of both can't split them).
     persistence:
       enabled: true
@@ -178,19 +178,8 @@ spec:
             memory: 32Mi
           limits:
             memory: 128Mi
+    # Off: the chart's CronJob runs `manage.py housekeeping`, which NetBox
+    # v4.x no longer has (it failed with "Unknown command", #2671). Housekeeping
+    # is a system job on the RQ worker ("System Housekeeping"), already running.
     housekeeping:
-      enabled: true
-      resources:
-        requests:
-          cpu: 50m
-          memory: 128Mi
-        limits:
-          memory: 512Mi
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - topologyKey: kubernetes.io/hostname
-              labelSelector:
-                matchLabels:
-                  app.kubernetes.io/instance: netbox
-                  app.kubernetes.io/component: netbox
+      enabled: false
