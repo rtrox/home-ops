@@ -1,0 +1,262 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+# ISC Stork server: the UI and monitoring for the Kea pair on ns3/ns4 (#2556
+# section E). Its state (machines, users, its CA, keys and server token) is
+# all in Postgres (database/postgres17, role and database `stork`), so no PVC.
+# See ../README.md for the agents, the break-glass login and the approvals.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: stork
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: stork
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      stork:
+        # One server: it pulls from the agents on a schedule, and two would
+        # both pull.
+        replicas: 1
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        initContainers:
+          # The server rewrites index.html (base URL) and
+          # assets/authentication-methods (login icons) at start, so it serves
+          # a writable copy of the UI; the root filesystem stays read-only.
+          copy-www:
+            image: &image
+              # Built by .github/workflows/stork-image.yaml (images/stork-server).
+              # TODO: the digest is a placeholder; set it to the first build's
+              # digest (the workflow's run summary) before merging.
+              repository: ghcr.io/rtrox/home-ops/stork-server
+              tag: 2.6.1@sha256:0000000000000000000000000000000000000000000000000000000000000000
+            command:
+              - cp
+              - -R
+              - /usr/share/stork/www/.
+              - /www/
+            resources: &initResources
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+            securityContext: &securityContext
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+          # Migrates the schema first, so the next step finds the `admin` user
+          # (migration 2 creates it). The server would migrate at start anyway.
+          db-up:
+            dependsOn: copy-www
+            image: *image
+            command:
+              - /usr/bin/stork-tool
+              - db-up
+            env:
+              STORK_DATABASE_HOST: postgres17-rw.database.svc.cluster.local
+              STORK_DATABASE_PORT: "5432"
+              STORK_DATABASE_NAME: stork
+              STORK_DATABASE_USER_NAME: stork
+              STORK_DATABASE_SSLMODE: require
+              STORK_DATABASE_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: stork-secret
+                    key: postgres_password
+            resources: *initResources
+            securityContext: *securityContext
+          # Break-glass: sets the local `admin` user's password from Doppler
+          # STORK.admin_password and clears its must-change-password flag, at
+          # every start, so the Doppler value is always the password. Schema as
+          # of Stork 2.6.1's migrations: the hash is in system_user_password
+          # (53_external_authentications), hashed by its BEFORE INSERT OR
+          # UPDATE trigger with pgcrypto's crypt(.., gen_salt('bf')), so the
+          # plain value is written; the flag is system_user.change_password
+          # (60_user_change_password); local users have auth_method 'internal'.
+          # The password goes in through \getenv (never on argv) and is sent as
+          # a bind parameter (\bind :'var'), not in the SQL text, so neither a
+          # failed statement in Postgres's log nor psql's error output (terse)
+          # can show it; nothing prints it. Rewrites the hash only when it no
+          # longer matches, and fails unless the admin then matches. Re-check
+          # these names against Stork's migrations on every Stork upgrade.
+          set-admin:
+            dependsOn: db-up
+            image:
+              # psql 17, the same image as the shared cluster (database/cloudnative-pg).
+              repository: ghcr.io/cloudnative-pg/postgresql
+              tag: 17-bookworm@sha256:f785551be35036d65a0f1ebe71995022d261a829391fc2f14222ca19795d7c20
+            command:
+              - /bin/sh
+              - -c
+              - |
+                set -eu
+                [ -n "${STORK_ADMIN_PASSWORD:-}" ] || { echo "admin_password is empty" >&2; exit 1; }
+                ok=$(psql -X -q -t -A -v ON_ERROR_STOP=1 <<'SQL'
+                \set VERBOSITY terse
+                \set SHOW_CONTEXT never
+                \getenv admin_password STORK_ADMIN_PASSWORD
+                \o /dev/null
+                BEGIN;
+                UPDATE system_user_password AS p
+                   SET password_hash = $1::text
+                  FROM system_user AS u
+                 WHERE u.id = p.id
+                   AND u.auth_method = 'internal'
+                   AND u.login = 'admin'
+                   AND p.password_hash IS DISTINCT FROM crypt($1::text, p.password_hash)
+                \bind :'admin_password' \g
+                UPDATE system_user
+                   SET change_password = false
+                 WHERE auth_method = 'internal'
+                   AND login = 'admin'
+                   AND change_password;
+                \o
+                SELECT count(*)
+                  FROM system_user AS u
+                  JOIN system_user_password AS p ON p.id = u.id
+                 WHERE u.auth_method = 'internal'
+                   AND u.login = 'admin'
+                   AND NOT u.change_password
+                   AND p.password_hash = crypt($1::text, p.password_hash)
+                \bind :'admin_password' \g
+                \o /dev/null
+                COMMIT;
+                SQL
+                )
+                [ "$ok" = 1 ] || { echo "the internal admin user was not updated" >&2; exit 1; }
+                echo "admin password in place"
+            env:
+              PGHOST: postgres17-rw.database.svc.cluster.local
+              PGPORT: "5432"
+              PGDATABASE: stork
+              PGUSER: stork
+              PGSSLMODE: require
+              PGPASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: stork-secret
+                    key: postgres_password
+              STORK_ADMIN_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: stork-secret
+                    key: admin_password
+            resources: *initResources
+            securityContext: *securityContext
+        containers:
+          app:
+            image: *image
+            env:
+              STORK_DATABASE_HOST: postgres17-rw.database.svc.cluster.local
+              STORK_DATABASE_PORT: "5432"
+              STORK_DATABASE_NAME: stork
+              STORK_DATABASE_USER_NAME: stork
+              STORK_DATABASE_SSLMODE: require
+              STORK_DATABASE_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: stork-secret
+                    key: postgres_password
+              STORK_REST_HOST: 0.0.0.0
+              STORK_REST_PORT: &port 8080
+              STORK_REST_STATIC_FILES_DIR: /www
+              # /metrics, no auth: scraped in-cluster (ServiceMonitor below); the
+              # HTTPRoute answers 404 for it (./httproute.yaml).
+              STORK_SERVER_ENABLE_METRICS: "true"
+              # SSO through pocket-id. Only the pocket-id group `admins` may
+              # sign in, and it maps to Stork's super-admin group; the mapping
+              # is applied at each login (removing someone from `admins` locks
+              # them out at their next login, not their current session). The
+              # groups come from the ID token's `groups` claim. Client id and
+              # secret: stork-oidc-secret (envFrom). Local login stays for the
+              # break-glass `admin`.
+              STORK_OIDC_ISSUER_URL: https://auth.rtrox.io
+              STORK_OIDC_PROVIDER_NAME: Pocket ID
+              STORK_OIDC_REDIRECT_URI: https://stork.rtrox.io/oidc/callback
+              STORK_OIDC_SCOPES: email,profile,groups
+              STORK_OIDC_GROUPS_CLAIM: groups
+              STORK_OIDC_GROUP_ALLOW: admins
+              STORK_OIDC_MAP_GROUPS: "true"
+              STORK_OIDC_GROUP_SUPER_ADMIN: admins
+            envFrom:
+              - secretRef:
+                  name: stork-oidc-secret
+            probes:
+              # /api/version needs no session.
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/version
+                    port: *port
+                  periodSeconds: 10
+                  timeoutSeconds: 2
+                  failureThreshold: 3
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/version
+                    port: *port
+                  periodSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+            securityContext: *securityContext
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        # The image's stork-server user.
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        ports:
+          http:
+            port: *port
+    serviceMonitor:
+      app:
+        enabled: true
+        endpoints:
+          - port: http
+            scheme: http
+            path: /metrics
+            interval: 1m
+            scrapeTimeout: 10s
+    persistence:
+      www:
+        type: emptyDir
+        sizeLimit: 256Mi
+        advancedMounts:
+          stork:
+            copy-www:
+              - path: /www
+            app:
+              - path: /www
+      tmp:
+        type: emptyDir
+        sizeLimit: 64Mi
+        globalMounts:
+          - path: /tmp

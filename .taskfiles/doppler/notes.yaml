@@ -215,6 +215,10 @@ k8s-at-home:
     what: "Sonarr API key"
     written_by: "by hand"
     read_by: "downloads/sonarr"
+  STORK:
+    what: "ISC Stork server's Postgres password (postgres_password) and the break-glass local `admin` user's password (admin_password, set at each pod start); Stork keeps its own CA, keys and server token in Postgres"
+    written_by: "by hand (random values; one-liner in cluster-apps/mini/network/stork/README.md)"
+    read_by: "network/stork, database/cloudnative-pg"
   SURE:
     what: "Sure's Postgres password and encryption keys (changing the keys breaks its encrypted data)"
     written_by: "by hand"

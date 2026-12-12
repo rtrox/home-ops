@@ -10,3 +10,4 @@ resources:
   - ./database-sure.yaml
   - ./database-n8n.yaml
   - ./database-netbox.yaml
+  - ./database-stork.yaml
