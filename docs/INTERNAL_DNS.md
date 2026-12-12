@@ -219,13 +219,15 @@ ACLs (`tf-apply-read`) are wrong: revert the primary's config and re-run
 `knot-apply`.
 
 Optional, by hand on the runner (the `tf-apply` key is allowed only from
-there), keeping the secret off the screen and off argv: write the key to a
-0600 file in the format kdig's `-k` takes (`algorithm:name:secret`, the same as
-`-y`), query, then destroy the file.
+there) and with the owner's own Doppler login: the runner's tokens read only
+the `ci` configs, so the `ci-apply` copy of the key is out of their reach (the
+`prd` copy is the same key). Keep the secret off the screen and off argv: write
+the key to a 0600 file in the format kdig's `-k` takes
+(`algorithm:name:secret`, the same as `-y`), query, then destroy the file.
 
 ```bash
 umask 077
-{ printf 'hmac-sha256:tf-apply:'; doppler secrets get DNS_UPDATE_KEYSECRET -p tf-at-home -c ci-apply --plain; } > ./tf-apply.tsig
+{ printf 'hmac-sha256:tf-apply:'; doppler secrets get DNS_UPDATE_KEYSECRET -p tf-at-home -c prd --plain; } > ./tf-apply.tsig
 kdig -k ./tf-apply.tsig @172.21.99.5 +norecurse rtrox.io SOA | grep 'status:'
 shred -u ./tf-apply.tsig
 ```

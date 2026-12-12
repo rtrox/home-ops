@@ -78,5 +78,52 @@ class DhcpPoolSlash24(unittest.TestCase):
         self.assertTrue(any("apt/lb/x" in e and "172.21.250.0/24" in e for e in errs), errs)
 
 
+KNOT = check.REVERSE_ZONE_COPIES[0][0]
+BLOCKY = check.REVERSE_ZONE_COPIES[1][0]
+
+
+def zone_texts(zones, blocky_zones=None):
+    knot = "".join(f"            - domain: {z}\n              master: primary\n" for z in zones)
+    blocky = "".join(f"              {z}: 172.19.32.203,172.21.99.1:8053\n" for z in (blocky_zones or zones))
+    return {KNOT: "zones:\n" + knot, BLOCKY: "mapping:\n  rtrox.io: 172.19.32.203\n" + blocky}
+
+
+def apartment(*cidrs):
+    return {"apartment": {"vlans": {f"v{i}": {"cidr": c} for i, c in enumerate(cidrs)}}}
+
+
+class ReverseZoneCopies(unittest.TestCase):
+    def run_check(self, sites, texts):
+        check.errors.clear()
+        check.check_reverse_zone_copies(sites, texts)
+        return list(check.errors)
+
+    def test_derivation_matches_the_group_vars_rule(self):
+        sites = apartment("172.20.0.0/16", "172.21.0.0/16")
+        self.assertEqual(check.derived_reverse_zones(sites), {"20.172.in-addr.arpa", "21.172.in-addr.arpa"})
+
+    def test_matching_lists_pass(self):
+        zones = ["20.172.in-addr.arpa", "21.172.in-addr.arpa"]
+        self.assertEqual(self.run_check(apartment("172.20.0.0/16", "172.21.0.0/16"), zone_texts(zones)), [])
+
+    def test_a_new_vlan_missing_from_both_copies_fails_twice(self):
+        zones = ["20.172.in-addr.arpa", "21.172.in-addr.arpa"]
+        errs = self.run_check(apartment("172.20.0.0/16", "172.21.0.0/16", "172.24.0.0/16"), zone_texts(zones))
+        self.assertEqual(len(errs), 2)
+        self.assertTrue(all("24.172.in-addr.arpa" in e for e in errs), errs)
+
+    def test_a_stale_extra_zone_fails_only_that_copy(self):
+        errs = self.run_check(
+            apartment("172.20.0.0/16"),
+            zone_texts(["20.172.in-addr.arpa"], blocky_zones=["20.172.in-addr.arpa", "99.172.in-addr.arpa"]),
+        )
+        self.assertEqual(len(errs), 1)
+        self.assertIn("extra ['99.172.in-addr.arpa']", errs[0])
+
+    def test_a_missing_file_is_an_error(self):
+        errs = self.run_check(apartment("172.20.0.0/16"), {})
+        self.assertEqual(len(errs), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
