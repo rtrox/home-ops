@@ -13,6 +13,8 @@ locals {
     "gateway"              = { description = "A VLAN's router address", color = "2196f3" }
     "dhcp"                 = { description = "A DHCP pool", color = "ff9800" }
     "dhcp-reservation"     = { description = "On an IP address: Kea gives this address a DHCP reservation (core static hosts never carry it)", color = "ffc107" }
+    "discovered"           = { description = "A draft made by task netbox:discover: check it, set name, role and type, then remove this tag and set the status active", color = "00bcd4" }
+    "discovery-ignore"     = { description = "Junk seen on the network: discovery never recreates it or touches it (never deleted)", color = "607d8b" }
   }
 }
 

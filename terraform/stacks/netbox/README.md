@@ -18,14 +18,15 @@ task tf:apply STACK=netbox -- <same path>
 
 | File | Resources |
 | --- | --- |
-| `tags.tf`, `imports.tf` | the tags `managed-by-terraform`, `ansible-managed`, `inventory-sync`, `mac-import`, `gateway`, `dhcp`; names and slugs match the ones the sync and the MAC importer already created |
-| `custom_fields.tf` | `os_version`, `kernel` (text; devices and VMs), `cpu_model` (text), `memory_mb` (integer), `facts_updated` (datetime); devices only |
+| `tags.tf`, `imports.tf` | the tags `managed-by-terraform`, `ansible-managed`, `inventory-sync`, `mac-import`, `gateway`, `dhcp`, `dhcp-reservation`, `discovered`, `discovery-ignore`; names and slugs match the ones the sync and the MAC importer already created |
+| `custom_fields.tf` | `os_version`, `kernel` (text; devices and VMs), `cpu_model` (text), `memory_mb` (integer), `facts_updated` (datetime); devices only; `discovered_last_seen` (datetime, devices, group "Discovery"); the device role `discovered` that drafts get |
 | `users.tf` | a user, a group, object permissions and a v2 API token for each writer below, and the token's Doppler secret |
 
 | User | Permissions | Token written to |
 | --- | --- | --- |
 | `netbox-export` | view on the 15 object types the nightly export reads | `k8s-at-home/min` `NETBOX_EXPORT_TOKEN` |
 | `ansible-facts` | view on dcim, ipam and virtualization models and tags; change on devices, VMs and interfaces; add on MAC addresses, platforms, manufacturers and device types; nothing on ipam | `tf-at-home/prd` `NETBOX_FACTS_TOKEN` (laptop only: it can steer the NetBox inventory) |
+| `netbox-discovery` | view on dcim, ipam and virtualization models and tags; add on devices (status `planned`, role `discovered`), interfaces, IP addresses and MAC addresses (each only on a device with role `discovered`); change on interfaces of `discovered` devices and on devices (last-seen); no delete, no change on ipam or VMs. **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so this token can change any device's role, tags, status or primary IP, as the fact play's can; hence laptop-only | `tf-at-home/prd` `NETBOX_DISCOVERY_TOKEN` (laptop only: it creates devices) |
 | `ci-read` | view on dcim, ipam and virtualization models and tags | `tf-at-home/ci` `NETBOX_READ_TOKEN` (nothing reads it yet) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
 | `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |
@@ -35,6 +36,9 @@ users' passwords are random, kept only in the encrypted state, and never used:
 the accounts exist for their tokens. The first two tokens go through the write
 tokens foundation makes (`doppler_writes`); `ci-read` goes through the default
 Doppler provider, the owner's token, because `tf-at-home` has no write token.
+
+The `generic` manufacturer and device type that a discovery draft gets are
+seeded by `task netbox:sync` and not managed here.
 
 ## Provider
 

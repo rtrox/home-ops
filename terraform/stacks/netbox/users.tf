@@ -19,6 +19,10 @@ locals {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
       write_enabled = false
     }
+    netbox-discovery = {
+      description   = "task netbox:discover: creates draft devices for unknown hosts and stamps last-seen (never deletes)"
+      write_enabled = true
+    }
     ansible-inventory = {
       description   = "Ansible's inventory (netbox.netbox.nb_inventory): reads hosts, roles, IPs and config contexts (read only)"
       write_enabled = false
@@ -94,6 +98,59 @@ locals {
         assigned_object_type__app_label = "dcim"
         assigned_object_type__model     = "interface"
       })
+    }
+    netbox-discovery-view = {
+      writer  = "netbox-discovery"
+      actions = ["view"]
+      types   = local.inventory_read_types
+    }
+    # Drafts only. Every add is constrained to a draft (role `discovered`), so
+    # the token can't add an address to a real host's interface (and make it
+    # primary), create an active or ansible-managed device, or add a Kea
+    # reservation. Constraints are Django ORM filters on the new object; the
+    # draft's device is created first, and each IP and MAC is created already
+    # assigned to the draft's interface, in the same request, so the filter
+    # matches. `interface` is the related_query_name of the GenericRelation on
+    # dcim.Interface (for ip_addresses and mac_addresses).
+    netbox-discovery-add-device = {
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ status = "planned", role__slug = "discovered" })
+    }
+    netbox-discovery-add-interface = {
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-add-ip = {
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["ipam.ipaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
+    }
+    netbox-discovery-add-mac = {
+      writer      = "netbox-discovery"
+      actions     = ["add"]
+      types       = ["dcim.macaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
+    }
+    # Change: a draft interface's primary MAC (constrained), and the last-seen
+    # stamp on any device, promoted ones included, so the device change is
+    # unconstrained: the same power the fact play's token has (it can change a
+    # device's role, tags, status or primary IP). No change on VMs (Terraform's
+    # and the fact play's), none on ipam, no delete anywhere.
+    netbox-discovery-change-interface = {
+      writer      = "netbox-discovery"
+      actions     = ["change"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-change-device = {
+      writer  = "netbox-discovery"
+      actions = ["change"]
+      types   = ["dcim.device"]
     }
     ci-read-view = {
       writer  = "ci-read"
@@ -210,6 +267,14 @@ resource "doppler_secret" "read_token" {
   config  = "ci"
   name    = "NETBOX_READ_TOKEN"
   value   = local.token_value["ci-read"]
+}
+
+# In tf-at-home/prd, laptop only, like facts_token: it can create devices.
+resource "doppler_secret" "discovery_token" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_DISCOVERY_TOKEN"
+  value   = local.token_value["netbox-discovery"]
 }
 
 resource "doppler_secret" "kea_token" {
