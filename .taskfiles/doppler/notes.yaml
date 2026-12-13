@@ -204,7 +204,7 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "downloads/radarr"
   RECYCLARR:
-    what: "Recyclarr server API key, used by the recyclarr CLI in its pod. A JSON object: {\"api_key\": \"<32+ characters>\"}"
+    what: 'Recyclarr server API key, used by the recyclarr CLI in its pod. A JSON object: {"api_key": "<32+ characters>"}'
     written_by: "by hand (the api_key value is any random string of 32+ characters, e.g. from openssl rand -hex 32; the value in Doppler is the JSON object, not the bare string)"
     read_by: "downloads/recyclarr"
   RESTIC_PASSWORD:
