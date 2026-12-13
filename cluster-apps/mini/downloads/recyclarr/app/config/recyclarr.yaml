@@ -1,12 +1,13 @@
 ---
-# yaml-language-server: $schema=https://schemas.recyclarr.dev/v8/config-schema.json
+# yaml-language-server: $schema=https://schemas.recyclarr.dev/v9/config-schema.json
 
-# Recyclarr v8 / config-templates removed the `include:` template layer. Profiles
-# are now "guide-backed" (referenced by TRaSH trash_id), which pulls in the
-# profile's qualities, scores and default custom format groups automatically.
-# `name:` is pinned to the existing profile names so Recyclarr adopts them.
-# Reference templates: https://github.com/recyclarr/config-templates
+# There is no `include:` template layer (removed in v8). Profiles are
+# "guide-backed" (referenced by TRaSH trash_id), which pulls in the profile's
+# qualities, scores and default custom format groups automatically. `name:` is
+# pinned to the existing profile names so Recyclarr adopts them. v9 fails the
+# sync on an unknown trash_id or quality name, so a stale id shows up at once.
 # Configuration reference: https://recyclarr.dev/reference/configuration/
+# (`recyclarr config list templates` lists the guide's templates.)
 sonarr:
   sonarr:
     base_url: http://sonarr.downloads.svc.cluster.local:8080
@@ -47,7 +48,7 @@ sonarr:
             score: 0
       - trash_ids:
           # Comment out the next line if you and all of your users' setups are fully DV compatible
-          - 9b27ab6498ec0f31a3353992e19434ca # DV (WEBDL)
+          - 9b27ab6498ec0f31a3353992e19434ca # DV (w/o HDR fallback), was DV (WEBDL)
 
           # HDR10+ Boost - keep if any of your devices DO support HDR10+
           # (TRaSH merged the old "HDR10+ Boost" + "DV HDR10+ Boost" CFs into this one)
