@@ -36,6 +36,12 @@ spec:
         CephOSDDownHigh:
           expr: count by (cluster) (ceph_osd_up == 0) / count by (cluster) (ceph_osd_up) * 100 >= 50
           for: 5m
+          annotations:
+            summary: Half or more of the OSDs are down
+            description: |
+              {{ $value | humanize }}% of the OSDs are down (at least half), so
+              pools can no longer serve I/O at min_size. A single OSD down is the
+              CephOSDDown warning.
     toolbox:
       enabled: true
     route:
