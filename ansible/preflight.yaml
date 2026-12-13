@@ -21,6 +21,12 @@
   vars_files:
     - preflight_groups.yaml
   vars:
+    # connection: local runs modules (the uri below) on the controller. Without
+    # this, interpreter discovery finds the controller's Python and caches it as
+    # each host's discovered_interpreter_python fact, which later plays then try
+    # to run over SSH ("python3.14: not found"). A play var doesn't outlive the
+    # play, and it stops discovery from running here at all.
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
     # The only inventory sources a run may use.
     preflight_allowed_sources:
       - "{{ playbook_dir }}/../inventory/netbox.yaml"
