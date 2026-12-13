@@ -12,7 +12,8 @@
 #
 # Listening narrows from every address to the node's address in this subnet
 # plus 127.0.0.1 (clients): Talos defaults listenSubnets to advertisedSubnets,
-# so it is set explicitly here. Talos 1.14.5 has only this legacy v1alpha1
+# so it is set explicitly here. The running etcd keeps its old sockets until
+# its next start (a reboot); the advertised address is protected at once. Talos 1.14.5 has only this legacy v1alpha1
 # field for etcd subnets; there is no etcd document yet. Nothing else connects
 # to etcd (kube-prometheus-stack's kubeEtcd scrape is off, the apiserver uses
 # 127.0.0.1).
