@@ -64,21 +64,22 @@ resource "netbox_custom_field" "discovered_last_seen" {
   group_name   = "Discovery"
 }
 
-# The network collector (ansible/netbox/network_collector.py): where a host was
-# last seen in a switch's MAC table ("<switch>:<port>", an edge port). On the
-# interface, because the host's MAC belongs to one, and so that the collector's
-# token needs no change permission on devices.
-resource "netbox_custom_field" "last_seen_port" {
+# The network collector (ansible/netbox/network_collector.py): the host
+# interfaces last seen in a switch port's MAC table (an edge port only). It sits
+# on the switch's own port, so the collector never writes a host's interface or
+# device. Find a host's port with `?cf_seen_interfaces=<interface id>`.
+resource "netbox_custom_field" "seen_interfaces" {
   lifecycle {
     prevent_destroy = true
   }
 
-  name         = "last_seen_port"
-  type         = "text"
-  label        = "Last seen port"
-  description  = "Switch and edge port where the network collector last saw this interface's MAC"
-  object_types = ["dcim.interface"]
-  group_name   = "Discovery"
+  name                = "seen_interfaces"
+  type                = "multiobject"
+  related_object_type = "dcim.interface"
+  label               = "Seen interfaces"
+  description         = "Host interfaces whose MAC the network collector last saw on this (edge) port"
+  object_types        = ["dcim.interface"]
+  group_name          = "Discovery"
 }
 
 # Consecutive collector runs a `discovered-cable` cable has gone unseen; the

@@ -22,10 +22,10 @@ def mac(i):
     return f"02:00:00:00:00:{i:02X}"
 
 
-def sw(name, own, fdb, kind="swos", ports=("p1", "p2", "p3", "p4"), neighbours=()):
+def sw(name, own, fdb, kind="swos", ports=("p1", "p2", "p3", "p4"), neighbours=(), down=()):
     c = n.Collected(name, kind, model="CRS328-24P-4S+", version="2.20")
     c.own_macs = {mac(own)}
-    c.ports = {p: n.Port(p, True, 1_000_000) for p in ports}
+    c.ports = {p: n.Port(p, True, 1_000_000, p not in down) for p in ports}
     c.fdb = {p: {mac(m) for m in ms} for p, ms in fdb.items()}
     c.neighbours = list(neighbours)
     return c
@@ -194,25 +194,34 @@ class Hosts(unittest.TestCase):
 class Stub:
     """A NetBox stub: lists by path, records writes, hands out ids."""
 
-    def __init__(self, devices, interfaces=(), cables=(), macs=(), cf_cable=True, tag=True, platforms=(), types=(), mfrs=()):
+    def __init__(self, devices, interfaces=(), cables=(), macs=(), cf_cable=True, tag=True, platforms=(), types=(), mfrs=(),
+                 cf_seen=True, refuse=()):
         self.data = {
             "dcim/devices/": list(devices), "dcim/interfaces/": list(interfaces), "dcim/cables/": list(cables),
             "dcim/mac-addresses/": list(macs), "dcim/platforms/": list(platforms), "dcim/manufacturers/": list(mfrs),
             "dcim/device-types/": list(types),
-            "extras/custom-fields/": [{"name": n.CF_MISSES}] if cf_cable else [],
+            "extras/custom-fields/": ([{"name": n.CF_MISSES}] if cf_cable else []) + ([{"name": n.CF_SEEN}] if cf_seen else []),
             "extras/tags/": [{"slug": n.SELECTOR_TAG}] if tag else [],
         }
-        self.writes, self.k = [], 500
+        self.writes, self.k, self.refuse = [], 500, set(refuse)
 
     def list(self, path, **params):
+        if path == "extras/custom-fields/":
+            return [c for c in self.data[path] if c["name"] == params.get("name", c["name"])]
         return self.data[path]
 
+    def _check(self, method, path):
+        if (method, path) in self.refuse:
+            raise SystemExit(f"NetBox {method} {path}: HTTP 403")
+
     def post(self, path, body):
+        self._check("POST", path)
         self.writes.append(("POST", path, body))
         self.k += 1
         return {"id": self.k}
 
     def patch(self, path, body):
+        self._check("PATCH", path)
         self.writes.append(("PATCH", path, body))
         return {}
 
@@ -229,7 +238,7 @@ def nbdev(i, name, typ="generic", cf=True, serial="", platform=None, tags=("netw
 
 def nbif(i, dev, name, enabled=True, speed=None, cf=True):
     return {"id": i, "device": {"id": dev}, "name": name, "enabled": enabled, "speed": speed,
-            "custom_fields": {n.CF_LAST_SEEN_PORT: None} if cf else {}}
+            "custom_fields": {n.CF_SEEN: []} if cf else {}}
 
 
 def cable(i, ia, ib, tagged=True, misses=0):
@@ -282,7 +291,7 @@ class Writes(unittest.TestCase):
                          [("PATCH", "dcim/cables/900/", {"custom_fields": {n.CF_MISSES: 0}})])
 
     def test_removed_only_after_n_misses(self):
-        link = devs(sw("a", 1, {}), sw("b", 2, {}))
+        link = devs(sw("a", 1, {}, down=("p1",)), sw("b", 2, {}))  # a's port is down: evidence against the link
         s = base_stub(cables=[cable(900, 11, 23, misses=0)])
         c = run(s, link)
         self.assertIn(("PATCH", "dcim/cables/900/", {"custom_fields": {n.CF_MISSES: 1}}), s.writes)
@@ -338,24 +347,98 @@ class Writes(unittest.TestCase):
         self.assertEqual([w[2]["name"] for w in creates], ["p9"])
         self.assertEqual(creates[0][2]["device"], 1)
 
-    def test_last_seen_port_on_the_hosts_interface_only_when_it_differs(self):
+    def test_host_placement_goes_on_the_switch_port_never_the_host(self):
         macs = [{"mac_address": mac(100), "assigned_object_type": "dcim.interface", "assigned_object": {"id": 301}},
-                {"mac_address": mac(101), "assigned_object_type": "dcim.interface", "assigned_object": {"id": 302}},
-                {"mac_address": mac(102), "assigned_object_type": "virtualization.vminterface", "assigned_object": {"id": 303}}]
-        h = [nbif(301, 7, "eth0"), nbif(302, 8, "eth0")]
-        h[1]["custom_fields"][n.CF_LAST_SEEN_PORT] = "a:p2"
-        s = base_stub(ifs=[], macs=macs)
-        s.data["dcim/interfaces/"] = [nbif(i, d, f"p{j}") for i, d, j in ((11, 1, 1), (12, 1, 2))] + h
-        for i in s.data["dcim/interfaces/"]:
-            i["speed"], i["enabled"] = 1_000_000, True
-        run(s, devs(sw("a", 1, {"p2": [100, 101]}, ports=("p1", "p2"))))
-        patches = [w for w in s.writes if w[1].startswith("dcim/interfaces/30")]
-        self.assertEqual(patches, [("PATCH", "dcim/interfaces/301/", {"custom_fields": {n.CF_LAST_SEEN_PORT: "a:p2"}})])
+                {"mac_address": mac(101), "assigned_object_type": "dcim.interface", "assigned_object": {"id": 302}}]
+        s = base_stub(macs=macs)
+        s.data["dcim/interfaces/"] += [nbif(301, 7, "eth0"), nbif(302, 8, "eth0")]
+        run(s, devs(sw("a", 1, {"p2": [100, 101]})))
+        self.assertEqual([w for w in s.writes if w[1].startswith("dcim/interfaces/")],
+                         [("PATCH", "dcim/interfaces/12/", {"custom_fields": {n.CF_SEEN: [301, 302]}})])
+        s.writes.clear()
+        s.data["dcim/interfaces/"][1]["custom_fields"][n.CF_SEEN] = [{"id": 301}, {"id": 302}]  # as NetBox returns it
+        run(s, devs(sw("a", 1, {"p2": [100, 101]})))
+        self.assertEqual([w for w in s.writes if w[1].startswith("dcim/interfaces/")], [])
+
+    def test_a_host_that_moved_leaves_its_old_port_and_an_aged_out_one_stays(self):
+        macs = [{"mac_address": mac(100), "assigned_object_type": "dcim.interface", "assigned_object": {"id": 301}},
+                {"mac_address": mac(101), "assigned_object_type": "dcim.interface", "assigned_object": {"id": 302}}]
+        s = base_stub(macs=macs)
+        s.data["dcim/interfaces/"] += [nbif(301, 7, "eth0"), nbif(302, 8, "eth0")]
+        s.data["dcim/interfaces/"][1]["custom_fields"][n.CF_SEEN] = [301, 302]  # a:p2 had both
+        run(s, devs(sw("a", 1, {"p3": [100]})))  # 100 now on p3; 101 aged out of the table
+        patches = {w[1]: w[2]["custom_fields"][n.CF_SEEN] for w in s.writes if w[1].startswith("dcim/interfaces/")}
+        self.assertEqual(patches, {"dcim/interfaces/12/": [302], "dcim/interfaces/13/": [301]})
+
+    def test_missing_seen_field_warns_and_writes_nothing(self):
+        s = base_stub(cf_seen=False, macs=[{"mac_address": mac(100), "assigned_object_type": "dcim.interface", "assigned_object": {"id": 301}}])
+        s.data["dcim/interfaces/"] += [nbif(301, 7, "eth0")]
+        c = run(s, devs(sw("a", 1, {"p2": [100]})))
+        self.assertEqual([w for w in s.writes if w[1].startswith("dcim/interfaces/")], [])
+        self.assertTrue(any(n.CF_SEEN in w for w in c.warnings))
 
     def test_unknown_mac_gets_nothing(self):
         s = base_stub()
-        run(s, devs(sw("a", 1, {"p2": [100]}, ports=("p1", "p2"))))
+        run(s, devs(sw("a", 1, {"p2": [100]})))
         self.assertEqual([w for w in s.writes if "mac" in w[1] or "interfaces/3" in w[1]], [])
+
+    def test_vm_macs_are_known_owners_not_an_unmanaged_switch(self):
+        vm = [{"mac_address": mac(i), "assigned_object_type": "virtualization.vminterface", "assigned_object": {"id": i}} for i in (101, 102, 103)]
+        host = [{"mac_address": mac(100), "assigned_object_type": "dcim.interface", "assigned_object": {"id": 301}}]
+        s = base_stub(macs=vm + host)
+        s.data["dcim/interfaces/"] += [nbif(301, 7, "eth0")]
+        c = run(s, devs(sw("a", 1, {"p2": [100, 101, 102, 103]})))
+        self.assertNotIn("skipped", kinds(c))
+        self.assertEqual([w[2]["custom_fields"][n.CF_SEEN] for w in s.writes if w[1].startswith("dcim/interfaces/")], [[301]])
+
+    def test_aged_out_mac_is_not_a_cable_miss(self):
+        s = base_stub(cables=[cable(900, 11, 23, misses=2)])
+        run(s, devs(sw("a", 1, {}), sw("b", 2, {})))  # both up, tables just quiet
+        self.assertEqual([w for w in s.writes if w[1].startswith("dcim/cables")], [])
+
+    def test_another_device_on_the_port_contradicts_the_link(self):
+        s = base_stub(cables=[cable(900, 11, 23, misses=2)])
+        a, b, c3 = sw("a", 1, {"p1": [3]}), sw("b", 2, {}), sw("c", 3, {"p1": [1]})
+        s.data["dcim/devices/"].append(nbdev(3, "c"))
+        run(s, devs(a, b, c3))
+        self.assertIn(("DELETE", "dcim/cables/900/", None), s.writes)
+
+    def test_platform_and_type_are_created_once_for_three_switches(self):
+        s = Stub([nbdev(i, f"s{i}") for i in (1, 2, 3)])
+        cs = {f"s{i}": n.Collected(f"s{i}", "swos", model="CRS328-24P-4S+", version="2.20") for i in (1, 2, 3)}
+        run(s, cs)
+        posts = [w[1] for w in s.writes if w[0] == "POST"]
+        self.assertEqual(sorted(posts), ["dcim/device-types/", "dcim/manufacturers/", "dcim/platforms/"])
+
+    def test_a_cable_is_deleted_once(self):
+        # one tagged cable can block two observed links (replaced from both ends)
+        s = base_stub()
+        c = n.Collector(s, False, NOW)
+        c.delete_cable(903)
+        c.delete_cable(903)
+        self.assertEqual(s.writes, [("DELETE", "dcim/cables/903/", None)])
+
+    def test_a_404_on_delete_is_done(self):
+        nb = n.NB("https://nb.invalid", "t")
+        def fake(method, path, body=None):
+            raise SystemExit(f"NetBox {method} {path}: HTTP 404")
+        nb._req = fake
+        self.assertEqual(nb.delete("dcim/cables/1/"), {})
+        def boom(method, path, body=None):
+            raise SystemExit(f"NetBox {method} {path}: HTTP 500")
+        nb._req = boom
+        with self.assertRaises(SystemExit):
+            nb.delete("dcim/cables/1/")
+
+    def test_a_4xx_skips_that_device_and_the_run_goes_on(self):
+        s = base_stub(refuse={("PATCH", "dcim/devices/1/")})
+        s.data["dcim/devices/"][0]["device_type"] = {"slug": "generic"}
+        s.data["dcim/devices/"][1]["device_type"] = {"slug": "generic"}
+        c = run(s, ab())
+        self.assertEqual(c.errors, 1)
+        self.assertIn(("PATCH", "dcim/devices/2/", s.writes[[w[1] for w in s.writes].index("dcim/devices/2/")][2]), s.writes)
+        self.assertIn("device-failed", kinds(c))
+        self.assertTrue([w for w in s.writes if w[1] == "dcim/cables/"])  # cabling still done
 
 
 class DeviceFields(unittest.TestCase):
@@ -443,6 +526,86 @@ class RouterOS(unittest.TestCase):
         self.assertEqual(c.own_macs, {mac(9), mac(10)})
         self.assertEqual(c.fdb, {"ether1": {mac(100)}})
         self.assertEqual(c.neighbours, [n.Neighbour("ether1", mac(2), "b", "p1", True)])
+
+
+class FakeConn:
+    """Stands in for discovery._Conn: answers /rest/<path> from a table, objects
+    for /system/* and lists for menus, as RouterOS does."""
+    routes: dict = {}
+    seen: list = []
+
+    def __init__(self, host, fingerprint, timeout):
+        pass
+
+    def request(self, method, path, headers=None):
+        self.path = path
+
+    def getresponse(self):
+        key = self.path.removeprefix("/rest/")
+        FakeConn.seen.append(key)
+        if key not in FakeConn.routes:
+            return type("R", (), {"status": 404, "read": lambda s: b"{}"})()
+        import json
+        body = json.dumps(FakeConn.routes[key]).encode()
+        return type("R", (), {"status": 200, "read": lambda s: body})()
+
+    def close(self):
+        pass
+
+
+class CollectRouterOS(unittest.TestCase):
+    def setUp(self):
+        self.old = n.disc._Conn
+        n.disc._Conn = FakeConn
+        FakeConn.seen = []
+        FakeConn.routes = {
+            "system/resource": {"version": "7.20.8 (stable)", "board-name": "RB5009UG+S+"},
+            "system/routerboard": {"model": "RB5009UG+S+", "serial-number": "FAKE1"},
+            "interface": [
+                {"name": "ether1", "type": "ether", "mac-address": mac(9), "running": "true"},
+                {"name": "sfp-sfpplus1", "type": "ether", "running": "false", "disabled": "true"},
+                {"name": "bridge", "type": "bridge", "mac-address": mac(10)},
+                {"name": "pppoe-out1", "type": "pppoe-out"}, {"name": "veth1", "type": "veth"}, {"name": "zt1", "type": "zerotier"}],
+            "interface/ethernet": [{"name": "ether1", "speed": "10G-baseSR-LR"}, {"name": "sfp-sfpplus1", "speed": "1G-baseT-full"}],
+            "ip/neighbor": [{"interface": "ether1,bridge", "mac-address": mac(2), "identity": "b", "discovered-by": "lldp"}],
+            "interface/bridge/host": [{"on-interface": "ether1", "mac-address": mac(100)}],
+        }
+
+    def tearDown(self):
+        n.disc._Conn = self.old
+
+    def test_objects_and_lists_end_to_end(self):
+        c = n.collect_routeros("r", "172.20.254.1", "pw", "")
+        self.assertEqual((c.model, c.serial, c.version), ("RB5009UG+S+", "FAKE1", "7.20.8"))
+        self.assertEqual(sorted(c.ports), ["ether1", "sfp-sfpplus1"])  # no pppoe, veth, zerotier, bridge
+        self.assertEqual(c.ports["ether1"].speed_kbps, 10_000_000)
+        self.assertEqual(c.ports["sfp-sfpplus1"].speed_kbps, 1_000_000)
+        self.assertEqual((c.ports["ether1"].up, c.ports["sfp-sfpplus1"].enabled), (True, False))
+        self.assertEqual(c.fdb, {"ether1": {mac(100)}})
+        self.assertEqual([x.port for x in c.neighbours], ["ether1"])
+
+    def test_http_error_fails_the_device(self):
+        del FakeConn.routes["system/routerboard"]
+        with self.assertRaises(RuntimeError):
+            n.collect_routeros("r", "172.20.254.1", "pw", "")
+
+    def test_a_list_where_an_object_is_expected_still_reads(self):
+        FakeConn.routes["system/resource"] = [{"version": "7.20.8", "board-name": "x"}]
+        self.assertEqual(n.collect_routeros("r", "172.20.254.1", "pw", "").version, "7.20.8")
+
+    def test_speed_strings(self):
+        for text, want in (("1Gbps", 1_000_000), ("10G-baseSR-LR", 10_000_000), ("2.5G-baseT", 2_500_000), ("100Mbps", 100_000), ("auto", None)):
+            self.assertEqual(n._speed_kbps(text), want)
+
+
+class SnmpLimits(unittest.TestCase):
+    def test_walk_reports_truncation(self):
+        base = (1, 3, 6, 1, 2, 1, 2, 2, 1, 2)
+        s = n.Snmp.__new__(n.Snmp)
+        it = iter((base + (i,), b"x", False) for i in range(1, 10))
+        s._ask = lambda kind, oid: next(it)
+        with self.assertRaises(n.SnmpError):
+            n.Snmp.walk(s, base, limit=3)
 
 
 class Output(unittest.TestCase):

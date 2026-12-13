@@ -224,9 +224,6 @@ locals {
     # tag AND a role from network_device_roles. A tagged device could still be
     # given `ansible-managed`, another status or primary IP, but only in those
     # roles, and no play targets them (the inventory builds a group per role slug).
-    # Hosts' last_seen_port is therefore a custom field on the host's interface,
-    # not on the device: the inventory doesn't read interfaces (`interfaces:
-    # false`), so recording it needs no device permission.
     netbox-network-view = {
       writer  = "netbox-network"
       actions = ["view"]
@@ -245,18 +242,23 @@ locals {
       actions = ["add"]
       types   = ["dcim.platform", "dcim.manufacturer", "dcim.devicetype"]
     }
+    # Interfaces: only those of the collected devices (tag and role as above). An
+    # unconstrained interface change could null a host's primary MAC (a Kea
+    # reservation reads it) or rename, disable or re-VLAN a core host's port. The
+    # collector records where a host sits on the switch's own port instead
+    # (`seen_interfaces`, a multiobject field pointing at the host's interfaces),
+    # so it never writes a host's interface.
     netbox-network-add-interface = {
       writer      = "netbox-network"
       actions     = ["add"]
       types       = ["dcim.interface"]
-      constraints = jsonencode({ device__tags__slug = "network-collector" })
+      constraints = jsonencode({ device__tags__slug = "network-collector", device__role__slug__in = local.network_device_roles })
     }
-    # Unconstrained: it sets last_seen_port on hosts' interfaces (any device) and
-    # enabled and speed on the collected ones. No ipam, no VMs.
     netbox-network-change-interface = {
-      writer  = "netbox-network"
-      actions = ["change"]
-      types   = ["dcim.interface"]
+      writer      = "netbox-network"
+      actions     = ["change"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__tags__slug = "network-collector", device__role__slug__in = local.network_device_roles })
     }
     # Only cables it tagged itself: the owner's cables can't be changed or
     # deleted. NetBox re-checks the saved object (see netbox-discovery-cluster),

@@ -176,7 +176,7 @@ tasks:
     cmd: "{{.NETBOX_NETWORK_DOPPLER_RUN}} python3 -I network_collector.py --check {{.CLI_ARGS}}"
 
   network:
-    desc: "Record the switches' and routers' facts, ports, cables (tag discovered-cable) and hosts' last_seen_port in NetBox"
+    desc: "Record the switches' and routers' facts, ports, cables (tag discovered-cable) and the hosts seen on each edge port (seen_interfaces) in NetBox"
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
     cmd: "{{.NETBOX_NETWORK_DOPPLER_RUN}} python3 -I network_collector.py {{.CLI_ARGS}}"

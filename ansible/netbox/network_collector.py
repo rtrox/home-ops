@@ -34,8 +34,9 @@ read first, send only what differs, skip a custom field that doesn't exist):
     has been missing for --miss-limit consecutive runs (custom field
     `discovered_cable_misses` on the cable). A cable without that tag is never
     touched. An unreachable device never counts as a miss;
-  * `last_seen_port` ("<switch>:<port>", an edge port, never an uplink) on the
-    interface of a known host (dcim interface) whose MAC is in a MAC table.
+  * `seen_interfaces` (a multiobject custom field) on the SWITCH's own edge port
+    (never an uplink): the dcim interfaces of known hosts whose MAC is in its
+    table. Nothing is ever written to a host's interface or device.
 Unknown MACs are discovery's (phase A), not this tool's.
 
 --check plans without writing. Output is counts and names, never a MAC, a serial,
@@ -81,7 +82,7 @@ KIND_TAGS = {"swos": "swos", "routeros": "routeros"}
 CABLE_TAG = "discovered-cable"
 PLACEHOLDER_TYPE = "generic"
 MANUFACTURER = ("MikroTik", "mikrotik")
-CF_LAST_SEEN_PORT = "last_seen_port"
+CF_SEEN = "seen_interfaces"
 CF_MISSES = "discovered_cable_misses"
 ROUTER_FALLBACK_HOST = disc.DEFAULT_ROUTERS
 DEFAULT_MISS_LIMIT = 3
@@ -97,6 +98,7 @@ OID_IFDESCR = (1, 3, 6, 1, 2, 1, 2, 2, 1, 2)
 OID_IFSPEED = (1, 3, 6, 1, 2, 1, 2, 2, 1, 5)
 OID_IFPHYS = (1, 3, 6, 1, 2, 1, 2, 2, 1, 6)
 OID_IFADMIN = (1, 3, 6, 1, 2, 1, 2, 2, 1, 7)
+OID_IFOPER = (1, 3, 6, 1, 2, 1, 2, 2, 1, 8)
 OID_IFNAME = (1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 1)
 OID_IFHIGHSPEED = (1, 3, 6, 1, 2, 1, 31, 1, 1, 1, 15)
 OID_BRIDGE_ADDR = (1, 3, 6, 1, 2, 1, 17, 1, 1, 0)
@@ -108,6 +110,9 @@ T_INT, T_OCTETS, T_NULL, T_OID, T_SEQ = 0x02, 0x04, 0x05, 0x06, 0x30
 T_GET, T_GETNEXT, T_RESPONSE = 0xA0, 0xA1, 0xA2
 T_IP, T_COUNTER32, T_GAUGE32, T_TICKS, T_COUNTER64 = 0x40, 0x41, 0x42, 0x43, 0x46
 T_NOSUCHOBJECT, T_NOSUCHINSTANCE, T_ENDOFMIB = 0x80, 0x81, 0x82
+
+# RouterOS /interface types that are physical ports (SFP cages report as ether).
+PHYSICAL_TYPES = {"ether", "sfp", "sfp-sfpplus", "qsfp", "qsfpplus", "wlan", "wifi"}
 
 
 class SnmpError(Exception):
@@ -249,14 +254,17 @@ class Snmp:
         return None if missing else v
 
     def walk(self, base: tuple, limit: int = 20000) -> list[tuple[tuple, object]]:
+        """Every entry under base. Hitting the limit raises: a silently cut table
+        would look like links that went away."""
         out, cur = [], base
-        while len(out) < limit:
+        while True:
             o, v, end = self._ask(T_GETNEXT, cur)
             if end or o[: len(base)] != base or o <= cur:
-                break
+                return out
+            if len(out) >= limit:
+                raise SnmpError(f"walk truncated at {limit} entries")
             out.append((o, v))
             cur = o
-        return out
 
 
 def _text(v) -> str:
@@ -275,6 +283,7 @@ class Port:
     name: str
     enabled: bool | None = None
     speed_kbps: int | None = None
+    up: bool | None = None  # link state (ifOperStatus, RouterOS `running`)
 
 
 @dataclass
@@ -319,7 +328,8 @@ def build_swos(name: str, sysdescr: str, iftable: dict, fdb: list[tuple[str, int
         nm = row.get("name") or f"if{idx}"
         by_index[idx] = nm
         c.ports[nm] = Port(nm, row.get("admin") == 1 if row.get("admin") is not None else None,
-                           int(row["mbps"]) * 1000 if row.get("mbps") else None)
+                           int(row["mbps"]) * 1000 if row.get("mbps") else None,
+                           row.get("oper") == 1 if row.get("oper") is not None else None)
         if row.get("mac"):
             c.own_macs.add(row["mac"])
     if bridge_addr:
@@ -344,7 +354,7 @@ def collect_swos(name: str, host: str, community: str, snmp_factory=Snmp) -> Col
             raise SnmpError("no sysDescr")
         iftable: dict[int, dict] = defaultdict(dict)
         for base, key, conv in (
-            (OID_IFDESCR, "name", _text), (OID_IFADMIN, "admin", int), (OID_IFSPEED, "speed", int),
+            (OID_IFDESCR, "name", _text), (OID_IFADMIN, "admin", int), (OID_IFOPER, "oper", int), (OID_IFSPEED, "speed", int),
             (OID_IFPHYS, "mac", _mac_from_bytes),
         ):
             for o, v in s.walk(base):
@@ -373,7 +383,8 @@ def collect_swos(name: str, host: str, community: str, snmp_factory=Snmp) -> Col
 
 
 def _speed_kbps(text) -> int | None:
-    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([GMK])bps", str(text or ""), re.I)
+    # "1Gbps" (v6), "1G-baseT-full", "10G-baseSR-LR", "2.5G-baseT" (v7)
+    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*([GMK])(?:bps|-|$)", str(text or ""), re.I)
     if not m:
         return None
     return int(float(m.group(1)) * {"G": 1_000_000, "M": 1_000, "K": 1}[m.group(2).upper()])
@@ -391,10 +402,11 @@ def build_routeros(name: str, resource: dict, routerboard: dict, interfaces: lis
             continue
         if i.get("mac-address"):
             c.own_macs.add(norm_mac(i["mac-address"]))
-        if i.get("type") in ("bridge", "vlan", "loopback", "vrrp", "bond", "wg", "gre-tunnel"):
+        if i.get("type") not in PHYSICAL_TYPES:  # an allowlist: pppoe-out, veth, zerotier, vlan, bridge ... are no ports
             continue
         physical.add(nm)
-        c.ports[nm] = Port(nm, not disc._yes(i.get("disabled")), speeds.get(nm))
+        c.ports[nm] = Port(nm, not disc._yes(i.get("disabled")), speeds.get(nm),
+                           disc._yes(i["running"]) if "running" in i else None)
     for h in hosts:
         if disc._yes(h.get("local")):
             if h.get("mac-address"):
@@ -419,19 +431,44 @@ class RouterOSClient(disc.RouterOS):
     def __init__(self, host: str, password: str, fingerprint: str):
         super().__init__(host, password, fingerprint)
 
+    def fetch(self, path: str):
+        """GET /rest/<path> as JSON of either shape: a list for a menu, an object
+        for /system/resource and /system/routerboard (discovery's get() takes
+        lists only, and stays as it is)."""
+        conn = disc._Conn(self.host, self.fingerprint, self.timeout)
+        try:
+            conn.request("GET", f"/rest/{path}", headers={"Authorization": self._auth, "Accept": "application/json"})
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.status != 200:
+                raise RuntimeError(f"HTTP {resp.status}")
+            return json.loads(body)
+        finally:
+            conn.close()
+
+    def get_list(self, path: str) -> list:
+        data = self.fetch(path)
+        if not isinstance(data, list):
+            raise RuntimeError("unexpected response shape")
+        return data
+
     def get_obj(self, path: str) -> dict:
-        rows = self.get(path)
-        return rows[0] if rows else {}
+        data = self.fetch(path)
+        if isinstance(data, list):  # some versions answer a one-row list
+            data = data[0] if data else {}
+        if not isinstance(data, dict):
+            raise RuntimeError("unexpected response shape")
+        return data
 
 
 def collect_routeros(name: str, host: str, password: str, fingerprint: str, client_factory=RouterOSClient) -> Collected:
     r = client_factory(host, password, fingerprint)
     try:
-        ethernet = r.get("interface/ethernet")
+        ethernet = r.get_list("interface/ethernet")
     except Exception:  # speed is optional
         ethernet = []
-    return build_routeros(name, r.get_obj("system/resource"), r.get_obj("system/routerboard"), r.get("interface"),
-                          ethernet, r.get("ip/neighbor"), r.get("interface/bridge/host"))
+    return build_routeros(name, r.get_obj("system/resource"), r.get_obj("system/routerboard"), r.get_list("interface"),
+                          ethernet, r.get_list("ip/neighbor"), r.get_list("interface/bridge/host"))
 
 
 def parse_fingerprints(text: str) -> dict[str, str]:
@@ -597,6 +634,9 @@ def place_hosts(devs: dict[str, Collected], res: Analysis, owner_of_mac: dict[st
     sees = _sees(devs)
     linked = {e for link in res.links for e in link} | res.undecided
     own = {m for d in devs.values() for m in d.own_macs}
+    # a VM's MAC (owner "vm:<id>") is a known owner behind its hypervisor host: it
+    # is neither placed nor counted toward the unmanaged-switch suspicion
+    vm_macs = {m for m, o in owner_of_mac.items() if str(o).startswith("vm:")}
     seen = defaultdict(set)  # mac -> edge endpoints
     on_port = defaultdict(set)  # edge endpoint -> macs
     for d in devs.values():
@@ -604,7 +644,7 @@ def place_hosts(devs: dict[str, Collected], res: Analysis, owner_of_mac: dict[st
             ep = Endpoint(d.name, port)
             if sees[d.name].get(port) or ep in linked or any(n.port == port for n in d.neighbours if n.lldp):
                 continue
-            for m in macs - own:
+            for m in macs - own - vm_macs:
                 seen[m].add(ep)
                 on_port[ep].add(m)
     out = Placement()
@@ -628,7 +668,12 @@ def place_hosts(devs: dict[str, Collected], res: Analysis, owner_of_mac: dict[st
 
 class NB(disc.NetBox):
     def delete(self, path: str) -> dict:
-        return self._req("DELETE", path)
+        try:
+            return self._req("DELETE", path)
+        except SystemExit as e:
+            if str(e).endswith("HTTP 404"):  # already gone: done
+                return {}
+            raise
 
 
 def slugify(text: str, maxlen: int = 50) -> str:
@@ -711,7 +756,7 @@ class Action:
 
 KINDS = (
     "device-update", "interface-create", "interface-update", "cable-create", "cable-replace",
-    "cable-miss", "cable-remove", "last-seen-port", "device-failed", "skipped", "ambiguous",
+    "cable-miss", "cable-remove", "seen-interfaces", "device-failed", "skipped", "ambiguous",
 )
 NAMED = ("device-update", "interface-create", "cable-create", "cable-replace", "cable-remove", "cable-miss", "device-failed", "skipped", "ambiguous")
 
@@ -721,6 +766,24 @@ class Collector:
         self.nb, self.check, self.now, self.miss_limit = nb, check, now, miss_limit
         self.actions: list[Action] = []
         self.warnings: list[str] = []
+        self.errors = 0  # NetBox refusals (a 4xx): the device or link is skipped, the run goes on
+        self.deleted: set[int] = set()  # cables already deleted this run
+
+    def attempt(self, label: str, fn) -> bool:
+        """Run one device's or link's writes; a NetBox error skips only that one."""
+        try:
+            fn()
+            return True
+        except SystemExit as e:
+            self.errors += 1
+            self.note("device-failed", f"{label}: {e}")
+            return False
+
+    def delete_cable(self, cab_id: int) -> None:
+        if cab_id in self.deleted:
+            return
+        self.deleted.add(cab_id)
+        self.write("DELETE", f"dcim/cables/{cab_id}/")
 
     def note(self, kind: str, name: str):
         self.actions.append(Action(kind, safe_label(name)))
@@ -740,7 +803,9 @@ class Collector:
         for o in have:
             if o.get(key) == body[key]:
                 return o["id"]
-        return self.write("POST", path, body)["id"]
+        new_id = self.write("POST", path, body)["id"]
+        have.append({**body, "id": new_id})  # the next device must find it, not POST it again
+        return new_id
 
     def run(self, devices: list[dict], collected: dict[str, Collected], failed: set[str]) -> None:
         nb = self.nb
@@ -760,43 +825,44 @@ class Collector:
             dn = id_to_name.get((i.get("device") or {}).get("id"))
             if dn in collected:
                 iface_by[(dn, i["name"])] = i
-        sample = next(iter(iface_id.values()), None)
-        iface_cf = None if sample is None else CF_LAST_SEEN_PORT in (sample.get("custom_fields") or {})
 
         # 1. devices
-        for name in sorted(collected):
+        def one_device(name: str):
             c, dev = collected[name], by_name[name]
             pname, pslug = platform_for(c)
             pid = self.ensure("dcim/platforms/", platforms, "slug", {"name": pname, "slug": pslug})
             tid = None
             if (dev.get("device_type") or {}).get("slug") == PLACEHOLDER_TYPE and c.model:
                 mid = self.ensure("dcim/manufacturers/", mfrs, "slug", {"name": MANUFACTURER[0], "slug": MANUFACTURER[1]})
-                tslug = slugify(c.model)
-                tid = next((t["id"] for t in types if t.get("slug") == tslug), None)
-                if tid is None:
-                    tid = self.write("POST", "dcim/device-types/", {"manufacturer": mid, "model": c.model, "slug": tslug})["id"]
+                tid = self.ensure("dcim/device-types/", types, "slug", {"manufacturer": mid, "model": c.model, "slug": slugify(c.model)})
             patch = device_body(dev, c, pid, tid, self.now)
             if patch["body"]:
                 self.note("device-update", name)
                 self.write("PATCH", f"dcim/devices/{dev['id']}/", patch["body"])
 
+        for name in sorted(collected):
+            self.attempt(name, lambda name=name: one_device(name))
+
         # 2. interfaces
+        def one_port(name: str, pn: str, port: Port):
+            have = iface_by.get((name, pn))
+            if have is None:
+                self.note("interface-create", f"{name}:{pn}")
+                body = {"device": by_name[name]["id"], "name": pn, "type": "other"}
+                if port.enabled is not None:
+                    body["enabled"] = port.enabled
+                if port.speed_kbps:
+                    body["speed"] = port.speed_kbps
+                iface_by[(name, pn)] = {"id": self.write("POST", "dcim/interfaces/", body)["id"], "name": pn, "custom_fields": {}}
+            else:
+                body = interface_body(have, port)
+                if body:
+                    self.actions.append(Action("interface-update", f"{name}:{pn}"))
+                    self.write("PATCH", f"dcim/interfaces/{have['id']}/", body)
+
         for name in sorted(collected):
             for pn, port in sorted(collected[name].ports.items()):
-                have = iface_by.get((name, pn))
-                if have is None:
-                    self.note("interface-create", f"{name}:{pn}")
-                    body = {"device": by_name[name]["id"], "name": pn, "type": "other"}
-                    if port.enabled is not None:
-                        body["enabled"] = port.enabled
-                    if port.speed_kbps:
-                        body["speed"] = port.speed_kbps
-                    iface_by[(name, pn)] = {"id": self.write("POST", "dcim/interfaces/", body)["id"], "name": pn, "custom_fields": {}}
-                else:
-                    body = interface_body(have, port)
-                    if body:
-                        self.actions.append(Action("interface-update", f"{name}:{pn}"))
-                        self.write("PATCH", f"dcim/interfaces/{have['id']}/", body)
+                self.attempt(f"{name}:{pn}", lambda a=(name, pn, port): one_port(*a))
 
         # 3. cabling
         res = analyse(collected)
@@ -804,27 +870,40 @@ class Collector:
             self.note("ambiguous", line)
         self.cables(res, collected, failed, iface_by, all_cables)
 
-        # 4. hosts
-        owner = {}
+        # 4. hosts: recorded on the switch's own edge port, never on the host
+        known = {}  # MAC -> dcim interface id, or "vm:<id>" for a VM interface
         for m in macs:
             ao = m.get("assigned_object") or {}
-            if m.get("assigned_object_type") == "dcim.interface" and ao.get("id") is not None:
-                owner[norm_mac(m["mac_address"])] = ao["id"]
-        placement = place_hosts(collected, res, {k: str(v) for k, v in owner.items()})
+            if ao.get("id") is None:
+                continue
+            if m.get("assigned_object_type") == "dcim.interface":
+                known[norm_mac(m["mac_address"])] = ao["id"]
+            elif m.get("assigned_object_type") == "virtualization.vminterface":
+                known[norm_mac(m["mac_address"])] = f"vm:{ao['id']}"
+        placement = place_hosts(collected, res, {k: str(v) for k, v in known.items()})
         for n in placement.notes:
             self.note("skipped", n)
-        if iface_cf is False:
-            self.warnings.append(f"custom field {CF_LAST_SEEN_PORT} does not exist on interfaces; no host placement is recorded")
+        if not self.nb.list("extras/custom-fields/", name=CF_SEEN):
+            self.warnings.append(f"custom field {CF_SEEN} does not exist on interfaces; no host placement is recorded")
             return
         own_ids = {i["id"] for i in iface_by.values() if i.get("id") is not None}
-        for mac, ep in sorted(placement.placed.items()):
-            iid = owner.get(mac)
-            if iid is None or iid in own_ids or iid not in iface_id:
-                continue  # an unknown MAC is discovery's; the collector's own ports aren't hosts
-            if (iface_id[iid].get("custom_fields") or {}).get(CF_LAST_SEEN_PORT) == ep.label():
-                continue  # read first: only a differing value is written
-            self.actions.append(Action("last-seen-port", ""))
-            self.write("PATCH", f"dcim/interfaces/{iid}/", {"custom_fields": {CF_LAST_SEEN_PORT: ep.label()}})
+        by_port = defaultdict(set)  # switch port -> host interface ids seen there
+        for mac, ep in placement.placed.items():
+            iid = known.get(mac)
+            if isinstance(iid, int) and iid not in own_ids and iid in iface_id:  # unknown MACs are discovery's
+                by_port[(ep.dev, ep.port)].add(iid)
+        placed_ids = {i: p for p, ids in by_port.items() for i in ids}
+        for (dev, port), have in sorted(iface_by.items()):
+            if have.get("id") is None or dev not in collected:
+                continue
+            cur = {x["id"] if isinstance(x, dict) else x for x in (have.get("custom_fields") or {}).get(CF_SEEN) or []}
+            # seen now: add; seen on another port now: it moved, drop it here; aged out: keep
+            want = (cur | by_port.get((dev, port), set())) - {i for i, p in placed_ids.items() if p != (dev, port)}
+            if want == cur:
+                continue
+            self.actions.append(Action("seen-interfaces", f"{dev}:{port}"))
+            self.attempt(f"{dev}:{port}", lambda have=have, want=want: self.write(
+                "PATCH", f"dcim/interfaces/{have['id']}/", {"custom_fields": {CF_SEEN: sorted(want)}}))
 
     def cables(self, res: Analysis, collected, failed, iface_by, all_cables):
         nb_ids = {k: v.get("id") for k, v in iface_by.items()}
@@ -837,35 +916,34 @@ class Collector:
         if not have_cf:
             self.warnings.append(f"custom field {CF_MISSES} does not exist on cables; discovered cables are never removed")
         observed_ids = set()
-        for link, how in sorted(res.links.items(), key=lambda x: sorted(e.label() for e in x[0])):
+        sees = _sees(collected)
+
+        def one_link(link, how):
             a, b = sorted(link, key=lambda e: e.label())
             ia, ib = nb_ids.get((a.dev, a.port)), nb_ids.get((b.dev, b.port))
             label = f"{a.label()} <-> {b.label()}"
             if (a.dev, a.port) not in nb_ids or (b.dev, b.port) not in nb_ids:
                 self.note("skipped", f"{label}: interface unknown")
-                continue
+                return
             if ia is None or ib is None:  # --check: an interface this run would create
                 self.note("cable-create", label)
-                continue
+                return
             ids = frozenset((ia, ib))
             clash = [c for e in ids for c in by_end.get(e, [])]
             same = [c for c in clash if cable_ends(c) == ids]
             if same:
                 cab = same[0]
                 observed_ids.add(cab["id"])
-                if not cable_tagged(cab):
-                    continue  # the owner's, and right: leave it alone
-                if (cab.get("custom_fields") or {}).get(CF_MISSES):
+                if cable_tagged(cab) and (cab.get("custom_fields") or {}).get(CF_MISSES):
                     self.write("PATCH", f"dcim/cables/{cab['id']}/", {"custom_fields": {CF_MISSES: 0}})
-                continue
-            foreign = [c for c in clash if not cable_tagged(c)]
-            if foreign:
+                return  # untagged: the owner's, and right
+            if [c for c in clash if not cable_tagged(c)]:
                 self.note("skipped", f"{label}: an untagged cable is on one end")
-                continue
+                return
             for cab in {c["id"]: c for c in clash}.values():  # tagged, different peer: ours to replace
                 observed_ids.add(cab["id"])
                 self.note("cable-replace", label)
-                self.write("DELETE", f"dcim/cables/{cab['id']}/")
+                self.delete_cable(cab["id"])
             self.note("cable-create", label)
             term = lambda i: [{"object_type": "dcim.interface", "object_id": i}]  # noqa: E731
             body = {"a_terminations": term(ia), "b_terminations": term(ib), "status": "connected",
@@ -874,9 +952,25 @@ class Collector:
                 body["custom_fields"] = {CF_MISSES: 0}
             self.write("POST", "dcim/cables/", body)
 
-        # a tagged cable between two collected devices that nothing saw this run
+        for link, how in sorted(res.links.items(), key=lambda x: sorted(e.label() for e in x[0])):
+            self.attempt(" <-> ".join(sorted(e.label() for e in link)), lambda link=link, how=how: one_link(link, how))
+
+        # A tagged cable between two collected devices that nothing saw this run. A
+        # MAC aging out of a quiet switch's table is not evidence against a link, so
+        # a miss counts only when the evidence is contradicted: an end port is down,
+        # or an end port's table shows another collected device but not the peer.
+        def contradicted(ends) -> bool:
+            for (d, p), (od, _) in ((ends[0], ends[1]), (ends[1], ends[0])):
+                port = collected[d].ports.get(p)
+                if port is not None and port.up is False:
+                    return True
+                seen_here = sees[d].get(p, set())
+                if seen_here and od not in seen_here:
+                    return True
+            return False
+
         for cab in all_cables:
-            if not cable_tagged(cab) or cab["id"] in observed_ids:
+            if not cable_tagged(cab) or cab["id"] in observed_ids or cab["id"] in self.deleted:
                 continue
             ends = [ours.get(e) for e in cable_ends(cab)]
             if len(ends) != 2 or None in ends:
@@ -888,13 +982,15 @@ class Collector:
             label = " <-> ".join(sorted(f"{d}:{p}" for d, p in ends))
             if not have_cf or CF_MISSES not in (cab.get("custom_fields") or {}):
                 continue  # no counter, no removal (warned above)
+            if not contradicted(ends):
+                continue  # just not seen (an aged-out MAC): keep it, count nothing
             misses = int(cab["custom_fields"].get(CF_MISSES) or 0) + 1
             if misses >= self.miss_limit:
                 self.note("cable-remove", label)
-                self.write("DELETE", f"dcim/cables/{cab['id']}/")
+                self.attempt(label, lambda cab=cab: self.delete_cable(cab["id"]))
             else:
                 self.note("cable-miss", f"{label} ({misses}/{self.miss_limit})")
-                self.write("PATCH", f"dcim/cables/{cab['id']}/", {"custom_fields": {CF_MISSES: misses}})
+                self.attempt(label, lambda cab=cab, m=misses: self.write("PATCH", f"dcim/cables/{cab['id']}/", {"custom_fields": {CF_MISSES: m}}))
 
 
 def report(actions: list[Action], warnings: list[str], check: bool, found: int) -> str:
@@ -972,7 +1068,7 @@ def main(argv: list[str] | None = None) -> int:
     c = Collector(nb, args.check, now, args.miss_limit)
     c.run([d for d in selected], got, failed)
     print(report(c.actions, c.warnings, args.check, len(selected)))
-    return 1 if failed else 0
+    return 1 if failed or c.errors else 0
 
 
 if __name__ == "__main__":
