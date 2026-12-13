@@ -32,8 +32,8 @@ foundation's (`tsig_keys.tf`).
 
 | Key | Knot ACL | From | Used by |
 | --- | --- | --- | --- |
-| `tf-apply` | query, update | the CI runner (172.21.1.30) | applies on merge |
-| `tf-plan` | query | the CI runner | PR plans, drift checks |
+| `tf-apply` | query, update (`rtrox.io`); PTR updates at exactly the static PTR names (reverse zones, ACL `tf-apply-reverse`) | the CI runner (172.21.1.30) | applies on merge |
+| `tf-plan` | query (`rtrox.io` and the reverse zones) | the CI runner | PR plans, drift checks |
 
   The provider signs every query it makes, reads included, and Knot answers
   NOTAUTH to a signed query unless an ACL entry matches both key and source
@@ -56,7 +56,48 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 | `_dmarc`, `_atproto`, `resend._domainkey` | TXT | same | same |
 | `protonmail{,2,3}._domainkey` | CNAME | same, made fully qualified | same |
 
-25 record sets: 14 host A sets, the apex A, 5 TXT, 2 MX, 3 CNAME.
+27 record sets: 16 host A sets, the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
+static hosts' PTRs below (10 today).
+
+### Reverse zones (`internal_reverse.tf`, issue #2615)
+
+The apartment's reverse zones `20-23.172.in-addr.arpa` (one per VLAN /16 in
+`sites.yaml`, as `dns_apartment_reverse_zones` derives them) are on the same
+primary. This stack writes one `dns_ptr_record` per address (resource key: the
+address), TTL 300, pointing at the host's name, for the inventory hosts with an
+`rtrox.io` `dns_name` and an address, plus knot-primary, whose address:
+
+- lies in one of those zones (house hosts, `172.28-30.*`, get none until the
+  house has reverse zones, and ztnet's public address none at all); and
+- is not in a /24 a DHCP pool touches (`250-252` today): Kea DHCP-DDNS owns
+  those names (`task inventory:check` refuses a static address there anyway).
+
+Today that is pve, runner, nas, node01-03.mini, dns-a1, ns3, ns4 and
+knot-primary, all in `21.172.in-addr.arpa`. Not covered: addresses without an
+`rtrox.io` `dns_name` (the NAS's apps address, the keepalived VIPs, the
+LoadBalancer IPs).
+
+Knot lets `tf-apply` update only PTR records at exactly these names (ACL
+`tf-apply-reverse`, `update-owner-match: equal`). The Knot role builds that
+list from `inventory/hosts.yaml` by the same rule (`ansible/roles/knot/
+filter_plugins/knot.py`), so a new static host needs **the Knot role applied
+first** (`task ansible:knot-apply`), then this stack: otherwise its PTR create
+gets NOTAUTH and the apply fails (nothing is written; the next apply after the
+Knot run creates it). The provider's create only adds a record, so it never
+replaces a PTR someone else wrote, but a name holding one already would end up
+with two and the read after the create fails; no other writer may write
+these names.
+
+When a host moves (its address changes) or is removed, its PTR is destroyed
+(and a new one created for a move): a gated apply. **Order for a move or a
+removal: this stack first (approve the gated PTR destroy), then
+`task ansible:knot-apply`, then this stack again for the new PTR.** The ACL
+allowlist is rebuilt from `inventory/hosts.yaml` at every `knot-apply`, so a
+`knot-apply` run between the inventory change and the destroy drops the old name
+and the destroy gets NOTAUTH (every later apply retries and fails; the stale PTR
+stays in Knot until the allowlist holds the name again). A new host is the other
+way round: `knot-apply` first. At the move to the house, these PTRs go (their zones
+retire) unless house reverse zones are added first.
 
 - `ns1`, `ns2` and `dns-a1` are the zone's NS targets (`knot_zone_ns` in the
   Ansible role); their A sets are the glue Knot warned was missing. A `check`
@@ -126,11 +167,11 @@ Cloudflare half from the laptop, leave the internal records out:
 task tf:plan STACK=dns -- \
   -exclude=dns_a_record_set.internal_host -exclude=dns_a_record_set.internal_apex \
   -exclude=dns_txt_record_set.internal -exclude=dns_mx_record_set.internal \
-  -exclude=dns_cname_record.internal
+  -exclude=dns_cname_record.internal -exclude=dns_ptr_record.internal
 ```
 
 Rotating a generated password (`passwords.tf`) from the laptop needs the same
-five flags, plus `-replace=...` and `-out=<absolute scratchpad path>`; apply
+six flags, plus `-replace=...` and `-out=<absolute scratchpad path>`; apply
 that plan file and delete it.
 
 Never apply from the laptop for the internal records. If that is wanted, the
@@ -142,7 +183,7 @@ question for the owner.
 
 The journal is the zone's only copy of these records. A rebuilt primary (a new
 VM, the Knot role re-run) comes up with SOA and NS only. The next plan reads
-Knot, finds the records gone and plans to create all 25; apply it by merging any
+Knot, finds the records gone and plans to create all 27 and the PTRs; apply it by merging any
 change to `terraform/stacks/dns`, `inventory/` and so on, or run
 `gh workflow run terraform-apply.yaml` (a manual run is gated: the owner
 approves it in `tofu-apply-gated`). External-dns's records come back by

@@ -80,9 +80,16 @@ ACLs are in `ansible/roles/knot`):
   - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
     `172.2x.250-252.*` today): Kea (key `kea-ddns`), only names below those
     /24s, types PTR, DHCID, TXT (and its delete-all of a name);
-  - everything else (static hosts: ns3, mini's nodes, the VMs, the NAS): the
-    `dns` stack, a follow-up; until then those PTRs don't exist. The
-    `tf-apply` key has no access to the reverse zones yet.
+  - the static hosts' PTRs (ns3, ns4, dns-a1, mini's nodes, the VMs, pve,
+    the NAS): the `dns` stack (`internal_reverse.tf`, key `tf-apply`), which
+    may update only PTR records at exactly those names (ACL
+    `tf-apply-reverse`, `update-owner-match: equal`). The Knot role derives
+    the list from `inventory/hosts.yaml`, the file the stack reads, by the
+    same rule (`filter_plugins/knot.py`), and fails if a name falls in a pool's
+    /24; a name the stack has and the ACL lacks gets NOTAUTH on apply, so
+    apply the Knot role first when a static host is added;
+  - nothing else: a static address with no `rtrox.io` `dns_name` (the
+    NAS's apps address, the VIPs) gets no PTR.
 
 So Kea must never send a reverse update for an address outside the pools (a
 reservation outside them, a static host): Knot would refuse it, and Kea would

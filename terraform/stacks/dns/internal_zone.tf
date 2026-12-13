@@ -46,10 +46,13 @@ locals {
   # inventory name; ztnet is not in the inventory (a DigitalOcean droplet), its
   # address matches its public record (a public address, so it stays in
   # Cloudflare).
-  internal_extra_hosts = {
+  # (The inventory's, knot-primary, also gets a PTR: internal_reverse.tf.)
+  internal_inventory_extra_hosts = {
     "knot-primary.rtrox.io" = local.inventory_all_hosts["knot-primary.rtrox.io"].address
-    "ztnet.rtrox.io"        = cloudflare_dns_record.ztnet.content
   }
+  internal_extra_hosts = merge(local.internal_inventory_extra_hosts, {
+    "ztnet.rtrox.io" = cloudflare_dns_record.ztnet.content
+  })
 
   internal_hosts = merge(local.internal_inventory_hosts, local.internal_extra_hosts)
 
