@@ -23,6 +23,19 @@ spec:
     monitoring:
       enabled: true
       createPrometheusRules: true
+      # One node rebooting (1 of 3 mons, 1 of 3 OSDs) is normal HA, not an
+      # emergency: CephMonDown and CephOSDDown (warning, Discord) already say
+      # so. The chart's critical rules fired on every reboot (12-06: five
+      # CephMonDownQuorumAtRisk and six CephOSDDownHigh pages), so page only
+      # when the loss lasts or goes beyond one node. The chart deep-merges
+      # these over its own rules by alert name. 50% of 3 OSDs is two down,
+      # which loses min_size.
+      prometheusRuleOverrides:
+        CephMonDownQuorumAtRisk:
+          for: 1h
+        CephOSDDownHigh:
+          expr: count by (cluster) (ceph_osd_up == 0) / count by (cluster) (ceph_osd_up) * 100 >= 50
+          for: 5m
     toolbox:
       enabled: true
     route:
