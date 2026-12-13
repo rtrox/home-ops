@@ -56,7 +56,7 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 | `_dmarc`, `_atproto`, `resend._domainkey` | TXT | same | same |
 | `protonmail{,2,3}._domainkey` | CNAME | same, made fully qualified | same |
 
-25 record sets: 14 host A sets, the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
+27 record sets: 16 host A sets, the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
 static hosts' PTRs below (10 today).
 
 ### Reverse zones (`internal_reverse.tf`, issue #2615)
@@ -88,8 +88,15 @@ replaces a PTR someone else wrote, but a name holding one already would end up
 with two and the read after the create fails; no other writer may write
 these names.
 
-When a host moves (its address changes), its PTR is destroyed and a new one
-created: a gated apply. At the move to the house, these PTRs go (their zones
+When a host moves (its address changes) or is removed, its PTR is destroyed
+(and a new one created for a move): a gated apply. **Order for a move or a
+removal: this stack first (approve the gated PTR destroy), then
+`task ansible:knot-apply`, then this stack again for the new PTR.** The ACL
+allowlist is rebuilt from `inventory/hosts.yaml` at every `knot-apply`, so a
+`knot-apply` run between the inventory change and the destroy drops the old name
+and the destroy gets NOTAUTH (every later apply retries and fails; the stale PTR
+stays in Knot until the allowlist holds the name again). A new host is the other
+way round: `knot-apply` first. At the move to the house, these PTRs go (their zones
 retire) unless house reverse zones are added first.
 
 - `ns1`, `ns2` and `dns-a1` are the zone's NS targets (`knot_zone_ns` in the
@@ -176,7 +183,7 @@ question for the owner.
 
 The journal is the zone's only copy of these records. A rebuilt primary (a new
 VM, the Knot role re-run) comes up with SOA and NS only. The next plan reads
-Knot, finds the records gone and plans to create all 25 and the PTRs; apply it by merging any
+Knot, finds the records gone and plans to create all 27 and the PTRs; apply it by merging any
 change to `terraform/stacks/dns`, `inventory/` and so on, or run
 `gh workflow run terraform-apply.yaml` (a manual run is gated: the owner
 approves it in `tofu-apply-gated`). External-dns's records come back by
