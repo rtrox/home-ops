@@ -1,0 +1,229 @@
+---
+# primary: the zone's hidden primary (knot-primary). secondary: transfers the
+# zone from it (dns-a1, ns1, ns2, ns3, ns4).
+knot_mode: primary
+
+# Knot comes from CZ.NIC's apt repo, not Debian: Debian 13 ships 3.4.6, which
+# has no `zonefile-skip` (added in 3.5), and the primary needs it. Pinned to an
+# exact version (an apt preference holds it, so `apt upgrade` never moves it);
+# bump it here on purpose after reading the NEWS. 3.6 is the current stable
+# branch (EOL Q3 2028). The suffix is the host's Debian codename: CZ.NIC builds
+# the same 3.6.2 for bookworm (ns1 Raspberry Pi OS, ns2 Armbian) and trixie
+# (the VMs), amd64 and arm64 alike (checked against the repo's Packages files).
+knot_version: "3.6.2-cznic.1~{{ ansible_facts['distribution_release'] }}"
+# What the repo builds; install.yaml stops on anything else.
+knot_supported_releases: [bookworm, trixie]
+knot_supported_architectures: [amd64, arm64] # dpkg's names
+knot_apt_key_url: https://pkg.labs.nic.cz/gpg
+# Pins the key file's content. Its fingerprint is
+# 9C71 D59C D4CE 8BD2 966A 7A3E AB6A 3031 2401 9B64 (CZ.NIC Labs Packaging).
+knot_apt_key_sha256: "e82408f6c31b994e896f9c4244fa73bf92a10435289cab1f5ef5b619adae6482" # gitleaks:allow (a public file hash)
+knot_apt_repo: "https://pkg.labs.nic.cz/knot-dns {{ ansible_facts['distribution_release'] }} main"
+
+knot_zone: rtrox.io
+knot_conf_dir: /etc/knot
+knot_zone_dir: /etc/knot/zones
+knot_storage_dir: /var/lib/knot
+
+# Addresses Knot listens on (port 53). Default: loopback and the host's own
+# address from the inventory.
+knot_listen:
+  - 127.0.0.1
+  - "{{ address }}"
+
+# --- Zone file (the seed: SOA + NS only, see templates/zone.j2) ---
+# The primary's name goes in the SOA's MNAME only, never in an NS record: no
+# client queries it.
+knot_zone_mname: knot-primary.rtrox.io.
+knot_zone_rname: hostmaster.rtrox.io.
+# Read at the first load only; serial-policy unixtime moves it to the current
+# unix time on the first update. 1796000000 is early December 2026, below any
+# unixtime serial from here on.
+knot_zone_serial: 1796000000
+knot_zone_refresh: 3600
+knot_zone_retry: 600
+knot_zone_expire: 2419200 # 4 weeks: secondaries keep answering while the primary is down
+knot_zone_minimum: 300 # the negative-caching TTL
+knot_zone_ttl: 300
+# The visible name servers: the future secondaries (ns1 and ns2 at the house,
+# dns-a1 in the apartment; A records for them come from the dns stack, over
+# RFC 2136). Knot doesn't need them to resolve.
+knot_zone_ns:
+  - ns1.rtrox.io.
+  - ns2.rtrox.io.
+  - dns-a1.rtrox.io.
+
+# --- Persistence ---
+# The journal on disk is the zone's source of truth (RFC 2136 writes land
+# there); the zone file only seeds a cold start and carries SOA + NS. On every
+# load Knot diffs the file's SOA and NS against the journal's zone and applies
+# the difference (the serial becomes unixtime). Records of any type listed in
+# knot_zonefile_skip are never reverted from the file, so dynamic records
+# survive a restart. Types NOT listed that were added over RFC 2136 (NS
+# delegations, HINFO, URI, ...) are reverted to the file on a restart, so
+# delegations belong in the zone file (templates/zone.j2).
+# DHCID: Kea's conflict-resolution records (apt.rtrox.io, the reverse zones).
+knot_zonefile_skip:
+  [
+    A,
+    AAAA,
+    CNAME,
+    TXT,
+    MX,
+    SRV,
+    PTR,
+    CAA,
+    NAPTR,
+    SSHFP,
+    TLSA,
+    HTTPS,
+    SVCB,
+    DNAME,
+    LOC,
+    DS,
+    DHCID,
+  ]
+knot_journal_max_usage: 64M
+# Each reverse zone's: a few hundred leases at most. All the zones' caps together
+# (64M + 4 x 16M) stay under journal-db-max-size.
+knot_reverse_journal_max_usage: 16M
+# The LMDB map (sparse); well above journal-max-usage.
+knot_journal_db_max_size: 256M
+
+# --- Access (primary) ---
+# Addresses come from the inventory (`address`, so they follow a host's move);
+# every var can be overridden.
+## Mini's nodes. Pod traffic leaving the cluster is SNATed to the node's address
+# (Cilium: bpf.masquerade, native routing only for the pod CIDR 10.244.0.0/16,
+# cluster-apps/mini/kube-system/cilium/app/values.yaml), so Knot sees these,
+# not pod IPs. They're also where an in-cluster secondary would transfer from.
+knot_mini_nodes: >-
+  {{ groups['unmanaged'] | map('extract', hostvars) | selectattr('subnet', 'defined')
+  | selectattr('subnet', 'equalto', 'mini-nodes') | map(attribute='address') | list }}
+# The CI runner (plans read with tf-plan; applies update with tf-apply).
+knot_runner_addresses: "{{ groups['runners'] | map('extract', hostvars, 'address') | list }}"
+# Who may use the tf-apply key. The laptop path (applying the dns stack by
+# hand) is undecided: add its address here.
+knot_tf_apply_addresses: "{{ knot_runner_addresses }}"
+knot_tf_plan_addresses: "{{ knot_runner_addresses }}"
+# external-dns in mini (RFC 2136 updates and its AXFR listing).
+knot_external_dns_addresses: "{{ knot_mini_nodes }}"
+# Secondaries of rtrox.io: dns-a1, ns1, ns2, ns3, ns4 and mini's nodes (the in-cluster
+# secondary). groups.get, so a missing group adds nothing instead of failing.
+knot_transfer_addresses: >-
+  {{ [hostvars['dns-a1.rtrox.io'].address]
+  + (groups.get('dns', []) | map('extract', hostvars, 'address') | list)
+  + (groups.get('dns_apartment_pis', []) | map('extract', hostvars, 'address') | list)
+  + knot_mini_nodes }}
+
+# The Ansible secondaries (dns-a1, ns1, ns2, ns3, ns4), in NOTIFY order.
+knot_secondary_hosts: "{{ groups.get('dns_apartment', []) + groups.get('dns', []) + groups.get('dns_apartment_pis', []) }}"
+
+# Secondaries to NOTIFY after each change, as {id, address, port, zones}: dns-a1,
+# ns1, ns2, ns3 and ns4 from the inventory (port knot_secondary_port: Blocky owns
+# 53 there), and the in-cluster secondary behind its LoadBalancer IP (port 53).
+# `zones` is what each carries (its `knot_secondary_zones`; rtrox.io alone when
+# unset); a zone NOTIFYs only the remotes that carry it. Each secondary's notify
+# ACL allows this host's address (the primary's, 172.21.99.5) and the `transfer`
+# key the remotes carry. Without NOTIFY a secondary polls at the SOA refresh
+# (1h). **Rebuilding the primary: set this to [] until the dns stack has
+# re-applied** (the unixtime serial would otherwise let a near-empty zone
+# replace the secondaries' copies).
+knot_notify_remotes: >-
+  {% set r = [] %}{% for h in knot_secondary_hosts %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port, 'zones': hostvars[h].knot_secondary_zones | default([knot_zone])}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53, 'zones': knot_mini_secondary_zones}] }}
+# The in-cluster secondary's LoadBalancer IP (cluster-apps/mini/network/knot-secondary;
+# inventory/sites.yaml reserved.knot-secondary).
+knot_mini_secondary_address: 172.19.32.203
+# The zones the in-cluster secondary carries: a copy of the zone list in its
+# ExternalSecret (cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml);
+# change both together. Mini is at the apartment, so it carries the reverse zones.
+knot_mini_secondary_zones: "{{ [knot_zone] + knot_reverse_zones }}"
+
+# --- Reverse zones (primary) ---
+# The apartment's reverse zones (inventory/group_vars/all.yaml, from sites.yaml),
+# set up like rtrox.io: journal-backed, a zone file with SOA + NS only, the same
+# serial policy and zonefile-skip. Empty: only rtrox.io.
+knot_reverse_zones: "{{ dns_apartment_reverse_zones | default([]) }}"
+# Their visible name servers: the Ansible secondaries that carry them.
+knot_reverse_zone_ns:
+  - dns-a1.rtrox.io.
+  - ns3.rtrox.io.
+  - ns4.rtrox.io.
+# Who may transfer them: the secondaries whose zone list has them (dns-a1, ns3,
+# ns4), plus mini's nodes when the in-cluster secondary carries them. Never
+# ns1/ns2 (the house). Every carrier takes all the reverse zones or none
+# (primary.yaml checks).
+knot_reverse_transfer_addresses: >-
+  {% set r = [] %}{% for h in knot_secondary_hosts if knot_reverse_zones | length > 0 and knot_reverse_zones[0] in (hostvars[h].knot_secondary_zones | default([knot_zone])) %}{% set _ = r.append(hostvars[h].address) %}{% endfor %}{{ r + (knot_mini_nodes if (knot_reverse_zones | length > 0 and knot_reverse_zones[0] in knot_mini_secondary_zones) else []) }}
+
+# --- Kea DHCP-DDNS (primary; issue #2556 section D) ---
+# The `kea-ddns` key (KNOT_TSIG, from foundation) may only update, only from
+# the Kea hosts (ns3, ns4), and only:
+#   - in rtrox.io: names strictly below apt.rtrox.io (A, AAAA, DHCID, TXT);
+#   - in the reverse zones: names strictly below the /24s of the apartment's
+#     DHCP pools (PTR, DHCID, TXT), never a static host's PTR (those are the
+#     dns stack's).
+# ANY is in both type lists because Kea removes a name with an RFC 2136
+# "delete all RRsets" (class ANY, type ANY; nc_remove.cc in Kea 3.0), and Knot
+# checks update-type against every record in the update section; it can only
+# delete, and only names the owner rule allows. Kea never sends a TXT itself
+# (it uses DHCID); TXT is allowed as decided in issue #2556.
+knot_kea_ddns_addresses: "{{ groups.get('dns_apartment_pis', []) | map('extract', hostvars, 'address') | list }}"
+knot_kea_ddns_forward_names:
+  - "apt.{{ knot_zone }}."
+knot_kea_ddns_forward_types: [A, AAAA, DHCID, TXT, ANY]
+knot_kea_ddns_reverse_types: [PTR, DHCID, TXT, ANY]
+# The site whose DHCP pools (sites.yaml vlans.<v>.dhcp) Kea serves.
+knot_kea_ddns_site: apartment
+knot_kea_ddns_pools: >-
+  {{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[knot_kea_ddns_site].vlans.values()
+  | selectattr('dhcp', 'defined') | map(attribute='dhcp') | list }}
+# Each pool's /24 reverse names, e.g. 172.21.250.2-172.21.252.254 gives
+# 250.21.172.in-addr.arpa., 251.… and 252.…: a whole /24 even where the pool
+# starts or ends inside it (primary.yaml checks each pool stays in one /16).
+knot_kea_ddns_reverse_names: >-
+  {% set r = [] %}{% for p in knot_kea_ddns_pools %}{% set s = p.start.split('.') %}{% set e = p.end.split('.') %}{% for c in range(s[2] | int, (e[2] | int) + 1) %}{% set _ = r.append(c ~ '.' ~ s[1] ~ '.' ~ s[0] ~ '.in-addr.arpa.') %}{% endfor %}{% endfor %}{{ r }}
+
+# --- Static PTRs (primary; issue #2615) ---
+# The dns Terraform stack writes the PTRs of the static hosts in the reverse
+# zones (terraform/stacks/dns/internal_reverse.tf). The `tf-apply` key may
+# update exactly those names (ACL tf-apply-reverse), PTR only: never a name in
+# a DHCP pool's /24 (Kea's), never any other zone's. The names come from
+# inventory/hosts.yaml, the file the dns stack reads, by the same rule
+# (filter_plugins/knot.py): hosts with an address and an rtrox.io dns_name,
+# plus these by inventory name (the stack's internal_extra_hosts; ztnet has a
+# public address, so it has no PTR here), whose address is in a reverse zone.
+# hosts.yaml, not the NetBox inventory: what Terraform reads is what the ACL
+# must allow.
+knot_static_ptr_extra_hosts:
+  - "knot-primary.{{ knot_zone }}"
+knot_tf_apply_reverse_names: >-
+  {{ (lookup('file', inventory_dir + '/hosts.yaml') | from_yaml)
+  | knot_static_ptr_names(knot_reverse_zones, knot_kea_ddns_reverse_names, knot_static_ptr_extra_hosts, knot_zone) }}
+
+# --- Secondary mode (dns-a1, ns1, ns2, ns3, ns4) ---
+# Port 53 is Blocky's on all of them, so Knot listens on 8053 (the host's own
+# address and loopback; Blocky forwards rtrox.io to 127.0.0.1:8053, see
+# roles/blocky blocky_conditional_mapping). 8053, not 5353: that is mDNS,
+# which avahi-daemon or systemd-resolved may hold on 0.0.0.0, and a unicast
+# authoritative server there is confusing.
+# Nothing else may hold 8053: secondary.yaml checks before it writes the config.
+knot_secondary_port: 8053
+knot_secondary_listen:
+  - "127.0.0.1@{{ knot_secondary_port }}"
+  - "{{ address }}@{{ knot_secondary_port }}"
+# The zones this secondary transfers. rtrox.io everywhere; the apartment's
+# secondaries add the reverse zones in their group_vars (dns_apartment.yaml,
+# dns_apartment_pis.yaml), and the primary reads the same variable to decide
+# whom to NOTIFY and allow to transfer. Every zone here must exist on the
+# primary, or the transfer is refused (rtrox.io keeps working).
+knot_secondary_zones:
+  - "{{ knot_zone }}"
+# The primary, from the inventory.
+knot_primary_address: "{{ hostvars[groups['dns_primary'][0]].address }}"
+# Small: the zone is a few hundred records. The journal is the secondary's only
+# copy on disk (no zone file is written, see the template), so keep it, but
+# cap it low (Pi flash). The LMDB maps are sparse; these are ceilings.
+knot_secondary_journal_max_usage: 8M
+knot_secondary_journal_db_max_size: 64M
+knot_secondary_timer_db_max_size: 8M

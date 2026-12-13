@@ -1,0 +1,120 @@
+---
+- name: Check that the TSIG keys are there
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'KNOT_TSIG') | length > 0
+    fail_msg: >-
+      KNOT_TSIG is empty: run through task ansible:* (Doppler ansible/prd,
+      written by the foundation stack)
+    quiet: true
+
+- name: Parse the TSIG keys
+  ansible.builtin.set_fact:
+    knot_tsig: "{{ lookup('ansible.builtin.env', 'KNOT_TSIG') | from_json }}"
+  no_log: true # the secrets
+
+# Never write a config with a missing or empty secret: Knot would start with a
+# key nobody can sign for, or none.
+- name: Check that all five TSIG keys are complete
+  ansible.builtin.assert:
+    that:
+      - knot_tsig is mapping
+      - item in knot_tsig
+      - knot_tsig[item] is mapping
+      - knot_tsig[item].name | default('') == item
+      - knot_tsig[item].algorithm | default('') is match('^hmac-sha(1|224|256|384|512)$')
+      - knot_tsig[item].secret | default('') is match('^[A-Za-z0-9+/]{16,}={0,2}$')
+    fail_msg: >-
+      KNOT_TSIG is malformed or incomplete (key {{ item }}); expected {name,
+      algorithm, secret} for each of external-dns, transfer, tf-apply, tf-plan,
+      kea-ddns (a missing kea-ddns: apply the foundation stack first)
+    quiet: true
+  loop: [external-dns, transfer, tf-apply, tf-plan, kea-ddns]
+  loop_control:
+    label: "{{ item }}" # the key's name, never its value
+  no_log: true
+
+# The reverse zones and Kea's reverse names come from sites.yaml by splitting
+# strings; these stop a VLAN or pool that breaks those assumptions from
+# rendering a wrong zone or ACL.
+- name: Check that the apartment's VLANs are /16s (one reverse zone each)
+  ansible.builtin.assert:
+    that: item.cidr is match('^172[.](1[6-9]|2[0-9]|3[01])[.]0[.]0/16$')
+    fail_msg: "VLAN {{ item.cidr }}: dns_apartment_reverse_zones assumes every apartment VLAN is a /16 in 172.16.0.0/12"
+    quiet: true
+  loop: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.vlans.values() | list }}"
+  loop_control:
+    label: "{{ item.cidr }}"
+  when: knot_reverse_zones | length > 0
+
+- name: Check that each DHCP pool lies in one reverse zone
+  ansible.builtin.assert:
+    that:
+      - item.start.split('.')[:2] == item.end.split('.')[:2]
+      - (item.start.split('.')[2] | int) <= (item.end.split('.')[2] | int)
+      - (item.start.split('.')[1] ~ '.' ~ item.start.split('.')[0] ~ '.in-addr.arpa') in knot_reverse_zones
+    fail_msg: "DHCP pool {{ item.start }}-{{ item.end }} spans two /16s, is reversed, or has no zone in knot_reverse_zones"
+    quiet: true
+  loop: "{{ knot_kea_ddns_pools }}"
+  loop_control:
+    label: "{{ item.start }}-{{ item.end }}"
+  when: knot_reverse_zones | length > 0
+
+- name: Check that each secondary carries rtrox.io and all the reverse zones or none
+  ansible.builtin.assert:
+    that:
+      - knot_zone in item.zones
+      - item.zones | difference([knot_zone] + knot_reverse_zones) | length == 0
+      - (knot_reverse_zones | intersect(item.zones) | length) in [0, knot_reverse_zones | length]
+    fail_msg: "Secondary {{ item.id }} carries {{ item.zones }}: it needs {{ knot_zone }}, and all of {{ knot_reverse_zones }} or none of them"
+    quiet: true
+  loop: "{{ knot_notify_remotes }}"
+  loop_control:
+    label: "{{ item.id }}"
+
+# The template's task runs under no_log, which would hide the filter's error
+# (a static host in a pool's /24, two hosts on one address); evaluating the
+# list here shows it. The second rule repeats the filter's pool check, so the
+# ACL can never hand tf-apply a name of Kea's.
+- name: Check the static PTR names tf-apply may update (none in a DHCP pool's /24)
+  ansible.builtin.assert:
+    that:
+      - item is match('^([0-9]{1,3}[.]){4}in-addr[.]arpa[.]$')
+      - item.split('.', 1)[1] not in knot_kea_ddns_reverse_names
+      - (item.split('.', 2)[2] | regex_replace('[.]$', '')) in knot_reverse_zones
+    fail_msg: "{{ item }} is malformed, in a DHCP pool's /24 (Kea's) or outside the reverse zones"
+    quiet: true
+  loop: "{{ knot_tf_apply_reverse_names }}"
+
+- name: Create the zone directory
+  ansible.builtin.file:
+    path: "{{ knot_zone_dir }}"
+    state: directory
+    owner: root
+    group: knot
+    mode: "0750"
+
+# Written before the config, which names it. Knot only reads it: a restart
+# applies a change to it, and so does `knotc zone-reload`.
+- name: Write the zone files (SOA and NS only)
+  ansible.builtin.template:
+    src: zone.j2
+    dest: "{{ knot_zone_dir }}/{{ item }}.zone"
+    owner: root
+    group: knot
+    mode: "0640"
+  vars:
+    knot_zone_file_origin: "{{ item }}"
+    knot_zone_file_ns: "{{ knot_zone_ns if item == knot_zone else knot_reverse_zone_ns }}"
+  loop: "{{ [knot_zone] + knot_reverse_zones }}"
+  notify: reload knot zones
+
+- name: Write the Knot config
+  ansible.builtin.template:
+    src: knot-primary.conf.j2
+    dest: "{{ knot_conf_dir }}/knot.conf"
+    owner: root
+    group: knot
+    mode: "0640"
+    validate: knotc -c %s conf-check
+  no_log: true # holds the TSIG secrets
+  notify: restart knot service

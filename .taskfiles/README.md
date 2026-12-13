@@ -128,14 +128,19 @@ task talos:apply-clusterconfig CLUSTER_NAME=mini
 
 # Dry run (exits 2 if any node would change)
 task talos:apply-clusterconfig CLUSTER_NAME=mini DRY_RUN=true
+
+# Non-interactive (agents, scripts)
+task talos:apply-clusterconfig CLUSTER_NAME=mini CONFIRM=false
 ```
+
+Without a terminal, both apply tasks (`apply-clusterconfig` and `apply-node`) refuse to run unless `CONFIRM=false` or `DRY_RUN=true` is set. A change that flaps node networking (e.g. mini's static addresses, `clusters/mini/talos/STATIC-ADDRESSES.md`) must go node by node with `talos:apply-node`, never through this task.
 
 topf applies configs itself and detects nodes in maintenance mode, so no insecure flag is needed for a first bootstrap.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DRY_RUN` | `false` | Preview changes without applying |
-| `CONFIRM` | (prompt) | Set `false` to skip topf's confirmation prompt. Required without a terminal: topf auto-declines and skips the apply, and the task still exits 0 |
+| `CONFIRM` | (prompt) | Set `false` to skip topf's confirmation prompt. Required without a terminal (agents, scripts): topf can't get an answer and would skip the apply, so both apply tasks refuse to run without a TTY unless `CONFIRM=false` or `DRY_RUN=true` |
 
 ### `talos:apply-node`
 
@@ -144,6 +149,12 @@ Apply configuration to a single node (supports `DRY_RUN=true`).
 ```bash
 task talos:apply-node CLUSTER_NAME=mini NODE=node01
 task talos:apply-node CLUSTER_NAME=mini NODE=node01 CONFIRM=false  # non-interactive
+```
+
+After the apply it runs `talosctl health`, which waits for every node to be schedulable, so it hangs on a cordoned node. When the node is cordoned for the apply (the static-address runbook), pass `HEALTH=false`, check the node yourself, then uncordon:
+
+```bash
+TOPF_MODE=no-reboot task talos:apply-node CLUSTER_NAME=mini NODE=node01.mini.rtrox.io CONFIRM=false HEALTH=false
 ```
 
 Applying restarts that node's kube-apiserver static pod, and topf's dry-run reports the node as not ready until it is back. Do one node at a time and re-run the dry-run afterwards: every node must say "no changes to apply".
@@ -195,7 +206,7 @@ This will:
 
 ## Ansible Tasks
 
-Tasks for the Ansible-managed single-board computers (see [ansible/README.md](../ansible/README.md)). They run under `doppler run` for both `ansible/prd` and `hosts-at-home/prd` (so roles can read secrets from the environment), and always run with `--forks 1` so group targets are applied one host at a time.
+Tasks for the Ansible-managed single-board computers (see [ansible/README.md](../ansible/README.md)). They run under `doppler run` for both `ansible/prd` and `hosts-at-home/prd` (so roles can read secrets from the environment), and always run with `--forks 1` so group targets are applied one host at a time. The inventory is NetBox (`inventory/netbox.yaml`); ansible-core runs through `uv` with the pins in `ansible/netbox/requirements.txt`. `check`, `apply`, `upgrade` and the `knot-`/`proxmox-` variants refresh `inventory/.netbox-snapshot.yaml` first (`task netbox:inventory-snapshot`); add `OFFLINE=true` to use that snapshot when NetBox is down (it fails if there is none, and prints its age).
 
 ### `ansible:syntax`
 

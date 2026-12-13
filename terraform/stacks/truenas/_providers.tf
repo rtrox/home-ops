@@ -22,7 +22,13 @@ variable "kopia_acme_cloudflare_token" {
   sensitive = true
   type      = string
 }
-provider "cloudflare" {
+variable "kopia_offsite_b2_key" {
+  sensitive = true
+  type      = string
+}
+variable "truenas_backup_b2_key" {
+  sensitive = true
+  type      = string
 }
 provider "b2" {
 }
@@ -34,7 +40,12 @@ variable "garage_admin_token" {
   type      = string
 }
 provider "garage" {
-  host   = "nas.rtrox.io:3903"
-  scheme = "http"
+  host   = "garage-admin.nas.rtrox.io"
+  scheme = "https"
   token  = var.garage_admin_token
+}
+provider "dns" {
+  update {
+    server = "172.21.99.5"
+  }
 }

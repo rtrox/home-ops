@@ -1,0 +1,179 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+# A secondary of the internal rtrox.io zone (migration phase 5), so the cluster
+# answers it locally: CoreDNS forwards rtrox.io here (then dns-a1's). It
+# transfers the zone from the hidden primary (ansible/roles/knot, 172.21.99.5)
+# and holds nothing that needs a backup.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: knot-secondary
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: knot-secondary
+  values:
+    controllers:
+      knot-secondary:
+        # One replica. NOTIFY reaches the Service through the LoadBalancer IP,
+        # which sends it to one backend: with two pods the other would only catch
+        # up at the SOA refresh (1h). A restart (node drain, upgrade) means a
+        # short gap and a fresh transfer (readiness waits for the zone's SOA,
+        # so the pod joins the LoadBalancer only once it answers). CoreDNS and
+        # dns-a2's Blocky fall back to dns-a1's Knot meanwhile, on network
+        # errors and SERVFAIL.
+        replicas: 1
+        annotations:
+          # A TSIG key rotation (the Secret) restarts Knot.
+          reloader.stakater.com/auto: "true"
+        pod:
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 2000
+            runAsGroup: 2000
+            fsGroup: 2000
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+        containers:
+          app:
+            image:
+              # Same release as ansible/roles/knot (knot_version 3.6.2), pinned by
+              # digest (the manifest list).
+              repository: docker.io/cznic/knot
+              tag: v3.6.3@sha256:6cba878086fbf555ab19cfd3eed4991caf2521373c23fee495e33550e7ffb775
+            # Overrides the image's default command, so the config path is ours.
+            command:
+              - knotd
+            args:
+              - --config
+              - /config/knot.conf
+            probes:
+              # Liveness stays a TCP check: knotd listens while the first transfer
+              # is still running, and a restart would only restart that transfer.
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: &dnsPort 5353
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 3
+              # Ready (and in the LoadBalancer) only once the zone is loaded: an
+              # authoritative NOERROR answer with an SOA for rtrox.io. over the
+              # pod's own port. Until the first AXFR succeeds, knotd answers
+              # SERVFAIL (or REFUSED), so the probe fails. kdig ships in the
+              # image (/usr/bin/kdig); the probe only reads, so the read-only
+              # root filesystem is no problem. A zone that later expires
+              # (primary unreachable past the SOA expire) also turns the pod
+              # unready, which is wanted.
+              # Tested in the live pod (Dec 5): OK for rtrox.io., fails on REFUSED.
+              # kdig has no +tries (use +retry), and +noall +comments drops the
+              # header, so +header is what prints status and flags.
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - sh
+                      - -c
+                      - |
+                        out=$(kdig @127.0.0.1 -p 5353 +norecurse +retry=0 +time=2 +noall +header +answer SOA rtrox.io.) || exit 1
+                        echo "$out" | grep -q 'status: NOERROR' &&
+                        echo "$out" | grep -Eq 'Flags:[^;]* aa' &&
+                        echo "$out" | grep -Eq 'IN[[:space:]]+SOA'
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 2
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: *dnsPort
+                  periodSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 20m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+
+    persistence:
+      config:
+        type: secret
+        name: knot-secondary-config
+        globalMounts:
+          - path: /config/knot.conf
+            subPath: knot.conf
+            readOnly: true
+      # Timers (the zone's refresh/expiry state). They survive a container restart
+      # and are lost only when the pod is recreated, which just means the zone
+      # transfers again, so an emptyDir, not a PVC: a PVC would
+      # add a Ceph dependency and a stale-copy risk for nothing.
+      storage:
+        type: emptyDir
+        sizeLimit: 128Mi
+        globalMounts:
+          - path: /storage
+      # knotd builds a temporary configuration database from the text config
+      # at start, under the temp directory; the root filesystem is read-only.
+      tmp:
+        type: emptyDir
+        sizeLimit: 64Mi
+        globalMounts:
+          - path: /tmp
+      # Control socket and pid file.
+      rundir:
+        type: emptyDir
+        sizeLimit: 16Mi
+        globalMounts:
+          - path: /rundir
+
+    service:
+      app:
+        type: LoadBalancer
+        # Cluster, like every other LoadBalancer here: Cilium runs in DSR mode,
+        # so the pod sees the real client address (the primary's, for the notify
+        # ACL in knot.conf). The ClusterIP (knot-secondary.network.svc.cluster.local:53)
+        # also works in-cluster, but dns-a2's Blocky uses the LB IP (below).
+        externalTrafficPolicy: Cluster
+        # Cilium's LB-IPAM needs no NodePorts.
+        allocateLoadBalancerNodePorts: false
+        annotations:
+          # Reserved in inventory/sites.yaml (loadbalancer_pools.mini.reserved.knot-secondary).
+          # A hard-coded copy: change it there and here together (phase 8 move checklist).
+          # Another copy: cluster-apps/mini/network/blocky/app/externalsecret.yaml
+          # (dns-a2's Blocky), inventory/group_vars/dns_apartment.yaml (dns-a1's Blocky)
+          # and cluster-apps/mini/kube-system/coredns/app/values.yaml (CoreDNS).
+          lbipam.cilium.io/ips: 172.19.32.203
+        # Only the primary (NOTIFY), mini itself and the apartment's Blocky resolvers
+        # may reach the LB IP. mini's pods (10.244.0.0/16) are load-bearing: dns-a2's
+        # Blocky and the blackbox SOA probe reach the LB IP from a pod. dns-a1 uses it
+        # as Blocky's second upstream.
+        loadBalancerSourceRanges:
+          - 172.21.99.5/32 # knot-primary
+          - 172.21.31.1/32 # mini nodes
+          - 172.21.31.2/32
+          - 172.21.31.3/32
+          - 10.244.0.0/16 # mini's pods
+          - 172.21.99.1/32 # dns-a1 (Blocky's second upstream)
+        ports:
+          dns-udp:
+            port: 53
+            targetPort: *dnsPort
+            protocol: UDP
+          dns-tcp:
+            port: 53
+            targetPort: *dnsPort
+            protocol: TCP

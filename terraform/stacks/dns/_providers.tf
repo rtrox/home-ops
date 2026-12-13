@@ -20,3 +20,8 @@ provider "doppler" {
 }
 provider "cloudflare" {
 }
+provider "dns" {
+  update {
+    server = "172.21.99.5"
+  }
+}

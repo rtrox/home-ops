@@ -1,4 +1,4 @@
-# Kopia repository server (trial), a TrueNAS custom app on the main NAS next
+# Kopia repository server, a TrueNAS custom app on the main NAS next
 # to Garage: the central server desktop backups connect to, replacing
 # Duplicacy. Off-site copy: kopia_offsite.tf; monitoring is a metrics scrape and a
 # blackbox probe (README.md, "Monitoring").
@@ -161,8 +161,7 @@ resource "truenas_dataset" "kopia" {
   }
 }
 
-# The repository's bucket and its key (read and write on it only), like
-# duplicacy.tf.
+# The repository's bucket and its key (read and write on it only).
 module "garage_kopia" {
   source = "../../modules/garage-store"
 
@@ -176,7 +175,7 @@ module "garage_kopia" {
 # The repository password encrypts every backup. **Losing it loses every
 # backup**; the owner keeps a Bitwarden copy. prevent_destroy refuses a
 # `-replace`: a new value wouldn't open the existing repository. Changing it
-# isn't supported (README.md, "Kopia (trial)"). No symbols in any of
+# isn't supported (README.md, "Kopia"). No symbols in any of
 # these: Compose would treat a `$` as interpolation.
 resource "random_password" "kopia_repository" {
   length  = 48
@@ -222,28 +221,6 @@ resource "truenas_app" "kopia" {
   ]
 }
 
-# kopia.nas.rtrox.io -> the NAS's apps address (not its UI address), where
-# the ingress app's Traefik serves it. DNS-only. From inventory, so the NAS's
-# move is an inventory edit (records.tf).
-resource "cloudflare_dns_record" "kopia" {
-  zone_id = local.zone_id
-  name    = local.kopia_hostname
-  type    = "A"
-  content = local.nas_app_address
-  comment = "Kopia repository server on the NAS (Traefik)"
-  proxied = false
-  ttl     = 1
-
-  lifecycle {
-    precondition {
-      condition = (
-        can(cidrhost("${local.nas_app_address}/32", 0)) &&
-        !strcontains(coalesce(local.nas_app_address, ":"), ":")
-      )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
-    }
-  }
-}
 
 # {repository_password, server_username, server_password,
 # server_control_password}. The repository password is the one to keep safe.
@@ -262,7 +239,7 @@ resource "doppler_secret" "kopia" {
 }
 
 # {application_key_id, application_key, endpoint, bucket, region}, the shape of
-# DUPLICACY_LOCAL_BUCKET (duplicacy.tf). The endpoint is the HTTPS one through
+# clusters/mini's *_LOCAL_BUCKET keys. The endpoint is the HTTPS one through
 # the ingress app, for the laptop; the server itself uses garage:3900 (above).
 resource "doppler_secret" "kopia_local_bucket" {
   provider = doppler.hosts_at_home_prd

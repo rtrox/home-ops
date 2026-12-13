@@ -4,19 +4,23 @@ terraform {
   required_providers {
     b2 = {
       source  = "Backblaze/b2"
-      version = "0.14.1"
+      version = "0.15.0"
     }
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "5.29.0"
+      version = "5.30.0"
     }
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.23.2"
+      version = "1.24.0"
     }
     github = {
       source  = "integrations/github"
       version = "6.13.0"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "3.9.1"
     }
     time = {
       source  = "hashicorp/time"

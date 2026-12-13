@@ -14,9 +14,7 @@
 # as app_address:443. It reaches the backends by service name by joining the
 # other apps' default compose networks as external networks (names below).
 # No backend port is published for it: Kopia's 51515 isn't published at all,
-# and Garage's 3900 and 3903 are published on every address only for the
-# plain-HTTP consumers that haven't moved yet (phase 2); phase 3 drops those
-# publishes.
+# and neither are Garage's 3900 and 3903 (#2404 phase 3).
 #
 # **Boot order:** `compose up` fails if an external network doesn't exist, so
 # this app can only be deployed while kopia and garage exist. depends_on below
@@ -43,7 +41,7 @@
 
 locals {
   # renovate: datasource=docker
-  nas_ingress_traefik_image = "traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"
+  nas_ingress_traefik_image = "traefik:v3.8.2@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267"
 
   nas_ingress_garage_s3_hostname    = "s3.nas.rtrox.io"
   nas_ingress_garage_admin_hostname = "garage-admin.nas.rtrox.io"
@@ -208,26 +206,4 @@ resource "truenas_app" "nas_ingress" {
     truenas_app.kopia,
     truenas_app.garage,
   ]
-}
-
-# garage-admin.nas.rtrox.io -> the NAS's apps address, DNS-only, from
-# inventory (records.tf). s3.nas.rtrox.io is garage.tf's record.
-resource "cloudflare_dns_record" "garage_admin" {
-  zone_id = local.zone_id
-  name    = local.nas_ingress_garage_admin_hostname
-  type    = "A"
-  content = local.nas_app_address
-  comment = "Garage admin API on the NAS (Traefik)"
-  proxied = false
-  ttl     = 1
-
-  lifecycle {
-    precondition {
-      condition = (
-        can(cidrhost("${local.nas_app_address}/32", 0)) &&
-        !strcontains(coalesce(local.nas_app_address, ":"), ":")
-      )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
-    }
-  }
 }

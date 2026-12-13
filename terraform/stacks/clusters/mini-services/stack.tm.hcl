@@ -3,10 +3,13 @@ stack {
   description = "What runs on mini and is configured from outside it: pocket-id's groups and OIDC clients"
   id          = "4b3b1902-390d-4e2a-a156-32cc83efad83"
 
-  # ci-apply: CI plans it on PRs and applies it on merge. pocket-id's API keys
-  # have no scopes, so the POCKETID_API_TOKEN in tf-at-home/ci is an admin key
-  # (until pocket-id ships read-only keys), read by every PR plan job. The
-  # owner accepted that; the Doppler token for min-ci is read-only in CI plans.
+  # ci-apply: CI plans it on PRs and applies it on merge. pocket-id v3 scopes
+  # its API keys. The POCKETID_API_TOKEN in tf-at-home/ci (read by every PR
+  # plan job) has read scopes only: users, groups, clients, claim mappings,
+  # APIs, configuration and audit log, so it can read users' names and emails.
+  # The one in tf-at-home/ci-apply has read and write on users, groups,
+  # clients, claim mappings and configuration. Neither has admin-access:write
+  # or account:*. The Doppler token for min-ci is read-only in CI plans.
   # Client secrets are written to k8s-at-home/min-ci, so they end up in this
   # stack's state too.
   tags = ["ci-apply"]

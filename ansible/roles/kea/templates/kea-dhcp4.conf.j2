@@ -1,0 +1,115 @@
+// Managed by Ansible (roles/kea). Kea {{ kea_version }}. Holds the HA password
+// (and any reservation's MAC): never print it.
+// Served VLANs: {{ kea_serve_vlans | join(', ') if kea_serve_vlans else 'none (passive: no subnet, Kea answers nobody)' }}.
+{% set peers = [] %}
+{% for h in kea_ha_peers %}
+{%   set _ = peers.append({
+       'name': h.split('.')[0],
+       'url': 'http://' ~ hostvars[h].address ~ ':' ~ kea_http_port ~ '/',
+       'role': 'primary' if h == kea_ha_primary else 'standby',
+       'auto-failover': true,
+       'basic-auth-user': kea_ha_user,
+       'basic-auth-password': kea_ha_password,
+     }) %}
+{% endfor %}
+{% set config = {
+  'Dhcp4': {
+    'interfaces-config': {
+      'interfaces': [kea_interface ~ '/' ~ address],
+      'dhcp-socket-type': kea_dhcp_socket_type,
+      'service-sockets-require-all': true,
+      'service-sockets-retry-wait-time': 5000,
+      'service-sockets-max-retries': 60,
+    },
+    'control-sockets': [
+      {'socket-type': 'unix', 'socket-name': 'kea4-ctrl-socket'},
+      {
+        'socket-type': 'http',
+        'socket-address': address,
+        'socket-port': kea_http_port,
+        'authentication': {
+          'type': 'basic',
+          'realm': 'kea-dhcpv4-server',
+          'clients': [{'user': kea_ha_user, 'password': kea_ha_password}],
+        },
+      },
+    ],
+    'multi-threading': {'enable-multi-threading': false},
+    'lease-database': {'type': 'memfile', 'persist': true, 'lfc-interval': kea_lfc_interval},
+    'calculate-tee-times': true,
+    'hooks-libraries': [
+      {'library': 'libdhcp_lease_cmds.so'},
+      {
+        'library': 'libdhcp_ha.so',
+        'parameters': {
+          'high-availability': [{
+            'this-server-name': inventory_hostname.split('.')[0],
+            'mode': 'hot-standby',
+            'heartbeat-delay': kea_ha_heartbeat_delay,
+            'max-response-delay': kea_ha_max_response_delay,
+            'max-ack-delay': kea_ha_max_ack_delay,
+            'max-unacked-clients': kea_ha_max_unacked_clients,
+            'multi-threading': {'enable-multi-threading': false, 'http-dedicated-listener': false},
+            'peers': peers,
+          }],
+        },
+      },
+      {'library': 'libdhcp_ddns_tuning.so', 'parameters': {}},
+    ],
+    'dhcp-ddns': {
+      'enable-updates': true,
+      'server-ip': '127.0.0.1',
+      'server-port': kea_d2_port,
+    },
+    'ddns-send-updates': false,
+    'ddns-override-client-update': true,
+    'ddns-override-no-update': true,
+    'ddns-replace-client-name': 'always',
+    'ddns-conflict-resolution-mode': kea_ddns_conflict_resolution_mode,
+    'ddns-generated-prefix': kea_ddns_generated_prefix,
+    'ddns-qualifying-suffix': kea_ddns_qualifying_suffix,
+    'hostname-char-set': kea_hostname_char_set,
+    'hostname-char-replacement': kea_hostname_char_replacement,
+    'subnet4': kea_subnets,
+    'loggers': [{
+      'name': 'kea-dhcp4',
+      'output-options': [{'output': 'stdout', 'pattern': '%-5p [%c/%i.%t] %m\n'}],
+      'severity': kea_log_severity,
+    }],
+  }
+} %}
+{#
+  Notes on the settings (Kea 3.0):
+  - interfaces: `<nic>/<address>` binds one address; the nic also carries the
+    keepalived VIP on the holder, and a raw socket per address would answer a
+    broadcast twice. raw sockets take both broadcasts from the trusted VLAN and
+    relayed unicast from the others. The retries cover a boot where the
+    address comes up late.
+  - control-sockets: a unix socket for local tools, and an HTTP socket on the
+    host's own address with basic auth. Kea 3.0 deprecates kea-ctrl-agent;
+    each daemon opens its own HTTP socket instead.
+  - HA: hot-standby, peers by their own addresses. The peers talk to each
+    other's HTTP control socket (http-dedicated-listener false), because in
+    3.0 the dedicated HA listener doesn't check basic auth; the control socket
+    does. HA multi-threading needs that listener, so it is off, and so is core
+    multi-threading (Kea warns about HA single-threaded under MT cores). A home
+    network's lease rate is far below what single-threaded Kea handles.
+  - DDNS: off globally and per subnet, on per pool: only addresses in a pool
+    get forward and reverse updates (their PTRs are in the /24s Knot lets
+    kea-ddns write). A reservation outside a pool sends nothing.
+  - Names: each subnet has its own suffix, <vlan>.apt.rtrox.io. VLANs in
+    kea_ddns_keep_hostnames use `when-not-present` plus a ddns-tuning
+    hostname-expr in the subnet's user-context that keeps only the client's
+    first label (a client's FQDN is never used as is; an invalid label gets the
+    generated name); the others use `always` (generated names only). The
+    global `always` is the fallback for any subnet that sets nothing.
+    libdhcp_ddns_tuning (open source in 3.0) has no global hostname-expr and
+    gets an empty parameter map: it refuses to load with none. It parses the
+    subnet expressions when the server is configured, so a bad one stops
+    kea-dhcp4 at start (kea-dhcp4 -t doesn't run that hook point).
+    check-with-dhcid: a client can't take over a name another client holds.
+  - Leases: memfile in /var/lib/kea (the only directory Kea 3.0 allows),
+    compacted by kea-lfc every kea_lfc_interval seconds.
+  - Logs: stdout, which systemd hands to journald.
+#}
+{{ config | to_nice_json(indent=2) }}

@@ -1,6 +1,7 @@
 # The weekly Doppler export's tokens (cluster-apps/mini/security/doppler-export):
 # one read token per config, all in one JSON secret in tf-at-home/export.
-# A new config joins the export by existing in doppler.tf.
+# A new config joins the export by existing in doppler.tf (hosts-at-home/ci-apply
+# did with #2469).
 #
 # They read tf-at-home/prd, which holds this stack's credentials, so they get a
 # config of their own that no CI token reads, and its store token is never kept

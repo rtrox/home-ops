@@ -1,4 +1,7 @@
 ---
+- name: Pre-flight checks on the inventory
+  ansible.builtin.import_playbook: preflight.yaml
+
 - name: Common configuration for the Raspberry Pis
   # Pi-oriented roles (Armbian, Raspberry Pi, raspi-monitor, Docker). Proxmox
   # has its own playbook; the VMs get theirs in later migration items.
@@ -35,6 +38,10 @@
             tag: !unsafe "{{.Name}}"
     - role: raspi-monitor
     - role: node-exporter
+    # The apartment resolver Pis only (ns3, ns4): low-write settings, and
+    # exports the eMMC wear metric through node-exporter's textfile directory.
+    - role: low-write
+      when: inventory_hostname in groups['dns_apartment_pis']
 
   tasks:
     - name: Ensure /etc/hosts has an entry for the hostname
@@ -66,7 +73,7 @@
         name:
           - htop
           - vim
-          - dnsutils # Provides dig
+          - bind9-dnsutils # Provides dig (dnsutils is transitional on trixie)
           - whois
           - curl
           - wget
@@ -81,6 +88,9 @@
 - name: Configure DNS Server hosts
   hosts: dns
   become: true
+  # A failing role (Knot, last) must not drop handlers already notified by
+  # blocky or keepalived.
+  force_handlers: true
 
   pre_tasks:
     - name: Detect Docker (read-only; see tasks/docker-present.yaml)
@@ -104,6 +114,46 @@
         - name: Enable Tailscale
           include_role:
             name: tailscaled
+        # Last on purpose: a Knot failure must not skip the roles above. A
+        # secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps
+        # 53); never restarts Blocky or keepalived. Key: KNOT_TRANSFER_TSIG.
+        - name: Set up the Knot secondary
+          include_role:
+            name: knot
+          vars:
+            knot_mode: secondary
+
+# The apartment's resolver Pis (ns3, ns4), the apartment's counterpart to the
+# `dns` play: Valkey, Blocky, keepalived (the VIP 172.21.99.10) and the Knot
+# secondary. No Tailscale. Kea (DHCP) is its own play below. The common `pis`
+# play above gives them the base roles and Docker. Their settings are in
+# inventory/group_vars/dns_apartment_pis.yaml.
+- name: Configure the apartment resolver Pis
+  hosts: dns_apartment_pis:!offline
+  become: true
+  # A failing role (Knot, last) must not drop handlers already notified by
+  # blocky or keepalived.
+  force_handlers: true
+
+  pre_tasks:
+    - name: Detect Docker (read-only; see tasks/docker-present.yaml)
+      ansible.builtin.import_tasks: tasks/docker-present.yaml
+
+  roles:
+    # First: the address comes from the inventory, never from DHCP. Edits the
+    # profile only (applies at the next reboot); see the role's header.
+    - role: static-network
+    - role: valkey
+    - role: blocky
+    # Ships the journal (in RAM), Blocky's query log included, to Loki.
+    - role: alloy
+    - role: keepalived
+    # Last on purpose: a Knot failure must not skip the roles above. A
+    # secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps 53);
+    # never restarts Blocky or keepalived. Key: KNOT_TRANSFER_TSIG.
+    - role: knot
+      vars:
+        knot_mode: secondary
 
 # The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the
 # Pis where they apply; the Pi-only ones (journald, armbian, raspberry-pi,
@@ -112,6 +162,8 @@
 - name: Configure the apartment DNS hosts
   hosts: dns_apartment:!offline
   become: true
+  # A failing Knot role (last) must not drop handlers notified by blocky.
+  force_handlers: true
 
   # Its settings are in inventory/group_vars/dns_apartment.yaml.
   pre_tasks:
@@ -137,6 +189,12 @@
     - role: node-exporter
     - role: valkey
     - role: blocky
+    # Ships the journal (Blocky's query log included) to Loki, like ns1/ns2.
+    - role: alloy
+    # A Knot secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps 53).
+    - role: knot
+      vars:
+        knot_mode: secondary
     # TODO: auto-upgrade is left out: it reboots at a fixed hour and dns-a1 is
     # the apartment's only resolver until dns-a2 exists. Add it then (with the
     # dns-peer-check) so the two never upgrade together.
@@ -161,11 +219,60 @@
     - name: Install common packages
       apt:
         name:
-          - dnsutils # Provides dig
+          - bind9-dnsutils # Provides dig (dnsutils is transitional on trixie)
           - curl
           - htop
           - vim
         state: present
+
+# The hidden Knot primary of the internal rtrox.io zone (phase 5), a Proxmox VM
+# (Debian 13). Knot itself is a native package (roles/knot); Docker is here only
+# for the node-exporter role, like dns-a1. Keys come from KNOT_TSIG (Doppler
+# ansible/prd), so run it through task ansible:*.
+- name: Configure the Knot primary
+  hosts: dns_primary:!offline
+  become: true
+
+  pre_tasks:
+    - name: Detect Docker (read-only; see tasks/docker-present.yaml)
+      ansible.builtin.import_tasks: tasks/docker-present.yaml
+
+  roles:
+    - role: admin-user
+    - role: secure-ssh
+      vars:
+        ssh_get_public_keys_from_github: true
+        ssh_github_username: "rtrox"
+    - role: geerlingguy.docker
+      when: not (docker_unchecked | default(false))
+      vars:
+        docker_users:
+          - "{{ ansible_user }}"
+        docker_daemon_options:
+          log-driver: journald
+          log-opts:
+            tag: !unsafe "{{.Name}}"
+    - role: node-exporter
+    - role: knot
+      vars:
+        knot_mode: primary
+
+  tasks:
+    - name: Install qemu-guest-agent (Proxmox reads the VM's IPs, memory use and shuts it down cleanly through it)
+      apt:
+        name: qemu-guest-agent
+        state: present
+        update_cache: true
+      register: qemu_guest_agent_install
+
+    # Debian's unit is static (udev starts it when the VM's virtio port shows
+    # up), so it's started, not enabled.
+    - name: Start qemu-guest-agent
+      systemd:
+        name: qemu-guest-agent
+        state: started
+      # In --check the package may only be simulated, so its unit doesn't exist yet.
+      when: not (ansible_check_mode and qemu_guest_agent_install is changed)
 
 # The self-hosted CI runner, a Proxmox VM (Debian 13). It holds credentials to
 # everything the PR plans read, so it gets no other workloads, and it never
@@ -232,3 +339,38 @@
         - name: Enable Avahi
           include_role:
             name: avahi
+
+# Kea DHCPv4 + DHCP-DDNS on the apartment resolver Pis, a HA hot-standby pair
+# (ns3 primary, ns4 standby). KEEP THIS PLAY LAST: with `serial`, a host that
+# fails here makes ansible-core's PlaybookExecutor break the loop over plays
+# (break_play), so every play after it would be skipped. Last, a Kea failure
+# ends the run and skips nothing else. Passive until a VLAN is listed in
+# kea_serve_vlans (group_vars). Keys: KEA_HA_PASSWORD, KEA_DDNS_TSIG (and
+# NETBOX_KEA_TOKEN when reservations are on). The Stork agent follows Kea on
+# each host, in this play, so it inherits the standby-first order.
+- name: Configure Kea on the apartment resolver Pis
+  hosts: dns_apartment_pis:!offline
+  become: true
+  # One host at a time: each host's handlers run and Kea is checked
+  # (roles/kea tasks/verify.yaml) before the other peer is touched, so the two
+  # never restart in the same flush. A failure on the first host stops the run
+  # before the second.
+  serial: 1
+  max_fail_percentage: 0
+  # Standby first: ns4, then ns3 (the primary), so the primary keeps serving
+  # while the standby restarts. The order is by name; whatever the names, the
+  # role itself refuses to touch the primary before the standby has been
+  # verified in the same run (tasks/preflight.yaml, kea_verified).
+  order: reverse_sorted
+  # Kea flushes all pending handlers itself before its checks.
+  force_handlers: true
+
+  roles:
+    # Its checks and the optional NetBox read come before any write, so a
+    # failure leaves the running Kea on its last config.
+    - role: kea
+    # The ISC Stork agent (issue #2556 section E): reads Kea's configs and
+    # unix control sockets, serves the Stork server in mini and exports Kea's
+    # statistics. After kea, so Kea is verified first; it never changes or
+    # restarts Kea. Off with stork_agent_enabled: false. No secrets.
+    - role: stork-agent

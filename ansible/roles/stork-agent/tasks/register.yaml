@@ -1,0 +1,109 @@
+---
+# Agent-token registration, once per host (Stork ARM, "Installation From
+# Cloudsmith and Registration With an Agent Token"): `stork-agent register`
+# with no server token generates the agent's key and a CSR, the server signs
+# it and lists the machine as unauthorized; the owner authorizes it in the
+# Stork UI after checking that the agent token shown there equals the one in
+# stork_agent_token_file. No shared secret: nothing comes from Doppler. A host
+# that already has its certificate is never registered again (re-registering
+# regenerates the key and needs a new authorization; delete the certificate
+# on purpose for that).
+
+- name: Look for the agent's certificate
+  ansible.builtin.stat:
+    path: "{{ stork_agent_cert_file }}"
+  register: stork_agent_cert
+  check_mode: false
+
+- name: Say that the agent won't register
+  ansible.builtin.debug:
+    msg: >-
+      stork_agent_server_url is empty and {{ stork_agent_cert_file }} is missing: the agent runs as
+      a Prometheus exporter only (no gRPC listener) until it is registered
+  when: not stork_agent_cert.stat.exists and stork_agent_server_url | length == 0
+
+- name: Say what an apply would register
+  ansible.builtin.debug:
+    msg: >-
+      An apply would register this host with {{ stork_agent_server_url }} as
+      {{ stork_agent_host }}:{{ stork_agent_port }} (agent token; authorize it in the Stork UI)
+  when: ansible_check_mode and not stork_agent_cert.stat.exists and stork_agent_server_url | length > 0
+
+# The host's resolvers are public and the server's name is internal-only, so
+# pin it (stork_agent_server_address). Only registration needs it (the server
+# then dials the agent by IP). cloud-init's manage_etc_hosts regenerates
+# /etc/hosts at boot, so the pin can be gone after a reboot until the next
+# apply, which re-adds it before any registration.
+- name: Pin the Stork server's name in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^\S+\s+{{ stork_agent_server_url | urlsplit("hostname") | regex_escape }}(\s|$)'
+    line: "{{ stork_agent_server_address }} {{ stork_agent_server_url | urlsplit('hostname') }}"
+    state: present
+  when:
+    - stork_agent_server_url | length > 0
+    - stork_agent_server_address | length > 0
+
+# As the stork-agent user, so the key, certificates and token are its own
+# (the agent refuses to register as anyone but root or stork-agent). The
+# server must already listen; its address is fixed by the URL. No secret is
+# involved, so the output may be shown.
+- name: Register the agent with the Stork server
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - stork-agent
+      - --
+      - /usr/bin/stork-agent
+      - register
+      - --non-interactive
+      - --server-url={{ stork_agent_server_url }}
+      - --agent-host={{ stork_agent_host }}
+      - --agent-port={{ stork_agent_port }}
+  register: stork_agent_registration
+  changed_when: stork_agent_registration.rc == 0
+  failed_when: false
+  when: not ansible_check_mode and not stork_agent_cert.stat.exists and stork_agent_server_url | length > 0
+  notify: restart stork-agent
+
+- name: Check the registration
+  when: stork_agent_registration is not skipped
+  block:
+    - name: Stop on a failed registration
+      ansible.builtin.fail:
+        msg: >-
+          Registering with {{ stork_agent_server_url }} failed (rc {{ stork_agent_registration.rc }}):
+          {{ stork_agent_registration.stderr_lines[-5:] | default([]) | join(' / ') }}
+      when: stork_agent_registration.rc != 0 and stork_agent_registration_required | bool
+
+    - name: Warn about a failed registration
+      ansible.builtin.debug:
+        msg: >-
+          Registering with {{ stork_agent_server_url }} failed (rc {{ stork_agent_registration.rc }}):
+          {{ stork_agent_registration.stderr_lines[-5:] | default([]) | join(' / ') }}. The agent runs as
+          a Prometheus exporter only; the next apply tries again.
+      when: stork_agent_registration.rc != 0
+
+    - name: Read the agent token
+      ansible.builtin.slurp:
+        src: "{{ stork_agent_token_file }}"
+      register: stork_agent_token
+      when: stork_agent_registration.rc == 0
+
+    # The agent token is not a secret: it is the certificate's fingerprint,
+    # which the owner compares with the one the Stork UI shows.
+    - name: Say how to authorize the agent
+      ansible.builtin.debug:
+        msg: >-
+          Registered. In the Stork UI (Services, Machines, Unauthorized) authorize
+          {{ stork_agent_host }} if its agent token is {{ stork_agent_token.content | b64decode | trim }}
+      when: stork_agent_registration.rc == 0
+
+# What configure.yaml needs: without a certificate the agent can't start its
+# gRPC server (it would exit), so it runs as an exporter only.
+- name: Work out whether the agent is registered
+  ansible.builtin.set_fact:
+    stork_agent_registered: >-
+      {{ stork_agent_cert.stat.exists
+      or (stork_agent_registration is not skipped and stork_agent_registration.rc == 0) }}

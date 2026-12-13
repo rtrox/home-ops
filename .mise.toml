@@ -2,16 +2,25 @@
 _.python.venv = { path = "{{config_root}}/.venv", create = true }
 
 [tools]
-"aqua:astral-sh/uv" = ["0.13.12"]
+"aqua:astral-sh/uv" = ["0.13.15"]
 "aqua:google/yamlfmt" = ["latest"]
 "aqua:kubernetes-sigs/kustomize" = ["latest"]
 "aqua:fluxcd/flux2" = ["latest"]
 "github:postfinance/topf" = ["0.6.2"]
+# topf shells out to sops; post-quantum age keys (age1pq1…) need sops >= 3.12
+# (#2461), so pin it here rather than rely on the system package.
+"aqua:getsops/sops" = ["3.13.3"]
 # 0.8.0, matching CI's pin in .github/workflows/flate-mini.yaml: 0.8.1 and
 # 0.8.2 fail `flate diff` on any kube-prometheus-stack values change (#2407).
 "github:home-operations/flate" = ["0.8.0"]
 "pipx:ansible-core" = ["latest"]
 "pipx:pre-commit" = ["latest"]
+# Linters, so reviewers and implementers can run them locally with
+# `mise exec -- yamllint -c .github/lint/.yamllint.yaml <paths>` and
+# `mise exec -- ansible-lint` (pre-commit and CI run their own yamllint).
+# Pinned: Renovate's mise manager bumps them.
+"pipx:yamllint" = ["1.38.0"]
+"pipx:ansible-lint" = ["26.11.1"]
 # Terraform (migration phase 1). Pinned: Renovate's mise manager bumps them.
 "aqua:opentofu/opentofu" = ["1.13.11"]
 "aqua:terramate-io/terramate" = ["0.17.4"]

@@ -4,15 +4,19 @@ terraform {
   required_providers {
     b2 = {
       source  = "Backblaze/b2"
-      version = "0.14.1"
+      version = "0.15.0"
     }
     cloudflare = {
       source  = "cloudflare/cloudflare"
-      version = "5.29.0"
+      version = "5.30.0"
+    }
+    dns = {
+      source  = "hashicorp/dns"
+      version = "3.6.2"
     }
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.23.2"
+      version = "1.24.0"
     }
     # On the Terraform registry, not OpenTofu's.
     garage = {

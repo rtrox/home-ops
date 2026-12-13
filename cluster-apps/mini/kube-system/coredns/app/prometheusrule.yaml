@@ -1,0 +1,45 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.bjw-s.dev/monitoring.coreos.com/prometheusrule_v1.json
+# CoreDNS's internal-zone forwarding (values.yaml, the rtrox.io. server block):
+# upstreams 172.19.32.203 (in-cluster knot-secondary) then 172.21.99.1:8053
+# (dns-a1's Knot). Scraped by the kube-prometheus-stack-coredns ServiceMonitor.
+# Warning only: these never page.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: coredns
+spec:
+  groups:
+    - name: coredns.rtrox-io.rules
+      rules:
+        - alert: CoreDNSInternalZoneUpstreamsDown
+          annotations:
+            summary: >-
+              CoreDNS ({{ $labels.pod }}) has marked every rtrox.io upstream down.
+            description: >-
+              The health checks of all upstreams of CoreDNS's forwarding
+              (172.19.32.203, the in-cluster knot-secondary, and 172.21.99.1:8053,
+              dns-a1's Knot) failed on {{ $labels.pod }} for 5m, so in-cluster
+              lookups of internal rtrox.io names fail. The counter is
+              per CoreDNS process, not per zone, so it also moves if the
+              resolv.conf upstreams of the "." block are all down.
+          expr: |
+            increase(coredns_forward_healthcheck_broken_total{namespace="kube-system"}[5m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+        - alert: CoreDNSInternalZoneServfail
+          annotations:
+            summary: >-
+              CoreDNS answers SERVFAIL for rtrox.io.
+            description: >-
+              CoreDNS has returned SERVFAIL for the internal rtrox.io zone at
+              {{ $value | humanize }}/s for 15m. Both upstreams (172.19.32.203,
+              the in-cluster knot-secondary, then 172.21.99.1:8053, dns-a1's Knot)
+              answered SERVFAIL or REFUSED, or the zone is missing or expired
+              on them. Check the Knot secondaries' serials (KnotSecondarySerialLag).
+          expr: |
+            sum(rate(coredns_dns_responses_total{namespace="kube-system",zone="rtrox.io.",rcode="SERVFAIL"}[5m])) > 0.05
+          for: 15m
+          labels:
+            severity: warning

@@ -11,7 +11,10 @@ spec:
       - "job"
     groupInterval: 10m
     groupWait: 1m
-    receiver: pushover
+    # Every alert goes to Discord (the log); critical ones also go to
+    # Pushover (the phone). The routes below match first; the catch-all
+    # discord route at the end is what catches everything else.
+    receiver: discord
     repeatInterval: 12h
     routes:
       # Dead-man's switch: Watchdog fires continuously; healthchecks.io alerts if pings stop.
@@ -32,11 +35,25 @@ spec:
           - name: alertname
             value: InfoInhibitor
             matchType: =
+      # continue: also send it on to discord below.
       - receiver: pushover
+        continue: true
         matchers:
           - name: severity
             value: critical
             matchType: =
+          # Routed by the next route, so it isn't sent twice.
+          - name: alertname
+            value: KubePodCrashLooping|LastFailedArchiveTime
+            matchType: "!~"
+      # Not critical, but loud on purpose (the pushover priority below).
+      - receiver: pushover
+        continue: true
+        matchers:
+          - name: alertname
+            value: KubePodCrashLooping|LastFailedArchiveTime
+            matchType: =~
+      - receiver: discord
   inhibitRules:
     - equal:
         - "alertname"
@@ -51,6 +68,20 @@ spec:
           matchType: =
   receivers:
     - name: "null"
+    - name: discord
+      discordConfigs:
+        - sendResolved: true
+          apiURL:
+            name: alertmanager-secret
+            key: discord_webhook_url
+          title: >-
+            [{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}]
+            {{ .CommonLabels.alertname }}{{ with .CommonLabels.severity }} ({{ . }}){{ end }}
+          message: |-
+            {{- range .Alerts }}
+            {{ with .Annotations.description }}{{ . }}{{ else }}{{ with .Annotations.summary }}{{ . }}{{ else }}{{ with .Annotations.message }}{{ . }}{{ else }}Alert description not available{{ end }}{{ end }}{{ end }}
+            {{ range .Labels.SortedPairs }}{{ if not (eq .Name "alertname" "severity" "prometheus") }}`{{ .Name }}={{ .Value }}` {{ end }}{{ end }}
+            {{- end }}
     - name: healthchecks-watchdog
       webhookConfigs:
         - sendResolved: false
@@ -79,8 +110,10 @@ spec:
                 </small>
               {{- end }}
             {{- end }}
+          # Never wakes anyone (owner's choice): 0 (normal) respects Pushover's
+          # Quiet Hours, unlike 1 or 2. Resolved notices are silent (-1).
           priority: |-
-            {{ $priority := "-1" }}{{ range .Alerts.Firing }}{{ if or (eq .Labels.severity "critical") (eq .Labels.alertname "KubePodCrashLooping") (eq .Labels.alertname "LastFailedArchiveTime") }}{{ $priority = "1" }}{{ end }}{{ end }}{{ $priority }}
+            {{ if eq .Status "firing" }}0{{ else }}-1{{ end }}
           sendResolved: true
           sound: gamelan
           title: >-

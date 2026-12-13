@@ -19,7 +19,12 @@ variable "garage_admin_token" {
   type      = string
 }
 provider "garage" {
-  host   = "nas.rtrox.io:3903"
-  scheme = "http"
+  host   = "garage-admin.nas.rtrox.io"
+  scheme = "https"
   token  = var.garage_admin_token
+}
+provider "dns" {
+  update {
+    server = "172.21.99.5"
+  }
 }

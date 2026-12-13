@@ -61,9 +61,13 @@ resource "doppler_secret" "tofu_state_r2_source" {
 # The key can list and write but not read or delete: the job only compares
 # listings and uploads. Restores use the provider key.
 #
-# Object Lock (governance, 90 days): neither the key nor the lifecycle rule can
-# remove a version within 90 days of upload, so a stolen R2 read-write token or
-# a bad sync still leaves 90 days of history.
+# Object Lock (compliance, 90 days; governance until Dec 2026): for files
+# uploaded since the switch, no key (not even the account's) and no lifecycle
+# rule can remove a version within 90 days of upload, so a stolen R2 read-write
+# token, a bad sync or a stolen B2 key still leaves 90 days of history.
+# Retention counts from upload, so a state file unchanged for 90+ days has no
+# locked version; only the no-delete key protects it. Compliance can't be lifted or shortened, and the bucket can't be deleted until
+# its last file's retention ends.
 module "tofu_state_history" {
   source = "../../modules/object-store"
 
@@ -71,7 +75,7 @@ module "tofu_state_history" {
 
   file_lock = {
     default_retention = {
-      mode     = "governance"
+      mode     = "compliance"
       duration = 90
       unit     = "days"
     }
@@ -112,10 +116,11 @@ resource "doppler_secret" "tofu_state_history_bucket" {
 # provider key and the Doppler write tokens, which the cluster must not be able
 # to read even encrypted. Restores use the provider key.
 #
-# Object Lock (governance, 90 days): neither the key nor the lifecycle rule can
-# remove a version within 90 days of upload. The key (no deleteFiles) can still
-# hide files, so a stolen key can still cause loss: each hidden version goes at
-# the later of 30 days after hiding and 90 days after upload.
+# Object Lock (compliance, 90 days; governance until Dec 2026): for files
+# uploaded since the switch, no key (not even the account's) and no lifecycle
+# rule can remove a version within 90 days of upload. The key (no deleteFiles)
+# can still hide files, so a stolen key can still cause loss: each hidden
+# version goes at the later of 30 days after hiding and 90 days after upload.
 module "mini_secrets_backup" {
   source = "../../modules/object-store"
 
@@ -123,7 +128,7 @@ module "mini_secrets_backup" {
 
   file_lock = {
     default_retention = {
-      mode     = "governance"
+      mode     = "compliance"
       duration = 90
       unit     = "days"
     }
@@ -132,6 +137,13 @@ module "mini_secrets_backup" {
   lifecycle_rules = [
     {
       file_name_prefix                                       = "doppler/"
+      days_from_uploading_to_hiding                          = 365
+      days_from_hiding_to_deleting                           = 30
+      days_from_starting_to_canceling_unfinished_large_files = 7
+    },
+    # Nightly NetBox exports: the dumps hold token and password hashes and MACs.
+    {
+      file_name_prefix                                       = "netbox/"
       days_from_uploading_to_hiding                          = 365
       days_from_hiding_to_deleting                           = 30
       days_from_starting_to_canceling_unfinished_large_files = 7

@@ -1,0 +1,59 @@
+---
+# The ISC Stork agent beside Kea (issue #2556 section E). Runs in the Kea play
+# (site.yaml), after the kea role, so Kea on this host has been checked
+# already. Every check comes before anything is written; nothing here notifies
+# a Kea handler or touches Kea's config.
+
+# The off switch: nothing below runs (nothing is installed or removed).
+- name: Skip the Stork agent when it is switched off
+  ansible.builtin.meta: end_role
+  when: not (stork_agent_enabled | bool)
+
+# Read-only, so it runs in --check too, on a fresh host as well.
+- name: Check the inputs (mini's nodes, ports, Kea, server URL)
+  ansible.builtin.import_tasks: preflight.yaml
+
+# On a fresh host nothing is written in --check (no apt repo), so the
+# pinned version has no candidate and nothing after it can be checked
+# until a real run (as in the kea role).
+- name: Look for the Stork agent binary
+  ansible.builtin.stat:
+    path: /usr/bin/stork-agent
+  register: stork_agent_bin
+  check_mode: false
+
+- name: Work out whether the Stork agent can be checked
+  ansible.builtin.set_fact:
+    stork_agent_unchecked: "{{ ansible_check_mode and not stork_agent_bin.stat.exists }}"
+
+- name: Say what can't be checked yet
+  ansible.builtin.debug:
+    msg: >-
+      The Stork agent isn't installed yet: an apply would install it from ISC's repo; the
+      install and the config can't be checked until then
+  when: stork_agent_unchecked
+
+- name: Install and configure the Stork agent
+  when: not stork_agent_unchecked
+  block:
+    - name: Install the Stork agent
+      ansible.builtin.import_tasks: install.yaml
+
+    # Before the agent starts: its ports never listen unfiltered.
+    - name: Firewall the Stork agent's ports
+      ansible.builtin.import_tasks: firewall.yaml
+
+    - name: Register with the Stork server (once)
+      ansible.builtin.import_tasks: register.yaml
+
+    - name: Configure the Stork agent
+      ansible.builtin.import_tasks: configure.yaml
+
+# Restart now (only the agent and its firewall), then check before the play
+# moves on to the other Pi (the Kea play is serial: 1).
+- name: Restart the Stork agent if its config changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Check that the Stork agent is running and exporting Kea's statistics
+  ansible.builtin.import_tasks: verify.yaml
+  when: not stork_agent_unchecked and not ansible_check_mode

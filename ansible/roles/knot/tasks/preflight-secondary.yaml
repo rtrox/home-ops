@@ -1,0 +1,41 @@
+---
+# Read-only checks for a secondary, run before the install and outside the
+# "can't check yet" skip in main.yaml: they also run in --check on a fresh host,
+# and a failure leaves no package installed.
+- name: Check that the transfer key is there
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'KNOT_TRANSFER_TSIG') | length > 0
+    fail_msg: "KNOT_TRANSFER_TSIG is empty: run through task ansible:* (Doppler ansible/prd)"
+    quiet: true
+
+- name: Parse the transfer key
+  ansible.builtin.set_fact:
+    knot_transfer_tsig: "{{ lookup('ansible.builtin.env', 'KNOT_TRANSFER_TSIG') | from_json }}"
+  no_log: true
+
+- name: Check that the transfer key is complete
+  ansible.builtin.assert:
+    that:
+      - knot_transfer_tsig is mapping
+      - knot_transfer_tsig.name | default('') == 'transfer'
+      - knot_transfer_tsig.algorithm | default('') is match('^hmac-sha(1|224|256|384|512)$')
+      - knot_transfer_tsig.secret | default('') is match('^[A-Za-z0-9+/]{16,}={0,2}$')
+    fail_msg: "KNOT_TRANSFER_TSIG is malformed or incomplete; expected {name: transfer, algorithm, secret}"
+    quiet: true
+  no_log: true
+
+# Read-only. Something else on UDP/TCP 8053 would make Knot fail to bind and
+# restart-loop; say so before writing.
+- name: Look for other listeners on port {{ knot_secondary_port }}
+  ansible.builtin.command: ss -H -lunt -p "sport = :{{ knot_secondary_port }}"
+  register: knot_port_listeners
+  changed_when: false
+  check_mode: false
+
+- name: Check that nothing but Knot holds port {{ knot_secondary_port }}
+  ansible.builtin.assert:
+    that: knot_port_listeners.stdout_lines | reject('search', 'knotd') | list | length == 0
+    fail_msg: >-
+      Something other than knotd listens on port {{ knot_secondary_port }}:
+      {{ knot_port_listeners.stdout_lines | reject('search', 'knotd') | list }}
+    quiet: true

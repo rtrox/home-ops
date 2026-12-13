@@ -1,6 +1,6 @@
 ---
 - name: Ensure .ssh directory exists
-  file:
+  ansible.builtin.file:
     path: "/home/{{ ansible_user }}/.ssh"
     state: directory
     owner: "{{ ansible_user }}"
@@ -8,30 +8,30 @@
     mode: "0700"
 
 - name: Ensure manually defined SSH keys are up-to-date in authorized_keys
-  blockinfile:
+  ansible.builtin.blockinfile:
     path: "/home/{{ ansible_user }}/.ssh/authorized_keys"
     marker: "# {mark} ANSIBLE MANAGED SSH KEYS"
     block: "{{ ssh_public_keys | join('\n') }}"
-    create: yes
+    create: true
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: "0600"
   when: ssh_public_keys is defined and ssh_public_keys | length > 0
 
 - name: Fetch GitHub SSH keys
-  uri:
+  ansible.builtin.uri:
     url: "https://github.com/{{ ssh_github_username }}.keys"
-    return_content: yes
+    return_content: true
   register: github_keys
   check_mode: false # read-only GET; needed so --check can diff authorized_keys
   when: ssh_get_public_keys_from_github and ssh_github_username | length > 0
 
 - name: Ensure GitHub SSH keys are up-to-date in authorized_keys
-  blockinfile:
+  ansible.builtin.blockinfile:
     path: "/home/{{ ansible_user }}/.ssh/authorized_keys"
     marker: "# {mark} ANSIBLE MANAGED GITHUB SSH KEYS"
     block: "{{ github_keys.content }}"
-    create: yes
+    create: true
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
     mode: "0600"
@@ -40,13 +40,13 @@
     - github_keys.content | trim | length > 0
 
 - name: Verify at least one SSH key is present
-  shell: "grep -E -v '^(#|$)' /home/{{ ansible_user }}/.ssh/authorized_keys | wc -l"
+  ansible.builtin.shell: "grep -E -v '^(#|$)' /home/{{ ansible_user }}/.ssh/authorized_keys | wc -l"
   register: ssh_key_count
   changed_when: false
   check_mode: false # read-only
 
 - name: Fail if no SSH keys were written
-  fail:
+  ansible.builtin.fail:
     msg: "No SSH keys found in /home/{{ ansible_user }}/.ssh/authorized_keys. Not disabling password authentication!"
   when: ssh_key_count.stdout | int == 0
 
@@ -57,7 +57,7 @@
 # `sshd -t` before it's written, and sshd is reloaded (Debian tests the config
 # again before reloading), so a bad config can't stop sshd on a remote host.
 - name: Key-only SSH drop-in
-  copy:
+  ansible.builtin.copy:
     dest: /etc/ssh/sshd_config.d/00-hardening.conf
     content: |
       # Managed by Ansible (roles/secure-ssh): key-only login.
@@ -70,22 +70,26 @@
   notify: Reload SSH service
 
 - name: Disable password authentication in sshd_config
-  lineinfile:
+  ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: "^#?PasswordAuthentication"
     line: "PasswordAuthentication no"
     state: present
-    backup: yes
+    backup: true
     validate: /usr/sbin/sshd -t -f %s
   notify: Reload SSH service
 
 # Keyboard-interactive can still accept a password through PAM.
 - name: Disable keyboard-interactive authentication in sshd_config
-  lineinfile:
+  ansible.builtin.lineinfile:
     path: /etc/ssh/sshd_config
     regexp: "^#?(KbdInteractiveAuthentication|ChallengeResponseAuthentication)"
     line: "KbdInteractiveAuthentication no"
     state: present
-    backup: yes
+    backup: true
     validate: /usr/sbin/sshd -t -f %s
   notify: Reload SSH service
+
+# Post-quantum key exchange only; shared with roles/proxmox.
+- name: Post-quantum key exchange (see tasks/sshd-pq-kex.yaml)
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/sshd-pq-kex.yaml"

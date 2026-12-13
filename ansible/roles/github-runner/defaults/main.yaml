@@ -1,7 +1,7 @@
 ---
 # The official runner image, pinned by digest; Renovate bumps tag and digest together (.github/renovate/ansibleImages.json5).
 # renovate: datasource=docker
-github_runner_image: "ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300"
+github_runner_image: "ghcr.io/actions/actions-runner:2.339.0@sha256:10b27a808cadac719f97ba54e0aad3f97de2809fae33a9d7c0e7173147952359"
 
 # The only repository the runner serves (the GitHub App is installed on it only).
 github_runner_repo: rtrox/home-ops
@@ -29,9 +29,16 @@ github_runner_subnet: 10.254.254.0/24
 # envoy-internal: auth.rtrox.io (pocket-id), for clusters/mini-services. The
 # rule matches the address, so jobs can reach every app on that gateway, not
 # only pocket-id. nas.rtrox.io: the TrueNAS API, for the truenas stack (its
-# web UI is on the same port; the API key is the real control), and Garage's
-# admin API (:3903), for the garage provider (plans get a read-only scoped
-# token; S3 on :3900 stays closed).
+# web UI is on the same port; the API key is the real control). The NAS
+# ingress (app_address:443, #2404): garage-admin.nas for the garage provider
+# (plans get a read-only scoped token). It also serves s3.nas and kopia.nas,
+# so jobs can reach those over HTTPS too; S3 still needs a bucket key and
+# Kopia a user password, which CI doesn't hold. The Knot primary (port 53,
+# udp and tcp): the dns stack writes the internal zone over RFC 2136 and its
+# plans read it, both TSIG-signed. The hashicorp/dns provider queries over udp
+# and retries over tcp on a truncated answer, so both are open. An entry's
+# `protocol` is tcp unless set. Knot sees the runner's own address: the job
+# network masquerades to the host.
 github_runner_allowed_lan:
   - name: pve.rtrox.io API
     address: "{{ hostvars[groups['proxmox'][0]].address }}"
@@ -43,6 +50,22 @@ github_runner_allowed_lan:
   - name: nas.rtrox.io API (truenas stack)
     address: "{{ hostvars['nas.rtrox.io'].address }}"
     port: 443
-  - name: nas.rtrox.io Garage admin API (garage provider)
-    address: "{{ hostvars['nas.rtrox.io'].address }}"
-    port: 3903
+  - name: NAS ingress, HTTPS for garage-admin, s3 and kopia (#2404)
+    address: "{{ hostvars['nas.rtrox.io'].app_address }}"
+    port: 443
+  - name: Knot primary, DNS over udp (dns stack, RFC 2136 + TSIG)
+    address: "{{ hostvars['knot-primary.rtrox.io'].address }}"
+    port: 53
+    protocol: udp
+  - name: Knot primary, DNS over tcp (dns stack, RFC 2136 + TSIG)
+    address: "{{ hostvars['knot-primary.rtrox.io'].address }}"
+    port: 53
+
+# The resolvers the VM's cloud-init hands it (vm_dns_internal in
+# terraform/stacks/proxmox/vms.tf): dns-a1 and dns-a2, no public fallback. The
+# firewall allows them explicitly as well as whatever resolv.conf lists, so job
+# DNS doesn't depend on when the script last ran. dns-a2's pool is looked up at
+# this host's own site; dns-a1 is named, so rename it at the move to the house.
+github_runner_dns_servers:
+  - "{{ hostvars['dns-a1.rtrox.io'].address }}"
+  - "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[hostvars[inventory_hostname].site].loadbalancer_pools.mini.reserved['dns-a2'].address }}"

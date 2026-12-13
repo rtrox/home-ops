@@ -30,16 +30,28 @@
 # new key ID, hence a new credential, named after that ID so names never
 # clash: created first, the task moved to it, then the old one deleted. The
 # plan shows a replace, so a ci-apply run waits for approval.
+#
+# The key is foundation's (b2_keys.tf; no stack CI applies creates B2 keys),
+# read here from Doppler tf-at-home TRUENAS_BACKUP_B2_KEY as the sensitive
+# variable truenas_backup_b2_key ({application_key_id, application_key}; secret_vars
+# in stack.tm.hcl). prd and ci-apply hold the real key; ci holds the real key
+# ID and a placeholder key, which is enough to plan: only the ID is compared,
+# and an apply re-plans with ci-apply. Rotating it is a foundation change
+# (README.md, "Rotating a credential").
+locals {
+  nas_backup_b2_key = jsondecode(var.truenas_backup_b2_key)
+}
+
 resource "terraform_data" "nas_backup_key" {
-  input = module.nas_backup_locked_bucket.keys[local.nas_backup_key].application_key_id
+  input = local.nas_backup_b2_key.application_key_id
 }
 
 resource "truenas_cloudsync_credential" "nas_backup" {
-  name          = "nas-backup-${module.nas_backup_locked_bucket.keys[local.nas_backup_key].application_key_id}"
+  name          = "nas-backup-${local.nas_backup_b2_key.application_key_id}"
   provider_type = "B2"
   provider_attributes_json = jsonencode({
-    account = module.nas_backup_locked_bucket.keys[local.nas_backup_key].application_key_id
-    key     = module.nas_backup_locked_bucket.keys[local.nas_backup_key].application_key
+    account = local.nas_backup_b2_key.application_key_id
+    key     = local.nas_backup_b2_key.application_key
   })
 
   lifecycle {

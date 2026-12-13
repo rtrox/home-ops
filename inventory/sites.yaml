@@ -103,13 +103,21 @@ sites:
     name: Apartment
     status: temporary # retired after the move to the house
     block: 172.20.0.0/14
+    # DHCP options per VLAN (`dns_servers`, `lease_time` in seconds) are what the
+    # Mikrotik hands out today (checked 2026-12-08); Kea reads them (issue #2556).
+    # The router also adds `<host>.lan` DNS entries for its leases
+    # (add-dns-entries-suffix=lan). Its own bridge's fallback DHCP server stays
+    # on the router and isn't recorded here.
     vlans:
       management:
         id: 11
         purpose: Management network for DRACs, IPMIs, KVMs, network gear
         cidr: 172.20.0.0/16
+        router: 172.20.254.1
         # From the Mikrotik's /ip pool (pool-mgmt), 2026-11-22.
         dhcp: { start: 172.20.250.2, end: 172.20.252.254 }
+        dns_servers: [172.20.254.1] # the router
+        lease_time: 86400
         subnets:
           network-gear: { cidr: 172.20.99.0/24, purpose: "Switches, etc" }
           mini-kvms:
@@ -122,6 +130,9 @@ sites:
         router: 172.21.254.1
         # From the Mikrotik's /ip pool (pool-trusted), 2026-11-22.
         dhcp: { start: 172.21.250.2, end: 172.21.252.254 }
+        # dns-a2 (Blocky in mini), then dns-a1.
+        dns_servers: [172.19.32.53, 172.21.99.1]
+        lease_time: 86400
         subnets:
           # The sheet had the NAS under 172.21.11.0/24, which is cluster slot 1.
           # Servers go under .1, as at the house.
@@ -132,8 +143,11 @@ sites:
         id: 200
         purpose: IoT devices, limited privileges
         cidr: 172.22.0.0/16
+        router: 172.22.254.1
         # From the Mikrotik's /ip pool (pool-iot), 2026-11-22.
         dhcp: { start: 172.22.250.2, end: 172.22.252.254 }
+        dns_servers: [172.22.254.1] # the router
+        lease_time: 86400
         subnets:
           home-automation:
             {
@@ -154,6 +168,8 @@ sites:
         router: 172.23.254.1
         # From the Mikrotik's /ip pool (pool-guest), 2026-11-22.
         dhcp: { start: 172.23.250.2, end: 172.23.252.254 }
+        dns_servers: [172.23.254.1] # the router
+        lease_time: 3600
     clusters:
       mini:
         slot: 3 # nodes .31, LoadBalancer pool .32
@@ -178,8 +194,10 @@ sites:
             { address: 172.19.32.2, moves_to: 172.30.32.2 }
           loki-lan: # cluster-apps/base/loki/app/service-lan.yaml; read by ansible/roles/alloy
             { address: 172.19.32.200, moves_to: 172.30.32.200 }
-          dns-a2: # cluster-apps/mini/network/blocky/app/helmrelease.yaml
+          dns-a2: # cluster-apps/mini/network/blocky/app/helmrelease.yaml; the CI runner's second resolver: terraform/stacks/proxmox/vms.tf (vm_dns_internal) and ansible/roles/github-runner/defaults/main.yaml (github_runner_dns_servers)
             { address: 172.19.32.53, moves_to: 172.30.32.53 }
+          knot-secondary: # cluster-apps/mini/network/knot-secondary/app/helmrelease.yaml; the primary's NOTIFY target (ansible/roles/knot, knot_mini_secondary_address); also Blocky's rtrox.io upstream: cluster-apps/mini/network/blocky/app/externalsecret.yaml (dns-a2) and inventory/group_vars/dns_apartment.yaml (dns-a1); CoreDNS's rtrox.io upstream: cluster-apps/mini/kube-system/coredns/app/values.yaml
+            { address: 172.19.32.203, moves_to: 172.30.32.203 }
 
   # Free blocks, recorded so nothing else claims them.
   second-property:

@@ -67,9 +67,13 @@ jobs:
           filters: |
             inventory:
               - "inventory/**"
+              - "ansible/netbox/**"
+              - "ansible/roles/truenas/**"
+              - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"
+              - "cluster-apps/mini/network/blocky/app/externalsecret.yaml"
               - ".github/workflows/simple-checks.yaml"
 
-      - uses: astral-sh/setup-uv@v10.4.1
+      - uses: astral-sh/setup-uv@v10.4.2
         if: ${{ steps.filter.outputs.inventory == 'true' }}
 
       # Same as `task inventory:check`; the script pins its own dependencies.
@@ -77,6 +81,15 @@ jobs:
         if: ${{ steps.filter.outputs.inventory == 'true' }}
         working-directory: inventory
         run: uv run --script check.py
+
+      - name: Test the inventory checks
+        if: ${{ steps.filter.outputs.inventory == 'true' }}
+        working-directory: inventory
+        run: uv run --no-project --with pyyaml==6.0.2 --with jsonschema==4.23.0 python -m unittest discover -s tests
+
+      - name: Test the NetBox transform
+        if: ${{ steps.filter.outputs.inventory == 'true' }}
+        run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
 
   terraform-check:
     name: Check OpenTofu
@@ -122,7 +135,7 @@ jobs:
     # the check runs the same Renovate version as the real thing (pinned and
     # bumped by Renovate itself) instead of whatever an action bundles.
     container:
-      image: ghcr.io/renovatebot/renovate:44.264.1@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
+      image: ghcr.io/renovatebot/renovate:45.32.2@sha256:4947fcc4524d19633a8ba8f83429e9afa174b15b572b316b819900b645e41e69
       # The image runs as an unprivileged user that cannot write the workspace.
       options: --user root
     steps:

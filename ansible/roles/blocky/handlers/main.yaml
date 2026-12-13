@@ -1,8 +1,8 @@
 ---
-- import_tasks: restart-networking.yaml
+- ansible.builtin.import_tasks: restart-networking.yaml
 
 - name: restart blocky service
-  systemd:
+  ansible.builtin.systemd:
     name: blocky
     state: restarted
     daemon_reload: true
@@ -12,4 +12,4 @@
 
 # Reloads configuration only; connections stay up.
 - name: reload NetworkManager config
-  command: nmcli general reload conf
+  ansible.builtin.command: nmcli general reload conf

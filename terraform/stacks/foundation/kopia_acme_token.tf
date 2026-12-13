@@ -10,13 +10,11 @@
 # kopia_acme_cloudflare_token (its stack.tm.hcl `secret_vars`) and puts it in
 # the Kopia app's compose. So it's written where that stack's runs read
 # tf-at-home: prd (the laptop), ci-apply (CI's applies) and ci (CI's plans and
-# drift checks), like CLOUDFLARE_TRUENAS_TOKEN (truenas_token.tf,
-# truenas_ci.tf).
+# drift checks).
 #
-# ci holds the real token, not a read-only stand-in as CLOUDFLARE_TRUENAS_TOKEN
-# does: the value is part of the compose, so a different value in ci would
-# show the app changing in every PR plan and in every drift check. That
-# exposes nothing new: the compose, token included, is in the truenas state,
+# ci holds the real token, not a read-only stand-in: the value is part of the
+# compose, so a different value in ci would show the app changing in every PR
+# plan and in every drift check. That exposes nothing new: the compose, token included, is in the truenas state,
 # which CI's plan jobs decrypt, and the same permissions already sit in
 # hosts-at-home/prd (TRUENAS_CLOUDFLARE_TOKEN), which they read. A known gap,
 # accepted (truenas README, "In CI").

@@ -83,6 +83,40 @@ spec:
             validate_answer_rrs:
               fail_if_none_matches_regexp:
                 - ".*\tIN\tA\t.*"
+        # The internal zone's SOA, for a name server that is authoritative for
+        # rtrox.io but resolves nothing else (the hidden Knot primary).
+        dns_soa_internal:
+          prober: dns
+          timeout: 5s
+          dns:
+            query_name: rtrox.io
+            query_type: SOA
+            transport_protocol: udp
+            preferred_ip_protocol: ip4
+            valid_rcodes:
+              - NOERROR
+            validate_answer_rrs:
+              fail_if_none_matches_regexp:
+                - ".*\tIN\tSOA\t.*"
+        # One of the apartment's reverse zones (issue #2556), standing in for all
+        # four: they come from the same primary in the same transfers. Known gap:
+        # a zone that is missing from one secondary's config is not seen by this
+        # probe; the inventory check of the static zone lists in cluster-apps
+        # against the zones derived from sites.yaml (inventory/check.py, #2615)
+        # guards the copies, so a new VLAN's zone can't be left out unnoticed.
+        dns_soa_reverse_apartment:
+          prober: dns
+          timeout: 5s
+          dns:
+            query_name: 21.172.in-addr.arpa
+            query_type: SOA
+            transport_protocol: udp
+            preferred_ip_protocol: ip4
+            valid_rcodes:
+              - NOERROR
+            validate_answer_rrs:
+              fail_if_none_matches_regexp:
+                - ".*\tIN\tSOA\t.*"
     serviceMonitor:
       enabled: true
       selfMonitor:
@@ -90,21 +124,92 @@ spec:
     prometheusRule:
       enabled: true
       rules:
+        # Not the reverse-zone probes (jobs ending in -reverse): the same hosts
+        # are probed for rtrox.io, whose failures page already, and a reverse
+        # zone lagging or missing on a secondary warns through
+        # KnotSecondaryReverseSerialLag. One outage should not page twice, and
+        # dns-a1 covers a loss of mini's secondary for the apartment. Nor the
+        # NAS UI probe (nas-ui): the NAS itself is probed by ICMP (hosts), and
+        # this probe's own failures warn through NASUIProbeFailed.
         - alert: BlackboxProbeFailed
           expr: |-
-            probe_success == 0
+            probe_success{job!~"probe/observability/(dns-knot-.*-reverse|nas-ui)"} == 0
           for: 15m
           labels:
             severity: critical
           annotations:
             summary: |-
               The host {{ $labels.target }} is currently unreachable
+        # probe_dns_serial is the SOA serial the DNS prober saw. The primary's
+        # serial is a unixtime that every secondary copies. With NOTIFY working a
+        # secondary follows within seconds; without it, it can trail up to the
+        # SOA refresh (1h). So this firing (30m) means NOTIFY isn't getting
+        # through, which is the signal wanted. The gauge is 0, not absent, when a
+        # probe gets a response without an SOA, so a SERVFAILing secondary fires
+        # it too. scalar() is NaN while the primary's own probe has no series, so
+        # this stays quiet then (BlackboxProbeFailed covers that). Warning only:
+        # nothing here wakes anyone.
+        - alert: KnotSecondarySerialLag
+          expr: |-
+            scalar(probe_dns_serial{job="probe/observability/dns-knot-primary"})
+              - probe_dns_serial{job="probe/observability/dns-knot-secondaries"} > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Knot secondary {{ $labels.instance }} is behind the primary's serial for the internal rtrox.io zone
+        # The same check for the apartment's reverse zones (21.172.in-addr.arpa
+        # standing in for 20-23), on the secondaries that carry them. Its own
+        # rule: the rtrox.io rule's scalar() needs exactly one primary series
+        # per zone, and the probes carry no zone label to join on.
+        - alert: KnotSecondaryReverseSerialLag
+          expr: |-
+            scalar(probe_dns_serial{job="probe/observability/dns-knot-primary-reverse"})
+              - probe_dns_serial{job="probe/observability/dns-knot-secondaries-reverse"} > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Knot secondary {{ $labels.instance }} is behind the primary's serial for the apartment's reverse zones
+        # Not the NAS UI certificate (nas-ui): TrueNAS renews it itself, at its
+        # own window, so it has its own warning below (NASUICertificateExpiring).
         - alert: BlackboxCertExpiringSoon
           expr: |-
-            probe_ssl_earliest_cert_expiry - time() < 14 * 86400
+            probe_ssl_earliest_cert_expiry{job!="probe/observability/nas-ui"} - time() < 14 * 86400
           for: 1h
           labels:
             severity: critical
           annotations:
             summary: |-
               The certificate for {{ $labels.target }} expires in less than 14 days; its renewal is probably failing
+        # The TrueNAS UI certificate (nas.rtrox.io) is a Let's Encrypt ACME
+        # certificate that TrueNAS requests itself (DNS-01), with a 90-day life
+        # and (its default, not checked on the NAS) a renewal window of 10 days
+        # before expiry. 9 days left therefore means a renewal attempt has
+        # already failed; 6h absorbs the daily check. Warning only: the UI
+        # certificate is not worth waking anyone for, and it can be renewed by
+        # hand in the UI (Credentials > Certificates).
+        - alert: NASUICertificateExpiring
+          expr: |-
+            probe_ssl_earliest_cert_expiry{job="probe/observability/nas-ui"} - time() < 9 * 86400
+          for: 6h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The TrueNAS UI certificate (nas.rtrox.io) expires in under 9 days; its ACME renewal is probably failing. Renew it in the UI.
+        # An expired or invalid certificate fails the TLS handshake, which
+        # leaves probe_ssl_earliest_cert_expiry absent, so the rule above
+        # stays quiet; this one catches that (and the UI being down while the
+        # NAS still answers ICMP).
+        - alert: NASUIProbeFailed
+          expr: |-
+            probe_success{job="probe/observability/nas-ui"} == 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The TrueNAS UI (https://nas.rtrox.io) fails its HTTPS probe: the certificate is expired or invalid, or the UI is down.

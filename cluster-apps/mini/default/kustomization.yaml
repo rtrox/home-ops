@@ -13,5 +13,6 @@ resources:
   - ./n8n/ks.yaml
   - ./owncast/ks.yaml
   - ./paperless/ks.yaml
+  - ./stash/ks.yaml
   - ./sure/ks.yaml
   - ./thelounge/ks.yaml

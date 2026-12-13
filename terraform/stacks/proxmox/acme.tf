@@ -1,6 +1,8 @@
 # Trusted certificate for pve.rtrox.io from Let's Encrypt, DNS-01 through
-# Cloudflare. The plugin's token is issued in acme_token.tf and passed straight
-# in: it's created and consumed in this stack, so it never goes through Doppler.
+# Cloudflare. The plugin's token is made by foundation (pve_acme_token.tf) and
+# read from Doppler as the sensitive variable pve_acme_cloudflare_token
+# (stack.tm.hcl `secret_vars`). In ci it is a placeholder: CI's plans skip the
+# plugin (ci-plan-exclude.txt).
 #
 # The Let's Encrypt account itself is registered by Ansible (role `proxmox`,
 # tasks/acme.yaml): Proxmox only lets root@pam create ACME accounts, and an API
@@ -16,7 +18,7 @@ resource "proxmox_acme_dns_plugin" "cloudflare" {
   plugin = "cloudflare"
   api    = "cf"
   data = {
-    CF_Token = cloudflare_api_token.pve_acme.value
+    CF_Token = var.pve_acme_cloudflare_token
   }
 }
 

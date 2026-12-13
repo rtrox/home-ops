@@ -1,0 +1,8 @@
+# pocket-id client, made by the clusters/mini-services stack (its README).
+# Writes STORK_POCKETID_CLIENT to Doppler k8s-at-home/min-ci.
+oidc:
+  # Stork's fixed callback path (STORK_OIDC_REDIRECT_URI must end in it).
+  callback: https://stork.rtrox.io/oidc/callback
+  # Only admins, who map to Stork's super-admin group.
+  groups: [admins]
+  name: Stork

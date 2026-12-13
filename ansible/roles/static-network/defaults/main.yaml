@@ -1,0 +1,22 @@
+---
+# Static IPv4 on a host's NetworkManager connection, from the inventory (the
+# host's `site`, `vlan` and `address`, and the VLAN's `cidr` and `router` in
+# inventory/sites.yaml). Core infrastructure never depends on DHCP.
+
+# The interface to make static (default: the default-route interface, as
+# keepalived does). The role adds its own profile, `static-<interface>`, and
+# leaves NetworkManager's auto-default ("Wired connection 1" on the Pis) alone.
+static_network_interface: "{{ ansible_facts.default_ipv4.interface }}"
+
+# Where sites.yaml lives, as seen from the controller.
+static_network_sites_file: "{{ inventory_dir }}/sites.yaml"
+
+# Safety check: refuse to write unless the running network already equals what
+# would be written (same address and prefix on the interface, default route via
+# the router). Then the new profile reproduces the live state, and a reboot or a
+# reactivation can't change the host's address. Only set this to false on a host
+# you are deliberately renumbering.
+static_network_require_live_match: true
+
+# The profile's autoconnect priority: far above the auto-default's -999.
+static_network_priority: 100

@@ -25,7 +25,7 @@ tasks:
     desc: Render node machine configs and the talosconfig (output is gitignored)
     requires: *default-requires
     preconditions:
-      - mise which topf >/dev/null && which sops
+      - mise which topf >/dev/null && mise which sops >/dev/null
       - test -f {{.TOPF_CONFIG}}
       - test -f {{.TALOS_DIR}}/secrets.sops.yaml
     cmds:
@@ -37,7 +37,7 @@ tasks:
     desc: Render and validate every node config with talosctl (run before applying)
     requires: *default-requires
     preconditions:
-      - mise which topf >/dev/null && which sops talosctl
+      - mise which topf >/dev/null && mise which sops >/dev/null && which talosctl
     cmds:
       - task: generate-clusterconfig
       - |-
@@ -49,28 +49,44 @@ tasks:
     desc: Apply topf config to all nodes (DRY_RUN=true to preview; exits 2 if changes; CONFIRM=false skips the prompt)
     requires: *default-requires
     preconditions:
-      - mise which topf >/dev/null && which sops
+      - mise which topf >/dev/null && mise which sops >/dev/null
       - test -f {{.TOPF_CONFIG}}
     cmds:
-      - mise exec -- topf --topfconfig {{.TOPF_CONFIG}} apply
+      # topf apply prompts for confirmation. Without a TTY the prompt gets no
+      # answer, the apply is skipped and the task used to exit 0 (Dec 2026).
+      # So, unless CONFIRM=false or DRY_RUN=true, refuse to run without one.
+      # (In `cmds`, not `preconditions`: go-task doesn't give preconditions
+      # the caller's stdin, so `-t 0` is always false there.)
+      - >-
+        {{ if and (ne "false" .CONFIRM) (ne "true" .DRY_RUN) }}[ -t 0 ] || { echo "no TTY: topf's confirmation prompt would skip the apply; pass CONFIRM=false (or DRY_RUN=true)" >&2; exit 1; }; {{ end }}mise exec -- topf --topfconfig {{.TOPF_CONFIG}} apply
         {{ if eq "true" .DRY_RUN }}--dry-run{{ end }}
         {{ if eq "false" .CONFIRM }}--confirm=false{{ end }}
 
   apply-node:
-    desc: Apply topf config to a single node [NODE=required, e.g. node01; CONFIRM=false skips the prompt]
+    desc: Apply topf config to a single node [NODE=required, e.g. node01; CONFIRM=false skips the prompt; HEALTH=false skips the trailing health check]
     requires:
       vars:
         - *requires-cluster-name
         - NODE
     preconditions:
-      - mise which topf >/dev/null && which sops talosctl
+      - mise which topf >/dev/null && mise which sops >/dev/null && which talosctl
       - test -f {{.TOPF_CONFIG}}
       - test -f "{{.TALOSCONFIG}}"
     cmds:
-      - mise exec -- topf --topfconfig {{.TOPF_CONFIG}} --nodes-filter '^{{.NODE}}(\.|$)' apply
+      # topf apply prompts for confirmation. Without a TTY the prompt gets no
+      # answer, the apply is skipped and the task used to exit 0 (Dec 2026).
+      # So, unless CONFIRM=false or DRY_RUN=true, refuse to run without one.
+      # (In `cmds`, not `preconditions`: go-task doesn't give preconditions
+      # the caller's stdin, so `-t 0` is always false there.)
+      - >-
+        {{ if and (ne "false" .CONFIRM) (ne "true" .DRY_RUN) }}[ -t 0 ] || { echo "no TTY: topf's confirmation prompt would skip the apply; pass CONFIRM=false (or DRY_RUN=true)" >&2; exit 1; }; {{ end }}mise exec -- topf --topfconfig {{.TOPF_CONFIG}} --nodes-filter '^{{.NODE}}(\.|$)' apply
         {{ if eq "true" .DRY_RUN }}--dry-run{{ end }}
         {{ if eq "false" .CONFIRM }}--confirm=false{{ end }}
-      - talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} health
+      # `talosctl health` waits for every node to be schedulable, so it hangs
+      # on a node cordoned for the apply (STATIC-ADDRESSES.md). HEALTH=false
+      # skips it; check the node yourself, then uncordon.
+      - cmd: talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} health
+        if: '[ "{{.HEALTH}}" != "false" ]'
 
   upgrade-node:
     desc: Break-glass Talos upgrade of one node [NODE=required]; normally tuppr does this
@@ -79,7 +95,7 @@ tasks:
         - *requires-cluster-name
         - NODE
     preconditions:
-      - mise which topf >/dev/null && which sops talosctl yq
+      - mise which topf >/dev/null && mise which sops >/dev/null && which talosctl yq
       - test -f "{{.TALOSCONFIG}}"
       - talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} get machineconfig
     vars:

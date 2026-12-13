@@ -47,14 +47,15 @@ jobs:
       # uv is here because .mise.toml's [env] section creates a Python venv
       # with it (_.python.venv); without uv that setting has nothing to run.
       - name: Install tools
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
           install_args: aqua:astral-sh/uv aqua:opentofu/opentofu aqua:terramate-io/terramate aqua:terraform-linters/tflint aqua:jqlang/jq
 
       # Read-only Doppler service tokens, in the container's environment. (The
-      # pocket-id API key in tf-at-home/ci is an exception: its keys have no
-      # scopes, so it is an admin key until pocket-id ships read-only ones.) Each
+      # pocket-id API key in tf-at-home/ci has read scopes only: users, groups,
+      # clients, claim mappings, APIs, configuration and audit log. It can read
+      # users' names and emails but can't write or mint keys.) Each
       # is scoped to the `ci` config of one project: CI_DOPPLER_TF_READ ->
       # tf-at-home/ci (R2_STATE_READONLY, TOFU_STATE_PASSPHRASE, a read-only
       # Cloudflare token), CI_DOPPLER_HOSTS_READ -> hosts-at-home/ci (a
@@ -153,7 +154,7 @@ jobs:
 
       - name: Post the plan summary
         if: ${{ always() && steps.plan.outcome != 'skipped' }}
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
         with:
           GITHUB_TOKEN: ${{ github.token }}
           header: terraform-plan

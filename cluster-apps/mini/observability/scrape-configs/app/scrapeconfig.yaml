@@ -10,6 +10,8 @@ spec:
         # avahi.rtrox.io:9100 is offline until about May 2027; add it back then.
         - ns1.rtrox.io:9100
         - ns2.rtrox.io:9100
+        - ns3.rtrox.io:9100
+        - ns4.rtrox.io:9100
 ---
 # Blocky's own metrics (queries, blocks, cache, per-client counts) on the
 # Ansible-managed DNS hosts. Served on Blocky's HTTP port.
@@ -24,6 +26,23 @@ spec:
     - targets:
         - ns1.rtrox.io:80
         - ns2.rtrox.io:80
+        - ns3.rtrox.io:80
+        - ns4.rtrox.io:80
+---
+# Kea's statistics (packets, leases, pools, HA) from the ISC Stork agent on the
+# apartment's Kea pair (ansible/roles/stork-agent). The agent's port is
+# firewalled to mini's nodes, which Prometheus's traffic is SNATed to.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: stork-agent
+spec:
+  scheme: HTTP
+  metricsPath: /metrics
+  staticConfigs:
+    - targets:
+        - ns3.rtrox.io:9547
+        - ns4.rtrox.io:9547
 ---
 # Kopia repository server on the NAS (terraform/stacks/truenas/kopia.tf):
 # server internals only (uploads, cache, errors, Go runtime), plain HTTP on
@@ -38,6 +57,38 @@ spec:
   staticConfigs:
     - targets:
         - kopia.nas.rtrox.io:51516
+---
+# Disk health on the NAS (terraform/stacks/truenas/nas_exporters.tf):
+# smartctl_exporter, plain HTTP on the NAS's apps address (metrics.nas.rtrox.io
+# is a DNS record of its own for it and node-exporter). The exporter polls the
+# disks every 60s, so a faster scrape adds nothing.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: nas-smartctl
+spec:
+  scheme: HTTP
+  metricsPath: /metrics
+  scrapeInterval: 60s
+  scrapeTimeout: 30s
+  staticConfigs:
+    - targets:
+        - metrics.nas.rtrox.io:9633
+---
+# The NAS host itself: ZFS pool state (live kstats), every dataset's space,
+# ARC, load. Not the same as the `node-exporter` job, which is
+# the Ansible-managed DNS hosts.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: nas-node
+spec:
+  scheme: HTTP
+  metricsPath: /metrics
+  scrapeInterval: 60s
+  staticConfigs:
+    - targets:
+        - metrics.nas.rtrox.io:9100
 ---
 # curt, the URL shortener on Cloudflare Workers (github.com/rtrox/curt), at its
 # admin host. Each scrape runs 2 Workers Analytics Engine queries against a

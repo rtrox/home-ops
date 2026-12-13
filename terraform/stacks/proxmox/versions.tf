@@ -2,13 +2,9 @@
 # The generated _providers.tf configures them; _backend.tf sets required_version.
 terraform {
   required_providers {
-    cloudflare = {
-      source  = "cloudflare/cloudflare"
-      version = "5.29.0"
-    }
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.23.2"
+      version = "1.24.0"
     }
     http = {
       source  = "hashicorp/http"
@@ -16,11 +12,7 @@ terraform {
     }
     proxmox = {
       source  = "bpg/proxmox"
-      version = "0.123.1"
-    }
-    time = {
-      source  = "hashicorp/time"
-      version = "0.14.2"
+      version = "0.125.2"
     }
   }
 }

@@ -76,6 +76,56 @@ tf_read_credentials() {
   tf_set_env TM_DISABLE_CHECKPOINT 1
 }
 
+# tf_add_mask LINE: register one line with ::add-mask::, escaped the way
+# @actions/core escapes command data (% and CR; the runner unescapes them and
+# splits lines on a bare CR). Whitespace-only lines are skipped: they carry no
+# secret and would blank every space in the log.
+tf_add_mask() {
+  local line=$1
+  [[ $line =~ [^[:space:]] ]] || return 0
+  line=${line//%/%25}
+  line=${line//$'\r'/%0D}
+  echo "::add-mask::$line"
+}
+
+# tf_mask_value VALUE: register VALUE with ::add-mask:: line by line (a
+# multi-line value is otherwise only masked per line). If VALUE is JSON (an
+# object, array or string), its string leaves are masked too: GitHub masks only
+# the exact registered string, so a provider error printing just a decoded
+# password would otherwise leak. Each leaf is masked raw, JSON-escaped as jq
+# writes it, and as Go writes it (<, > and & as <, >, &).
+# Masked leaves: any of 8 or more characters, and any whose path has a key
+# naming a secret (pass, passphrase, password, secret, token, key, credential,
+# as a whole word: snake_case, kebab-case and camelCase parts count, e.g.
+# api_key, apiKey or tokens) whatever its length. Other short leaves, numbers
+# and booleans are left alone: masking "true", a port or a username would
+# blank that text everywhere in the log. For a multi-line JSON object or
+# array, the line loop skips lines under 8 characters (braces of pretty-printed
+# JSON; the leaves are covered). Prints only ::add-mask:: lines, never an error
+# that carries a value, and returns 0.
+tf_mask_value() {
+  local value=$1 line json=0
+  if [[ $value == *$'\n'* ]] && jq -e 'type == "object" or type == "array"' <<<"$value" >/dev/null 2>&1; then json=1; fi
+  while IFS= read -r line; do
+    if [ "$json" = 1 ] && [ ${#line} -lt 8 ]; then continue; fi
+    tf_add_mask "$line"
+  done <<<"$value"
+  jq -e 'type == "object" or type == "array" or type == "string"' <<<"$value" >/dev/null 2>&1 || return 0
+  while IFS= read -r line; do
+    tf_add_mask "$line"
+  done < <(jq -r '
+    def forms: ., (tojson | .[1:-1]),
+      (tojson | .[1:-1] | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | gsub("&"; "\\u0026"));
+    [ if type == "string" then forms
+      else paths(strings) as $p | getpath($p) as $v
+        | select(($v | length) >= 8
+            or any($p[]; strings | gsub("(?<a>[a-z0-9])(?<b>[A-Z])"; "\(.a)_\(.b)")
+              | test("(?i)(^|[_-])(pass|passwd|password|passphrase|secret|secrets|token|tokens|key|keys|credential|credentials)($|[_-])")))
+        | $v | forms
+      end ] | unique | .[]' <<<"$value" 2>/dev/null)
+  return 0
+}
+
 # tf_export_provider_env: run in a stack's directory. Reads the stack's
 # generated _provider_env.json ([{env, project, key}]) and exports each named
 # variable into THIS shell (not GITHUB_ENV). Each value comes from the config
@@ -85,7 +135,7 @@ tf_read_credentials() {
 # and a failure is a generic message and return 1.
 TF_PROVIDER_ENV_NAMES=()
 tf_export_provider_env() {
-  local n name project key token value rows line
+  local n name project key token value rows
   local -A cache=()
   for n in "${TF_PROVIDER_ENV_NAMES[@]}"; do unset "$n"; done
   TF_PROVIDER_ENV_NAMES=()
@@ -104,11 +154,12 @@ tf_export_provider_env() {
     if [ -z "${cache[$project]:-}" ]; then
       cache[$project]=$(tf_doppler_secrets "$token") || { echo "::error::could not read $project"; return 1; }
     fi
-    value=$(jq -er --arg k "$key" '.[$k] | strings' <<<"${cache[$project]}" 2>/dev/null) || { echo "::error::could not read a provider credential from $project"; return 1; }
-    # Mask every line: a multi-line value is otherwise only masked per line.
-    while IFS= read -r line; do
-      if [ -n "$line" ]; then echo "::add-mask::$line"; fi
-    done <<<"$value"
+    # A missing, non-string, empty or whitespace-only value all fail: an empty
+    # DNS_UPDATE_KEY* would otherwise make the dns provider run unsigned. The
+    # message names the key and project (not secret), never a value.
+    value=$(jq -er --arg k "$key" '.[$k] | strings | select(test("[^[:space:]]"))' <<<"${cache[$project]}" 2>/dev/null) \
+      || { echo "::error::Doppler key $key in $project (the config its CI token reads) is missing or empty"; return 1; }
+    tf_mask_value "$value"
     export "$name=$value"
     TF_PROVIDER_ENV_NAMES+=("$name")
   done <<<"$rows"
@@ -134,12 +185,13 @@ tf_excludes() {
 # for_each keys and indexes become [...] first, so no key value reaches a
 # public place; everything else in the plan is dropped. The one exception is
 # mini-services' clients, keyed by app names that are already public in this
-# repo, so an approver can see which client a delete is for.
+# repo, so an approver can see which client a delete is for; likewise the VM
+# names in proxmox's vms.tf.
 tf_summary_headers() {
   sed -E \
-    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode)\["([a-z0-9-]+)"\]/\1<\3>/g' \
+    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm)\["([a-z0-9-]+)"\]/\1<\3>/g' \
     -e 's/\[[^]]*\]/[…]/g' \
-    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode)<([a-z0-9-]+)>/\1["\3"]/g' "$1" \
+    -e 's/(pocketid_client\.(this|infra)|doppler_secret\.infra_client|terraform_data\.infra_mode|proxmox_virtual_environment_vm\.vm)<([a-z0-9-]+)>/\1["\3"]/g' "$1" \
     | grep -E '^  # [^ ]+ (will|must|has) ' || true
 }
 
@@ -182,6 +234,61 @@ tf_infra_changed() {
     if [ "$s" = "$stack" ]; then _tf_arr+=("$stack"); fi
   done
   return 0
+}
+
+# tf_stack_gated STACK BEFORE: run from terraform/, inside the clone. Returns
+# 0 when STACK must wait for approval for ANY change (the plan gate alone would
+# let an update through), 1 when it need not, 2 when that couldn't be decided;
+# callers treat 2 as gated (fail closed). Gated means: the `ci-apply-gated` tag
+# at HEAD (Terramate) or at BEFORE (the push's previous commit, read from the
+# stack file), OR the stack gets the Proxmox credential (a `hosts-at-home` row
+# in its generated _provider_env.json; an unreadable file is gated). The second
+# rule protects the credential and means dropping the tag doesn't ungate such
+# a stack, even in a run that was skipped or rejected. BEFORE empty, all zeros or not in the clone (manual dispatch,
+# force-push) is unknown, hence gated. A stack that did not exist at BEFORE
+# has no tag there.
+tf_stack_gated() {
+  local stack=$1 before=${2:-} tagged s
+  tf_list tagged --tags ci-apply-gated 2>/dev/null || return 2
+  for s in "${tagged[@]}"; do
+    if [ "$s" = "$stack" ]; then return 0; fi
+  done
+  local uses_hosts
+  uses_hosts=$(jq -r 'if type == "array" and all(.[]; (.project | type) == "string")
+    then any(.[]; .project == "hosts-at-home") else error end' "$stack/_provider_env.json" 2>/dev/null) || return 0
+  if [ "$uses_hosts" != false ]; then return 0; fi
+  if [ -z "$before" ] || [[ $before =~ ^0+$ ]] || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+    return 0
+  fi
+  if git cat-file -e "${before}:terraform/${stack}/stack.tm.hcl" 2>/dev/null; then
+    # Any mention of the tag counts: over-gating is the safe direction.
+    if git show "${before}:terraform/${stack}/stack.tm.hcl" 2>/dev/null | grep -q '"ci-apply-gated"'; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# The runner's own VM in the proxmox stack's plan JSON. CI never applies a
+# change to it: that would reboot the VM running the apply.
+TF_RUNNER_ADDRESS='proxmox_virtual_environment_vm.vm["runner"]'
+
+# tf_plan_touches_runner JSON: returns 0 when the plan (`tofu show -json`)
+# changes the runner's VM in any way (any action other than no-op and read, or
+# a non-no-op move from or to its address, or a VM named "runner" under any
+# address), or cannot be read (fail closed); 1 when it provably does not.
+tf_plan_touches_runner() {
+  local out
+  out=$(jq -r --arg a "$TF_RUNNER_ADDRESS" 'if (type == "object") and ((.resource_changes // []) | type) == "array"
+    then [(.resource_changes // [])[]
+      | select(.address == $a or .previous_address == $a
+          or (.type == "proxmox_virtual_environment_vm"
+              and (.change.before.name? == "runner" or .change.after.name? == "runner")))
+      | select(((.change.actions // ["unknown"]) - ["no-op", "read"] | length) > 0
+          or .previous_address == $a or .address != $a)] | length
+    else error end' "$1" 2>/dev/null) || return 0
+  [[ $out =~ ^[0-9]+$ ]] || return 0
+  [ "$out" -gt 0 ]
 }
 
 # tf_summary_hash LOG: a hash of the summary lines. The apply workflow compares

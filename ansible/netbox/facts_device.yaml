@@ -1,0 +1,271 @@
+---
+# One physical device (included by facts.yaml, after facts_ensure.yaml created
+# the shared platforms, manufacturers and device types). Every NetBox call runs
+# on the controller; only the changed fields are PATCHed.
+- name: Warn when the device isn't in NetBox exactly once
+  ansible.builtin.debug:
+    msg: "WARNING {{ inventory_hostname }}: {{ nb_dev_list.json.count }} devices named so in NetBox; skipped"
+  when: nb_dev_list.json.count != 1
+  no_log: false
+
+- name: Facts and MAC of a device found in NetBox
+  when: nb_dev_list.json.count == 1
+  block:
+    - name: Take the device
+      ansible.builtin.set_fact:
+        nb_device: "{{ nb_dev_list.json.results[0] }}"
+
+    # ---- platform ------------------------------------------------------
+    - name: Look up the platform
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/platforms/?slug={{ obs.platform.slug | urlencode }}"
+        headers: "{{ netbox_headers }}"
+        return_content: true
+      register: nb_platform
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      vars: &local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      when: obs.platform | length > 0
+
+    # 0 = not created yet (check mode only): differs from any real id, so
+    # "platform" is reported.
+    - name: Platform id
+      ansible.builtin.set_fact:
+        nb_platform_id: "{{ (nb_platform.json.results[0].id if nb_platform.json.count > 0 else 0) if obs.platform else None }}"
+
+    # ---- device type: only the seed's placeholder is replaced ----------
+    - name: Does the device type need replacing
+      ansible.builtin.set_fact:
+        nb_type_needed: "{{ nb_device.device_type.slug == 'generic' and obs.device_type is not none and obs.device_type | length > 0 }}"
+
+    - name: Look up the device type
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/device-types/?slug={{ obs.device_type.slug | urlencode }}"
+        headers: "{{ netbox_headers }}"
+        return_content: true
+      register: nb_type
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      vars: *local
+      when: nb_type_needed
+
+    - name: Device type id (0 = not created yet, check mode only)
+      ansible.builtin.set_fact:
+        nb_type_id: "{{ nb_type.json.results[0].id if nb_type.json.count > 0 else 0 }}"
+      when: nb_type_needed
+
+    # ---- the device PATCH ------------------------------------------------
+    - name: Plan the device update
+      ansible.builtin.set_fact:
+        nb_plan: "{{ nb_device | nbf_device_patch(obs, nb_platform_id, (nb_type_id if nb_type_needed else None), facts_now) }}"
+
+    - name: Report custom fields missing in NetBox
+      ansible.builtin.debug:
+        msg: "REPORT custom field {{ item }} missing on {{ inventory_hostname }}"
+      loop: "{{ nb_plan.skipped }}"
+      no_log: false
+
+    - name: Report what would change
+      ansible.builtin.debug:
+        msg: "would change {{ inventory_hostname }}: {{ nb_plan.fields | join(', ') }}"
+      when: nb_plan.fields | length > 0 and ansible_check_mode
+      changed_when: true
+      no_log: false
+
+    - name: Update the device's fact fields
+      ansible.builtin.uri:
+        url: "{{ netbox_url }}/api/dcim/devices/{{ nb_device.id }}/"
+        method: PATCH
+        headers: "{{ netbox_headers }}"
+        body_format: json
+        body: "{{ nb_plan.body }}"
+        return_content: true
+      register: nb_dev_patch
+      delegate_to: localhost
+      become: false
+      vars: *local
+      failed_when: false
+      changed_when: true
+      when: nb_plan.fields | length > 0 and not ansible_check_mode
+
+    - name: Stop on a failed device update
+      ansible.builtin.include_tasks: facts_check_write.yaml
+      vars:
+        chk_what: update device
+        chk_results: ["{{ nb_dev_patch }}"]
+
+    # ---- the primary MAC: only when NetBox has none ----------------------
+    - name: No primary IPv4 in NetBox
+      ansible.builtin.debug:
+        msg: "REPORT no primary IPv4 on {{ inventory_hostname }}; MAC skipped"
+      when: nb_device.primary_ip4 is none
+      no_log: false
+
+    - name: The MAC of a device with a primary IPv4
+      when: nb_device.primary_ip4 is not none
+      block:
+        - name: Read the primary IP object
+          ansible.builtin.uri:
+            url: "{{ netbox_url }}/api/ipam/ip-addresses/{{ nb_device.primary_ip4.id }}/"
+            headers: "{{ netbox_headers }}"
+            return_content: true
+          register: nb_ip
+          delegate_to: localhost
+          become: false
+          check_mode: false
+          vars: *local
+
+        - name: Find the NetBox interface and the host's own interface by IP
+          ansible.builtin.set_fact:
+            nb_on_iface: "{{ nb_ip.json.assigned_object_type == 'dcim.interface' }}"
+            host_iface: "{{ ansible_facts | nbf_iface_by_ip(nb_device.primary_ip4.address.split('/')[0]) }}"
+
+        - name: Report an IP that isn't on an interface, or isn't on the host
+          ansible.builtin.debug:
+            msg: "REPORT {{ 'primary IP is not assigned to a device interface' if not nb_on_iface else 'no host interface holds the primary IP' }} on {{ inventory_hostname }}; MAC skipped"
+          when: not nb_on_iface or host_iface is none
+          no_log: false
+
+        # A bridge or bond (pve's vmbr0) carries a MAC borrowed from a port,
+        # not a NIC's own.
+        - name: Report an interface that is a bridge or bond
+          ansible.builtin.debug:
+            msg: "REPORT MAC skipped, {{ host_iface.name }} is a {{ 'bridge' if host_iface.type == 'bridge' else 'bond' }} ({{ inventory_hostname }})"
+          when: nb_on_iface and host_iface is not none and host_iface.type in ['bridge', 'bonding']
+          no_log: false
+
+        - name: Compare the MAC
+          when: nb_on_iface and host_iface is not none and host_iface.type not in ['bridge', 'bonding']
+          block:
+            - name: Read the NetBox interface
+              ansible.builtin.uri:
+                url: "{{ netbox_url }}/api/dcim/interfaces/{{ nb_ip.json.assigned_object_id }}/"
+                headers: "{{ netbox_headers }}"
+                return_content: true
+              register: nb_iface
+              delegate_to: localhost
+              become: false
+              check_mode: false
+              vars: *local
+
+            - name: Decide
+              ansible.builtin.set_fact:
+                mac_decision: "{{ nb_iface.json | nbf_mac_decision(host_iface.mac) }}"
+
+            - name: Report a MAC that differs (never overwritten)
+              ansible.builtin.debug:
+                msg: "REPORT MAC differs on {{ inventory_hostname }} {{ nb_iface.json.name }}"
+              when: mac_decision == 'differs'
+              no_log: false
+
+            - name: Report a host with no MAC fact
+              ansible.builtin.debug:
+                msg: "REPORT no MAC fact for the primary interface on {{ inventory_hostname }}"
+              when: mac_decision == 'host-has-none'
+              no_log: false
+
+            - name: Fill the empty primary MAC
+              when: mac_decision == 'set'
+              block:
+                - name: Other MAC objects on this interface
+                  ansible.builtin.uri:
+                    url: "{{ netbox_url }}/api/dcim/mac-addresses/?interface_id={{ nb_iface.json.id }}"
+                    headers: "{{ netbox_headers }}"
+                    return_content: true
+                  register: nb_iface_macs
+                  delegate_to: localhost
+                  become: false
+                  check_mode: false
+                  vars: *local
+
+                - name: Is this MAC already in NetBox
+                  ansible.builtin.uri:
+                    url: "{{ netbox_url }}/api/dcim/mac-addresses/?mac_address={{ host_iface.mac | urlencode }}"
+                    headers: "{{ netbox_headers }}"
+                    return_content: true
+                  register: nb_mac
+                  delegate_to: localhost
+                  become: false
+                  check_mode: false
+                  vars: *local
+
+                - name: Does the ansible-managed tag exist
+                  ansible.builtin.uri:
+                    url: "{{ netbox_url }}/api/extras/tags/?slug=ansible-managed"
+                    headers: "{{ netbox_headers }}"
+                    return_content: true
+                  register: nb_tag
+                  delegate_to: localhost
+                  become: false
+                  check_mode: false
+                  vars: *local
+
+                - name: Can the MAC be added
+                  ansible.builtin.set_fact:
+                    mac_add_ok: "{{ nb_iface_macs.json.count == 0 and nb_mac.json.count == 0 }}"
+
+                - name: Report MAC objects that make this a hand fix
+                  ansible.builtin.debug:
+                    msg: "REPORT {{ 'the interface has MAC objects but no primary' if nb_iface_macs.json.count > 0 else 'the MAC is already in NetBox on another object' }} on {{ inventory_hostname }} {{ nb_iface.json.name }}; not written"
+                  when: not mac_add_ok
+                  no_log: false
+
+                - name: Report the MAC that would be set
+                  ansible.builtin.debug:
+                    msg: "would change {{ inventory_hostname }} {{ nb_iface.json.name }}: primary_mac_address"
+                  when: ansible_check_mode and mac_add_ok
+                  changed_when: true
+                  no_log: false
+
+                - name: Create the MAC object, tagged ansible-managed
+                  ansible.builtin.uri:
+                    url: "{{ netbox_url }}/api/dcim/mac-addresses/"
+                    method: POST
+                    headers: "{{ netbox_headers }}"
+                    body_format: json
+                    body: >-
+                      {{ {'mac_address': host_iface.mac,
+                          'assigned_object_type': 'dcim.interface',
+                          'assigned_object_id': nb_iface.json.id}
+                         | combine({'tags': [{'slug': 'ansible-managed'}]} if nb_tag.json.count > 0 else {}) }}
+                    status_code: 201
+                    return_content: true
+                  register: nb_mac_new
+                  delegate_to: localhost
+                  become: false
+                  vars: *local
+                  failed_when: false
+                  changed_when: true
+                  when: not ansible_check_mode and mac_add_ok
+
+                - name: Stop on a failed MAC create
+                  ansible.builtin.include_tasks: facts_check_write.yaml
+                  vars:
+                    chk_what: create MAC
+                    chk_results: ["{{ nb_mac_new }}"]
+
+                - name: Make it the interface's primary MAC
+                  ansible.builtin.uri:
+                    url: "{{ netbox_url }}/api/dcim/interfaces/{{ nb_iface.json.id }}/"
+                    method: PATCH
+                    headers: "{{ netbox_headers }}"
+                    body_format: json
+                    body:
+                      primary_mac_address: "{{ nb_mac_new.json.id }}"
+                    return_content: true
+                  register: nb_iface_patch
+                  delegate_to: localhost
+                  become: false
+                  vars: *local
+                  failed_when: false
+                  changed_when: true
+                  when: not ansible_check_mode and mac_add_ok
+
+                - name: Stop on a failed primary MAC update
+                  ansible.builtin.include_tasks: facts_check_write.yaml
+                  vars:
+                    chk_what: set primary MAC
+                    chk_results: ["{{ nb_iface_patch }}"]

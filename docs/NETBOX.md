@@ -1,0 +1,564 @@
+# NetBox and the inventory: runbook
+
+How to add, change and remove hosts while the inventory moves from
+`inventory/*.yaml` into NetBox (#2573). This page tracks the migration: each
+section says what to do **today** and what changes **later**. Update it in the
+same PR as each migration step.
+
+## Where things live today
+
+| Data | Source of truth today | Read by |
+| --- | --- | --- |
+| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` | Terraform stacks, Ansible, `task inventory:check` |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); keep hosts.yaml in step until Terraform moves. |
+| MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
+| Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
+| Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
+| Resource configuration (VM shape, buckets, tokens, DNS settings) | The Terraform stack that manages it | That stack only |
+
+- **NetBox** is at <https://netbox.rtrox.io> (pocket-id login). The YAML is
+  copied into it with `task netbox:sync`. The sync is create-only: it adds what's
+  missing and never modifies or deletes, so edits made in NetBox survive (see
+  `ansible/netbox/README.md`).
+- **The public repo never holds** MAC addresses, Wi-Fi SSIDs, AP BSSIDs or public
+  WAN addresses. They go in NetBox, or are read from the device or Doppler at
+  apply time.
+- **Core hosts never depend on DHCP:** ns3/ns4, mini's nodes, pve, the NAS and the
+  VMs all have static addresses.
+
+## Who owns what (the target model)
+
+**Every field has exactly one writer, and whoever originates an object decides
+which.** Tooling never writes a field it doesn't own: it reports a difference
+instead.
+
+| Object | Originated by | Field owners |
+| --- | --- | --- |
+| Sites, VLANs, subnets, DHCP ranges | The owner, in NetBox | The owner. Routers, Kea and Terraform read them. |
+| VM | Terraform (`proxmox` stack) | **Terraform:** name, vCPUs, memory, disk, image, IP (allocated from NetBox's subnet), MAC (assigned by Proxmox), host device (the Proxmox node, `node_name` in `vms.tf`; set by hand on Dec 9, 2026 until the stack writes it). In NetBox these are tagged `managed-by-terraform`, and a UI edit is reverted on the next apply: change `vms.tf` instead. **The owner, in NetBox:** role (which sets the Ansible groups), tags such as `ansible-managed`, status, config context (host variables). **The fact play:** OS and kernel. |
+| Physical host | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
+| DHCP-only device (IoT, printers) | The owner, in NetBox | **The owner:** everything. **The MAC importer:** fill-only. |
+| DNS names (internal `rtrox.io`) | Derived, by name space | **The `dns` stack:** static host names and their PTRs, from the inventory today and NetBox later. **external-dns:** Kubernetes route hostnames (its `k8s.*` registry). **Kea DDNS:** only names under `apt.rtrox.io` and the PTRs of the DHCP pool ranges, enforced by Knot's `update-owner` (#2556 section D). The name spaces never overlap. |
+| Kea reservations, router config | Derived | Their Terraform stacks and Ansible roles, reading NetBox. |
+
+**Enforcement:** each writer has its own NetBox user, with permissions limited
+to what it owns. The `netbox` stack (`terraform/stacks/netbox`, laptop-only)
+creates the users, groups, object permissions and API tokens, the tags and the
+fact play's custom fields, and writes each token to Doppler; change a writer's
+permissions there, not in the UI. Constrain a writer to the objects it owns
+wherever NetBox allows (the discovery and network collector tokens do, by tag,
+role, status and device); a device or interface change that is unconstrained
+lets a token alter what the inventory and Kea read.
+- **Terraform:** changes VMs and their IPs, not roles or config contexts.
+- **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
+- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`tf-at-home/prd`). No VM changes, no delete.
+- **Discovery in the cluster** (`netbox-discovery-cluster`, the nightly CronJob `network/netbox-discovery`; its token is the one in `k8s-at-home/min`): the same permissions, except that the device change is constrained to role `discovered` and status `planned`. NetBox re-checks the constraints after the save, so a change that moves a draft out of them (status `active`, another role) is refused with a 403 and rolled back (NetBox 4.7.7: `perform_update` calls `_validate_objects` on the saved instance, `netbox/api/viewsets/__init__.py` and `mixins.py`). This token can't touch a promoted host, so last-seen on promoted devices is written only by laptop runs of `task netbox:discover`.
+- **Network collector** (`netbox-network`): views dcim, ipam, virtualization, tags, cables and custom fields; changes devices only when they carry the tag `network-collector` and a role `unmanaged` or `discovered`; adds platforms, manufacturers and device types; adds and changes interfaces only on those same devices (never a host's); adds, changes and deletes only cables tagged `discovered-cable`. Laptop-only. See "Network collector".
+- **Importers:** add only.
+- **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
+- **The owner:** full access.
+
+Tags (`managed-by-terraform`, `inventory-sync`, `mac-import`) show in the UI who
+wrote an object.
+
+## New physical host (Ansible-managed, e.g. a Pi)
+
+**Today:**
+1. **Pick an address** in the right VLAN and subnet (`inventory/sites.yaml`; the
+   third octet's meaning is described at the top of that file).
+2. **Add the host to `inventory/hosts.yaml`** with `ansible_host`, `site`, `vlan`,
+   `subnet`, `address` and `dns_name`, in the groups its plays target. Then run
+   `task inventory:check`, and open a PR. The merge publishes its internal DNS
+   name through the `dns` stack.
+3. **After the merge, run `task netbox:sync`** (approval prompt; preview with
+   `task netbox:sync-check`). It creates the device, its `eth0` interface and its
+   IP.
+4. **Add its MAC in NetBox:** on the interface, add a MAC address and make it
+   primary. Or let `task netbox:import-macs` (below) or the fact play
+   (step 6) fill it in.
+5. **Build the host** with a static address. On Raspberry Pi OS the
+   `static-network` role does it, but today only the `dns_apartment_pis` play
+   (`ansible/site.yaml`) includes it, so add the role to the new host's play.
+   Then bootstrap once:
+   `task ansible:apply HOST=<host> -- -e ansible_user=<its original user>`, then
+   normal applies (`task ansible:check` first).
+6. **Record its facts:** `task netbox:facts-check`, then `task netbox:facts`
+   (approval prompts; see "The fact play" below). It fills the serial, platform,
+   real device type (replacing the seed's `generic`), OS, kernel, CPU, memory and,
+   if the interface has none, its primary MAC.
+
+**Later** (NetBox is the source of truth, and Ansible uses the NetBox inventory
+plugin):
+1. **Create the device in NetBox:** role, site, status `planned`, interface, IP
+   (marked primary), tag `ansible-managed`. `task netbox:new-host` will do this in
+   one step, with a preview.
+2. **Bootstrap with Ansible** as above, then run the fact play
+   (`task netbox:facts`): it fills in the MAC, serial, model and OS.
+3. **Set the status to `active`** once the host is in service.
+
+## An appliance host (TrueNAS: `nas.rtrox.io`)
+
+Ansible does only the basics there (SSH keys, key-only SSH, facts) through
+`midclt`; see `ansible/roles/truenas/README.md`. By hand: (1) in the TrueNAS UI,
+create the admin user (`rtrox`, or any name given as `ssh_user` below; home under a pool, sudo without password, one SSH
+key; keep `truenas_admin` as the break-glass account) and turn the SSH service on; (2) in NetBox, on the NAS device, set the **role to `truenas`**
+(creating the role if needed; the role slug is the Ansible group), add the tag
+`ansible-managed`, set the status `active`, and **add** `proxmox_ssh_github_username`
+(and `ssh_user`, if the NAS admin account isn't `rtrox`) to the NAS's existing Local
+Config Context Data, **keeping `app_address`**
+(`{"app_address": "172.21.1.13", "proxmox_ssh_github_username": "<github account>", "ssh_user": "<nas admin>"}`;
+replacing it breaks the github-runner role); (3) `task
+ansible:truenas-check`, then `task ansible:truenas-apply`, then `task
+netbox:facts-check` / `task netbox:facts` (the platform reads `TrueNAS
+25.04`, not Debian). Until the tag is set the NAS stays in `unmanaged`; once set,
+`auto_upgrade_slot` shifts ns1-ns4 by 30 minutes (the NAS sorts before them) and
+`task netbox:inventory-diff` flags the NAS until `inventory/hosts.yaml` moves it
+out of `unmanaged` (a separate change). Other plays still read its address
+through `hostvars`.
+
+## New VM (Proxmox)
+
+**Today:**
+1. **Add the VM to `inventory/hosts.yaml`** under `vms`, plus its play group, with
+   an address in the servers subnet.
+2. **Add the VM to `terraform/stacks/proxmox/vms.tf`.** The `proxmox` stack is
+   `ci-apply-gated`, so the merge waits for the owner's approval in
+   `tofu-apply-gated`.
+3. **After it's applied, run `task netbox:sync`.** The VM is created in cluster
+   `pve`. Then bootstrap with Ansible as for a physical host. `task netbox:facts`
+   then records the OS and kernel on the VM (nothing else: its shape and MAC are
+   Terraform's) and reports, by field name, any vCPU or memory difference.
+
+**Later:** Terraform originates the VM (see "Who owns what").
+- **The VM's shape stays in `vms.tf`:** vCPUs, memory, disk and image are owned by
+  the `proxmox` stack alone.
+- **Terraform asks NetBox for the next free address** in the servers subnet
+  (`netbox_available_ip_address`), so an address can't be claimed twice.
+- **Terraform registers the VM in NetBox,** so NetBox shows it, while Terraform
+  stays the owner of its shape.
+- **The fact play reports any difference** between NetBox and the running VM
+  (vCPUs, memory). It never overwrites.
+
+## A device that only needs a DHCP reservation (IoT, printers, cameras)
+
+**Today**, at the apartment (the MikroTik router's DHCP server):
+1. **Add the device to `inventory/hosts.yaml`** under `unmanaged`, with `site`,
+   `vlan`, `address` and `purpose`, and add `dns_name` if it needs a name. Open a
+   PR, then run `task netbox:sync` after the merge.
+2. **Add the static lease on the router by hand** (`/ip dhcp-server lease`). The
+   reservation still lives on the router until the Kea cutover.
+3. **Get its MAC into NetBox:** in the UI, or export the router's leases to a file
+   **outside the repo** and run
+   `task netbox:import-macs FILE=/absolute/path` (preview), then
+   `APPLY=true`. It fills only empty MACs, never replaces one, and prints no MACs.
+   Delete the export afterwards.
+
+**Later** (Kea on ns3/ns4 serves DHCP, #2556 section D): create the device in
+NetBox with its IP and MAC. Kea's reservations come from NetBox, so the router
+no longer needs a lease. The house router's leases move the same way.
+
+## Changing a MAC (hardware swap, new NIC)
+
+Edit the MAC in the NetBox UI: open the interface, then its MAC address. None of
+the tooling ever replaces a MAC. The importer and the fact play only fill empty
+ones, and the fact play reports a difference instead of overwriting, because the
+MAC drives DHCP reservations. After a swap, the next `task netbox:facts-check`
+prints `MAC differs on <host> <iface>` until you've edited NetBox to match the
+new hardware; fix it in the UI, never by deleting the MAC for the play to refill.
+The play writes no MAC on VMs (Terraform owns those).
+
+## The fact play
+
+`task netbox:facts-check` (`--check --diff`, writes nothing) and `task netbox:facts`
+run `ansible/netbox/facts.yaml` against every host except `offline` and
+`unmanaged`, with the `ansible-facts` token (Doppler `tf-at-home/prd`
+`NETBOX_FACTS_TOKEN`, laptop only). Hosts only gather facts; the NetBox calls run on the
+laptop. Each host is found by its inventory name, and its own interface by the
+primary IPv4's address, never by interface name.
+
+- **Physical devices:** serial, platform (`debian-13`, `raspios-trixie`; created
+  if missing), device type (only the seed's `generic` is replaced, with the model
+  read from DMI or the Pi's device tree; manufacturer and type are created if
+  missing, a real type is never touched), custom fields `os_version`, `kernel`,
+  `cpu_model`, `memory_mb`, `facts_updated`, and the primary MAC, only if empty.
+- **VMs:** `os_version`, `kernel` and `facts_updated`. vCPU and memory differences are only reported.
+- **Output** names fields and hosts, never serials or MACs. A second run changes
+  nothing (`facts_updated` moves only when another fact does).
+- **Never written:** names, IPs, roles, site, status, tags (the MAC object is
+  tagged `ansible-managed`), or anything in ipam.
+
+## Discovery (draft devices)
+
+`task netbox:discover-check` (plans, writes nothing) and `task netbox:discover`
+read the routers' DHCP leases and ARP table (RouterOS 7 REST, read-only user
+`netbox-ro`) and compare them with NetBox. Both print counts and device names,
+never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN` and `ROUTEROS_NETBOX_RO` in
+Doppler `tf-at-home/prd`; export `ROUTEROS_TLS_FINGERPRINT` (the router
+certificate's SHA-256) before running.
+
+- **How drafts appear:** an unknown MAC on an unknown IP inside a prefix NetBox
+  knows becomes a device with status `planned`, tag `discovered`, role
+  `discovered`, type `generic`, an
+  interface with the MAC and the IP (the site and the mask come from the IP's
+  VLAN-level prefix, the least specific one that has a VLAN; a `container` or
+  an address with no VLAN prefix is skipped), and the DHCP hostname as its name
+  (`disc-<ip>` if none; `-disc-<last octet>` appended on a name collision). Each
+  run updates its custom field `discovered_last_seen` (devices only; a MAC known on a VM is skipped). Drafts reach nothing:
+  Ansible takes only active `ansible-managed` hosts, and Kea reservations need
+  an active IP and parent.
+- **Skipped on purpose:** the `guest` VLAN gets no drafts (`--exclude-vlan`,
+  `DISCOVERY_EXCLUDE_VLANS`; known MACs there still get last-seen). Locally
+  administered (private) MACs are kept: phones use one per network, and on a
+  trusted VLAN you may want them as devices (tag junk `discovery-ignore`).
+- **Stale drafts:** when an unknown MAC appears on an address a draft still
+  holds, the summary says `stale-draft-ip: <draft name>`; nothing is changed.
+  Delete or ignore the old draft. An interrupted run is resumed by the next.
+  Terraform must never manage `discovered_last_seen`.
+- **Promote:** edit in place. Set name, role, type (and maybe `ansible-managed`),
+  set the status `active`, remove the `discovered` tag, and set the primary IP.
+  Discovery then writes only `discovered_last_seen`.
+- **Ignore junk:** add the tag `discovery-ignore` (never delete it, or discovery
+  recreates it).
+- **Field ownership:** discovery creates the device and fills `discovered_last_seen`
+  and nothing else; it never changes name, role, status, site, type or tags, and
+  anything on a device without the `discovered` tag besides last-seen. It can't
+  delete (no permission). Kea leases are a later source (#2670).
+
+## Network collector (MikroTik switches and RouterOS devices, #2650)
+
+`task netbox:network-check` (plans, writes nothing) and `task netbox:network`
+(`ansible/netbox/network_collector.py`, run from the laptop) read the apartment's
+MikroTik gear and record it in NetBox. Both print counts and names, never MACs,
+serials or addresses. A nightly CronJob in mini comes later.
+
+**Setup.** `NETBOX_NETWORK_TOKEN` (made by the `netbox` stack),
+`ROUTEROS_NETBOX_RO`, `ROUTEROS_TLS_FINGERPRINTS` and `SWOS_SNMP_COMMUNITY` in
+Doppler `tf-at-home/prd`; the last three are the owner's. The pins are
+`host=sha256,host=sha256`, one per RouterOS device (each has its own self-signed
+certificate); `ROUTEROS_TLS_FINGERPRINT` (as discovery) still pins the router,
+172.20.254.1, when the map has no entry. A RouterOS host with no pin fails
+closed (it never skips verification). SNMP (UDP 161) and the RouterOS REST API
+(HTTPS) must be reachable from the laptop.
+
+**Which devices.** NetBox decides: a device that is `active`, has a primary IPv4
+and carries the tag `network-collector` plus exactly one of `swos` (SNMP v2c) or
+`routeros` (REST). The owner adds the tags in the UI (the `netbox` stack creates
+them); a device missing one is reported and skipped. If the tag doesn't exist, or
+nothing is selected, the run fails. The tag also scopes the token (below), and
+the device's role must be `unmanaged` or `discovered` (or one added to
+`network_device_roles` in `users.tf`), or NetBox refuses the write with a 403.
+
+**What it reads.** SwOS over SNMP v2c: `sysDescr` (model, firmware; the parse is
+best effort), the interface tables (ports, admin status, speed) and BRIDGE-MIB
+`dot1dTpFdb` (the MAC table). SwOS 2.20 has no LLDP-MIB and no Q-BRIDGE, and
+nothing is scraped from its web UI. RouterOS: `/system/resource`,
+`/system/routerboard`, `/interface`, `/interface/ethernet` (speed),
+`/ip/neighbor` and `/interface/bridge/host`. The SNMP client is a minimal
+v2c GET/GETNEXT implementation in the standard library (a few hundred lines
+including BER), so there is no new dependency to pin.
+
+**Cabling.**
+1. A link touching a RouterOS device comes from its `/ip/neighbor` (a port's
+   LLDP rows only, when it has any: MNDP is flooded through switches, so a port
+   can list a device several hops away; without LLDP a port with two neighbours
+   is ambiguous).
+2. A SwOS-to-SwOS link is inferred: A sees B's own MAC on port p, B sees A's on
+   port q, and no other collected device's MAC is on both (a switch in between
+   would be).
+3. Everything else is reported (`ambiguous`), never written: one-sided
+   sightings, several ports for a pair, a port in two links.
+
+**What it writes** (one writer per field; read first, send only what differs,
+skip a custom field that doesn't exist):
+
+| Object | Fields |
+| --- | --- |
+| Collected device | serial (RouterOS only), platform, device type only while it is `generic`, custom fields `os_version` and `facts_updated`. Never name, role, status, site, tags, IPs or config context |
+| Its interfaces | create a missing one by name (type `other`; the owner sets it); `enabled`, `speed` |
+| Cables tagged `discovered-cable` | create; replace when a port's other end changed; remove after the link has been unseen for 3 consecutive runs (`--miss-limit`), counted in the cable's `discovered_cable_misses`. A cable without the tag is never touched, and a port with an untagged cable is reported. An unreachable device, or a port with an unresolved sighting, never counts as a miss. Without the counter field nothing is removed |
+| A switch's edge port | `seen_interfaces` (multiobject, dcim interfaces): the interfaces of known hosts whose MAC is in that port's table. Read where a host sits with `?cf_seen_interfaces=<interface id>` |
+
+**Host placement is recorded on the switch's own port, never on the host.** The
+collector's token can change interfaces only on collected devices, because an
+unconstrained interface change could null or swap a host's primary MAC (the Kea
+role reads it for reservations) or rename, disable or re-VLAN a core host's port.
+So the switch port lists the host interfaces seen there (`seen_interfaces`). Each
+run adds what the table shows now, drops a host from its old port when it
+appears on another, and keeps one that merely aged out of a quiet table. Only an
+edge port counts: a port with another collected device behind it, in a link, or in
+an unresolved sighting is an uplink and never records hosts; a MAC on edge ports
+of two devices is skipped; three or more hosts on one edge port is reported as a
+suspected unmanaged switch or AP and nothing is written for them. MACs on VM
+interfaces are known owners (Terraform's): they are not recorded or counted, and
+unknown MACs are not written at all: discovery (phase A) makes their drafts.
+
+**Cable removal.** A missing MAC in a quiet switch's table is not evidence
+against a link, so it counts nothing. A miss counts only when both ends were
+collected and the link is contradicted: an end port is down, or an end port's
+table shows another collected device but not the peer. An unreachable device or a
+port with an unresolved sighting never counts.
+
+**Errors.** A NetBox refusal (a 4xx) skips that device or link, the run goes on,
+and the exit code is non-zero at the end, as it is for an unreachable device.
+
+**Token** (`netbox-network`, in the `netbox` stack): view on dcim, ipam,
+virtualization, tags, cables and custom fields; change on `dcim.device`, and add
+and change on `dcim.interface`, only for devices tagged `network-collector` with
+a role `unmanaged` or `discovered` (NetBox re-checks the saved object, so a
+change that moves one to another role is refused and rolled back); add on
+platforms, manufacturers and device types; add, change and delete on cables
+tagged `discovered-cable` only. Why this can't steer Ansible: it never changes a
+device outside the tag and those roles, and the inventory builds one group per
+role slug that no play targets for them; it can't change a host's interface (so
+no primary MAC or reservation), a VM, an IP address or a config context; it can't
+touch the owner's cables. **Gap:** within the tagged devices it could still set
+`ansible-managed`, a status or a primary IP; the collector never sends those
+fields. The token is in `tf-at-home/prd`, which only the laptop reads.
+
+**Not done:** Kea or DHCP data, VLAN views (SwOS has none), and anything for
+hosts NetBox doesn't know.
+
+## Decommissioning a host
+
+**Today:**
+1. **Remove the host from `inventory/hosts.yaml`** (and `vms.tf` for a VM), then
+   open a PR. The merge removes its DNS records (the `dns` stack plans the
+   deletes; a destroy waits for approval). For a VM, removing it from `vms.tf`
+   **deletes the VM and its disks** when that gated apply is approved, so check
+   that the plan names only that VM.
+2. **In NetBox,** set the device's status to `decommissioning`, or delete it. The
+   sync never deletes. Its next run lists the host under "no longer in the YAML"
+   until you do.
+3. **Remove the host's static lease from the router,** if it has one.
+
+**Hosts that are down but keep their addresses** (like avahi today) go in the
+`offline` group, which every play skips. In NetBox, set the status to `offline`.
+
+## Upgrading NetBox or changing its login
+
+SSO login runs our own social-auth pipeline step
+(`cluster-apps/mini/network/netbox/app/config/netbox_oidc_groups.py`), which
+touches NetBox's User model. A NetBox upgrade can break it: NetBox 4.5 removed
+`is_staff`, and every SSO login crashed until #2617. So, for a NetBox version
+bump (Renovate) or any change to that file or the OIDC settings:
+1. Read the release notes between the two versions for User-model and
+   authentication changes before merging.
+2. After the rollout, sign in through pocket-id once, as a member of `admins`,
+   and confirm you land as a superuser.
+3. If login fails, sign in with a local admin account and revert.
+
+## Ansible inventory from NetBox
+
+**Status: in use** (#2573 step 4). `ansible/ansible.cfg`, every
+`task ansible:*` and `task netbox:facts*` read `inventory/netbox.yaml`. Adding or
+changing a host for Ansible is now NetBox-only. `inventory/hosts.yaml` stays for
+Terraform and `task inventory:check` (and Kea later), so **also keep it in step**
+until they move, and run `task netbox:inventory-diff` to check the two agree.
+
+**How a run works** (`.taskfiles/ansible/Taskfile.yaml`):
+
+- The tasks run `ansible-playbook` through `uv run` with the pins in
+  `ansible/netbox/requirements.txt` (ansible-core, pytz, pynetbox), not the one on
+  PATH. `ansible.cfg`'s `collections_path` puts the `netbox.netbox` collection
+  (`ansible/netbox/.collections`, installed by `netbox:_collections`) first and
+  keeps `~/.ansible/collections`, so `community.general` and the
+  `geerlingguy.docker` role resolve as before.
+- A NetBox failure fails the run: `ansible.cfg` sets `unparsed_is_failed` and
+  `any_unparsed_is_failed`, and the netbox tasks set the same by environment.
+- **Pre-flight** (`ansible/preflight.yaml`, first in `site.yaml`, `upgrade.yaml`
+  and `proxmox.yaml`) stops the run unless: the inventory source is `netbox.yaml`
+  or the snapshot (never hosts.yaml); `pis`, `dns`, `dns_apartment_pis`,
+  `dns_apartment`, `dns_primary`, `runners`, `proxmox` and `vms` are not empty
+  (`avahi` may be, it is offline); no host is in `offline` and a role group; every
+  host in a role group has `ansible_host`; and, under `--limit`, every host the
+  limit names is in a role group and not `offline` or `unmanaged` (so a `HOST=`
+  that NetBox moved to offline fails instead of skipping every play); against
+  the live NetBox (not the snapshot) no two devices and VMs in the inventory
+  share a name (Ansible keys hosts by name and NetBox names are unique only per
+  site, so a clash would overwrite a host's vars; `inventory/netbox.yaml` also
+  filters out devices with role `discovered`, which the discovery token can
+  create), and no inventory host is a draft (`netbox_discovered`, composed from
+  the role; nb_inventory only warns when a query filter isn't in NetBox's
+  schema, so the filter alone isn't trusted). It is
+  `hosts: all` with `run_once`, because a limit drops the implicit localhost. The
+  required groups are listed once, in `ansible/preflight_groups.yaml`, which the
+  snapshot writer reads too. It names groups and hosts only.
+  - It is tagged `always`, so `--tags` runs it. **`--start-at-task` skips it**
+    (it starts after the pre-flight's tasks), so don't use that flag, or run
+    `task ansible:check HOST=<host>` first, which runs the pre-flight through the
+    Doppler and uv wrappers a bare `ansible-playbook` lacks.
+  - The limit check is per role group, not per playbook: `HOST=pve.rtrox.io`
+    passes it, though `site.yaml` has no play for `proxmox` (use `proxmox-apply`).
+  - **`HOST=all` fails** (it names offline and unmanaged hosts). Use
+    `HOST='all:!unmanaged:!offline'`.
+- **Offline mode.** Every NetBox-backed `ansible:check`, `apply`, `upgrade` (and
+  the `knot-` and `proxmox-` variants) first runs `task netbox:inventory-snapshot`,
+  which writes `inventory/.netbox-snapshot.yaml` (mode 0600, gitignored; a
+  pre-commit hook refuses `inventory/.netbox-snapshot*`). The snapshot keeps only
+  the host vars the plays read (an allowlist: no serials, custom fields or config
+  contexts), drops group vars (they load from `inventory/group_vars`), and tags
+  every string `!unsafe`, so a `{{ }}` typed into NetBox is never templated. The
+  writer runs the pre-flight's checks first; if they fail it exits non-zero and
+  **keeps the old file**, so a good snapshot is never replaced by a bad one. When
+  NetBox is down, run e.g. `task ansible:check HOST=ns2.rtrox.io OFFLINE=true`
+  (also `OFFLINE=1` or `yes`; as an argument or an environment variable; any other
+  value but false, 0, no or empty fails, never silently online): the task uses the
+  snapshot, prints its age in minutes, and fails if there is none. The snapshot
+  sits in `inventory/` so `group_vars/` and the `sites.yaml` lookups still work.
+  It is as new as the last good online run; if it is missing, rebuild the
+  inventory from the nightly `netbox-inventory.json` export by hand
+  ("Backups and break-glass").
+
+**The config** is `inventory/netbox.yaml` (`netbox.netbox.nb_inventory`, the
+collection version pinned in `ansible/netbox/requirements.yaml`), next to
+hosts.yaml, so `inventory/group_vars/` and the `inventory_dir + '/sites.yaml'`
+lookups work for it the same way. It reads <https://netbox.rtrox.io> with
+`NETBOX_INVENTORY_TOKEN` (Doppler `ansible/prd`, the view-only
+`ansible-inventory` user). What it maps:
+
+| Inventory | From NetBox |
+| --- | --- |
+| Hosts | Every device and VM with a primary IP, except status `decommissioning`. Unmanaged hosts stay in (plays read the NAS's and mini nodes' vars). |
+| Role groups (`dns`, `proxmox`, `runners`, ...) | The role slug, **only for hosts tagged `ansible-managed` with status `active`**. An untagged host goes in `unmanaged` whatever its role, so a new device gets no plays until it's tagged and active. |
+| `unmanaged` | Hosts without the `ansible-managed` tag. |
+| `offline` | Tagged hosts with any status but `active` (`offline`, `planned`, `staged`, `failed`, `inventory`), or with no role. They're in no role group, so even a play that doesn't exclude `offline` (the `dns` and `proxmox` plays) skips them. |
+| `vms` | VMs in cluster `pve`. |
+| `pis` | Active tagged hosts whose role is `dns`, `avahi` or `dns_apartment_pis`, the same three groups that are `pis` children in hosts.yaml. Not the platform: the fact play sets it only after a host's first run, so a new Pi would miss the bootstrap play. |
+| `ansible_host`, `address` | The primary IPv4, without the prefix length. |
+| `site` | The site slug. |
+| `dns_name` | The primary IP's DNS name. |
+| `keepalived_state`, `vlan`, `subnet`, `app_address`, `vlan_interfaces`, `proxmox_ssh_github_username` | That key of the rendered config context (the device's or VM's local context data included), one `compose` entry each. Like hosts.yaml's host vars, they win over `group_vars`. **Only these keys**: any other context key (from a site- or role-wide context, say) stays inside `netbox_config_context` and never becomes a host var, so it can't override a group var by accident. A new key needs a `compose` entry and a line here. |
+| `ansible_user` | The context key `ssh_user` (a key of its own: a context key literally named `ansible_user` stays nested). Set `ssh_user` only in a device's local context data, never a site- or role-wide one, which would change the user of every host in scope. A null, empty or blank value sets nothing. Set only where the admin account isn't `rtrox` (the NAS); everyone else gets `group_vars/all.yaml`'s. |
+| The plugin's own vars | Renamed `netbox_*` (`netbox_tags`, `netbox_status`, `netbox_serial`, `netbox_config_context`, ...), so none shadows a role or group var. |
+
+- **No interface data** is read, so the inventory holds no MACs.
+- **NetBox strings are data, never templates.** Ansible doesn't render `{{ }}`
+  in values an inventory plugin loads from an API, by design; `ansible-inventory
+  --list` writes them as `{"__ansible_unsafe": ...}`, which the comparer
+  unwraps. Templated values belong in `group_vars`.
+- **No cache.** Every run reads NetBox. The switch PR designs an offline mode:
+  an explicit opt-in that uses a saved copy and prints its age, while normal
+  runs always read NetBox fresh.
+
+**What Ansible reads from the inventory** (group_vars and role defaults stay in
+git):
+
+| Item | Read by | Today | NetBox |
+| --- | --- | --- | --- |
+| Groups `dns`, `avahi`, `dns_apartment_pis`, `dns_apartment`, `dns_primary`, `runners`, `proxmox` | Play targets; `groups[...]` in knot, blocky group_vars, github-runner, `site.yaml` | hosts.yaml groups | Role slug, tagged and active |
+| `pis` | Common play, `upgrade.yaml` | Parent of `dns`, `avahi`, `dns_apartment_pis` | Composed from role, tag and status |
+| `offline` | Every play but `dns` and `proxmox` excludes it | Child `avahi` | Tagged, status not `active` |
+| `vms` | facts play (`groups['vms']`); proxmox stack (reads hosts.yaml itself) | Parent of the VM groups | Cluster `pve` |
+| `unmanaged` | `auto_upgrade_slot` (all minus unmanaged, sorted), knot `knot_mini_nodes`, facts play | hosts.yaml group | No `ansible-managed` tag |
+| `group_names` | `dns_pair_groups` checks in auto-upgrade and `upgrade.yaml` | | Follows the groups |
+| `ansible_host` | Connection; DNS peers in auto-upgrade and `upgrade.yaml`; `dns_apartment` Blocky's Valkey | Per host | Primary IPv4 |
+| `address` | knot (listen, ACLs, NOTIFY list, primary), static-network, blocky group_vars, github-runner, proxmox `/etc/hosts`; read through `hostvars` for **unmanaged** hosts too (`nas.rtrox.io`, the mini nodes) | Per host | Primary IPv4 |
+| `site` | blocky group_vars (same-site peers), static-network, github-runner | Per host | Site slug |
+| `vlan` | static-network (ns3, ns4) | Per host | Config context (ns3, ns4) |
+| `subnet` | knot `knot_mini_nodes`: unmanaged hosts whose subnet is `mini-nodes` | Per host | Config context (node01-03) |
+| `keepalived_state` | keepalived | ns1-ns4 | Config context |
+| `app_address` | github-runner firewall (`nas.rtrox.io`) | nas | Config context |
+| `vlan_interfaces` | vlans role | avahi | Config context |
+| `proxmox_ssh_github_username` | proxmox role, truenas role | pve, nas | Config context |
+| `ansible_user` (from the context key `ssh_user`) | Connection | nas | Config context; every other host gets `rtrox` from `group_vars/all.yaml`. Set `ssh_user` only in a device's local context data (a site- or role-wide one would change every host in scope); a context key named `ansible_user` stays nested |
+| `dns_name` | No play; the `dns` and `proxmox` stacks read it from hosts.yaml (step 5) | Per host | The primary IP's DNS name |
+| `purpose`, `moves_to`, `extra_addresses` | No play (Terraform, `inventory:check`, the seed) | Per host | Not in the inventory: description, nothing (NetBox keeps current addresses only), extra IPs |
+| Group vars (`inventory/group_vars/*`) | Roles and plays | Loaded next to hosts.yaml | Loaded the same way, next to `netbox.yaml` |
+
+**Check it:**
+
+```sh
+task netbox:inventory-test   # the config against a fake NetBox, no network
+task netbox:inventory-diff   # NetBox against hosts.yaml; exit 1 on any difference
+```
+
+- **What `inventory-diff` does:** it lists both inventories with
+  `ansible-inventory --list` into a private temp dir (deleted afterwards). Then
+  `ansible/netbox/inventory_diff.py` prints:
+  - hosts that are only in one inventory;
+  - group membership differences (transitive);
+  - **every host var**, group_vars included, that differs or is set on only one
+    side.
+- **What it skips:**
+  - `netbox_*`, `purpose`, `moves_to`, `extra_addresses` and Ansible's magic vars.
+  - Three vars outside the hosts where they matter: `ansible_host` on unmanaged
+    hosts, `vlan` outside `dns_apartment_pis`, and `subnet` unless either side
+    says `mini-nodes`.
+  - `dns-vip` and `dns-vip-apartment`, which are expected only in hosts.yaml:
+    they're bare IPs in NetBox, and no play reads their vars.
+  - `avahi.rtrox.io`'s group membership (`--expect-group-diff`; see item 3
+    below). It is printed as expected, not counted.
+- **Always pass a file** to `-i`: `-i inventory/` would load both
+  `hosts.yaml` and `netbox.yaml` and merge them.
+- **What it never prints:** the value of a var named like a MAC, serial, token,
+  password, secret or key; it prints the name only.
+
+### Data to add in NetBox before the diff is empty
+
+Nothing is written by this step. After the seed (`task netbox:sync`), the
+diff should show only the following. A run against a fake NetBox built from
+the seed's own output, through `ansible-inventory --list`, shows exactly these;
+after them it shows only the avahi item in step 3. The owner adds them in the
+UI: it's 9 tags and 12 values, so there is no seeding script, and the diff
+confirms them.
+
+1. **Tag `ansible-managed`** on the hosts plays run on:
+   - devices: `ns1.rtrox.io`, `ns2.rtrox.io`, `avahi.rtrox.io`,
+     `ns3.rtrox.io`, `ns4.rtrox.io`, `pve.rtrox.io`;
+   - VMs: `runner.rtrox.io`, `dns-a1.rtrox.io`, `knot-primary.rtrox.io`.
+
+   Never on the unmanaged hosts.
+2. **Local config context data** (the device or VM page, "Local Config Context
+   Data"; values as in hosts.yaml):
+
+   | Host | Keys |
+   | --- | --- |
+   | `ns1.rtrox.io` | `{"keepalived_state": "MASTER"}` |
+   | `ns2.rtrox.io` | `{"keepalived_state": "BACKUP"}` |
+   | `ns3.rtrox.io` | `{"keepalived_state": "MASTER", "vlan": "trusted"}` |
+   | `ns4.rtrox.io` | `{"keepalived_state": "BACKUP", "vlan": "trusted"}` |
+   | `avahi.rtrox.io` | `{"vlan_interfaces": [{"interface": "eth0", "vlan_id": 200}, {"interface": "eth0", "vlan_id": 300}]}` |
+   | `pve.rtrox.io` | `{"proxmox_ssh_github_username": "rtrox"}` |
+   | `nas.rtrox.io` | `{"app_address": "172.21.1.13"}` |
+   | `node01.mini.rtrox.io`, `node02.mini.rtrox.io`, `node03.mini.rtrox.io` | `{"subnet": "mini-nodes"}` |
+
+3. **avahi stays a known difference.** Its NetBox status is `offline`, so it's
+   in `offline` but not in `avahi` or `pis`, while hosts.yaml has it in all
+   three. Every play that targets those groups excludes `offline`, so nothing
+   runs differently. The task passes `--expect-group-diff avahi.rtrox.io`, so
+   the comparer prints the difference but still exits 0 (avahi's vars are
+   still compared). Set avahi `active` in NetBox once it's rebuilt, and drop
+   the flag.
+4. **Unmanaged hosts stay in the inventory:**
+   - the knot role reads the mini nodes' `address` and `subnet` through
+     `hostvars`;
+   - github-runner and the proxmox role read `nas.rtrox.io`'s `address` and
+     `app_address` the same way (the NAS stops being unmanaged once it is tagged
+     for the `truenas` role, but they read it through `hostvars` either way);
+   - the IoT devices are in `unmanaged` too, but no play reads them.
+5. **Anything else the diff shows** is drift between NetBox and hosts.yaml
+   since the seed (a status, a role, a removed host): fix whichever side is
+   wrong.
+
+Later, each a separate change:
+- `vlan` and `subnet` could come from NetBox's IPAM instead of config context:
+  static-network reading the IP's prefix and VLAN, the knot role picking mini's
+  nodes by a tag.
+- `proxmox_ssh_github_username` could move to
+  `inventory/group_vars/proxmox.yaml`.
+
+### Still open after the switch
+
+- **Done in the switch:** the `ansible:*` tasks run through `uv run`, offline mode
+  and the pre-flight play exist (above), and `task netbox:facts*` pass
+  `-i ../../inventory/netbox.yaml`.
+- **Terraform** reads hosts.yaml itself, not through Ansible; it moves in
+  step 5.
+
+## Backups and break-glass
+
+- **NetBox's database** is backed up by CNPG, like every database in
+  `postgres17`.
+- **A nightly encrypted export (`network/netbox-export`, 09:30 UTC)** writes a `pg_dump` and a JSON bundle of
+  the inventory, MACs included, to the NAS and B2. The bundle is the break-glass
+  inventory when NetBox is down. Restore steps are in `ansible/netbox/README.md`.

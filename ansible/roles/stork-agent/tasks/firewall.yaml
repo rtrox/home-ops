@@ -1,0 +1,82 @@
+---
+# The host firewall for the Stork agent's ports, the same pattern as the kea
+# role's (roles/kea/tasks/firewall.yaml): its own nftables table (`inet
+# stork`), input policy accept, the gRPC and exporter ports open to mini's
+# nodes and loopback only. A oneshot unit loads it at boot, before the agent
+# (which Requires it). The rules file replaces the table atomically, so loading
+# it again is idempotent; a rule change is a `reload` of the unit, never a
+# restart (which would restart the agent). Debian's nftables.service flushes
+# the whole ruleset on start, reload and stop, so a drop-in puts the table back
+# after each, beside the kea role's.
+
+- name: Install nftables (the nft tool)
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+  register: stork_agent_nft_install
+
+- name: Write the Stork agent firewall rules
+  ansible.builtin.template:
+    src: stork-agent-firewall.nft.j2
+    dest: "{{ stork_agent_firewall_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+  notify: reload stork-agent firewall
+  when: not (ansible_check_mode and stork_agent_nft_install is changed)
+
+- name: Install the Stork agent firewall unit
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ stork_agent_firewall_unit }}.service"
+    content: |
+      # Managed by Ansible (roles/stork-agent): loads {{ stork_agent_firewall_file }} (table inet stork).
+      [Unit]
+      Description=Firewall for the Stork agent's ports (nftables table inet stork)
+      After=nftables.service
+      Before={{ stork_agent_service }}.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f {{ stork_agent_firewall_file }}
+      ExecReload=/usr/sbin/nft -f {{ stork_agent_firewall_file }}
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  register: stork_agent_fw_unit
+  notify: reload stork-agent firewall
+
+# Put the table back whenever Debian's nftables.service flushes the ruleset.
+- name: Create the nftables unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/nftables.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Reload the Stork table after nftables.service flushes the ruleset
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/nftables.service.d/30-stork-agent.conf
+    content: |
+      # Managed by Ansible (roles/stork-agent): nftables.service flushes the whole ruleset on
+      # start, reload and stop; load the inet stork table again after each.
+      [Service]
+      ExecStartPost=/usr/sbin/nft -f {{ stork_agent_firewall_file }}
+      ExecReload=/usr/sbin/nft -f {{ stork_agent_firewall_file }}
+      ExecStopPost=-/usr/sbin/nft -f {{ stork_agent_firewall_file }}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable and start the Stork agent firewall
+  ansible.builtin.systemd:
+    name: "{{ stork_agent_firewall_unit }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not (ansible_check_mode and (stork_agent_nft_install is changed or stork_agent_fw_unit is changed))

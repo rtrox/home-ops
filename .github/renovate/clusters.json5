@@ -6,5 +6,16 @@
       matchFileNames: ["**/cluster-apps/mini/**", "**/clusters/mini/**"],
       additionalBranchPrefix: "mini-",
     },
+    {
+      // "**/clusters/mini/**" above also matches terraform/stacks/clusters/mini,
+      // which split every provider bump into a mini- PR for that stack and a
+      // second PR for the rest, neither safe to merge alone (a module's
+      // constraint or a ci-apply stack's lock file breaks without the other).
+      // Clearing the prefix puts each Terraform dependency's bump, across every
+      // stack and module, in one PR. Must stay after the rule above.
+      description: "One PR per Terraform dependency across all stacks",
+      matchManagers: ["terraform"],
+      additionalBranchPrefix: "",
+    },
   ],
 }

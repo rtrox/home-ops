@@ -1,0 +1,155 @@
+---
+# The userland's architecture (what apt installs), not the kernel's.
+- name: Read the dpkg architecture
+  ansible.builtin.command: dpkg --print-architecture
+  register: stork_agent_dpkg_arch
+  changed_when: false
+  check_mode: false
+
+- name: Check that ISC builds the Stork agent for this OS and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in stork_agent_supported_releases
+      - stork_agent_dpkg_arch.stdout in stork_agent_package_versions
+      - stork_agent_package_versions[stork_agent_dpkg_arch.stdout] is match(stork_agent_version | regex_escape ~ '[.]')
+    fail_msg: >-
+      No ISC Stork agent {{ stork_agent_version }} build checked for
+      {{ ansible_facts['distribution_release'] }} / {{ stork_agent_dpkg_arch.stdout }}
+      (stork_agent_supported_releases and stork_agent_package_versions in the role defaults)
+    quiet: true
+
+- name: Install the apt prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates]
+    state: present
+
+- name: Add ISC's Stork package signing key
+  ansible.builtin.get_url:
+    url: "{{ stork_agent_apt_key_url }}"
+    dest: "{{ stork_agent_apt_key_path }}"
+    checksum: "sha256:{{ stork_agent_apt_key_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add ISC's Stork apt repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/isc-stork.list
+    content: "deb [signed-by={{ stork_agent_apt_key_path }}] {{ stork_agent_apt_repo }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Holds the agent at stork_agent_version (the server's version) until the
+# variable changes: Pin-Priority 1001 also keeps `apt dist-upgrade` in task
+# ansible:upgrade from moving it, and unattended-upgrades only installs from
+# the origins the auto-upgrade role allows, never ISC's.
+- name: Pin the Stork packages to the chosen version
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/isc-stork
+    content: |
+      Package: isc-stork-*
+      Pin: version {{ stork_agent_version }}.*
+      Pin-Priority: 1001
+    owner: root
+    group: root
+    mode: "0644"
+
+# The package neither enables nor starts its unit on a fresh install
+# (configure.yaml does, after the firewall is up). Its postinst creates the
+# stork-agent user and adds it to _kea (Kea is installed first). An upgrade
+# restarts the agent if it was running: never Kea.
+- name: Install the Stork agent
+  ansible.builtin.apt:
+    name: "{{ stork_agent_package }}={{ stork_agent_package_versions[stork_agent_dpkg_arch.stdout] }}"
+    state: present
+    # Always refresh: the ISC source may have been added just now.
+    update_cache: true
+  register: stork_agent_install
+  notify: restart stork-agent
+
+# Reads Kea's configs (0640 _kea:_kea) and connects to its unix control
+# sockets (0770 _kea:_kea). The postinst does this too, but only if _kea
+# existed when the package was installed.
+- name: Put the stork-agent user in Kea's group
+  ansible.builtin.user:
+    name: stork-agent
+    groups: ["{{ stork_agent_kea_group }}"]
+    append: true
+  notify: restart stork-agent
+  when: not (ansible_check_mode and stork_agent_install is changed)
+
+- name: Create the Stork agent unit override directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ stork_agent_service }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The postinst also puts stork-agent in systemd-journal (on every install and
+# upgrade), for BIND 9 zone-transfer tracking in the journal. No BIND here,
+# and the agent's log tail reads only log files Kea's config names (Kea logs
+# to stdout), so it needs no journal: take the group away again after each
+# install (the unit also hides the journal, below).
+- name: Read the systemd-journal group
+  ansible.builtin.getent:
+    database: group
+    key: systemd-journal
+    fail_key: false
+  check_mode: false
+
+- name: Take stork-agent out of the systemd-journal group
+  ansible.builtin.command: gpasswd -d stork-agent systemd-journal
+  when: >-
+    (ansible_facts.getent_group['systemd-journal'] | default(none)) is not none
+    and 'stork-agent' in (ansible_facts.getent_group['systemd-journal'][2] | default('')).split(',')
+  notify: restart stork-agent
+
+# Hardening the package's unit:
+# - ISC's unit grants CAP_SYS_PTRACE (ambient), only to read another
+#   process's /proc/<pid>/cwd and exe when Kea runs with a relative path. Ours
+#   runs as /usr/sbin/kea-dhcp4 -c /etc/kea/... (absolute), and the process
+#   name and command line are world-readable. Without Yama, ptrace would make
+#   the agent effectively root, so it gets no capabilities at all.
+# - No journal (see above).
+# - The firewall table must be loaded when the agent starts (Requires on the
+#   firewall unit only says the oneshot ran once; a manual `nft flush ruleset`
+#   or a failed nftables.service drop-in can remove the table later). `+`: as
+#   root, outside the restrictions; -t (terse) keeps set contents out of the
+#   journal.
+# - Restarts: the package restarts on failure 100ms apart; 5s apart, so a boot
+#   where the host's address isn't up yet can't exhaust systemd's start limit.
+#   That covers the gRPC listener (a bind failure there exits the agent). A
+#   bind failure of the Prometheus exporter is only logged and the agent keeps
+#   running, so no restart helps there; Prometheus's TargetDown catches it.
+- name: Harden the Stork agent's unit and restart it 5s apart
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ stork_agent_service }}.service.d/10-ansible.conf"
+    content: |
+      [Service]
+      Restart=on-failure
+      RestartSec=5s
+      AmbientCapabilities=
+      CapabilityBoundingSet=
+      NoNewPrivileges=yes
+      InaccessiblePaths=-/run/log/journal -/var/log/journal
+      ExecStartPre=+/usr/sbin/nft -t list table inet stork
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart stork-agent
+
+# The agent's ports never listen before their firewall is loaded: Requires,
+# not Wants, so the agent doesn't start at all if the firewall unit failed.
+- name: Start the Stork agent only after its firewall
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ stork_agent_service }}.service.d/20-firewall.conf"
+    content: |
+      [Unit]
+      Requires={{ stork_agent_firewall_unit }}.service
+      After={{ stork_agent_firewall_unit }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart stork-agent

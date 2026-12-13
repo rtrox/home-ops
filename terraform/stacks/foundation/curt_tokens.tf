@@ -5,8 +5,9 @@
 #                   Zone Read on curt's zones (the account lookup and attaching
 #                   domains), and Workers Scripts Write, which attaching a
 #                   domain needs. That last one
-#                   can deploy Workers (see below), so this token stays in
-#                   tf-at-home/prd and never goes to CI.
+#                   can deploy Workers (see below). In tf-at-home/prd and,
+#                   since Dec 2026 (owner's call), ci-apply for CI's applies;
+#                   ci gets the read-only CI token.
 # - curt_analytics: the admin Worker's, read-only. Copied by hand into a Worker
 #                   secret, so it doesn't rotate on its own.
 # - curt_grafana:   mini's Grafana's, read-only, the same permission as the
@@ -88,6 +89,15 @@ check "curt_token_expiry" {
 resource "doppler_secret" "curt_token_prd" {
   project = "tf-at-home"
   config  = "prd"
+  name    = "CLOUDFLARE_CURT_TOKEN"
+  value   = cloudflare_api_token.curt.value
+}
+
+# CI's copy, for applies (owner's call, Dec 2026: the curt stack applies from
+# CI). Plans use the read-only token in ci (ci_readonly.tf).
+resource "doppler_secret" "curt_token_ci_apply" {
+  project = "tf-at-home"
+  config  = doppler_config.this["tf-at-home/ci-apply"].name
   name    = "CLOUDFLARE_CURT_TOKEN"
   value   = cloudflare_api_token.curt.value
 }

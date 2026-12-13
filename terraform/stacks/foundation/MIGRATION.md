@@ -145,14 +145,18 @@ write tokens were removed, since nothing used them.
   ```sh
   BACKUP_DIR="$HOME/tofu-backups"; mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
   AGE_KEY="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
+  # Encrypt to the post-quantum identity alone (#2461): keys.txt also holds
+  # the classic one, and age refuses to mix the two kinds of recipient.
+  # Decrypting with keys.txt opens backups made with either.
+  AGE_PQ_KEY="$(dirname "$AGE_KEY")/pq.txt"
   STAMP=$(date +%Y%m%dT%H%M%S)
   doppler secrets download -p tf-at-home -c prd --no-file --format json \
     | jq '{R2_STATE_READONLY, R2_STATE_READWRITE, DOPPLER_TRUENAS_WRITE_TOKEN,
            DOPPLER_MINI_WRITE_TOKEN, DOPPLER_TF_WRITE_TOKEN, DOPPLER_TF_CI_WRITE_TOKEN}' \
-    | age --encrypt -i "$AGE_KEY" -o "$BACKUP_DIR/foundation-prd-$STAMP.json.age"
+    | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-prd-$STAMP.json.age"
   doppler secrets download -p tf-at-home -c ci --no-file --format json \
     | jq '{CLOUDFLARE_TERRAFORM_TOKEN, R2_STATE_READONLY}' \
-    | age --encrypt -i "$AGE_KEY" -o "$BACKUP_DIR/foundation-ci-$STAMP.json.age"
+    | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-ci-$STAMP.json.age"
   # Check: key names only, and none null.
   for f in "$BACKUP_DIR"/foundation-*-"$STAMP".json.age; do
     age -d -i "$AGE_KEY" "$f" | jq -r 'to_entries[] | "\(.key) set=\(.value != null)"'
@@ -515,8 +519,8 @@ What it makes:
 
 Not here, on purpose: provider tokens per stack (added to `ci-apply` when a
 stack opts in to `ci-apply`); `hosts-at-home/ci-apply` and
-`DOPPLER_HOSTS_TOKEN` (the apply workflow and `tf-ci.sh` still read it, but
-optionally, and no stack needs it yet, so nothing creates it); and the rest of
+`DOPPLER_HOSTS_TOKEN` (the apply workflow and `tf-ci.sh` read it optionally;
+created since #2469, `proxmox_ci_apply.tf`, along with `hosts-at-home/ci-apply`); and the rest of
 GitHub (phase 7).
 
 ## 0. Preconditions
@@ -654,3 +658,81 @@ The Environment secrets are written last, once the service token exists.
   destroys of the token, secret and service token. Never remove the
   Environments from the code without a `removed` block (`destroy = false`):
   they're imported, and the plain removal would delete them.
+
+# Phase 5: the internal zone's TSIG keys (`tsig_keys.tf`)
+
+The internal zone `rtrox.io` is served by a hidden Knot primary on a Proxmox VM
+(`knot-primary.rtrox.io`, 172.21.99.5), configured by an Ansible Knot role.
+foundation mints five TSIG keys (HMAC-SHA256, 32 random bytes each, from
+`random_bytes`) and writes each to the Doppler config its consumer reads. Only
+this stack makes credentials; the `dns` stack (ci-apply), Ansible and the
+cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
+(their read/write tokens), as before.
+
+| Knot key name | Rights (Knot ACL, the Ansible Knot role) | Written to | Read by |
+| --- | --- | --- | --- |
+| `external-dns` | update + transfer | `k8s-at-home/min-ci`: `EXTERNAL_DNS_TSIG`; `ansible/prd`: in `KNOT_TSIG` | Knot (the role on the primary); external-dns (RFC2136, `--rfc2136-axfr`) |
+| `transfer` | transfer only | `ansible/prd`: in `KNOT_TSIG` and `KNOT_TRANSFER_TSIG`; `k8s-at-home/min-ci`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini from min-ci; Ansible on dns-a1, ns1, ns2) |
+| `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's CI applies (the laptop only if added to Knot's ACL) |
+| `tf-plan` | query only: a signed query is allowed by ANY ACL entry whose key and address match (Knot skips the action check for queries) and gets NOTAUTH when none does; the provider signs its reads (not AXFR), so `tf-plan` needs its own entry `key: tf-plan, action: query` (from the runner) | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
+| `kea-ddns` | update only: A/AAAA/DHCID/TXT (and ANY deletes) under `apt.rtrox.io`, PTR/DHCID/TXT (and ANY deletes) under the reverse /24s of the apartment's DHCP pools (`update-owner`, `update-type`), from ns3/ns4 | `ansible/prd`: in `KNOT_TSIG` and `KEA_DDNS_TSIG` | Knot (the role on the primary); Kea DHCP-DDNS on ns3/ns4 (a later role, issue #2556) |
+
+- Shapes: `KNOT_TSIG` (`ansible/prd`) is one JSON object keyed by Knot name, each
+  `{name, algorithm, secret}`; `EXTERNAL_DNS_TSIG` and `KNOT_TRANSFER_TSIG` (in
+  both `ansible/prd` and `min-ci`) are
+  one `{name, algorithm, secret}` object (the house one-JSON-secret-per-consumer
+  pattern; ESO reads them with `dataFrom.extract`). The `tf-at-home` keys are
+  plain strings because the provider reads environment variables.
+- `min-ci` and `ansible/prd` are readable by CI plan jobs (an accepted gap), and
+  `KNOT_TSIG` (`ansible/prd`) holds all four keys, so a PR plan job can read the
+  `tf-apply` and `external-dns` secrets. `min-ci` holds only `EXTERNAL_DNS_TSIG`
+  and the transfer key, and any namespace's ExternalSecret can read it (the
+  `doppler-ci` store has no namespace conditions). `KNOT_TRANSFER_TSIG` stays in
+  `ansible/prd` for the Ansible secondaries (ns1, ns2, dns-a1), which must not get
+  the other keys; the Knot role on the primary reads `KNOT_TSIG`. Knot's ACLs (the
+  Ansible role) limit what a key can do, not who can read it. The role should:
+  limit the `external-dns` key to mini's node addresses (pod traffic leaving the
+  cluster is SNATed to them, not the pod CIDR), so a CI job on the runner can't
+  use it, and `tf-apply` to the runner; give `tf-apply` and `external-dns`
+  non-overlapping names with `update-owner`/`update-type`; and give `tf-plan`
+  only a `query` entry (`tf-apply` has `update`, and its `query` is redundant).
+- Wiring (done, phase 5 PR 5; `terraform/stacks/dns/README.md`): the `dns`
+  stack's hashicorp/dns provider reads `DNS_UPDATE_KEYNAME` (an FQDN, so with a trailing dot),
+  `DNS_UPDATE_KEYALGORITHM` and `DNS_UPDATE_KEYSECRET` from the environment;
+  the server, the primary's address, is not a secret, so the generated provider
+  block sets it (from the inventory). `terramate.tm.hcl`'s `provider_env` gets one row per name, the same
+  Doppler key in every config: plans read `ci`, applies `ci-apply`, the laptop
+  `prd`.
+- Moving `KNOT_TSIG` (Dec 2026, after the first apply): `tsig_knot` changes
+  config from `k8s-at-home/min-ci` to `ansible/prd`, which Doppler cannot do in
+  place, so the plan is 2 to add, 0 to change, 1 to destroy:
+  `doppler_secret.tsig_knot` replaced (the `min-ci` copy destroyed, an
+  `ansible/prd` one created; nothing consumed the old one) and
+  `doppler_secret.tsig_transfer_min_ci` created (`KNOT_TRANSFER_TSIG` in
+  `min-ci`). Nothing else changes; the `random_bytes` are untouched. The plan has
+  a destroy, so apply it from the laptop only.
+- Adding `kea-ddns` (Dec 2026, issue #2556 section D): 2 to add
+  (`random_bytes.tsig["kea-ddns"]`, `doppler_secret.tsig_kea_ddns_ansible`),
+  1 to change in place (`doppler_secret.tsig_knot`, which gains the fifth key;
+  the other four keys' values are unchanged). Apply it before the Knot primary's
+  next `task ansible:knot-apply`, which requires all five keys.
+- First plan (laptop, `task tf:plan STACK=foundation`) had been only creates,
+  16 in all: 4 `random_bytes` and 12 `doppler_secret`. Check that no `ci`
+  secret holds the `tf-apply` key.
+
+## Rotating a TSIG key
+
+No automation yet. From the laptop, plan first, then apply that plan:
+
+```sh
+task tf:plan STACK=foundation -- -replace='random_bytes.tsig["<knot name>"]' -out=<absolute path in the scratchpad>
+task tf:apply STACK=foundation -- <the same path>
+rm <the same path>
+```
+
+The new secret reaches Doppler in the same apply, but nothing picks it up by
+itself, and each consumer fails until it does: the Knot primary (re-run the Ansible Knot role), the in-cluster
+secondary (ExternalSecret refresh, then a pod restart if Knot doesn't reload
+its config), external-dns, and the Ansible secondaries (re-run Ansible, for
+`transfer`); `tf-apply` and `tf-plan` are read fresh on the next dns stack run.
+Check an AXFR and an update afterwards.

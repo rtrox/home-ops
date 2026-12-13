@@ -7,10 +7,8 @@
 # permission: the tokens mini's controllers use are made here
 # (mini_cluster_tokens.tf), so this one can't mint others.
 #
-# Only in tf-at-home/prd for now: the stack is ci-skip and applied from the
-# laptop. Its ci-apply copy (and a read-only one in ci) come with the PR that
-# tags it ci-apply. Every ci-apply job downloads that whole config, so a key
-# goes there only once a stack needs it.
+# In tf-at-home/prd, in ci-apply (mini_ci_apply.tf) and, as the read-only CI
+# token's value, in ci (ci_readonly.tf).
 locals {
   mini_token_permissions = {
     zone    = ["Zone Read", "DNS Write"]

@@ -2,8 +2,12 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 name: Labeler
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target in
+# public repos by default (Dec 2026), and labelling same-repo PRs needs no
+# secrets. The built-in token gets pull-requests: write on same-repo PRs; fork
+# PRs would only get a read-only token, so they are skipped.
 on:
-  - pull_request_target
+  pull_request:
 
 permissions:
   contents: read
@@ -18,15 +22,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - name: Generate Token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        id: app-token
-        with:
-          app-id: ${{ vars.HOMELAB_APP_ID }}
-          private-key: ${{ secrets.HOMELAB_APP_KEY }}
-
       - name: Labeler
         uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
-          repo-token: "${{ steps.app-token.outputs.token }}"
           configuration-path: .github/labeler.yaml
