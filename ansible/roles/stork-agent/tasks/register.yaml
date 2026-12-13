@@ -29,6 +29,21 @@
       {{ stork_agent_host }}:{{ stork_agent_port }} (agent token; authorize it in the Stork UI)
   when: ansible_check_mode and not stork_agent_cert.stat.exists and stork_agent_server_url | length > 0
 
+# The host's resolvers are public and the server's name is internal-only, so
+# pin it (stork_agent_server_address). Only registration needs it (the server
+# then dials the agent by IP). cloud-init's manage_etc_hosts regenerates
+# /etc/hosts at boot, so the pin can be gone after a reboot until the next
+# apply, which re-adds it before any registration.
+- name: Pin the Stork server's name in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^\S+\s+{{ stork_agent_server_url | urlsplit("hostname") | regex_escape }}(\s|$)'
+    line: "{{ stork_agent_server_address }} {{ stork_agent_server_url | urlsplit('hostname') }}"
+    state: present
+  when:
+    - stork_agent_server_url | length > 0
+    - stork_agent_server_address | length > 0
+
 # As the stork-agent user, so the key, certificates and token are its own
 # (the agent refuses to register as anyone but root or stork-agent). The
 # server must already listen; its address is fixed by the URL. No secret is

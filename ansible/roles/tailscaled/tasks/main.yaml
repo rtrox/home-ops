@@ -1,6 +1,6 @@
 ---
 - name: Ensure required directories for Tailscale Daemon exist
-  file:
+  ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     mode: "0700"
@@ -8,21 +8,21 @@
     - /var/lib/tailscale
 
 - name: Ensure Docker service is enabled and running
-  systemd:
+  ansible.builtin.systemd:
     name: docker
     enabled: true
     state: started
   when: not (docker_unchecked | default(false))
 
 - name: Create systemd service for Tailscale Daemon
-  template:
+  ansible.builtin.template:
     src: tailscaled.service.j2
     dest: /etc/systemd/system/tailscaled.service
   register: tailscaled_unit
   notify: restart tailscaled service
 
 - name: Enable and start the Tailscale Daemon service
-  systemd:
+  ansible.builtin.systemd:
     name: tailscaled
     enabled: true
     state: started

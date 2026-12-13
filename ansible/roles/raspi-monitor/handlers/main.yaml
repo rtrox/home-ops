@@ -1,6 +1,6 @@
 ---
 - name: restart raspi-monitor service
-  systemd:
+  ansible.builtin.systemd:
     name: raspi-monitor
     state: restarted
     daemon_reload: true
@@ -9,5 +9,5 @@
     - not (ansible_check_mode and raspi_monitor_unit is changed)
 
 - name: Reboot the system
-  reboot:
+  ansible.builtin.reboot:
     reboot_timeout: 300

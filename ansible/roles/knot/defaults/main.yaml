@@ -184,6 +184,23 @@ knot_kea_ddns_pools: >-
 knot_kea_ddns_reverse_names: >-
   {% set r = [] %}{% for p in knot_kea_ddns_pools %}{% set s = p.start.split('.') %}{% set e = p.end.split('.') %}{% for c in range(s[2] | int, (e[2] | int) + 1) %}{% set _ = r.append(c ~ '.' ~ s[1] ~ '.' ~ s[0] ~ '.in-addr.arpa.') %}{% endfor %}{% endfor %}{{ r }}
 
+# --- Static PTRs (primary; issue #2615) ---
+# The dns Terraform stack writes the PTRs of the static hosts in the reverse
+# zones (terraform/stacks/dns/internal_reverse.tf). The `tf-apply` key may
+# update exactly those names (ACL tf-apply-reverse), PTR only: never a name in
+# a DHCP pool's /24 (Kea's), never any other zone's. The names come from
+# inventory/hosts.yaml, the file the dns stack reads, by the same rule
+# (filter_plugins/knot.py): hosts with an address and an rtrox.io dns_name,
+# plus these by inventory name (the stack's internal_extra_hosts; ztnet has a
+# public address, so it has no PTR here), whose address is in a reverse zone.
+# hosts.yaml, not the NetBox inventory: what Terraform reads is what the ACL
+# must allow.
+knot_static_ptr_extra_hosts:
+  - "knot-primary.{{ knot_zone }}"
+knot_tf_apply_reverse_names: >-
+  {{ (lookup('file', inventory_dir + '/hosts.yaml') | from_yaml)
+  | knot_static_ptr_names(knot_reverse_zones, knot_kea_ddns_reverse_names, knot_static_ptr_extra_hosts, knot_zone) }}
+
 # --- Secondary mode (dns-a1, ns1, ns2, ns3, ns4) ---
 # Port 53 is Blocky's on all of them, so Knot listens on 8053 (the host's own
 # address and loopback; Blocky forwards rtrox.io to 127.0.0.1:8053, see

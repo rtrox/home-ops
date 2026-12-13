@@ -1,20 +1,20 @@
 ---
 - name: Check if NetworkManager is active
-  command: systemctl is-active NetworkManager
+  ansible.builtin.command: systemctl is-active NetworkManager
   register: network_manager_status
   failed_when: false
   changed_when: false
   listen: "restart networking"
 
 - name: Restart NetworkManager if active
-  systemd:
+  ansible.builtin.systemd:
     name: NetworkManager
     state: restarted
   when: network_manager_status.stdout == "active"
   listen: "restart networking"
 
 - name: Restart systemd-networkd if NetworkManager is not active
-  systemd:
+  ansible.builtin.systemd:
     name: systemd-networkd
     state: restarted
   when: network_manager_status.stdout != "active"

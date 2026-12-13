@@ -2,12 +2,12 @@
 # Without this, an empty password would render `password: ""` and Blocky would
 # connect to Valkey unauthenticated (or fail to), silently.
 - name: Fail if the Valkey password is empty
-  fail:
+  ansible.builtin.fail:
     msg: "blocky_redis_password is empty: run through task ansible:* (Doppler ansible/prd VALKEY_HOUSE_PASSWORD, VALKEY_APARTMENT_PASSWORD or VALKEY_APARTMENT_PIS_PASSWORD)"
   when: blocky_redis_password | default('') | length == 0
 
 - name: Fail if the Valkey address is empty
-  fail:
+  ansible.builtin.fail:
     msg: "blocky_redis_address is empty: set it in inventory/group_vars"
   when: blocky_redis_address | default('') | length == 0
 
@@ -17,7 +17,7 @@
 # dhclient.conf, so the dhclient step below doesn't stop it. dns=none leaves
 # resolv.conf to us.
 - name: System Resolvers - Check whether NetworkManager is running
-  command: systemctl is-active NetworkManager
+  ansible.builtin.command: systemctl is-active NetworkManager
   register: blocky_networkmanager
   changed_when: false
   failed_when: false
@@ -25,7 +25,7 @@
   when: blocky_set_system_resolvers
 
 - name: System Resolvers - Stop NetworkManager from managing /etc/resolv.conf
-  copy:
+  ansible.builtin.copy:
     dest: /etc/NetworkManager/conf.d/90-ansible-dns-none.conf
     content: |
       # Managed by Ansible (roles/blocky). /etc/resolv.conf is managed by Ansible.
@@ -38,7 +38,7 @@
   notify: reload NetworkManager config
 
 - name: System Resolvers - Write Resolvers to /etc/resolv.conf
-  template:
+  ansible.builtin.template:
     src: resolv.conf.j2
     dest: /etc/resolv.conf
     mode: "0644"
@@ -47,7 +47,7 @@
 
 # Skipped where dhclient isn't in use (dns-a1 has static netplan addressing).
 - name: System Resolvers - Prevent DHCP from overwriting /etc/resolv.conf
-  lineinfile:
+  ansible.builtin.lineinfile:
     path: /etc/dhcp/dhclient.conf
     regexp: "^#?supersede domain-name-servers"
     line: supersede domain-name-servers {{ blocky_system_resolvers | join(" ") }};
@@ -59,7 +59,7 @@
   notify: restart networking
 
 - name: Check if Systemd-Resolved is active
-  command: systemctl is-active systemd-resolved
+  ansible.builtin.command: systemctl is-active systemd-resolved
   register: systemd_resolved_status
   failed_when: false
   changed_when: false
@@ -70,14 +70,14 @@
 # Debian cloud images) is replaced by a static file above when
 # blocky_set_system_resolvers is on, so the host keeps resolving without the stub.
 - name: Ensure the resolved drop-in directory exists
-  file:
+  ansible.builtin.file:
     path: /etc/systemd/resolved.conf.d
     state: directory
     mode: "0755"
   when: systemd_resolved_status.stdout == "active"
 
 - name: Disable Stub Listener to free port 53
-  copy:
+  ansible.builtin.copy:
     dest: /etc/systemd/resolved.conf.d/90-ansible-no-stub.conf
     content: |
       # Managed by Ansible (roles/blocky). Blocky owns port 53.
@@ -90,7 +90,7 @@
 # Self-healing: also restart if the stub is still listening, so a run that wrote
 # the drop-in and then failed before the restart is fixed by a rerun.
 - name: Check whether the resolved stub still holds port 53
-  shell: ss -lnuH | grep -E '127\.0\.0\.(53|54):53 ' || true
+  ansible.builtin.shell: ss -lnuH | grep -E '127\.0\.0\.(53|54):53 ' || true
   register: blocky_resolved_stub
   changed_when: false
   check_mode: false # read-only
@@ -99,7 +99,7 @@
 # Restarted here, before Blocky starts, not as a handler (handlers run at the
 # end of the play, after Blocky has failed to bind).
 - name: Restart systemd-resolved so the stub releases port 53
-  systemd:
+  ansible.builtin.systemd:
     name: systemd-resolved
     state: restarted
   when:
@@ -107,7 +107,7 @@
     - blocky_resolved_dropin is changed or blocky_resolved_stub.stdout | length > 0
 
 - name: Ensure required directories for Blocky exist
-  file:
+  ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     mode: "0755"
@@ -115,7 +115,7 @@
     - /etc/blocky
 
 - name: Ensure Docker service is enabled and running
-  systemd:
+  ansible.builtin.systemd:
     name: docker
     enabled: true
     state: started
@@ -124,14 +124,14 @@
 # Blocky loads every YAML file in /etc/blocky and merges them (--config
 # /etc/blocky, see blocky.service.j2): the shared file first, then this host's.
 - name: Copy the shared Blocky config (upstreams, blocklists, client groups)
-  copy:
+  ansible.builtin.copy:
     src: "{{ blocky_shared_config }}"
     dest: /etc/blocky/00-shared.yaml
     mode: "0644"
   notify: restart blocky service
 
 - name: Configure Blocky per-host settings using template
-  template:
+  ansible.builtin.template:
     src: host.yaml.j2
     dest: /etc/blocky/10-host.yaml
     mode: "0644"
@@ -139,7 +139,7 @@
   notify: restart blocky service
 
 - name: Create systemd service for Blocky
-  template:
+  ansible.builtin.template:
     src: blocky.service.j2
     dest: /etc/systemd/system/blocky.service
   register: blocky_unit
@@ -148,7 +148,7 @@
 # Blocky merges EVERY yaml file in /etc/blocky, so a stray one would silently
 # change the config. config.yaml is the old single-file config, removed below.
 - name: Find YAML files in /etc/blocky
-  find:
+  ansible.builtin.find:
     paths: /etc/blocky
     patterns: ["*.yaml", "*.yml"]
     recurse: true
@@ -156,7 +156,7 @@
   check_mode: false # read-only
 
 - name: Fail on unexpected YAML files in /etc/blocky
-  fail:
+  ansible.builtin.fail:
     msg: "Blocky would merge unmanaged files: {{ unexpected }}"
   vars:
     unexpected: "{{ blocky_yaml_files.files | map(attribute='path') | difference(['/etc/blocky/00-shared.yaml', '/etc/blocky/10-host.yaml', '/etc/blocky/config.yaml']) }}"
@@ -167,7 +167,7 @@
 # override them). A failure stops the play before the handlers run, so a bad
 # config never reaches the running container.
 - name: Validate the Blocky config
-  shell: |
+  ansible.builtin.shell: |
     set -e
     d=$(mktemp -d)
     trap 'rm -rf "$d"' EXIT
@@ -183,11 +183,11 @@
   when: not ansible_check_mode
 
 - name: Enable and start the Blocky service
-  systemd:
+  ansible.builtin.systemd:
     name: blocky
     enabled: true
     state: started
-    daemon_reload: yes
+    daemon_reload: true
   # Skipped in --check on a host without Docker (see tasks/docker-present.yaml).
   when:
     - not (docker_unchecked | default(false))
@@ -196,7 +196,7 @@
 # The single-file config this replaced. Removed last: until the new unit is in
 # place it is a complete config, and with it gone Blocky would have nothing.
 - name: Remove the old single-file Blocky config
-  file:
+  ansible.builtin.file:
     path: /etc/blocky/config.yaml
     state: absent
   notify: restart blocky service

@@ -82,6 +82,23 @@ acl:
     key: transfer
     address: [{{ knot_reverse_transfer_addresses | join(', ') }}]
     action: transfer
+{% if knot_tf_apply_reverse_names | length > 0 %}
+  # The static hosts' PTRs, written by the dns stack (issue #2615): updates of
+  # PTR records at exactly these names (`equal`), fully qualified so each
+  # matches in its own zone only. Every record in an update must match, else
+  # the entry doesn't and the update is refused. None is in a DHCP pool's /24
+  # (primary.yaml checks), so this and kea-ddns-reverse never share a name. The
+  # entry also admits tf-apply's signed reads there (Knot skips the action and
+  # update rules for queries).
+  - id: tf-apply-reverse
+    key: tf-apply
+    address: [{{ knot_tf_apply_addresses | join(', ') }}]
+    action: update
+    update-type: [PTR]
+    update-owner: name
+    update-owner-match: equal
+    update-owner-name: [{{ knot_tf_apply_reverse_names | join(', ') }}]
+{% endif %}
 {% endif %}
 {% if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 %}
   # Kea DHCP-DDNS (ns3, ns4): updates only, and every record in an update must
@@ -130,7 +147,8 @@ zone:
 {% if z == knot_zone %}
 {%   set acls = (['tf-apply-read', 'external-dns-read', 'apt-not-static'] if knot_kea_ddns_forward_names | length > 0 else []) + ['external-dns', 'tf-apply', 'tf-plan', 'transfer'] + (['kea-ddns-forward'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_forward_names | length > 0 else []) %}
 {% else %}
-{%   set acls = ['transfer-reverse'] + (['kea-ddns-reverse'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_reverse_names | length > 0 else []) %}
+{#   tf-plan: the dns stack's plans read the PTRs (signed). No deny entry here, so the order is free. #}
+{%   set acls = ['transfer-reverse', 'tf-plan'] + (['tf-apply-reverse'] if knot_tf_apply_reverse_names | length > 0 else []) + (['kea-ddns-reverse'] if knot_kea_ddns_addresses | length > 0 and knot_kea_ddns_reverse_names | length > 0 else []) %}
 {% endif %}
 {% set notify = [] %}
 {% for r in knot_notify_remotes if z in (r.zones | default([knot_zone])) %}
