@@ -179,7 +179,7 @@ every node it touches before the next one is reviewed. Steps 1 to 2 are done
   there). **Apply that on all three nodes, with its checks, before step 3**:
   with a subnet set, Talos writes no new etcd spec while no address matches, so
   the peer URL can't change in the flap. Kubelet is safe either way
-  (`nodeIP.validSubnets` keeps the old value). Still check after each step 3
+  (the kubelet's node IP controller keeps the last node IP while no address matches). Still check after each step 3
   apply that `talosctl -n 172.21.31.3 etcd members` lists every peer URL as
   `https://172.21.31.N:2380` and `etcd status` answers for all three nodes.
 - **Step 3 only: leader and recovery.** Before each apply check the leader
@@ -195,6 +195,16 @@ every node it touches before the next one is reviewed. Steps 1 to 2 are done
     needs one.
   - With `no-reboot`, Talos refuses such a change instead of rebooting.
   - A network change should apply live, so a refusal means stop and ask.
+  - Talos 1.14.5 itself never reboots on an apply (its `AUTO` becomes
+    `NO_REBOOT`; checked in the #2728 review). topf's own `auto` handling is
+    not verified here, so keep `no-reboot`.
+- **If the nodes were rebooted after #2728** (the listen narrowing), etcd is
+  bound to `172.21.31.N` instead of every address, so during this step's flap
+  its socket is bound to an address that is briefly gone. The review expects
+  etcd to recover when the address returns, but that wasn't tested: **do this
+  step before rebooting for the narrowing** (`ETCD-SUBNETS.md`, step 4), as the
+  order there says, and check `etcd members` and `etcd status` after each
+  node.
 
 ## Order
 
