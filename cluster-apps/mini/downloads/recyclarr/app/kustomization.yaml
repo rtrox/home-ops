@@ -4,12 +4,20 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: downloads
 resources:
-  - cronjob.yaml
+  - ./externalsecret.yaml
+  - ./helmrelease.yaml
+  - ./ocirepository.yaml
 configMapGenerator:
+  # The server loads every key of recyclarr-configmap as a config file, so
+  # settings.yml gets its own ConfigMap.
   - name: recyclarr-configmap
     files:
       - recyclarr.yml=config/recyclarr.yaml
+  - name: recyclarr-settings
+    files:
+      - settings.yml=config/settings.yaml
 generatorOptions:
+  # The HelmRelease names these ConfigMaps; Kustomize can't rewrite names in Helm values.
   disableNameSuffixHash: true
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
