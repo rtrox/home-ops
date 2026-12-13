@@ -1,8 +1,11 @@
 apiVersion: v1alpha1
 kind: KubeNodeConfig
 nodeIP:
+  # The nodes' subnet (172.21.31.1-3), as for etcd (17-etcd-subnets.yaml): the
+  # kubelet never takes any other address, such as an IPv6 router-advertisement
+  # address or another 172.16.0.0/12 one.
   validSubnets:
-    - 172.16.0.0/12
+    - 172.21.31.0/24
 labels:
   topology.kubernetes.io/region: mini
   topology.kubernetes.io/zone: "1"
