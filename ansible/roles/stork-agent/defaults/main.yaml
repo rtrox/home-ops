@@ -41,10 +41,14 @@ stork_agent_service: isc-stork-agent
 stork_agent_env_file: /etc/stork/agent.env
 # Written by the registration (CertStore in Stork's source): the agent's key
 # and certificate, signed by the server's CA, and the agent token the owner
-# compares in the UI before authorizing the machine.
+# compares in the UI before authorizing the machine. Stork 2.6 writes them
+# straight into the state directory (server-cert.pem, server-key.pem,
+# root-cert.pem, token.txt); the certs/ and tokens/ folders the package still
+# creates are the older paths and stay empty (ISC KB "stork-cert-paths";
+# checked on ns4 after its 2.6.1 registration).
 stork_agent_state_dir: /var/lib/stork-agent
-stork_agent_cert_file: "{{ stork_agent_state_dir }}/certs/cert.pem"
-stork_agent_token_file: "{{ stork_agent_state_dir }}/tokens/agent-token.txt"
+stork_agent_cert_file: "{{ stork_agent_state_dir }}/server-cert.pem"
+stork_agent_token_file: "{{ stork_agent_state_dir }}/token.txt"
 
 # --- Kea ---
 # The agent reads each Kea daemon's config (0640 _kea:_kea) and uses its
