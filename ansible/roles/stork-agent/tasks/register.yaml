@@ -30,8 +30,10 @@
   when: ansible_check_mode and not stork_agent_cert.stat.exists and stork_agent_server_url | length > 0
 
 # The host's resolvers are public and the server's name is internal-only, so
-# pin it (stork_agent_server_address). Kept even after registration: harmless,
-# and a re-registration needs it again.
+# pin it (stork_agent_server_address). Only registration needs it (the server
+# then dials the agent by IP). cloud-init's manage_etc_hosts regenerates
+# /etc/hosts at boot, so the pin can be gone after a reboot until the next
+# apply, which re-adds it before any registration.
 - name: Pin the Stork server's name in /etc/hosts
   ansible.builtin.lineinfile:
     path: /etc/hosts
