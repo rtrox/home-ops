@@ -360,6 +360,18 @@ tf-at-home:
     what: "Password of the read-only RouterOS user `netbox-ro` (REST: DHCP leases and ARP) that NetBox discovery reads. In tf-at-home/prd, laptop only"
     written_by: "the owner, by hand (RouterOS user and Doppler)"
     read_by: "ansible/netbox/discovery.py (`task netbox:discover`, `task netbox:discover-check`)"
+  NETBOX_NETWORK_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-network user: view on the dcim, ipam, virtualization and extras models; change on devices that carry the tag `network-collector` and a role `unmanaged` or `discovered` only; add on platforms, manufacturers, device types and (on tagged devices) interfaces; change on interfaces; add, change and delete on cables tagged `discovered-cable` only. In tf-at-home/prd, laptop only"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-network"])'
+    read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
+  ROUTEROS_TLS_FINGERPRINTS:
+    what: "SHA-256 pins of the RouterOS devices' self-signed certificates, `host=sha256,host=sha256` (one per device; the pin is public information, not a secret). In tf-at-home/prd, laptop only"
+    written_by: "the owner, by hand"
+    read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
+  SWOS_SNMP_COMMUNITY:
+    what: "Read-only SNMP v2c community of the three SwOS switches (changed from the default on 2026-12-10). In tf-at-home/prd, laptop only"
+    written_by: "the owner, by hand (the switches and Doppler)"
+    read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
   NETBOX_READ_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'
