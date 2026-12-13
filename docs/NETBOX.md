@@ -45,11 +45,15 @@ instead.
 to what it owns. The `netbox` stack (`terraform/stacks/netbox`, laptop-only)
 creates the users, groups, object permissions and API tokens, the tags and the
 fact play's custom fields, and writes each token to Doppler; change a writer's
-permissions there, not in the UI.
+permissions there, not in the UI. Constrain a writer to the objects it owns
+wherever NetBox allows (the discovery and network collector tokens do, by tag,
+role, status and device); a device or interface change that is unconstrained
+lets a token alter what the inventory and Kea read.
 - **Terraform:** changes VMs and their IPs, not roles or config contexts.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
 - **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`tf-at-home/prd`). No VM changes, no delete.
 - **Discovery in the cluster** (`netbox-discovery-cluster`, the nightly CronJob `network/netbox-discovery`; its token is the one in `k8s-at-home/min`): the same permissions, except that the device change is constrained to role `discovered` and status `planned`. NetBox re-checks the constraints after the save, so a change that moves a draft out of them (status `active`, another role) is refused with a 403 and rolled back (NetBox 4.7.7: `perform_update` calls `_validate_objects` on the saved instance, `netbox/api/viewsets/__init__.py` and `mixins.py`). This token can't touch a promoted host, so last-seen on promoted devices is written only by laptop runs of `task netbox:discover`.
+- **Network collector** (`netbox-network`): views dcim, ipam, virtualization, tags, cables and custom fields; changes devices only when they carry the tag `network-collector` and a role `unmanaged` or `discovered`; adds platforms, manufacturers and device types; adds and changes interfaces only on those same devices (never a host's); adds, changes and deletes only cables tagged `discovered-cable`. Laptop-only. See "Network collector".
 - **Importers:** add only.
 - **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
@@ -219,6 +223,100 @@ certificate's SHA-256) before running.
   and nothing else; it never changes name, role, status, site, type or tags, and
   anything on a device without the `discovered` tag besides last-seen. It can't
   delete (no permission). Kea leases are a later source (#2670).
+
+## Network collector (MikroTik switches and RouterOS devices, #2650)
+
+`task netbox:network-check` (plans, writes nothing) and `task netbox:network`
+(`ansible/netbox/network_collector.py`, run from the laptop) read the apartment's
+MikroTik gear and record it in NetBox. Both print counts and names, never MACs,
+serials or addresses. A nightly CronJob in mini comes later.
+
+**Setup.** `NETBOX_NETWORK_TOKEN` (made by the `netbox` stack),
+`ROUTEROS_NETBOX_RO`, `ROUTEROS_TLS_FINGERPRINTS` and `SWOS_SNMP_COMMUNITY` in
+Doppler `tf-at-home/prd`; the last three are the owner's. The pins are
+`host=sha256,host=sha256`, one per RouterOS device (each has its own self-signed
+certificate); `ROUTEROS_TLS_FINGERPRINT` (as discovery) still pins the router,
+172.20.254.1, when the map has no entry. A RouterOS host with no pin fails
+closed (it never skips verification). SNMP (UDP 161) and the RouterOS REST API
+(HTTPS) must be reachable from the laptop.
+
+**Which devices.** NetBox decides: a device that is `active`, has a primary IPv4
+and carries the tag `network-collector` plus exactly one of `swos` (SNMP v2c) or
+`routeros` (REST). The owner adds the tags in the UI (the `netbox` stack creates
+them); a device missing one is reported and skipped. If the tag doesn't exist, or
+nothing is selected, the run fails. The tag also scopes the token (below), and
+the device's role must be `unmanaged` or `discovered` (or one added to
+`network_device_roles` in `users.tf`), or NetBox refuses the write with a 403.
+
+**What it reads.** SwOS over SNMP v2c: `sysDescr` (model, firmware; the parse is
+best effort), the interface tables (ports, admin status, speed) and BRIDGE-MIB
+`dot1dTpFdb` (the MAC table). SwOS 2.20 has no LLDP-MIB and no Q-BRIDGE, and
+nothing is scraped from its web UI. RouterOS: `/system/resource`,
+`/system/routerboard`, `/interface`, `/interface/ethernet` (speed),
+`/ip/neighbor` and `/interface/bridge/host`. The SNMP client is a minimal
+v2c GET/GETNEXT implementation in the standard library (a few hundred lines
+including BER), so there is no new dependency to pin.
+
+**Cabling.**
+1. A link touching a RouterOS device comes from its `/ip/neighbor` (a port's
+   LLDP rows only, when it has any: MNDP is flooded through switches, so a port
+   can list a device several hops away; without LLDP a port with two neighbours
+   is ambiguous).
+2. A SwOS-to-SwOS link is inferred: A sees B's own MAC on port p, B sees A's on
+   port q, and no other collected device's MAC is on both (a switch in between
+   would be).
+3. Everything else is reported (`ambiguous`), never written: one-sided
+   sightings, several ports for a pair, a port in two links.
+
+**What it writes** (one writer per field; read first, send only what differs,
+skip a custom field that doesn't exist):
+
+| Object | Fields |
+| --- | --- |
+| Collected device | serial (RouterOS only), platform, device type only while it is `generic`, custom fields `os_version` and `facts_updated`. Never name, role, status, site, tags, IPs or config context |
+| Its interfaces | create a missing one by name (type `other`; the owner sets it); `enabled`, `speed` |
+| Cables tagged `discovered-cable` | create; replace when a port's other end changed; remove after the link has been unseen for 3 consecutive runs (`--miss-limit`), counted in the cable's `discovered_cable_misses`. A cable without the tag is never touched, and a port with an untagged cable is reported. An unreachable device, or a port with an unresolved sighting, never counts as a miss. Without the counter field nothing is removed |
+| A switch's edge port | `seen_interfaces` (multiobject, dcim interfaces): the interfaces of known hosts whose MAC is in that port's table. Read where a host sits with `?cf_seen_interfaces=<interface id>` |
+
+**Host placement is recorded on the switch's own port, never on the host.** The
+collector's token can change interfaces only on collected devices, because an
+unconstrained interface change could null or swap a host's primary MAC (the Kea
+role reads it for reservations) or rename, disable or re-VLAN a core host's port.
+So the switch port lists the host interfaces seen there (`seen_interfaces`). Each
+run adds what the table shows now, drops a host from its old port when it
+appears on another, and keeps one that merely aged out of a quiet table. Only an
+edge port counts: a port with another collected device behind it, in a link, or in
+an unresolved sighting is an uplink and never records hosts; a MAC on edge ports
+of two devices is skipped; three or more hosts on one edge port is reported as a
+suspected unmanaged switch or AP and nothing is written for them. MACs on VM
+interfaces are known owners (Terraform's): they are not recorded or counted, and
+unknown MACs are not written at all: discovery (phase A) makes their drafts.
+
+**Cable removal.** A missing MAC in a quiet switch's table is not evidence
+against a link, so it counts nothing. A miss counts only when both ends were
+collected and the link is contradicted: an end port is down, or an end port's
+table shows another collected device but not the peer. An unreachable device or a
+port with an unresolved sighting never counts.
+
+**Errors.** A NetBox refusal (a 4xx) skips that device or link, the run goes on,
+and the exit code is non-zero at the end, as it is for an unreachable device.
+
+**Token** (`netbox-network`, in the `netbox` stack): view on dcim, ipam,
+virtualization, tags, cables and custom fields; change on `dcim.device`, and add
+and change on `dcim.interface`, only for devices tagged `network-collector` with
+a role `unmanaged` or `discovered` (NetBox re-checks the saved object, so a
+change that moves one to another role is refused and rolled back); add on
+platforms, manufacturers and device types; add, change and delete on cables
+tagged `discovered-cable` only. Why this can't steer Ansible: it never changes a
+device outside the tag and those roles, and the inventory builds one group per
+role slug that no play targets for them; it can't change a host's interface (so
+no primary MAC or reservation), a VM, an IP address or a config context; it can't
+touch the owner's cables. **Gap:** within the tagged devices it could still set
+`ansible-managed`, a status or a primary IP; the collector never sends those
+fields. The token is in `tf-at-home/prd`, which only the laptop reads.
+
+**Not done:** Kea or DHCP data, VLAN views (SwOS has none), and anything for
+hosts NetBox doesn't know.
 
 ## Decommissioning a host
 
