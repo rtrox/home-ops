@@ -14,9 +14,10 @@ what DHCP gave them: the same address, prefix, gateway and metric. Steps 1 to 2
   it again.
 - **Why (step 3):** the priority stays 0, but the address spec's ID changes
   from `eth2/172.21.31.N/16` to `lan0/172.21.31.N/16`. A LinkConfig's
-  addresses keep the document's name (the alias) as their link name; only
-  links, DHCP operators and route lookups resolve aliases
-  (`controllers/network/address_config.go`, `processMachineConfig`). So the
+  addresses keep the document's name (the alias) in the spec ID
+  (`controllers/network/address_config.go`, `processMachineConfig`; `AddressID`
+  in `address_merge.go` doesn't resolve aliases), although applying the
+  address does resolve the alias to the link (`address_spec.go`). So the
   old spec is torn down, which deletes the address from the kernel, and the
   new one adds it back (`address_spec.go`, `syncAddress`).
 - **What the kernel does:** this is eth2's only IPv4 address, so removing it
@@ -45,7 +46,9 @@ what DHCP gave them: the same address, prefix, gateway and metric. Steps 1 to 2
   apply, and restarts the node's Cilium agent at about 60s if they aren't
   back.
 - **After step 3:** route changes (gateway, metric, new routes) never touch the
-  address, so they don't flap. Changing the address itself, its
+  address, so they don't flap Cilium's routes (a metric change changes the
+  default route's ID, so that one route is deleted and re-added: a short gap
+  in the default route only). Changing the address itself, its
   `routePriority` or the alias name still does: treat those like step 3.
 - **Prefer a quiet hour.**
 
@@ -163,6 +166,26 @@ every node it touches before the next one is reviewed. Steps 1 to 2 are done
   `talosctl -n 172.21.31.N get machineconfig -o json | jq -r .spec | yq -r '.machine.network.interfaces[]?.deviceSelector.busPath'`.
   From step 3 (must print the selector once, and the line above nothing):
   `talosctl -n 172.21.31.N get machineconfig -o json | jq -r .spec | yq -r 'select(.kind == "LinkAliasConfig") | .selector.match'`.
+- **Step 3 only: etcd on a control-plane node.** While the address is gone
+  (tens to hundreds of milliseconds, estimated from the Talos source, not
+  measured), a node with no `cluster.etcd.advertisedSubnets` can advertise one
+  of its IPv6 router-advertisement addresses as its etcd peer URL and then
+  switch back: two member updates that need quorum
+  (`internal/app/machined/pkg/controllers/etcd/spec.go`,
+  `etcd/advertised_peer.go`). Kubelet is safe (`nodeIP.validSubnets` keeps the
+  old value). Either pin `cluster.etcd.advertisedSubnets: [172.21.0.0/16]` in
+  its own PR before step 3 (the advertised address doesn't change, so it
+  should apply live; the dry run shows it), or accept the risk and, after each
+  node, check that `talosctl -n 172.21.31.3 etcd members` lists every peer URL
+  as `https://172.21.31.N:2380`.
+- **Step 3 only: leader and recovery.** Before each apply check the leader
+  (`talosctl -n 172.21.31.1,172.21.31.2,172.21.31.3 etcd status`): if the target
+  node leads, `talosctl -n <node> etcd forfeit-leadership` first (with the
+  owner's approval). Confirm console access to the MS-A2s before the first node:
+  after step 3 there is no DHCP fallback. `TOPF_MODE=try` makes Talos revert
+  the change unless it is re-applied within the timeout (topf 0.6.2; the
+  timeout is unverified here), the only automatic recovery if a node becomes
+  unreachable, but a revert flaps the node again.
 - Prefix each apply with `TOPF_MODE=no-reboot`.
   - topf's default mode is `auto`, which reboots if Talos says the change
     needs one.
@@ -344,8 +367,13 @@ The order is the owner's choice; this one is a suggestion.
     both pass.
   - Reverting step 3 (revert its PR, then re-apply node by node) puts the
     legacy form back. The address ID changes back to `eth2/...`, so it flaps
-    once more, like the forward change: same procedure. The node stays on
-    its static address throughout; DHCP is never involved.
+    once more, like the forward change (it may not: if the kernel alias is
+    removed before the `lan0` spec is torn down, the teardown sees no link and
+    leaves the address): same procedure. The node should stay on its static
+    address throughout. Removing the `LinkConfig` switches Talos's default DHCP
+    back on (`RunDefaultDHCPOperators`), so a DHCP operator can start for a
+    moment before the restored legacy entries are processed; a lease would sit
+    below the configured address's layer.
 - **If `mini.rtrox.io` or the node names are unreachable, go by address:**
   - Talos API: `talosctl -n 172.21.31.N -e 172.21.31.N ...`
   - Kubernetes API through a healthy node:
