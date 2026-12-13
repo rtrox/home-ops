@@ -168,16 +168,20 @@ every node it touches before the next one is reviewed. Steps 1 to 2 are done
   `talosctl -n 172.21.31.N get machineconfig -o json | jq -r .spec | yq -r 'select(.kind == "LinkAliasConfig") | .selector.match'`.
 - **Step 3 only: etcd on a control-plane node.** While the address is gone
   (tens to hundreds of milliseconds, estimated from the Talos source, not
-  measured), a node with no `cluster.etcd.advertisedSubnets` can advertise one
-  of its IPv6 router-advertisement addresses as its etcd peer URL and then
-  switch back: two member updates that need quorum
+  measured), a node with no etcd subnet can advertise one of its IPv6
+  router-advertisement addresses as its etcd peer URL and then switch back: two
+  member updates that need quorum
   (`internal/app/machined/pkg/controllers/etcd/spec.go`,
-  `etcd/advertised_peer.go`). Kubelet is safe (`nodeIP.validSubnets` keeps the
-  old value). Either pin `cluster.etcd.advertisedSubnets: [172.21.0.0/16]` in
-  its own PR before step 3 (the advertised address doesn't change, so it
-  should apply live; the dry run shows it), or accept the risk and, after each
-  node, check that `talosctl -n 172.21.31.3 etcd members` lists every peer URL
-  as `https://172.21.31.N:2380`.
+  `etcd/advertised_peer.go`). **The owner's decision (Dec 13) is to pin the
+  subnets first:** `cluster.etcd.advertisedSubnets` and `listenSubnets` and the
+  kubelet's `nodeIP.validSubnets` are `172.21.31.0/24` (PR #2728,
+  `ETCD-SUBNETS.md`; its rendered-config comparison and apply steps are
+  there). **Apply that on all three nodes, with its checks, before step 3**:
+  with a subnet set, Talos writes no new etcd spec while no address matches, so
+  the peer URL can't change in the flap. Kubelet is safe either way
+  (`nodeIP.validSubnets` keeps the old value). Still check after each step 3
+  apply that `talosctl -n 172.21.31.3 etcd members` lists every peer URL as
+  `https://172.21.31.N:2380` and `etcd status` answers for all three nodes.
 - **Step 3 only: leader and recovery.** Before each apply check the leader
   (`talosctl -n 172.21.31.1,172.21.31.2,172.21.31.3 etcd status`): if the target
   node leads, `talosctl -n <node> etcd forfeit-leadership` first (with the
