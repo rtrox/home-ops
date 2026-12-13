@@ -167,6 +167,10 @@ k8s-at-home:
     what: "Read-only NetBox API token (a plain string) the nightly export uses to list the inventory objects for its break-glass bundle"
     written_by: "netbox (netbox_token for the netbox-export user, view-only on the 15 object types the export reads)"
     read_by: "network/netbox-export"
+  NETBOX_DISCOVERY_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-discovery-cluster user, for the nightly discovery CronJob: view on the dcim, ipam and virtualization models and tags; add on draft (role `discovered`) devices, interfaces, IP addresses and MAC addresses; change on draft interfaces and on devices that are drafts (role `discovered`, status `planned`) only; no delete, nothing on VMs. Not the same token as in tf-at-home/prd (that one can change any device)"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-discovery-cluster"])'
+    read_by: "network/netbox-discovery"
   PAPERLESS_ADMIN_PASSWORD:
     what: "Paperless admin password"
     written_by: "by hand"

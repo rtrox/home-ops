@@ -23,6 +23,10 @@ locals {
       description   = "task netbox:discover: creates draft devices for unknown hosts and stamps last-seen (never deletes)"
       write_enabled = true
     }
+    netbox-discovery-cluster = {
+      description   = "network/netbox-discovery: the nightly CronJob; like netbox-discovery, but it can change only draft devices (role discovered, status planned), so it can't touch a promoted host"
+      write_enabled = true
+    }
     ansible-inventory = {
       description   = "Ansible's inventory (netbox.netbox.nb_inventory): reads hosts, roles, IPs and config contexts (read only)"
       write_enabled = false
@@ -152,6 +156,53 @@ locals {
       actions = ["change"]
       types   = ["dcim.device"]
     }
+    # The cluster's copy of netbox-discovery (the cluster can read its token):
+    # the same, except that a device can be changed only while it is a draft.
+    # NetBox re-checks the constraints after the save (netbox/api/viewsets/
+    # __init__.py perform_update -> mixins.py _validate_objects), so a change
+    # that moves a draft out of the constraint (status -> active, another
+    # role) is refused with a 403 and rolled back.
+    netbox-discovery-cluster-view = {
+      writer  = "netbox-discovery-cluster"
+      actions = ["view"]
+      types   = local.inventory_read_types
+    }
+    netbox-discovery-cluster-add-device = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ status = "planned", role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-add-interface = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-add-ip = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["ipam.ipaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-add-mac = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["dcim.macaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-change-interface = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["change"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-change-device = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["change"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ status = "planned", role__slug = "discovered" })
+    }
     ci-read-view = {
       writer  = "ci-read"
       actions = ["view"]
@@ -269,12 +320,26 @@ resource "doppler_secret" "read_token" {
   value   = local.token_value["ci-read"]
 }
 
-# In tf-at-home/prd, laptop only, like facts_token: it can create devices.
+# In tf-at-home/prd for the laptop tasks (`task netbox:discover`): it creates
+# draft devices.
 resource "doppler_secret" "discovery_token" {
   project = "tf-at-home"
   config  = "prd"
   name    = "NETBOX_DISCOVERY_TOKEN"
   value   = local.token_value["netbox-discovery"]
+}
+
+# The drafts-only token (netbox-discovery-cluster) in k8s-at-home/min, for the
+# nightly discovery CronJob (network/netbox-discovery). The cluster reads that
+# config, so it gets the token that can change only drafts; the full token
+# stays in tf-at-home/prd.
+resource "doppler_secret" "discovery_token_min" {
+  provider = doppler.k8s_at_home_min
+
+  project = "k8s-at-home"
+  config  = "min"
+  name    = "NETBOX_DISCOVERY_TOKEN"
+  value   = local.token_value["netbox-discovery-cluster"]
 }
 
 resource "doppler_secret" "kea_token" {

@@ -48,7 +48,7 @@ SITES = {1: ref(1, "apartment", prefix_count=0), 2: ref(2, "house", prefix_count
 ROLES = {
     s: ref(n, s)
     for n, s in enumerate(
-        ["dns", "avahi", "dns_apartment_pis", "proxmox", "runners", "dns_apartment", "dns_primary", "unmanaged"],
+        ["dns", "avahi", "dns_apartment_pis", "proxmox", "runners", "dns_apartment", "dns_primary", "unmanaged", "discovered"],
         start=1,
     )
 }
@@ -115,6 +115,9 @@ DEVICES = [
     device(8, "backup.rtrox.io", "unmanaged", 2, "172.30.1.22", status="offline", tags=[]),
     # Tagged but planned: offline, no role group, not in pis.
     device(9, "planned-pi.rtrox.io", "dns", 1, "172.21.99.8", status="planned"),
+    # A draft (role discovered). The real query filters it out (this fake
+    # ignores filters), and the pre-flight fails if one ever arrives.
+    device(14, "draft.rtrox.io", "discovered", 1, "172.21.99.20", status="planned", tags=[]),
     # Tagged and active but no role: offline too (in no role group).
     device(10, "norole.rtrox.io", None, 1, "172.21.99.7"),
 ]
@@ -175,7 +178,7 @@ class NetboxInventoryConfigTest(unittest.TestCase):
 
         def fake_docs(plugin):
             plugin.api_version = version.parse("4.5")
-            params = ["has_primary_ip", "status__n", "status", "tag", "role"]
+            params = ["has_primary_ip", "status__n", "status", "tag", "role", "role__n"]
             plugin.allowed_device_query_parameters = params
             plugin.allowed_vm_query_parameters = params
 
@@ -237,9 +240,16 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         dev = next(u for u in self.urls if "/api/dcim/devices/" in u)
         self.assertIn("has_primary_ip=true", dev)
         self.assertIn("status__n=decommissioning", dev)
+        # Drafts (role discovered) never reach the inventory: the cluster's
+        # discovery token can create one with a real host's name.
+        self.assertIn("role__n=discovered", dev)
         self.assertNotIn("exclude=config_context", dev)
         for skipped in ("/api/dcim/interfaces/", "/api/ipam/services/", "/api/dcim/racks/", "/api/ipam/prefixes"):
             self.assertFalse([u for u in self.urls if skipped in u], skipped)
+
+    def test_drafts_are_flagged_for_the_preflight(self):
+        self.assertIs(self.hv("ns1.rtrox.io")["netbox_discovered"], False)
+        self.assertIs(self.hv("draft.rtrox.io")["netbox_discovered"], True)
 
     def test_no_cache(self):
         self.assertFalse(yaml.safe_load(CONFIG.read_text())["cache"])
@@ -276,7 +286,7 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         self.assertEqual(
             self.members("unmanaged"),
             [
-                "backup.rtrox.io", "blankuser.rtrox.io", "emptyuser.rtrox.io", "nas.rtrox.io",
+                "backup.rtrox.io", "blankuser.rtrox.io", "draft.rtrox.io", "emptyuser.rtrox.io", "nas.rtrox.io",
                 "new-pi.rtrox.io", "node01.mini.rtrox.io", "nulluser.rtrox.io",
             ],
         )

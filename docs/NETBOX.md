@@ -48,7 +48,8 @@ fact play's custom fields, and writes each token to Doppler; change a writer's
 permissions there, not in the UI.
 - **Terraform:** changes VMs and their IPs, not roles or config contexts.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
-- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only. No VM changes, no delete.
+- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`tf-at-home/prd`). No VM changes, no delete.
+- **Discovery in the cluster** (`netbox-discovery-cluster`, the nightly CronJob `network/netbox-discovery`; its token is the one in `k8s-at-home/min`): the same permissions, except that the device change is constrained to role `discovered` and status `planned`. NetBox re-checks the constraints after the save, so a change that moves a draft out of them (status `active`, another role) is refused with a 403 and rolled back (NetBox 4.7.7: `perform_update` calls `_validate_objects` on the saved instance, `netbox/api/viewsets/__init__.py` and `mixins.py`). This token can't touch a promoted host, so last-seen on promoted devices is written only by laptop runs of `task netbox:discover`.
 - **Importers:** add only.
 - **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
@@ -273,7 +274,14 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
   (`avahi` may be, it is offline); no host is in `offline` and a role group; every
   host in a role group has `ansible_host`; and, under `--limit`, every host the
   limit names is in a role group and not `offline` or `unmanaged` (so a `HOST=`
-  that NetBox moved to offline fails instead of skipping every play). It is
+  that NetBox moved to offline fails instead of skipping every play); against
+  the live NetBox (not the snapshot) no two devices and VMs in the inventory
+  share a name (Ansible keys hosts by name and NetBox names are unique only per
+  site, so a clash would overwrite a host's vars; `inventory/netbox.yaml` also
+  filters out devices with role `discovered`, which the discovery token can
+  create), and no inventory host is a draft (`netbox_discovered`, composed from
+  the role; nb_inventory only warns when a query filter isn't in NetBox's
+  schema, so the filter alone isn't trusted). It is
   `hosts: all` with `run_once`, because a limit drops the implicit localhost. The
   required groups are listed once, in `ansible/preflight_groups.yaml`, which the
   snapshot writer reads too. It names groups and hosts only.
