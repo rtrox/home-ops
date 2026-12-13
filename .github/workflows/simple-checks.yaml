@@ -91,11 +91,13 @@ jobs:
         if: ${{ steps.filter.outputs.inventory == 'true' }}
         run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
 
-      # Same as `task netbox:inventory-test`. The step above skips the suites
-      # that need ansible-core, pytz and the netbox.netbox collection (they use
-      # real ansible and the real nb_inventory plugin against a fake NetBox, no
-      # network), so without this step CI never ran them. A skip here fails the
-      # job: it means the dependencies are missing again.
+      # Same as `task netbox:inventory-test`. The step above runs with only
+      # pyyaml, so it skips the config suite (it needs ansible-core, pytz and the
+      # netbox.netbox collection: the real nb_inventory plugin against a fake
+      # NetBox, no network) and, depending on the runner image, the
+      # ansible-checks suite (it needs ansible-playbook next to the
+      # interpreter). This step gives both their dependencies. A skip here fails
+      # the job: it means the dependencies are missing again.
       - name: Test the NetBox inventory config and checks with real ansible
         if: ${{ steps.filter.outputs.inventory == 'true' }}
         working-directory: ansible/netbox
@@ -108,7 +110,7 @@ jobs:
             python -m unittest -v tests/test_inventory_netbox_config.py tests/test_ansible_checks.py \
             > "$RUNNER_TEMP/netbox-unittest.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/netbox-unittest.log"
-          if grep -q "skipped" "$RUNNER_TEMP/netbox-unittest.log"; then
+          if grep -qE "\.\.\. skipped|skipped=" "$RUNNER_TEMP/netbox-unittest.log"; then
             echo "::error::A NetBox inventory test was skipped: its dependencies are missing"
             status=1
           fi
