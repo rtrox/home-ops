@@ -18,9 +18,12 @@ spec:
               # v9's entrypoint rejects a bare `sync` ("Name the executable to
               # run"): one-shot runs are `recyclarr sync` (9.1.0). It starts an
               # ephemeral server, needs no API key, and keeps no state.
+              # --log keeps the [INF]/[WRN] lines in the pod log (piped output
+              # otherwise shows only the tables), as the official chart does.
               args:
                 - recyclarr
                 - sync
+                - --log
               envFrom:
                 - secretRef:
                     name: sonarr-secret
@@ -32,11 +35,15 @@ spec:
                   subPath: recyclarr.yml
                   readOnly: true
               resources:
+                # v9's one-shot run is the CLI plus a temporary server (two
+                # .NET processes) and guide git clones; the official chart
+                # sizes one server at 256Mi requested, 512Mi limit (v8 was one
+                # process at 256Mi). No CPU limit: the first guide clone is slow.
                 requests:
                   cpu: 10m
-                  memory: 64Mi
-                limits:
                   memory: 256Mi
+                limits:
+                  memory: 512Mi
           volumes:
             - name: config
               configMap:
