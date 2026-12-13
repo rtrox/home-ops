@@ -1,21 +1,21 @@
 ---
 - name: Ensure vlan package is installed
-  apt:
+  ansible.builtin.apt:
     name: vlan
     state: present
-    update_cache: yes
+    update_cache: true
 
 - name: Load the 8021q kernel module
-  modprobe:
+  community.general.modprobe:
     name: 8021q
     state: present
 
 - name: Ensure 8021q kernel module is loaded on boot
-  lineinfile:
+  ansible.builtin.lineinfile:
     path: /etc/modules
     line: 8021q
     state: present
 
 - name: Create VLAN connections via NetworkManager
-  include_tasks: create_vlan.yaml
+  ansible.builtin.include_tasks: create_vlan.yaml
   loop: "{{ vlan_interfaces }}"
