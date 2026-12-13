@@ -191,9 +191,10 @@ every node it touches before the next one is reviewed. Steps 1 to 2 are done
   timeout is unverified here), the only automatic recovery if a node becomes
   unreachable, but a revert flaps the node again.
 - Prefix each apply with `TOPF_MODE=no-reboot`.
-  - topf's default mode is `auto`, which reboots if Talos says the change
-    needs one.
-  - With `no-reboot`, Talos refuses such a change instead of rebooting.
+  - topf's default mode is `auto`, which reboots if topf is told the change
+    needs one (topf's own handling is unverified here).
+  - With `no-reboot`, topf asks Talos not to reboot, and a change that needs
+    one is refused instead.
   - A network change should apply live, so a refusal means stop and ask.
   - Talos 1.14.5 itself never reboots on an apply (its `AUTO` becomes
     `NO_REBOOT`; checked in the #2728 review). topf's own `auto` handling is
