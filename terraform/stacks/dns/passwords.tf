@@ -7,7 +7,7 @@
 # they exist. Nothing here regenerates them by accident: ignore_changes = all
 # means editing an argument never replaces one. Rotating is deliberate:
 # from the laptop (CI has no -replace). The laptop can't read the internal
-# zone (Knot refuses it), so plan with the five -exclude flags of the README's
+# zone (Knot refuses it), so plan with the six -exclude flags of the README's
 # laptop recipe, then apply that plan file and delete it:
 #   task tf:plan STACK=dns -- -replace=random_password.valkey_house \
 #     -exclude=... -out=<absolute scratchpad path>
