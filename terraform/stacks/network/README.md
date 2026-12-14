@@ -2,7 +2,10 @@
 
 The two Mikrotik routers (RouterOS 7, REST API) and the ZTNet droplet
 (DigitalOcean), brought under OpenTofu in migration phase 6 (#2555). This is
-the skeleton: providers and credentials only, **no resources, no imports**.
+the skeleton plus the first import: the ZTNet droplet (`ztnet.tf`, imported
+with no change, `prevent_destroy`, and `image`, `ssh_keys` and `user_data`
+ignored since the API doesn't return them reliably and a change replaces the
+droplet). No router resources yet.
 
 ## Plan for the stack
 
@@ -15,8 +18,8 @@ next:
 3. VLANs and addresses.
 4. Firewall rules, last (a wrong rule can cut off the management path).
 
-The ZTNet droplet's import comes with moving its public record out of the
-`dns` stack; that PR touches `dns` too.
+The ZTNet droplet is imported; moving its public record out of the `dns`
+stack, and the nightly database dump, are later PRs.
 
 ## The guard requirement
 
@@ -66,13 +69,10 @@ passphrase, so no key) and committing it. Never `insecure = true`.
 ## CI
 
 Tagged `ci-apply` and `ci-apply-gated` (every change waits for the owner's
-approval in `tofu-apply-gated`), and for now also `ci-skip`: CI's provider
-credential export stops on a key missing from `tf-at-home` `ci` or `ci-apply`,
-so without the tag every PR plan and the post-merge apply of this stack would
-fail until the owner has made the keys. Drop `ci-skip` in the PR that adds the
-first import, once the keys and the CA file exist, and the runner's firewall
-(`github_runner_allowed_lan` in `ansible/roles/github-runner/defaults/main.yaml`)
-allows 443/tcp to each router it plans. Until then plan from the laptop only,
-with approval (`task tf:plan STACK=network`), and only once
-`ROUTEROS_TF_PLAN` and `DIGITALOCEAN_TOKEN` exist in `tf-at-home/prd`
-(`task tf:*` exports every provider row and stops on a missing key).
+approval in `tofu-apply-gated`). `ci-skip` is dropped: `ROUTEROS_TF_PLAN` and
+`DIGITALOCEAN_TOKEN` exist in `tf-at-home` `ci` and `ci-apply`, so CI plans the
+stack on PRs and drift-checks it nightly. The routeros provider has no
+resources yet, so it never contacts the routers; before the first router
+import, the runner's firewall (`github_runner_allowed_lan` in
+`ansible/roles/github-runner/defaults/main.yaml`) must allow 443/tcp to each
+router it plans. From the laptop: `task tf:plan STACK=network` (with approval).
