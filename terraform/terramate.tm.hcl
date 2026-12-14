@@ -223,10 +223,9 @@ globals {
 
   proxmox_endpoint = "https://pve.rtrox.io:8006/"
 
-  # The apartment router's REST API (RouterOS 7, HTTPS), at the management
-  # VLAN's router address in the inventory. The house router is left out until
-  # its management address is confirmed (sites.yaml, "TODO confirm" on the
-  # house management VLAN); when it is, add a `house` provider alias below.
+  # Each router's REST API (RouterOS 7, HTTPS), at its management VLAN's router
+  # address in the inventory (the house's confirmed Dec 14, 2026). The `house`
+  # provider alias comes with the first import (see the routeros provider below).
   routeros_apartment_host = tm_yamldecode(tm_file("${terramate.root.path.fs.absolute}/inventory/sites.yaml")).sites.apartment.vlans.management.router
   routeros_house_host     = tm_yamldecode(tm_file("${terramate.root.path.fs.absolute}/inventory/sites.yaml")).sites.house.vlans.management.router
 
@@ -402,10 +401,10 @@ generate_hcl "_providers.tf" {
     # The routeros provider (terraform-routeros/routeros) takes the credentials
     # as attributes; ROUTEROS_TF_PLAN is a JSON object of passwords by site.
     # TLS: the provider can verify against a CA file (`ca_certificate`) or skip
-    # verification (`insecure`); it has no fingerprint pinning. The routers use
-    # self-signed certificates, so the CA file is the router's own certificate
-    # (public), committed as routeros-ca/<site>.pem in the stack, which pins it.
-    # `insecure` stays false.
+    # verification (`insecure`); it has no fingerprint pinning. Each router has
+    # its own small CA that signs its rest-api certificate (with the management
+    # IP in the SANs); that CA (public) is committed as routeros-ca/<site>.pem in
+    # the stack and is the only trusted root. `insecure` stays false.
     #
     # Unaliased for now: tflint flags an unused alias, and the skeleton has no
     # resources. The PR that adds the first import (with the house router)
