@@ -12,7 +12,7 @@ Source of truth for addressing, replacing the "Home Network VLANs & Addresses" s
 task inventory:check
 ```
 
-CI runs the same check on every PR that touches `inventory/`. Warnings (a router outside its VLAN, which is a known TODO) don't fail it.
+CI runs the same check on every PR that touches `inventory/`. Warnings (a router outside its VLAN, for an address still to confirm) don't fail it.
 
 `group_vars/` is committed. The SSH user is `rtrox` on every host (`all.yaml`).
 

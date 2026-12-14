@@ -74,6 +74,11 @@ class Fixture(unittest.TestCase):
         self.assertEqual(p["10.0.2.0/24"]["vlan"]["name"], "lan")
         self.assertIn("2001:db8:0:10::/64", p)
 
+    def test_router_outside_vlan_skipped(self):
+        gws = [x["address"] for x in self.d["ip_addresses"] if "gateway" in x["tags"]]
+        self.assertNotIn("10.9.0.254/16", gws)
+        self.assertIn("10.0.0.254/16", gws)
+
     def test_dhcp_and_gateway(self):
         r = self.d["ip_ranges"][0]
         self.assertEqual(r["start_address"], "10.0.1.1/16")
@@ -136,10 +141,10 @@ class RealInventory(unittest.TestCase):
     def test_slug_references(self):
         check_slug_references(self, self.d)
 
-    def test_router_outside_vlan_skipped(self):
+    def test_house_management_gateway(self):
         gws = [x["address"] for x in self.d["ip_addresses"] if "gateway" in x["tags"]]
-        self.assertNotIn("172.19.0.254/16", gws)
-        self.assertEqual(len(gws), 7)
+        self.assertIn("172.28.0.254/16", gws)
+        self.assertEqual(len(gws), 8)
 
     def test_roles_keep_underscores(self):
         slugs = {r["slug"] for r in self.d["device_roles"]}

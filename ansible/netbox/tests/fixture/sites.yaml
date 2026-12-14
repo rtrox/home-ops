@@ -21,6 +21,11 @@ sites:
         id: 20
         purpose: IoT
         cidr: 10.1.0.0/16
+      guest:
+        id: 30
+        purpose: Guest, router address outside the VLAN (not synced)
+        cidr: 10.2.0.0/16
+        router: 10.9.0.254
   apartment:
     name: Two
     status: temporary

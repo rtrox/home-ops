@@ -110,11 +110,11 @@ def check_sites(sites: dict, supernet_cidr: str) -> dict:
                 r = addr(vlan["router"], f"{where}.router")
                 if r and r not in vnet:
                     # An error once the VLAN declares DHCP options (Kea reads the router
-                    # with them); otherwise a warning (the house's known TODO).
+                    # with them); otherwise a warning (an address still to confirm).
                     if "dns_servers" in vlan or "lease_time" in vlan:
                         err(f"{where}.router: {r} is outside {vnet}")
                     else:
-                        warnings.append(f"{where}.router: {r} is outside {vnet} (see the TODO in sites.yaml)")
+                        warnings.append(f"{where}.router: {r} is outside {vnet} (confirm it on the router)")
             elif "dns_servers" in vlan or "lease_time" in vlan:
                 err(f"{where}: dns_servers/lease_time need a router")
             if "dhcp" in vlan:

@@ -29,9 +29,8 @@ sites:
         id: 10
         purpose: Management network for DRACs, IPMIs, KVMs, network gear
         cidr: 172.28.0.0/16
-        # TODO confirm: the sheet has 172.19.0.254, which is outside this VLAN.
-        # Probably 172.28.0.254; confirm on the router.
-        router: 172.19.0.254
+        # Confirmed on the router (Dec 14, 2026); the sheet's 172.19.0.254 was wrong.
+        router: 172.28.0.254
         dhcp: { start: 172.28.0.20, end: 172.28.0.200 }
         ipv6: 2001:470:e899:10::/64
         subnets:
