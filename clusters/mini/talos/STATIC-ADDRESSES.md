@@ -1,14 +1,25 @@
 # Static addresses for mini's nodes (#2556)
 
-Mini's three nodes take their addresses from the router's DHCP static leases.
-Core hosts must not depend on DHCP, so they move to static addresses that pin
-what DHCP gives them today: the same address, prefix, gateway and metric.
+Mini's three nodes took their addresses from the router's DHCP static leases.
+Core hosts must not depend on DHCP, so they moved to static addresses that pin
+what DHCP gave them: the same address, prefix, gateway and metric. Steps 1 to 2
+(#2591) did that in the legacy `machine.network.interfaces` form; step 3
+(#2593) moves the same result to the Talos 1.14 network documents.
 
-**Step 2 still flaps eth2 on the node being changed.**
+**Steps 2 and 3 each flap eth2 once on the node being changed.**
 
-- **Why:** Talos gives an address spec from DHCP priority 1024 and a legacy
-  static `addresses:` entry priority 0 (`address_spec.go`). The ID is the same
-  but the priority differs, so Talos deletes 172.21.31.N/16 and adds it again.
+- **Why (step 2):** Talos gives an address spec from DHCP priority 1024 and a
+  legacy static `addresses:` entry priority 0 (`address_spec.go`). The ID is
+  the same but the priority differs, so Talos deletes 172.21.31.N/16 and adds
+  it again.
+- **Why (step 3):** the priority stays 0, but the address spec's ID changes
+  from `eth2/172.21.31.N/16` to `lan0/172.21.31.N/16`. A LinkConfig's
+  addresses keep the document's name (the alias) in the spec ID
+  (`controllers/network/address_config.go`, `processMachineConfig`; `AddressID`
+  in `address_merge.go` doesn't resolve aliases), although applying the
+  address does resolve the alias to the link (`address_spec.go`). So the
+  old spec is torn down, which deletes the address from the kernel, and the
+  new one adds it back (`address_spec.go`, `syncAddress`).
 - **What the kernel does:** this is eth2's only IPv4 address, so removing it
   flushes every IPv4 route on eth2. That includes the default route and
   Cilium's direct node routes (`autoDirectNodeRoutes`: each peer's
@@ -27,10 +38,18 @@ what DHCP gives them today: the same address, prefix, gateway and metric.
     knot-secondary (.203).
   - Cordoning doesn't help. It doesn't steer LB flows, and it doesn't evict
     running pods such as cloudflared.
-- **Why we accept it:** avoiding the flap needs an address `routePriority`,
-  which only the new-style network documents have. So the procedure below
-  keeps the outage short: it polls Cilium's routes right after the apply, and
-  restarts the node's Cilium agent at about 60s if they aren't back.
+- **Why we accept it:** step 2 couldn't keep the priority (only the
+  new-style documents have `routePriority`), and step 3 can't keep the ID
+  without naming the link `eth2` in the LinkConfig, which gives up the
+  bus-path pinning (see `control-plane/08-network.yaml`). So the procedure
+  below keeps the outage short: it polls Cilium's routes right after the
+  apply, and restarts the node's Cilium agent at about 60s if they aren't
+  back.
+- **After step 3:** route changes (gateway, metric, new routes) never touch the
+  address, so they don't flap Cilium's routes (a metric change changes the
+  default route's ID, so that one route is deleted and re-added: a short gap
+  in the default route only). Changing the address itself, its
+  `routePriority` or the alias name still does: treat those like step 3.
 - **Prefer a quiet hour.**
 
 | Node   | Port                   | Address        | Default route                 | MTU                   |
@@ -49,8 +68,11 @@ DHCP supplies nothing else today:
 
 ## Steps
 
-There are three steps, each its own PR. Each step is merged and applied on
-every node it touches before the next one is reviewed.
+There are four steps, each its own PR. Each step is merged and applied on
+every node it touches before the next one is reviewed. Steps 1 to 2 are done
+(Dec 2026) and are kept here as history: they edited
+`control-plane/08-interfaces.yaml`, which step 3 replaced with
+`control-plane/08-network.yaml`.
 
 - Step 1.5's branch is based on step 1's, and step 2's has step 1.5 merged in.
 - Once a step lands, merge main into the next branch. Always merge, never
@@ -97,6 +119,25 @@ every node it touches before the next one is reviewed.
      renders four entries: the static one for eth2 and three `ignore`s.
    - Keep 08 and the three patches in step: a different selector would add a
      second entry for the same port.
+4. **Network documents** (step 3, #2593, `control-plane/08-network.yaml` and
+   the three `node/<host>/NN-static-address.yaml`, one node at a time):
+   - 08 holds a `LinkAliasConfig` named `lan0` (CEL selector
+     `link.bus_path == "0000:05:00.0"`, the same port as the old
+     deviceSelector) and the shared `LinkConfig` `lan0`: up, default route via
+     172.21.254.1 at metric 1024.
+   - Each node patch is a `LinkConfig` `lan0` with only the node's address;
+     topf merges it into 08's document by kind and name. Keep the name in step.
+   - No `DHCPv4Config`/`DHCPv6Config`. Any LinkConfig turns off Talos's
+     default-layer DHCP and its default link-up for links the config doesn't
+     name, so the spare ports stay unconfigured without `ignore` entries
+     (`RunDefaultDHCPOperators`, `pkg/machinery/config/container/container.go`).
+   - The default route's spec is identical to step 2's (same ID
+     `inet4/172.21.254.1//1024`, metric, table, protocol). The address keeps
+     priority 0, but its ID changes to `lan0/...`, so step 3 flaps once (top
+     of this file).
+   - New residual risk: if the card moves slots, the alias matches nothing and
+     no default DHCP runs, so the node has no IPv4 network until fixed from the
+     console (the dashboard's network config screen, as in step 1).
 
 ## Before you start
 
@@ -110,20 +151,61 @@ every node it touches before the next one is reviewed.
 - `apply-node` needs a rendered `clusterconfig/talosconfig` (a precondition):
   run `task talos:generate-clusterconfig CLUSTER_NAME=mini` first. The
   rendered files are gitignored and hold secrets; delete them when done.
-- **After step 2 merges, all three node patches are in main.**
+- **After step 2 or step 3 merges, all three node patches are in main.**
   - Never run `task talos:apply-clusterconfig` without `DRY_RUN=true`: it would
     flap all three nodes at once.
+  - **Step 3 pre-check, before the PR merges:** on main, the cluster dry run
+    must say "no changes to apply" on every node, so the only diff step 3
+    applies is its own.
   - Apply node by node only, with `talos:apply-node`.
 - Run from a non-interactive shell (an agent), add `CONFIRM=false`. Without it
   `topf apply` asks for confirmation, gets no answer, **skips the apply**, and
   the task still exits 0 after its health check (seen in step 1, Dec 2026).
-  After every apply, check the live selector, which prints no secrets:
+  After every apply, check the live selector, which prints no secrets. Up to
+  step 2:
   `talosctl -n 172.21.31.N get machineconfig -o json | jq -r .spec | yq -r '.machine.network.interfaces[]?.deviceSelector.busPath'`.
+  From step 3 (must print the selector once, and the line above nothing):
+  `talosctl -n 172.21.31.N get machineconfig -o json | jq -r .spec | yq -r 'select(.kind == "LinkAliasConfig") | .selector.match'`.
+- **Step 3 only: etcd on a control-plane node.** While the address is gone
+  (tens to hundreds of milliseconds, estimated from the Talos source, not
+  measured), a node with no etcd subnet can advertise one of its IPv6
+  router-advertisement addresses as its etcd peer URL and then switch back: two
+  member updates that need quorum
+  (`internal/app/machined/pkg/controllers/etcd/spec.go`,
+  `etcd/advertised_peer.go`). **The owner's decision (Dec 13) is to pin the
+  subnets first:** `cluster.etcd.advertisedSubnets` and `listenSubnets` and the
+  kubelet's `nodeIP.validSubnets` are `172.21.31.0/24` (PR #2728,
+  `ETCD-SUBNETS.md`; its rendered-config comparison and apply steps are
+  there). **Apply that on all three nodes, with its checks, before step 3**:
+  with a subnet set, Talos writes no new etcd spec while no address matches, so
+  the peer URL can't change in the flap. Kubelet is safe either way
+  (the kubelet's node IP controller keeps the last node IP while no address matches). Still check after each step 3
+  apply that `talosctl -n 172.21.31.3 etcd members` lists every peer URL as
+  `https://172.21.31.N:2380` and `etcd status` answers for all three nodes.
+- **Step 3 only: leader and recovery.** Before each apply check the leader
+  (`talosctl -n 172.21.31.1,172.21.31.2,172.21.31.3 etcd status`): if the target
+  node leads, `talosctl -n <node> etcd forfeit-leadership` first (with the
+  owner's approval). Confirm console access to the MS-A2s before the first node:
+  after step 3 there is no DHCP fallback. `TOPF_MODE=try` makes Talos revert
+  the change unless it is re-applied within the timeout (topf 0.6.2; the
+  timeout is unverified here), the only automatic recovery if a node becomes
+  unreachable, but a revert flaps the node again.
 - Prefix each apply with `TOPF_MODE=no-reboot`.
-  - topf's default mode is `auto`, which reboots if Talos says the change
-    needs one.
-  - With `no-reboot`, Talos refuses such a change instead of rebooting.
+  - topf's default mode is `auto`, which reboots if topf is told the change
+    needs one (topf's own handling is unverified here).
+  - With `no-reboot`, topf asks Talos not to reboot, and a change that needs
+    one is refused instead.
   - A network change should apply live, so a refusal means stop and ask.
+  - Talos 1.14.5 itself never reboots on an apply (its `AUTO` becomes
+    `NO_REBOOT`; checked in the #2728 review). topf's own `auto` handling is
+    not verified here, so keep `no-reboot`.
+- **If the nodes were rebooted after #2728** (the listen narrowing), etcd is
+  bound to `172.21.31.N` instead of every address, so during this step's flap
+  its socket is bound to an address that is briefly gone. The review expects
+  etcd to recover when the address returns, but that wasn't tested: **do this
+  step before rebooting for the narrowing** (`ETCD-SUBNETS.md`, step 4), as the
+  order there says, and check `etcd members` and `etcd status` after each
+  node.
 
 ## Order
 
@@ -160,6 +242,10 @@ The order is the owner's choice; this one is a suggestion.
    - **Step 2:** only nodes whose patch isn't applied yet, limited to the eth2
      entry (`dhcp`, `addresses`, `routes`). Already-applied nodes say "no
      changes to apply".
+   - **Step 3:** only nodes not yet converted: `machine.network.interfaces`
+     removed (the eth2 entry and the three `ignore`s), plus the
+     `LinkAliasConfig` and `LinkConfig` `lan0` documents added. Converted
+     nodes say "no changes to apply".
    - Any other diff, or any sign that a reboot is required: stop.
 
 3. **Dry run of this node:**
@@ -168,7 +254,7 @@ The order is the owner's choice; this one is a suggestion.
    task talos:apply-node CLUSTER_NAME=mini NODE=node03.mini.rtrox.io DRY_RUN=true
    ```
 
-4. **Step 2 only: cordon the node.**
+4. **Steps 2 and 3: cordon the node.**
 
    ```
    kubectl cordon node03
@@ -184,7 +270,7 @@ The order is the owner's choice; this one is a suggestion.
    TOPF_MODE=no-reboot task talos:apply-node CLUSTER_NAME=mini NODE=node03.mini.rtrox.io CONFIRM=false
    ```
 
-   - **Step 2 only (the node is cordoned):** add `HEALTH=false`.
+   - **Steps 2 and 3 (the node is cordoned):** add `HEALTH=false`.
 
      ```
      TOPF_MODE=no-reboot task talos:apply-node CLUSTER_NAME=mini NODE=node03.mini.rtrox.io CONFIRM=false HEALTH=false
@@ -194,15 +280,17 @@ The order is the owner's choice; this one is a suggestion.
      schedulable, so on a cordoned node it hangs forever (seen in step 2: the
      apply had finished in about a second). With health skipped, the checks in
      steps 6 and 8 are mandatory: they replace it.
-   - In step 2, expect the flap described at the top: the address is removed
-     and re-added, the routes on eth2 are flushed, Talos restores its own, and
-     Cilium's direct node routes must come back.
+   - In steps 2 and 3, expect the flap described at the top: the address is
+     removed and re-added, the routes on eth2 are flushed, Talos restores its
+     own, and Cilium's direct node routes must come back. In step 3 the
+     removal and re-add can be a moment apart, while Talos sets the `lan0`
+     alias on eth2.
    - Watch from a second terminal:
      - `talosctl -n 172.21.31.3 get addresses`
      - `talosctl -n 172.21.31.3 get routes`
      - `kubectl get nodes`
 
-6. **Step 2 only: check that Cilium's routes are back.** Both checks must pass:
+6. **Steps 2 and 3: check that Cilium's routes are back.** Both checks must pass:
    - **(a) Node routes.** Poll every 10 seconds, starting right after the
      apply. There must be exactly 2 lines, one via each of the two peer node
      addresses. The command prints only destination and gateway:
@@ -249,10 +337,22 @@ The order is the owner's choice; this one is a suggestion.
        `static`), which is harmless.
      - `get operatorspecs` has no dhcp4 entries left.
      - `get resolvers` still shows 172.21.99.1 then 1.1.1.1.
+   - **Step 3:**
+     - eth2 carries the alias (prints `lan0`, and nothing about the MAC):
+       `talosctl -n 172.21.31.3 get linkstatuses -o json | jq -r 'select(.metadata.id == "eth2") | .spec.alias'`.
+     - `get addressspecs` shows `lan0/172.21.31.3/16` from the
+       `configuration` layer, and no `eth2/172.21.31.3/16`.
+     - `get addressstatus` shows 172.21.31.3/16 on eth2 again.
+     - `get routespecs` shows one default route,
+       `inet4/172.21.254.1//1024`, from the `configuration` layer, metric
+       1024.
+     - `get operatorspecs` is still empty, and `get linkspecs` has no spec for
+       eth0, eth1 or eth3.
+     - `get resolvers` still shows 172.21.99.1 then 1.1.1.1.
 
 8. **Wait before the next node** until all of these hold:
    - The node is Ready and uncordoned: `kubectl get nodes`.
-   - Step 2: checks (a) and (b) from item 6 passed.
+   - Steps 2 and 3: checks (a) and (b) from item 6 passed.
    - etcd has 3 healthy members:
 
      ```
@@ -280,6 +380,15 @@ The order is the owner's choice; this one is a suggestion.
   - Use the same procedure as step 2: cordon first, re-apply, then require
     checks (a) and (b), deleting the cilium pod if needed. Uncordon only after
     both pass.
+  - Reverting step 3 (revert its PR, then re-apply node by node) puts the
+    legacy form back. The address ID changes back to `eth2/...`, so it flaps
+    once more, like the forward change (it may not: if the kernel alias is
+    removed before the `lan0` spec is torn down, the teardown sees no link and
+    leaves the address): same procedure. The node should stay on its static
+    address throughout. Removing the `LinkConfig` switches Talos's default DHCP
+    back on (`RunDefaultDHCPOperators`), so a DHCP operator can start for a
+    moment before the restored legacy entries are processed; a lease would sit
+    below the configured address's layer.
 - **If `mini.rtrox.io` or the node names are unreachable, go by address:**
   - Talos API: `talosctl -n 172.21.31.N -e 172.21.31.N ...`
   - Kubernetes API through a healthy node:
