@@ -168,7 +168,11 @@ sites:
         router: 172.23.254.1
         # From the Mikrotik's /ip pool (pool-guest), 2026-11-22.
         dhcp: { start: 172.23.250.2, end: 172.23.252.254 }
-        dns_servers: [172.23.254.1] # the router
+        # The apartment DNS VIP first (keepalived moves it to whichever Pi is
+        # up, so clients fail over without a timeout), then ns3 and ns4 as a
+        # backstop if keepalived itself fails. Served by Kea since the guest
+        # cutover (#2670); clients move from the router as their leases renew.
+        dns_servers: [172.21.99.10, 172.21.99.3, 172.21.99.4]
         lease_time: 3600
     clusters:
       mini:

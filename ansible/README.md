@@ -9,8 +9,8 @@ Configuration for the non-Kubernetes machines: the Raspberry Pi / Orange Pi boxe
 | `ns1.rtrox.io`   | 172.30.99.1 | `dns`   | Blocky + keepalived `MASTER`, Tailscale      |
 | `ns2.rtrox.io`   | 172.30.99.2 | `dns`   | Blocky + keepalived `BACKUP`, Tailscale      |
 | `avahi.rtrox.io` | 172.30.99.3 | `avahi` | VLAN interfaces (200, 300) + Avahi reflector |
-| `ns3.rtrox.io`   | 172.21.99.3 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + Valkey + keepalived `MASTER` (VIP 172.21.99.10), Knot secondary, Kea HA primary (passive) |
-| `ns4.rtrox.io`   | 172.21.99.4 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + keepalived `BACKUP`, Knot secondary, Kea HA standby (passive) |
+| `ns3.rtrox.io`   | 172.21.99.3 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + Valkey + keepalived `MASTER` (VIP 172.21.99.10), Knot secondary, Kea HA primary (serves guest) |
+| `ns4.rtrox.io`   | 172.21.99.4 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + keepalived `BACKUP`, Knot secondary, Kea HA standby (serves guest) |
 | `dns-a1.rtrox.io` | 172.21.99.1 | `dns_apartment` (in `vms`) | Apartment resolver (Proxmox VM): Blocky + Valkey, no keepalived |
 | `knot-primary.rtrox.io` | 172.21.99.5 | `dns_primary` (in `vms`) | Hidden Knot primary of the internal zone (Proxmox VM): `knot` role (primary mode), no public DNS record |
 | `pve.rtrox.io`   | 172.21.1.21 | `proxmox` | Proxmox VE host, run with `proxmox.yaml` (see [docs/proxmox](../docs/proxmox/README.md)) |
@@ -201,6 +201,12 @@ echo '{ "command": "status-get" }' | sudo socat - UNIX-CONNECT:/run/kea/kea4-ctr
 `arguments.high-availability[0].ha-servers`: `local.state` is `hot-standby` on both once paired (`waiting`/`syncing` right after a restart), and `remote.last-state` names the partner's. A `partner-down` or `communication-recovery` that persists means the peers can't reach each other's port 8000 or the passwords differ (both hosts read the same `KEA_HA_PASSWORD`, so re-apply the one that's behind).
 
 **Switching a VLAN on** (one at a time, guest first, then IoT, management, trusted; issue #2556): add it to `kea_serve_vlans`, apply ns4 then ns3, check HA, then on the router point that VLAN's DHCP relay at 172.21.99.3 and 172.21.99.4 and disable the router's own DHCP server for it (keep it configured as the fallback). Trusted needs no relay: Kea is on that segment. Shorten the router's lease time a day ahead so clients move quickly. A VLAN's `dns_servers` in sites.yaml is what Kea hands out.
+
+**The router's firewall** must let that VLAN reach the Pis directly, not only through the relay. Clients renew by unicast to the lease's server id (ns3's or ns4's own address, udp/67), routed from their VLAN to trusted; a dropped renewal only shows up at T2 as a rebind through the relay. The resolvers need udp+tcp/53 too (the DNS option names the VIP and both Pis). On the apartment MikroTik both are forward rules from the `vlan` interface list (`mgmt` for management) to `addr-list-apartment-dns`.
+
+**HA takeover**: `kea_ha_max_unacked_clients: 0`, so the standby goes `partner-down` 60-70s after it loses the primary (`max-response-delay` plus a heartbeat). ISC's template value 5 waits for six clients to go unanswered, which a small VLAN never produces, so the standby would never take over. The cost: if the control channel fails while both peers still run, both serve the same pool and can hand one address to two clients. A mismatched `KEA_HA_PASSWORD` is the likeliest cause, so never apply a new one to the peers in the usual order (ns4 restarts with it while ns3 runs the old one, and a Pi's apply takes longer than 60s).
+
+**Rotating `KEA_HA_PASSWORD`**: after the `dns` stack writes the new value, stop `isc-kea-dhcp4-server` on ns4, apply ns3 alone (the primary's preflight allows that, with a warning), then apply ns4, which syncs its leases from ns3 and comes back as `hot-standby`. Check both with `status-get`.
 
 ## Stork agent (ns3, ns4)
 
