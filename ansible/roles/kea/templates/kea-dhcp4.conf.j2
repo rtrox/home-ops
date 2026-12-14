@@ -35,7 +35,7 @@
       },
     ],
     'multi-threading': {'enable-multi-threading': false},
-    'lease-database': {'type': 'memfile', 'persist': true, 'lfc-interval': kea_lfc_interval},
+    'lease-database': {'type': 'memfile', 'persist': true, 'name': kea_lease_file, 'lfc-interval': kea_lfc_interval},
     'calculate-tee-times': true,
     'hooks-libraries': [
       {'library': 'libdhcp_lease_cmds.so'},
