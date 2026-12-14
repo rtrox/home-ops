@@ -1,0 +1,17 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./externalsecret.yaml
+  - ./helmrelease.yaml
+  - ./ocirepository.yaml
+# discovery.py lives in this directory, the one copy: Kustomize (and so Flux)
+# refuses files outside the Kustomization's directory, symlinks out included.
+# ansible/netbox/discovery.py is a symlink to it, for the laptop tasks.
+configMapGenerator:
+  - name: netbox-discovery-script
+    files:
+      - discovery.py
+generatorOptions:
+  disableNameSuffixHash: true

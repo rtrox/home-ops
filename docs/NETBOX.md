@@ -192,9 +192,28 @@ primary IPv4's address, never by interface name.
 `task netbox:discover-check` (plans, writes nothing) and `task netbox:discover`
 read the routers' DHCP leases and ARP table (RouterOS 7 REST, read-only user
 `netbox-ro`) and compare them with NetBox. Both print counts and device names,
-never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN` and `ROUTEROS_NETBOX_RO` in
-Doppler `tf-at-home/prd`; export `ROUTEROS_TLS_FINGERPRINT` (the router
-certificate's SHA-256) before running.
+never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN`, `ROUTEROS_NETBOX_RO` and
+`ROUTEROS_TLS_FINGERPRINT` (the router certificate's SHA-256) in Doppler
+`tf-at-home/prd`, read by the tasks; all three must exist there (the tasks stop
+if `ROUTEROS_TLS_FINGERPRINT` is missing, since `--only-secrets` requires it).
+
+- **Nightly run:** the CronJob `network/netbox-discovery` runs `discovery.py`
+  (no `--check`, `DISCOVERY_SCOPE=drafts`) at 10:30 UTC (02:30 Pacific), with the
+  same three keys from `k8s-at-home/min` (its token is the drafts-only
+  `netbox-discovery-cluster` one) and a healthchecks.io check (`netbox_discovery_ping_url` in
+  `HEALTHCHECKS`, period 1 day, grace 2h). The script is the one file
+  `cluster-apps/mini/network/netbox-discovery/app/discovery.py` (Flux can't read
+  files outside an app's directory); `ansible/netbox/discovery.py`, which the
+  tasks run, is a symlink to it. **When it fails:** healthchecks.io alerts; read
+  the Job's log (`kubectl -n network logs job/<name>`: counts and device names
+  only, never MACs or IPs). Usual causes: the router unreachable from the
+  cluster, the router certificate changed (update `ROUTEROS_TLS_FINGERPRINT` in
+  both Doppler configs), the RouterOS password or the NetBox token rotated and
+  not yet in `k8s-at-home/min`. A failed run changes nothing that the next run
+  doesn't repeat. **Last-seen on promoted devices** (status not `planned` or role
+  not `discovered`) is written only by laptop runs of `task netbox:discover`
+  (the full token); the CronJob counts them as `skip-promoted` and writes
+  nothing to them, so their `discovered_last_seen` goes stale between laptop runs.
 
 - **How drafts appear:** an unknown MAC on an unknown IP inside a prefix NetBox
   knows becomes a device with status `planned`, tag `discovered`, role

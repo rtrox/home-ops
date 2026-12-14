@@ -17,10 +17,11 @@ vars:
   # The NetBox inventory (inventory/netbox.yaml): the view-only ansible-inventory
   # user's token, nothing else.
   NETBOX_INVENTORY_DOPPLER_RUN: doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
-  # Discovery: the discovery token and the read-only RouterOS password (both in
-  # tf-at-home/prd, laptop only); optionally ROUTEROS_TLS_FINGERPRINT and
-  # ROUTEROS_HOSTS from the caller's environment.
-  NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN,ROUTEROS_NETBOX_RO --
+  # Discovery: the discovery token, the read-only RouterOS password and the
+  # router certificate's fingerprint (all in tf-at-home/prd); optionally
+  # ROUTEROS_HOSTS from the caller's environment. The nightly CronJob
+  # (network/netbox-discovery) reads the same three from k8s-at-home/min.
+  NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN,ROUTEROS_NETBOX_RO,ROUTEROS_TLS_FINGERPRINT --
   # Network collector (#2650): its token, the RouterOS password, the per-device
   # TLS pins and the SwOS SNMP community, all in tf-at-home/prd (laptop only).
   # One comma-separated list: a repeated --only-secrets keeps only the last (#2695).
@@ -161,12 +162,18 @@ tasks:
     desc: "Plan NetBox discovery (RouterOS leases and ARP): counts and device names only, writes nothing (ROUTEROS_TLS_FINGERPRINT pins the routers certificate)"
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
+    preconditions:
+      - sh: doppler secrets get ROUTEROS_TLS_FINGERPRINT -p tf-at-home -c prd --plain >/dev/null 2>&1
+        msg: "ROUTEROS_TLS_FINGERPRINT must exist in Doppler tf-at-home/prd (the router certificate's SHA-256; --only-secrets fails without it)"
     cmd: "{{.NETBOX_DISCOVERY_DOPPLER_RUN}} python3 -I discovery.py --check {{.CLI_ARGS}}"
 
   discover:
     desc: "Draft devices (status planned, tag discovered) for hosts the routers see and NetBox does not know; stamps discovered_last_seen on known ones"
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
+    preconditions:
+      - sh: doppler secrets get ROUTEROS_TLS_FINGERPRINT -p tf-at-home -c prd --plain >/dev/null 2>&1
+        msg: "ROUTEROS_TLS_FINGERPRINT must exist in Doppler tf-at-home/prd (the router certificate's SHA-256; --only-secrets fails without it)"
     cmd: "{{.NETBOX_DISCOVERY_DOPPLER_RUN}} python3 -I discovery.py {{.CLI_ARGS}}"
 
   network-check:

@@ -1,0 +1,95 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: netbox-discovery
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: netbox-discovery
+  values:
+    defaultPodOptions:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      netbox-discovery:
+        type: cronjob
+        cronjob:
+          suspend: false
+          # 02:30 Pacific (10:30 UTC), after the NetBox export at 09:30 UTC.
+          schedule: "30 10 * * *"
+          timeZone: Etc/UTC
+          concurrencyPolicy: Forbid
+          startingDeadlineSeconds: 3600
+          backoffLimit: 1
+          activeDeadlineSeconds: 900
+          ttlSecondsAfterFinished: 604800
+          successfulJobsHistory: 3
+          failedJobsHistory: 3
+        containers:
+          app:
+            # The script is stdlib-only Python (ansible/netbox/discovery.py).
+            image:
+              repository: docker.io/library/python
+              tag: 3.14.11-alpine@sha256:fc403c2c50f4565c87acd31ec1c134cd3bbd7819a35f3018307515d7ed1f6c86
+            command: ["/bin/sh", "-c"]
+            args:
+              - |
+                set -u
+                # Pings are silent (the URL is a secret) and best effort.
+                ping() { python3 -I -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=15).read()' "$HC_PING_URL$1" >/dev/null 2>&1 || true; }
+                case "${HC_PING_URL:-}" in https://hc-ping.com/*) ;; *) echo "FAILED: invalid input HC_PING_URL" >&2; exit 1 ;; esac
+                ping /start
+                # The script prints only counts and device names.
+                if python3 -I /app/discovery.py; then
+                  ping ""
+                  echo "done"
+                else
+                  echo "FAILED: discovery.py exited non-zero" >&2
+                  ping /fail
+                  exit 1
+                fi
+            env:
+              HOME: /tmp
+              PYTHONDONTWRITEBYTECODE: "1"
+              # The cluster's token can change only drafts (role discovered,
+              # status planned): promoted devices are counted, not written.
+              DISCOVERY_SCOPE: drafts
+              # NetBox's ALLOWED_HOSTS only accepts its own hostname, which the
+              # script can't send to the in-cluster Service, so it goes through
+              # the internal gateway.
+              NETBOX_URL: https://netbox.rtrox.io
+            envFrom:
+              - secretRef:
+                  name: netbox-discovery-secret
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 20m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+    persistence:
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
+      script:
+        type: configMap
+        name: netbox-discovery-script
+        globalMounts:
+          - path: /app/discovery.py
+            subPath: discovery.py
+            readOnly: true

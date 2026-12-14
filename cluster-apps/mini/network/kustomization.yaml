@@ -12,6 +12,7 @@ resources:
   - ./knot-secondary/ks.yaml
   - ./netbox/ks.yaml
   - ./netbox-export/ks.yaml
+  - ./netbox-discovery/ks.yaml
   - ./stork/ks.yaml
 components:
   - ../../components/namespace
