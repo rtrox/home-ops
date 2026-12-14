@@ -120,9 +120,10 @@ kea_ddns_qualifying_suffix: apt.rtrox.io.
 # Only the first label of what the client sends is kept, checked as a DNS label
 # and lower-cased, by the libdhcp_ddns_tuning hook (open source since Kea 2.7):
 # a client's full FQDN is never used. A client that sends no name, or one that
-# isn't a valid label, gets the generated <prefix>-<address>. Every other
-# served VLAN always gets the generated name (ddns-replace-client-name
-# `always`), e.g. dhcp-172-23-250-7.guest.apt.rtrox.io. Set in the group_vars.
+# isn't a valid label, gets the generated <prefix>-<address>, e.g.
+# dhcp-172-23-250-7.guest.apt.rtrox.io. A served VLAN not in the list always
+# gets the generated name (ddns-replace-client-name `always`). Set in the
+# group_vars (all four apartment VLANs: Blocky names clients by their PTRs).
 kea_ddns_keep_hostnames: []
 kea_ddns_generated_prefix: dhcp
 # Conflict resolution (Kea's default, set explicitly): a name is only
