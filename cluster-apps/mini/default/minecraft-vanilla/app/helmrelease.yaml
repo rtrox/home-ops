@@ -26,7 +26,7 @@ spec:
       secret.reloader.stakater.com/reload: &secret minecraft
     image:
       repository: ghcr.io/itzg/minecraft-server
-      tag: java21@sha256:1e81c1414c56dbcc4f272b3e57d9fceb747b8b289c22a4b5e4454258dc7a10bf
+      tag: java21@sha256:883a9884c3bdd131fe702aa950adeafc94938d165453518331d9a1d02fb4d9ee
     resources:
       requests:
         cpu: 1000m
