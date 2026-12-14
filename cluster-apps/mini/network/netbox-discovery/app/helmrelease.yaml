@@ -39,7 +39,7 @@ spec:
             # The script is stdlib-only Python (ansible/netbox/discovery.py).
             image:
               repository: docker.io/library/python
-              tag: 3.14.11-alpine@sha256:fc403c2c50f4565c87acd31ec1c134cd3bbd7819a35f3018307515d7ed1f6c86
+              tag: 3.15.3-alpine@sha256:f45f653bdb4fe612ace86462b88f185fbcd54d2a000bff80be87fc09e1605732
             command: ["/bin/sh", "-c"]
             args:
               - |
