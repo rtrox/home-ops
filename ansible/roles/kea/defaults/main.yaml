@@ -85,9 +85,11 @@ kea_firewall_unit: kea-firewall
 # max-unacked-clients distinct clients (each with secs > max-ack-delay) to go
 # unanswered before declaring partner-down. A small VLAN never gets 6 such
 # clients (and clients that send secs=0 never count), so with 5 the standby
-# would never take over. 0: partner-down as soon as the 60s pass. The peers
-# share one segment, so a lost control channel means a dead partner, not a
-# split network.
+# would never take over. 0: partner-down as soon as the 60s pass (60-70s).
+# The cost: if the control channel fails while both peers still run (an HA
+# password applied to one peer only, a broken `inet kea` table, a hung control
+# socket), both serve the same pool. Hence the password-rotation order in
+# ansible/README.md ("Kea DHCP").
 kea_ha_heartbeat_delay: 10000
 kea_ha_max_response_delay: 60000
 kea_ha_max_ack_delay: 5000
