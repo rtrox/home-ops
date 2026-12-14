@@ -30,10 +30,11 @@ read-only, so a plan or apply can't change a router.
 
 - `terraform-routeros/routeros`: the apartment router at the management
   router address in `inventory/sites.yaml` (`routeros_apartment_host` in
-  `terraform/terramate.tm.hcl`), user `tf-plan`. The house router is left out:
-  its management address is unconfirmed in the inventory (`TODO confirm` on the
-  house management VLAN). Add a `house` provider alias to the generated
-  providers once it is settled.
+  `terraform/terramate.tm.hcl`), user `tf-plan`. The house router (CCR2116,
+  172.28.0.254, `routeros_house_host`; confirmed Dec 14, 2026) has its CA
+  committed and `tf-plan` user ready; its provider comes as a `house` alias in
+  the first import PR, with the apartment one becoming `apartment` (an unused
+  alias fails tflint, so neither is added before a resource uses it).
 - `digitalocean/digitalocean`: reads `DIGITALOCEAN_TOKEN` itself.
 
 Doppler keys (`tf-at-home`, in `prd`, `ci` and `ci-apply`; notes in
@@ -52,13 +53,15 @@ The provider can verify against a CA file (`ca_certificate`) or skip
 verification (`insecure`); it has no fingerprint pinning, so the Doppler
 `ROUTEROS_TLS_FINGERPRINTS` pins (used by the NetBox tasks) can't be used.
 The stack keeps `insecure = false` and sets `ca_certificate` to
-`routeros-ca/apartment.pem` in the stack directory: the router's own
-self-signed certificate (public data), which makes it the only trusted root,
-so it acts as a pin. Before the first RouterOS resource or import, export the certificate from the
-router, check its fingerprint against `ROUTEROS_TLS_FINGERPRINTS`, and commit
-it. The certificate needs the router's management IP in its subject
-alternative names for Go's TLS check; if it doesn't, reissue it with the IP,
-not `insecure = true`.
+`routeros-ca/<site>.pem` in the stack directory: each router's own small CA
+(public data; `local-ca` on the apartment RB5009, `house-rest-api-ca` on the
+house CCR2116), so that CA is the only trusted root. The `rest-api`
+certificate each router serves is signed by it and carries the router's
+management IP in its subject alternative names (172.20.254.1, 172.28.0.254),
+which Go's TLS check needs; checked on Dec 14, 2026. Reissuing the server
+certificate from the same CA needs no change here; replacing a CA means
+exporting it again (`/certificate export-certificate <ca> file-name=...`, no
+passphrase, so no key) and committing it. Never `insecure = true`.
 
 ## CI
 

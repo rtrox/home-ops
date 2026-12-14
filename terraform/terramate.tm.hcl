@@ -228,6 +228,7 @@ globals {
   # its management address is confirmed (sites.yaml, "TODO confirm" on the
   # house management VLAN); when it is, add a `house` provider alias below.
   routeros_apartment_host = tm_yamldecode(tm_file("${terramate.root.path.fs.absolute}/inventory/sites.yaml")).sites.apartment.vlans.management.router
+  routeros_house_host     = tm_yamldecode(tm_file("${terramate.root.path.fs.absolute}/inventory/sites.yaml")).sites.house.vlans.management.router
 
   # HTTPS only: TrueNAS revokes an API key sent over plain HTTP.
   truenas_url = "https://nas.rtrox.io"

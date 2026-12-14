@@ -136,10 +136,10 @@ class RealInventory(unittest.TestCase):
     def test_slug_references(self):
         check_slug_references(self, self.d)
 
-    def test_router_outside_vlan_skipped(self):
+    def test_house_management_gateway(self):
         gws = [x["address"] for x in self.d["ip_addresses"] if "gateway" in x["tags"]]
-        self.assertNotIn("172.19.0.254/16", gws)
-        self.assertEqual(len(gws), 7)
+        self.assertIn("172.28.0.254/16", gws)
+        self.assertEqual(len(gws), 8)
 
     def test_roles_keep_underscores(self):
         slugs = {r["slug"] for r in self.d["device_roles"]}
