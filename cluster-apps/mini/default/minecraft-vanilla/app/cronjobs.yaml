@@ -11,7 +11,7 @@ spec:
         spec:
           containers:
             - name: rcon
-              image: ghcr.io/itzg/minecraft-server:java21@sha256:1e81c1414c56dbcc4f272b3e57d9fceb747b8b289c22a4b5e4454258dc7a10bf
+              image: ghcr.io/itzg/minecraft-server:java21@sha256:883a9884c3bdd131fe702aa950adeafc94938d165453518331d9a1d02fb4d9ee
               imagePullPolicy: IfNotPresent
               command:
                 - bash
@@ -34,7 +34,7 @@ spec:
         spec:
           containers:
             - name: rcon
-              image: ghcr.io/itzg/minecraft-server:java21@sha256:1e81c1414c56dbcc4f272b3e57d9fceb747b8b289c22a4b5e4454258dc7a10bf
+              image: ghcr.io/itzg/minecraft-server:java21@sha256:883a9884c3bdd131fe702aa950adeafc94938d165453518331d9a1d02fb4d9ee
               imagePullPolicy: IfNotPresent
               command:
                 - bash
@@ -57,7 +57,7 @@ spec:
         spec:
           containers:
             - name: rcon
-              image: ghcr.io/itzg/minecraft-server:java21@sha256:1e81c1414c56dbcc4f272b3e57d9fceb747b8b289c22a4b5e4454258dc7a10bf
+              image: ghcr.io/itzg/minecraft-server:java21@sha256:883a9884c3bdd131fe702aa950adeafc94938d165453518331d9a1d02fb4d9ee
               imagePullPolicy: IfNotPresent
               command:
                 - bash
@@ -80,7 +80,7 @@ spec:
         spec:
           containers:
             - name: rcon
-              image: ghcr.io/itzg/minecraft-server:java21@sha256:1e81c1414c56dbcc4f272b3e57d9fceb747b8b289c22a4b5e4454258dc7a10bf
+              image: ghcr.io/itzg/minecraft-server:java21@sha256:883a9884c3bdd131fe702aa950adeafc94938d165453518331d9a1d02fb4d9ee
               imagePullPolicy: IfNotPresent
               command:
                 - bash
@@ -103,7 +103,7 @@ spec:
         spec:
           containers:
             - name: rcon
-              image: ghcr.io/itzg/minecraft-server:java21@sha256:1e81c1414c56dbcc4f272b3e57d9fceb747b8b289c22a4b5e4454258dc7a10bf
+              image: ghcr.io/itzg/minecraft-server:java21@sha256:883a9884c3bdd131fe702aa950adeafc94938d165453518331d9a1d02fb4d9ee
               imagePullPolicy: IfNotPresent
               command:
                 - bash

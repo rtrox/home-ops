@@ -91,6 +91,31 @@ jobs:
         if: ${{ steps.filter.outputs.inventory == 'true' }}
         run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
 
+      # Same as `task netbox:inventory-test`. The step above runs with only
+      # pyyaml, so it skips the config suite (it needs ansible-core, pytz and the
+      # netbox.netbox collection: the real nb_inventory plugin against a fake
+      # NetBox, no network) and, depending on the runner image, the
+      # ansible-checks suite (it needs ansible-playbook next to the
+      # interpreter). This step gives both their dependencies. A skip here fails
+      # the job: it means the dependencies are missing again.
+      - name: Test the NetBox inventory config and checks with real ansible
+        if: ${{ steps.filter.outputs.inventory == 'true' }}
+        working-directory: ansible/netbox
+        run: |
+          uv run --no-project --with-requirements requirements.txt \
+            ansible-galaxy collection install --force -r requirements.yaml -p .collections
+          export ANSIBLE_COLLECTIONS_PATH="$PWD/.collections"
+          status=0
+          uv run --no-project --with-requirements requirements.txt \
+            python -m unittest -v tests/test_inventory_netbox_config.py tests/test_ansible_checks.py \
+            > "$RUNNER_TEMP/netbox-unittest.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/netbox-unittest.log"
+          if grep -qE "\.\.\. skipped|skipped=" "$RUNNER_TEMP/netbox-unittest.log"; then
+            echo "::error::A NetBox inventory test was skipped: its dependencies are missing"
+            status=1
+          fi
+          exit "$status"
+
   terraform-check:
     name: Check OpenTofu
     runs-on: ubuntu-latest
