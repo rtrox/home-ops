@@ -385,7 +385,7 @@ tf-at-home:
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-network"])'
     read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
   ROUTEROS_TF_PLAN:
-    what: 'JSON {"apartment": "<password>", "house": "<password>"}: passwords of the read-only RouterOS user `tf-plan` (group policy read, api, rest-api) on each router, for the network stack. In prd, ci and ci-apply'
+    what: 'JSON {"apartment": "<password>", "house": "<password>"}: passwords of the read-only RouterOS user `tf-plan` (group policy read, api, rest-api) on each router, for the network stack. In prd, ci and ci-apply. Use passwords of 16+ characters: CI masks the JSON line, and each password on its own only from 8 characters'
     written_by: "the owner, by hand (RouterOS users and Doppler)"
     read_by: "network (task tf:* and CI, as TF_VAR_routeros_tf_plan)"
   ROUTEROS_TLS_FINGERPRINTS:

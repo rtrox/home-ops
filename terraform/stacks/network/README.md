@@ -54,7 +54,7 @@ verification (`insecure`); it has no fingerprint pinning, so the Doppler
 The stack keeps `insecure = false` and sets `ca_certificate` to
 `routeros-ca/apartment.pem` in the stack directory: the router's own
 self-signed certificate (public data), which makes it the only trusted root,
-so it acts as a pin. Before the first plan, export the certificate from the
+so it acts as a pin. Before the first RouterOS resource or import, export the certificate from the
 router, check its fingerprint against `ROUTEROS_TLS_FINGERPRINTS`, and commit
 it. The certificate needs the router's management IP in its subject
 alternative names for Go's TLS check; if it doesn't, reissue it with the IP,
@@ -67,5 +67,9 @@ approval in `tofu-apply-gated`), and for now also `ci-skip`: CI's provider
 credential export stops on a key missing from `tf-at-home` `ci` or `ci-apply`,
 so without the tag every PR plan and the post-merge apply of this stack would
 fail until the owner has made the keys. Drop `ci-skip` in the PR that adds the
-first import, once the keys and the CA file exist. Until then plan from the
-laptop only with approval (`task tf:plan STACK=network`).
+first import, once the keys and the CA file exist, and the runner's firewall
+(`github_runner_allowed_lan` in `ansible/roles/github-runner/defaults/main.yaml`)
+allows 443/tcp to each router it plans. Until then plan from the laptop only,
+with approval (`task tf:plan STACK=network`), and only once
+`ROUTEROS_TF_PLAN` and `DIGITALOCEAN_TOKEN` exist in `tf-at-home/prd`
+(`task tf:*` exports every provider row and stops on a missing key).

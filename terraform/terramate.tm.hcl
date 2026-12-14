@@ -422,7 +422,7 @@ generate_hcl "_providers.tf" {
       for_each = tm_contains(global.providers, "routeros") ? [1] : []
       labels   = ["routeros"]
       attributes = {
-        hosturl       = "https://${global.routeros_apartment_host}"
+        hosturl        = "https://${global.routeros_apartment_host}"
         username       = "tf-plan"
         password       = tm_hcl_expression("jsondecode(var.routeros_tf_plan)[\"apartment\"]")
         ca_certificate = tm_hcl_expression("\"$${path.module}/routeros-ca/apartment.pem\"")
