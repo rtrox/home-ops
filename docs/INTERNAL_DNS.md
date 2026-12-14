@@ -69,9 +69,9 @@ ACLs are in `ansible/roles/knot`):
     `kea` Ansible role; it writes for the VLANs in `kea_serve_vlans`, guest
     since 2026-12-14), only names strictly below `apt.rtrox.io`, types A,
     AAAA, DHCID, TXT (and its delete-all of a name). Names are per VLAN,
-    `<label>.<vlan>.apt.rtrox.io`: trusted and iot keep the first label of the
-    client's own name (a client's FQDN is never used as is), guest and
-    management always get `dhcp-<address>`. Kea's `check-with-dhcid`
+    `<label>.<vlan>.apt.rtrox.io`: every VLAN keeps the first label of the
+    client's own name (a client's FQDN is never used as is); a client that
+    sends none gets `dhcp-<address>`. Kea's `check-with-dhcid`
     conflict resolution keeps one client from taking a name another holds.
     The ddns-tuning hook that trims the name fails open (an evaluation error
     leaves the client's sanitised FQDN); Knot's ACL is the backstop that keeps
