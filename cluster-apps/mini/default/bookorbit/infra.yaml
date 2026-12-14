@@ -1,0 +1,8 @@
+# pocket-id client, made by the clusters/mini-services stack (its README).
+# Writes BOOKORBIT_POCKETID_CLIENT to Doppler k8s-at-home/min-ci.
+# BookOrbit takes its OIDC provider in the admin UI (Settings > OIDC / SSO),
+# not from the environment: paste the client ID and secret there by hand.
+oidc:
+  callback: https://bookorbit.rtrox.io/oauth2-callback
+  groups: [family]
+  name: BookOrbit

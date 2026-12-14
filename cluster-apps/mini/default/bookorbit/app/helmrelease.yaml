@@ -1,0 +1,116 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: bookorbit
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: bookorbit
+  interval: 30m
+  values:
+    controllers:
+      bookorbit:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/bookorbit/bookorbit
+              tag: 3.12.0@sha256:c0f918854cfe3c19f2e7f0480e38ddadb0a577d182c902ecc7f0dffc0e634a92
+            env:
+              NODE_ENV: production
+              PORT: "3000"
+              TZ: America/Los_Angeles
+              PUID: "1000"
+              PGID: "1000"
+              APP_URL: https://bookorbit.rtrox.io
+              POSTGRES_HOST: postgres17-rw.database.svc.cluster.local
+              POSTGRES_PORT: "5432"
+              POSTGRES_USER: bookorbit
+              POSTGRES_DB: bookorbit
+              # pocket-id (auth.rtrox.io) resolves to a private LB address.
+              OIDC_ALLOW_LOCAL_ISSUERS: "true"
+            envFrom:
+              - secretRef:
+                  name: bookorbit-secret
+            probes:
+              liveness: &probe
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/health
+                    port: 3000
+              readiness: *probe
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/health
+                    port: 3000
+                  failureThreshold: 30
+                  periodSeconds: 5
+            resources:
+              requests:
+                cpu: 50m
+                memory: 256Mi
+              limits:
+                memory: 2Gi
+            # As upstream's compose file: the entrypoint starts as root to fix
+            # ownership of /data, then drops to PUID/PGID.
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+                add:
+                  - CHOWN
+                  - DAC_OVERRIDE
+                  - FOWNER
+                  - SETGID
+                  - SETUID
+    persistence:
+      data:
+        existingClaim: bookorbit
+        advancedMounts:
+          bookorbit:
+            app:
+              - path: /data
+      # Read-only NFS: upstream supports network libraries only read-only,
+      # with "Read-only library" enabled on the library in the app.
+      nfs-nas-media:
+        type: nfs
+        server: nas.rtrox.io
+        path: /mnt/rusty/media
+        advancedMounts:
+          bookorbit:
+            app:
+              - path: /books
+                subPath: books
+                readOnly: true
+      tmpfs:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 500Mi
+        advancedMounts:
+          bookorbit:
+            app:
+              - path: /tmp
+    route:
+      bookorbit:
+        hostnames:
+          - bookorbit.rtrox.io
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+            sectionName: https
+    service:
+      bookorbit:
+        controller: bookorbit
+        ports:
+          http:
+            port: 3000

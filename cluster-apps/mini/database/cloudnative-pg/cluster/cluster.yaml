@@ -64,3 +64,8 @@ spec:
         login: true
         passwordSecret:
           name: stork-postgres-role
+      - name: bookorbit
+        ensure: present
+        login: true
+        passwordSecret:
+          name: bookorbit-postgres-role

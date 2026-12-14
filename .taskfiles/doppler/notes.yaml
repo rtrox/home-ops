@@ -71,6 +71,10 @@ k8s-at-home:
     what: "PDS secrets: JWT secret, admin password, SMTP URL and the PLC rotation key (don't change it)"
     written_by: "by hand"
     read_by: "default/bluesky-pds"
+  BOOKORBIT:
+    what: "BookOrbit: Postgres role password, JWT secret, setup bootstrap token, email/book-request/AI encryption keys"
+    written_by: "by hand"
+    read_by: "default/bookorbit, database/cloudnative-pg-cluster"
   CERTMANAGER_CLOUDFLARE_TOKEN:
     what: "Cloudflare token for DNS-01 challenges"
     written_by: "foundation"

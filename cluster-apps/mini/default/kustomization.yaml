@@ -6,6 +6,7 @@ kind: Kustomization
 resources:
   - ./atuin/ks.yaml
   - ./bluesky-pds/ks.yaml
+  - ./bookorbit/ks.yaml
   - ./echo-server/ks.yaml
   - ./grimmory/ks.yaml
   - ./jellyfin/ks.yaml
