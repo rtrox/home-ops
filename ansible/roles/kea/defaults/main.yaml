@@ -80,12 +80,18 @@ kea_ha_password: ""
 # but the partner's address and loopback; nothing else is filtered.
 kea_firewall_file: /etc/kea-firewall.nft
 kea_firewall_unit: kea-firewall
-# ISC's hot-standby template values: heartbeat every 10s, start worrying after
-# 60s of silence, then count clients the partner leaves unanswered.
+# Heartbeat every 10s; after 60s of silence the standby is in
+# communications-interrupted. ISC's template then waits for more than
+# max-unacked-clients distinct clients (each with secs > max-ack-delay) to go
+# unanswered before declaring partner-down. A small VLAN never gets 6 such
+# clients (and clients that send secs=0 never count), so with 5 the standby
+# would never take over. 0: partner-down as soon as the 60s pass. The peers
+# share one segment, so a lost control channel means a dead partner, not a
+# split network.
 kea_ha_heartbeat_delay: 10000
 kea_ha_max_response_delay: 60000
 kea_ha_max_ack_delay: 5000
-kea_ha_max_unacked_clients: 5
+kea_ha_max_unacked_clients: 0
 
 # --- Leases ---
 # memfile in /var/lib/kea (Kea 3.0 refuses any other directory): an append per
