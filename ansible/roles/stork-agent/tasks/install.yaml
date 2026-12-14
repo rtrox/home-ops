@@ -123,6 +123,8 @@
 #   That covers the gRPC listener (a bind failure there exits the agent). A
 #   bind failure of the Prometheus exporter is only logged and the agent keeps
 #   running, so no restart helps there; Prometheus's TargetDown catches it.
+# - MemoryMax: lease tracking keeps updates in RAM (see the defaults); over
+#   the limit systemd kills the agent and Restart brings it back.
 - name: Harden the Stork agent's unit and restart it 5s apart
   ansible.builtin.copy:
     dest: "/etc/systemd/system/{{ stork_agent_service }}.service.d/10-ansible.conf"
@@ -130,6 +132,7 @@
       [Service]
       Restart=on-failure
       RestartSec=5s
+      MemoryMax={{ stork_agent_memory_max }}
       AmbientCapabilities=
       CapabilityBoundingSet=
       NoNewPrivileges=yes
