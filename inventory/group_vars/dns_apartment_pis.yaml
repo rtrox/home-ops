@@ -62,7 +62,8 @@ kea_ha_primary: ns3.rtrox.io
 # apply ns4 then ns3, then point the router's relay for that VLAN at
 # 172.21.99.3 and 172.21.99.4 and disable the router's own DHCP server on it
 # (see ansible/README.md, "Kea DHCP"). Trusted needs no relay (same segment).
-kea_serve_vlans: []
+# guest: cutover #2670 (relay on the router's vlan-300-guest).
+kea_serve_vlans: [guest]
 
 # DDNS names go under a per-VLAN suffix, <name>.<vlan>.apt.rtrox.io. These
 # VLANs keep the client's own host name (its first label only, checked and
