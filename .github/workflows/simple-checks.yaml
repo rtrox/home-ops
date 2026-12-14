@@ -91,6 +91,31 @@ jobs:
         if: ${{ steps.filter.outputs.inventory == 'true' }}
         run: uv run --no-project --with pyyaml==6.0.4 python -m unittest discover -s ansible/netbox/tests
 
+      # Same as `task netbox:inventory-test`. The step above runs with only
+      # pyyaml, so it skips the config suite (it needs ansible-core, pytz and the
+      # netbox.netbox collection: the real nb_inventory plugin against a fake
+      # NetBox, no network) and, depending on the runner image, the
+      # ansible-checks suite (it needs ansible-playbook next to the
+      # interpreter). This step gives both their dependencies. A skip here fails
+      # the job: it means the dependencies are missing again.
+      - name: Test the NetBox inventory config and checks with real ansible
+        if: ${{ steps.filter.outputs.inventory == 'true' }}
+        working-directory: ansible/netbox
+        run: |
+          uv run --no-project --with-requirements requirements.txt \
+            ansible-galaxy collection install --force -r requirements.yaml -p .collections
+          export ANSIBLE_COLLECTIONS_PATH="$PWD/.collections"
+          status=0
+          uv run --no-project --with-requirements requirements.txt \
+            python -m unittest -v tests/test_inventory_netbox_config.py tests/test_ansible_checks.py \
+            > "$RUNNER_TEMP/netbox-unittest.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/netbox-unittest.log"
+          if grep -qE "\.\.\. skipped|skipped=" "$RUNNER_TEMP/netbox-unittest.log"; then
+            echo "::error::A NetBox inventory test was skipped: its dependencies are missing"
+            status=1
+          fi
+          exit "$status"
+
   terraform-check:
     name: Check OpenTofu
     runs-on: ubuntu-latest
@@ -135,7 +160,7 @@ jobs:
     # the check runs the same Renovate version as the real thing (pinned and
     # bumped by Renovate itself) instead of whatever an action bundles.
     container:
-      image: ghcr.io/renovatebot/renovate:45.30.9@sha256:c629fe4df855f503a728a2c7ff8c23e4587212fb1b59707d38683aa89cc9dcf7
+      image: ghcr.io/renovatebot/renovate:45.34.3@sha256:e0e7d91720ea012804818d154e5f18e3b265c96ef5754dd68a5ebb2a2f54624f
       # The image runs as an unprivileged user that cannot write the workspace.
       options: --user root
     steps:

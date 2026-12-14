@@ -23,6 +23,14 @@ locals {
       description   = "task netbox:discover: creates draft devices for unknown hosts and stamps last-seen (never deletes)"
       write_enabled = true
     }
+    netbox-discovery-cluster = {
+      description   = "network/netbox-discovery: the nightly CronJob; like netbox-discovery, but it can change only draft devices (role discovered, status planned), so it can't touch a promoted host"
+      write_enabled = true
+    }
+    netbox-network = {
+      description   = "task netbox:network: the network collector records the MikroTik switches' and RouterOS devices' facts, ports, cables and where hosts sit (deletes only its own tagged cables)"
+      write_enabled = true
+    }
     ansible-inventory = {
       description   = "Ansible's inventory (netbox.netbox.nb_inventory): reads hosts, roles, IPs and config contexts (read only)"
       write_enabled = false
@@ -60,6 +68,16 @@ locals {
     "virtualization.virtualmachine", "virtualization.vminterface",
     "extras.tag",
   ]
+
+  # What the network collector reads: the inventory models, plus cables and the
+  # custom-field definitions (to skip a field that doesn't exist).
+  network_read_types = concat(local.inventory_read_types, ["dcim.cable", "extras.customfield"])
+
+  # Roles a collected device may carry. The device change below is constrained to
+  # them, so a change that moves a collected device into a role an Ansible play
+  # targets (dns, proxmox, truenas, ...) is refused with a 403 and rolled back.
+  # Add the owner's network role here when one exists.
+  network_device_roles = ["unmanaged", "discovered"]
 
   # permission key -> writer, actions and object types. The fact play gets no
   # change or add on ipam: an address is the owner's (or Terraform's) to edit.
@@ -151,6 +169,105 @@ locals {
       writer  = "netbox-discovery"
       actions = ["change"]
       types   = ["dcim.device"]
+    }
+    # The cluster's copy of netbox-discovery (the cluster can read its token):
+    # the same, except that a device can be changed only while it is a draft.
+    # NetBox re-checks the constraints after the save (netbox/api/viewsets/
+    # __init__.py perform_update -> mixins.py _validate_objects), so a change
+    # that moves a draft out of the constraint (status -> active, another
+    # role) is refused with a 403 and rolled back.
+    netbox-discovery-cluster-view = {
+      writer  = "netbox-discovery-cluster"
+      actions = ["view"]
+      types   = local.inventory_read_types
+    }
+    netbox-discovery-cluster-add-device = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ status = "planned", role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-add-interface = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-add-ip = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["ipam.ipaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-add-mac = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["add"]
+      types       = ["dcim.macaddress"]
+      constraints = jsonencode({ interface__device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-change-interface = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["change"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__role__slug = "discovered" })
+    }
+    netbox-discovery-cluster-change-device = {
+      writer      = "netbox-discovery-cluster"
+      actions     = ["change"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ status = "planned", role__slug = "discovered" })
+    }
+    # The network collector (docs/NETBOX.md, "Network collector"). It must not
+    # steer the Ansible inventory (inventory/netbox.yaml reads a device's status,
+    # role, tags, primary IP and config context), so nothing here is unconstrained
+    # on dcim.device: the change reaches only devices that carry the collector's
+    # tag AND a role from network_device_roles. A tagged device could still be
+    # given `ansible-managed`, another status or primary IP, but only in those
+    # roles, and no play targets them (the inventory builds a group per role slug).
+    netbox-network-view = {
+      writer  = "netbox-network"
+      actions = ["view"]
+      types   = local.network_read_types
+    }
+    netbox-network-change-device = {
+      writer      = "netbox-network"
+      actions     = ["change"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ tags__slug = "network-collector", role__slug__in = local.network_device_roles })
+    }
+    # Lookup rows for a platform, the MikroTik manufacturer and a device type the
+    # first time a model is seen: add only (as the fact play's).
+    netbox-network-add-lookups = {
+      writer  = "netbox-network"
+      actions = ["add"]
+      types   = ["dcim.platform", "dcim.manufacturer", "dcim.devicetype"]
+    }
+    # Interfaces: only those of the collected devices (tag and role as above). An
+    # unconstrained interface change could null a host's primary MAC (a Kea
+    # reservation reads it) or rename, disable or re-VLAN a core host's port. The
+    # collector records where a host sits on the switch's own port instead
+    # (`seen_interfaces`, a multiobject field pointing at the host's interfaces),
+    # so it never writes a host's interface.
+    netbox-network-add-interface = {
+      writer      = "netbox-network"
+      actions     = ["add"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__tags__slug = "network-collector", device__role__slug__in = local.network_device_roles })
+    }
+    netbox-network-change-interface = {
+      writer      = "netbox-network"
+      actions     = ["change"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__tags__slug = "network-collector", device__role__slug__in = local.network_device_roles })
+    }
+    # Only cables it tagged itself: the owner's cables can't be changed or
+    # deleted. NetBox re-checks the saved object (see netbox-discovery-cluster),
+    # so removing the tag is refused too.
+    netbox-network-cable = {
+      writer      = "netbox-network"
+      actions     = ["add", "change", "delete"]
+      types       = ["dcim.cable"]
+      constraints = jsonencode({ tags__slug = "discovered-cable" })
     }
     ci-read-view = {
       writer  = "ci-read"
@@ -269,12 +386,35 @@ resource "doppler_secret" "read_token" {
   value   = local.token_value["ci-read"]
 }
 
-# In tf-at-home/prd, laptop only, like facts_token: it can create devices.
+# In tf-at-home/prd for the laptop tasks (`task netbox:discover`): it creates
+# draft devices.
 resource "doppler_secret" "discovery_token" {
   project = "tf-at-home"
   config  = "prd"
   name    = "NETBOX_DISCOVERY_TOKEN"
   value   = local.token_value["netbox-discovery"]
+}
+
+# The drafts-only token (netbox-discovery-cluster) in k8s-at-home/min, for the
+# nightly discovery CronJob (network/netbox-discovery). The cluster reads that
+# config, so it gets the token that can change only drafts; the full token
+# stays in tf-at-home/prd.
+resource "doppler_secret" "discovery_token_min" {
+  provider = doppler.k8s_at_home_min
+
+  project = "k8s-at-home"
+  config  = "min"
+  name    = "NETBOX_DISCOVERY_TOKEN"
+  value   = local.token_value["netbox-discovery-cluster"]
+}
+
+# In tf-at-home/prd for the laptop tasks (`task netbox:network`), like the fact
+# play's token.
+resource "doppler_secret" "network_token" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_NETWORK_TOKEN"
+  value   = local.token_value["netbox-network"]
 }
 
 resource "doppler_secret" "kea_token" {

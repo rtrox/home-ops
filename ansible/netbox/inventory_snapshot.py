@@ -47,6 +47,7 @@ ALLOW = frozenset(
         "ansible_user",
         "netbox_ansible_managed",
         "netbox_active",
+        "netbox_discovered",
     }
 )
 HEADER = (

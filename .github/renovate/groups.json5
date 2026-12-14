@@ -31,10 +31,39 @@
       },
     },
     {
+      // Upstream releases the chart and image in lockstep.
+      description: "Recyclarr image and chart",
+      groupName: "recyclarr",
+      matchPackageNames: ["ghcr.io/recyclarr/recyclarr", "ghcr.io/recyclarr/charts/recyclarr"],
+      matchDatasources: ["docker"],
+      group: {
+        commitMessageTopic: "{{{groupName}}} group",
+      },
+    },
+    {
       description: "Rook-Ceph image and chart",
       groupName: "Rook Ceph",
       matchPackageNames: ["/rook.ceph/", "/rook.ceph-csi-drivers/"],
       matchDatasources: ["docker", "helm"],
+      group: {
+        commitMessageTopic: "{{{groupName}}} group",
+      },
+      separateMinorPatch: true,
+    },
+    {
+      // The same Gateway API release lands in two places that have to move
+      // together: the Flux GitRepository that applies the CRDs
+      // (cluster-apps/mini/kube-system/cilium/app/crds.yaml, depName
+      // gateway-api-crd, packageName kubernetes-sigs/gateway-api) and the
+      // bootstrap helmfile's gateway-api-crds chart (clusters/mini/bootstrap/
+      // helmfile.d/00-crds.yaml), whose chart version is the Gateway API
+      // release (#802).
+      description: "Gateway API release and CRD chart",
+      groupName: "Gateway API",
+      matchPackageNames: [
+        "kubernetes-sigs/gateway-api",
+        "ghcr.io/wiremind/wiremind-helm-charts/gateway-api-crds",
+      ],
       group: {
         commitMessageTopic: "{{{groupName}}} group",
       },

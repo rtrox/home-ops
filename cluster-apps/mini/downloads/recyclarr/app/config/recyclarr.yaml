@@ -1,12 +1,14 @@
 ---
-# yaml-language-server: $schema=https://schemas.recyclarr.dev/v8/config-schema.json
+# yaml-language-server: $schema=https://schemas.recyclarr.dev/v9/config-schema.json
 
-# Recyclarr v8 / config-templates removed the `include:` template layer. Profiles
-# are now "guide-backed" (referenced by TRaSH trash_id), which pulls in the
-# profile's qualities, scores and default custom format groups automatically.
-# `name:` is pinned to the existing profile names so Recyclarr adopts them.
-# Reference templates: https://github.com/recyclarr/config-templates
+# Profiles are "guide-backed" (referenced by TRaSH trash_id), which pulls in the
+# profile's qualities, scores and default-on custom format groups automatically:
+# list a custom format below only to add one the guide leaves off by default, or
+# to override its score. `name:` is pinned to the existing profile names so
+# Recyclarr adopts them. The server owns what is listed here: change scores in
+# this file, never by hand in Sonarr or Radarr.
 # Configuration reference: https://recyclarr.dev/reference/configuration/
+# Current guide templates: `recyclarr config list templates`
 sonarr:
   sonarr:
     base_url: http://sonarr.downloads.svc.cluster.local:8080
@@ -31,7 +33,8 @@ sonarr:
 
     custom_formats:
       - trash_ids:
-          - 32b367365729d530ca1c124a0b180c64 # Bad Dual Groups
+          # Opt-ins of the guide's Unwanted Formats group (Bad Dual Groups is on by
+          # default there, so it needs no line)
           - 82d40da2bc6923f41e14394075dd4b03 # No-RlsGroup
           - e1a997ddb54e3ecbfe06341ad323c458 # Obfuscated
           - 06d66ab109d4d2eddb2794d21526d140 # Retags
@@ -47,7 +50,7 @@ sonarr:
             score: 0
       - trash_ids:
           # Comment out the next line if you and all of your users' setups are fully DV compatible
-          - 9b27ab6498ec0f31a3353992e19434ca # DV (WEBDL)
+          - 9b27ab6498ec0f31a3353992e19434ca # DV (w/o HDR fallback)
 
           # HDR10+ Boost - keep if any of your devices DO support HDR10+
           # (TRaSH merged the old "HDR10+ Boost" + "DV HDR10+ Boost" CFs into this one)
@@ -98,9 +101,9 @@ radarr:
           - name: SQP-1 (2160p)
             score: 0
       - trash_ids:
-          - 7a0d1ad358fee9f5b074af3ef3f9d9ef # hallowed
-          - b6832f586342ef70d9c128d40c07b872 # Bad Dual Groups
-          - ae9b7c9ebde1f3bd336a8cbd1ec4c5e5 # No-RlsGroup
+          # Opt-ins of the guide's Unwanted Formats SQP group (Bad Dual Groups and
+          # No-RlsGroup are on by default there, and the guide's profile already
+          # scores the 7a0d1ad3... format, so none of the three needs a line)
           - 7357cf5161efbf8c4d5d0c30b4815ee2 # Obfuscated
           - 5c44f52a8714fdd79bb4d98e2673be1f # Retags
           - f537cf427b64c38c8e36298f657e4828 # Scene

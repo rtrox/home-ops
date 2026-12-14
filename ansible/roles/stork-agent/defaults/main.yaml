@@ -41,10 +41,14 @@ stork_agent_service: isc-stork-agent
 stork_agent_env_file: /etc/stork/agent.env
 # Written by the registration (CertStore in Stork's source): the agent's key
 # and certificate, signed by the server's CA, and the agent token the owner
-# compares in the UI before authorizing the machine.
+# compares in the UI before authorizing the machine. Stork 2.6 writes them
+# straight into the state directory (server-cert.pem, server-key.pem,
+# root-cert.pem, token.txt); the certs/ and tokens/ folders the package still
+# creates are the older paths and stay empty (ISC KB "stork-cert-paths";
+# checked on ns4 after its 2.6.1 registration).
 stork_agent_state_dir: /var/lib/stork-agent
-stork_agent_cert_file: "{{ stork_agent_state_dir }}/certs/cert.pem"
-stork_agent_token_file: "{{ stork_agent_state_dir }}/tokens/agent-token.txt"
+stork_agent_cert_file: "{{ stork_agent_state_dir }}/server-cert.pem"
+stork_agent_token_file: "{{ stork_agent_state_dir }}/token.txt"
 
 # --- Kea ---
 # The agent reads each Kea daemon's config (0640 _kea:_kea) and uses its
@@ -78,6 +82,13 @@ stork_agent_log_level: INFO
 # exits if the server refuses, which would take the exporter down with it.
 # Empty: no registration, the agent runs as a Prometheus exporter only.
 stork_agent_server_url: ""
+# The address the server's host name is pinned to in /etc/hosts. The Pis'
+# own resolvers are public (1.1.1.1, see roles/blocky) so they never depend on
+# their own Blocky, and the server's name exists only in the internal zone, so
+# without the pin registration can't resolve it. Default: envoy-internal's
+# LoadBalancer address from inventory/sites.yaml (as roles/github-runner reads
+# it). Empty: no pin.
+stork_agent_server_address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['envoy-internal'].address }}"
 # A failed registration (server not up yet) only warns: the agent runs as an
 # exporter only and the next apply tries again. true makes it fail the play.
 stork_agent_registration_required: false

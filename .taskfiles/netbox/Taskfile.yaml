@@ -22,6 +22,10 @@ vars:
   # ROUTEROS_HOSTS from the caller's environment. The nightly CronJob
   # (network/netbox-discovery) reads the same three from k8s-at-home/min.
   NETBOX_DISCOVERY_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_DISCOVERY_TOKEN,ROUTEROS_NETBOX_RO,ROUTEROS_TLS_FINGERPRINT --
+  # Network collector (#2650): its token, the RouterOS password, the per-device
+  # TLS pins and the SwOS SNMP community, all in tf-at-home/prd (laptop only).
+  # One comma-separated list: a repeated --only-secrets keeps only the last (#2695).
+  NETBOX_NETWORK_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_NETWORK_TOKEN,ROUTEROS_NETBOX_RO,ROUTEROS_TLS_FINGERPRINTS,SWOS_SNMP_COMMUNITY --
   NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
   NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
   # What the netbox:* tasks run from ansible/netbox/ (which has no ansible.cfg)
@@ -171,3 +175,15 @@ tasks:
       - sh: doppler secrets get ROUTEROS_TLS_FINGERPRINT -p tf-at-home -c prd --plain >/dev/null 2>&1
         msg: "ROUTEROS_TLS_FINGERPRINT must exist in Doppler tf-at-home/prd (the router certificate's SHA-256; --only-secrets fails without it)"
     cmd: "{{.NETBOX_DISCOVERY_DOPPLER_RUN}} python3 -I discovery.py {{.CLI_ARGS}}"
+
+  network-check:
+    desc: "Plan the network collector (MikroTik SwOS over SNMP, RouterOS over REST): counts and names only, writes nothing"
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_NETWORK_DOPPLER_RUN}} python3 -I network_collector.py --check {{.CLI_ARGS}}"
+
+  network:
+    desc: "Record the switches' and routers' facts, ports, cables (tag discovered-cable) and the hosts seen on each edge port (seen_interfaces) in NetBox"
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_NETWORK_DOPPLER_RUN}} python3 -I network_collector.py {{.CLI_ARGS}}"

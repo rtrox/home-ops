@@ -167,6 +167,10 @@ k8s-at-home:
     what: "Read-only NetBox API token (a plain string) the nightly export uses to list the inventory objects for its break-glass bundle"
     written_by: "netbox (netbox_token for the netbox-export user, view-only on the 15 object types the export reads)"
     read_by: "network/netbox-export"
+  NETBOX_DISCOVERY_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-discovery-cluster user, for the nightly discovery CronJob: view on the dcim, ipam and virtualization models and tags; add on draft (role `discovered`) devices, interfaces, IP addresses and MAC addresses; change on draft interfaces and on devices that are drafts (role `discovered`, status `planned`) only; no delete, nothing on VMs. Not the same token as in tf-at-home/prd (that one can change any device)"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-discovery-cluster"])'
+    read_by: "network/netbox-discovery"
   PAPERLESS_ADMIN_PASSWORD:
     what: "Paperless admin password"
     written_by: "by hand"
@@ -199,6 +203,10 @@ k8s-at-home:
     what: "Radarr API key"
     written_by: "by hand"
     read_by: "downloads/radarr"
+  RECYCLARR:
+    what: 'Recyclarr server API key, used by the recyclarr CLI in its pod. A JSON object: {"api_key": "<32+ characters>"}'
+    written_by: "by hand (the api_key value is any random string of 32+ characters, e.g. from openssl rand -hex 32; the value in Doppler is the JSON object, not the bare string)"
+    read_by: "downloads/recyclarr"
   RESTIC_PASSWORD:
     what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
     written_by: "by hand"
@@ -368,6 +376,18 @@ tf-at-home:
     what: "SHA-256 fingerprint of the apartment router's self-signed certificate; NetBox discovery pins it for the RouterOS REST API. The same value as in k8s-at-home/min"
     written_by: "the owner, by hand (read from the router)"
     read_by: "ansible/netbox/discovery.py (`task netbox:discover`, `task netbox:discover-check`), network/netbox-discovery"
+  NETBOX_NETWORK_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-network user: view on the dcim, ipam, virtualization and extras models; change on devices that carry the tag `network-collector` and a role `unmanaged` or `discovered` only; add on platforms, manufacturers and device types; add and change on interfaces of those same devices only; add, change and delete on cables tagged `discovered-cable` only. In tf-at-home/prd, laptop only"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-network"])'
+    read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
+  ROUTEROS_TLS_FINGERPRINTS:
+    what: "SHA-256 pins of the RouterOS devices' self-signed certificates, `host=sha256,host=sha256` (one per device; the pin is public information, not a secret). In tf-at-home/prd, laptop only"
+    written_by: "the owner, by hand"
+    read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
+  SWOS_SNMP_COMMUNITY:
+    what: "Read-only SNMP v2c community of the three SwOS switches (changed from the default on 2026-12-10). In tf-at-home/prd, laptop only"
+    written_by: "the owner, by hand (the switches and Doppler)"
+    read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
   NETBOX_READ_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'

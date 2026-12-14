@@ -1,6 +1,6 @@
 stack {
   name        = "netbox"
-  description = "NetBox's own configuration: the tags and custom fields the tooling relies on, and one least-privilege user, group, permission and API token per writer (netbox-export, ansible-facts, netbox-discovery, ci-read, kea, ansible-inventory), with each token written to Doppler"
+  description = "NetBox's own configuration: the tags and custom fields the tooling relies on, and one least-privilege user, group, permission and API token per writer (netbox-export, ansible-facts, netbox-discovery, netbox-discovery-cluster, ci-read, kea, ansible-inventory), with each token written to Doppler"
   id          = "bbecac0f-c3c1-440e-bfad-a7472c29b832"
 
   # Applied from the owner's laptop only: it needs the owner's NetBox admin

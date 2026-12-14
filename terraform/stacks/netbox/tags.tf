@@ -14,6 +14,10 @@ locals {
     "dhcp"                 = { description = "A DHCP pool", color = "ff9800" }
     "dhcp-reservation"     = { description = "On an IP address: Kea gives this address a DHCP reservation (core static hosts never carry it)", color = "ffc107" }
     "discovered"           = { description = "A draft made by task netbox:discover: check it, set name, role and type, then remove this tag and set the status active", color = "00bcd4" }
+    "network-collector"    = { description = "Selects the devices task netbox:network reads (with swos or routeros); its token changes only devices with this tag", color = "3f51b5" }
+    "swos"                 = { description = "Read by the network collector over SNMP (with network-collector)", color = "3f51b5" }
+    "routeros"             = { description = "Read by the network collector over the RouterOS REST API (with network-collector)", color = "3f51b5" }
+    "discovered-cable"     = { description = "A cable the network collector made: it may update or remove it; cables without this tag are the owner's", color = "00bcd4" }
     "discovery-ignore"     = { description = "Junk seen on the network: discovery never recreates it or touches it (never deleted)", color = "607d8b" }
   }
 }

@@ -25,7 +25,7 @@ This repository implements a GitOps-managed Kubernetes infrastructure using Flux
 11. **Prefer Helm charts** over raw manifests for easier management
 12. **Keep CLAUDE.md updated** with each significant change to patterns or architecture
 13. **No device fingerprints in git**: no MAC addresses, Wi-Fi SSIDs, AP BSSIDs, or the sites' own WAN and tunnel endpoint addresses (public service IPs such as the ZTNet droplet's are fine) anywhere in the repo (code, docs, comments, commit messages). MAC addresses live in NetBox (#2573).
-14. **Core infrastructure never depends on DHCP**: ns3/ns4, mini's nodes, pve, the NAS and the VMs must have static addresses. ns3/ns4 get theirs from the Ansible `static-network` role (from the inventory) and become static at their next reboot after the apply; mini's nodes are still on DHCP and move in a separate Talos PR.
+14. **Core infrastructure never depends on DHCP**: ns3/ns4, mini's nodes, pve, the NAS and the VMs must have static addresses. ns3/ns4 get theirs from the Ansible `static-network` role (from the inventory) and become static at their next reboot after the apply; mini's nodes have static-address patches merged (#2591; rollout in `clusters/mini/talos/STATIC-ADDRESSES.md`).
 
 ## Infrastructure Migration (in progress)
 
@@ -43,10 +43,11 @@ Terraform has moved from the private `terraform-record` repo (now archived) into
 - **CI and stack tags:** `terraform-plan` (PRs), `terraform-apply` (merge to main) and `terraform-drift` (nightly, 03:30 Pacific) share `.github/scripts/tf-ci.sh`. Stack tags in `stack.tm.hcl`: `laptop-only` (CI never plans, applies or drift-checks it; its own state passphrase), `ci-skip` (CI skips it the same way but it keeps the shared passphrase: for a stack CI cannot plan yet), `ci-apply` (opt-in to apply-on-merge), `ci-apply-gated` (with `ci-apply`: ANY change waits for owner approval in `tofu-apply-gated`, e.g. `proxmox`; checked at the pushed commit and the previous one, so removing the tag can't skip the approval; a stack that reads the `hosts-at-home` (Proxmox) credential is gated the same way, tag or not; the apply job refuses to run such a stack ungated, and gated stacks are applied after ungated ones). Otherwise gating is dynamic, not a tag: a `ci-apply` stack applies straight after merge in the `tofu-apply` Environment (no reviewers), unless its post-merge plan has any destroy, replace or forget, or a create of a type in `TF_GATE_ON_CREATE` (`tf-ci.sh`; read from `tofu show -json` of the saved plan, failing closed), in which case that stack's apply job waits for owner approval in `tofu-apply-gated`; the apply job re-checks its own re-plan. Apply jobs read Doppler `tf-at-home/ci-apply` with the Environment secret `CI_DOPPLER_TF_APPLY`; the key names are in the `terraform-apply.yaml` header. A stack with `ci-plan-exclude.txt` (proxmox) is planned in full post-merge by a separate plan job bound to the `tofu-apply` Environment (ci-apply credentials, plan only); the read-only plan job and nightly drift keep the excludes. The apply job refuses any plan that changes the runner's own VM (`proxmox_virtual_environment_vm.vm["runner"]`): apply that from the laptop. Nothing uploads or prints a plan.
 - **Only `foundation` creates B2 keys** (owner's rule, Dec 2026: CI apply credentials never create credentials). A B2 key with `writeKeys` can mint keys with any capability it lacks (`deleteFiles`, `bypassGovernance`), so it's master-equivalent. `foundation/b2_keys.tf` makes every consumer key (bucket-limited, no `deleteFiles`) and writes its Doppler secret; the buckets stay in their stacks and the keys look them up by name. A ci-apply stack that hands a key on (truenas: Cloud Sync, the Kopia off-site job) reads it through `secret_vars`. CI's B2 apply key (`ci-apply`) manages bucket settings only; it's account-wide, so it could still add lifecycle rules to unlocked buckets (truenas README, "In CI").
 - **TSIG keys of the internal zone** (phase 5): `foundation/tsig_keys.tf` mints five HMAC-SHA256 keys (`external-dns`, `transfer`, `tf-apply`, `tf-plan`, `kea-ddns`) and writes each to the Doppler config its consumer reads: `KNOT_TSIG` (all five, for the Knot primary VM's Ansible role), `KNOT_TRANSFER_TSIG` and `KEA_DDNS_TSIG` (for the `kea` role on ns3/ns4) in `ansible/prd`, `EXTERNAL_DNS_TSIG` and `KNOT_TRANSFER_TSIG` in `k8s-at-home/min-ci`, `DNS_UPDATE_KEY{NAME,ALGORITHM,SECRET}` in `tf-at-home` prd and ci-apply (tf-apply) and ci (tf-plan), the names the hashicorp/dns provider reads. Rotation is a `-replace` from the laptop (foundation `MIGRATION.md`).
-- **Internal zone writers:** besides `dns` (hosts, apex, mail), `truenas` (the `*.nas` service names) and `clusters/mini` (`mini.rtrox.io`) write their own names into Knot with the `dns` provider (`internal_records.tf`). A Knot outage blocks CI plans of all three, and untargeted laptop commands need their `-exclude=` flags (stack READMEs). Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`, issue #2556) may write only names strictly below `apt.rtrox.io` and, in the apartment's reverse zones, only PTRs in the DHCP pools' /24s (Knot ACL `update-owner`/`update-type`: Knot confines Kea); static PTRs are the `dns` stack's (a follow-up). The other writers are kept out of `apt.rtrox.io` by a deny ACL (`apt-not-static`, keys `external-dns` and `tf-apply`, first on `rtrox.io`) plus external-dns's `--exclude-domains=apt.rtrox.io`; the deny only matches an update whose records are all under `apt.rtrox.io`, so a mixed update would pass Knot. `task inventory:check` fails on any static or reserved address in a /24 a DHCP pool touches (Kea would own its PTR). Who writes what: [docs/INTERNAL_DNS.md](docs/INTERNAL_DNS.md#who-writes-what).
-- **Generated host passwords:** the `dns` stack generates the Valkey and keepalived passwords (`random_password`) and writes them to Doppler `ansible/prd` (`VALKEY_HOUSE_PASSWORD`, `VALKEY_APARTMENT_PASSWORD`, `KEEPALIVED_HOUSE_PASSWORD`, and for ns3/ns4 `VALKEY_APARTMENT_PIS_PASSWORD`, `KEEPALIVED_APARTMENT_PASSWORD`; foundation makes the project and tokens), read by `task ansible:*` (nested `doppler run` of `ansible/prd` and `hosts-at-home/prd`, distinct key names). The apartment Valkey password is also `BLOCKY_APARTMENT` in `k8s-at-home/min-ci`, which dns-a2's Blocky reads through `doppler-ci`. Rotate from the laptop: `task tf:plan STACK=dns` with the five `-exclude=` flags of the stack README's laptop recipe (Knot refuses the laptop's signed reads), plus `-replace=random_password.<name>` and `-out=<absolute scratchpad path>`, then `task tf:apply STACK=dns -- <that path>` and delete the file; then re-run Ansible.
+- **Internal zone writers:** besides `dns` (hosts, apex, mail), `truenas` (the `*.nas` service names) and `clusters/mini` (`mini.rtrox.io`) write their own names into Knot with the `dns` provider (`internal_records.tf`). A Knot outage blocks CI plans of all three, and untargeted laptop commands need their `-exclude=` flags (stack READMEs). Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`, issue #2556) may write only names strictly below `apt.rtrox.io` and, in the apartment's reverse zones, only PTRs in the DHCP pools' /24s (Knot ACL `update-owner`/`update-type`: Knot confines Kea); static hosts' PTRs are the `dns` stack's (`internal_reverse.tf`), and its `tf-apply` key may update only PTRs at exactly those names (ACL `tf-apply-reverse`, list derived from `inventory/hosts.yaml` by the knot role's filter, #2615). The other writers are kept out of `apt.rtrox.io` by a deny ACL (`apt-not-static`, keys `external-dns` and `tf-apply`, first on `rtrox.io`) plus external-dns's `--exclude-domains=apt.rtrox.io`; the deny only matches an update whose records are all under `apt.rtrox.io`, so a mixed update would pass Knot. `task inventory:check` fails on any static or reserved address in a /24 a DHCP pool touches (Kea would own its PTR). Who writes what: [docs/INTERNAL_DNS.md](docs/INTERNAL_DNS.md#who-writes-what).
+- **Generated host passwords:** the `dns` stack generates the Valkey and keepalived passwords (`random_password`) and writes them to Doppler `ansible/prd` (`VALKEY_HOUSE_PASSWORD`, `VALKEY_APARTMENT_PASSWORD`, `KEEPALIVED_HOUSE_PASSWORD`, and for ns3/ns4 `VALKEY_APARTMENT_PIS_PASSWORD`, `KEEPALIVED_APARTMENT_PASSWORD`; foundation makes the project and tokens), read by `task ansible:*` (nested `doppler run` of `ansible/prd` and `hosts-at-home/prd`, distinct key names). The apartment Valkey password is also `BLOCKY_APARTMENT` in `k8s-at-home/min-ci`, which dns-a2's Blocky reads through `doppler-ci`. Rotate from the laptop: `task tf:plan STACK=dns` with the six `-exclude=` flags of the stack README's laptop recipe (Knot refuses the laptop's signed reads), plus `-replace=random_password.<name>` and `-out=<absolute scratchpad path>`, then `task tf:apply STACK=dns -- <that path>` and delete the file; then re-run Ansible.
 - **Internal DNS zone records:** the `dns` stack also writes the static records of the internal `rtrox.io` zone (inventory hosts, the apex A at envoy-external, a mirror of the public mail/verification records) into the hidden Knot primary with the hashicorp/dns provider (RFC 2136, TSIG). Its key comes from `DNS_UPDATE_KEY*` (`provider_env`: `tf-apply` in prd/ci-apply, `tf-plan` in ci), the server from the inventory. Knot's ACLs allow only the runner, so a laptop plan of `dns` fails on those records (exclude them, see the stack README); the job firewall allows 53/udp+tcp to the primary (Ansible `github-runner` role). Terraform's names and external-dns's stay disjoint (README); the private host records (hosts, `*.nas`, `mini`) have no Cloudflare record.
-- **`netbox` (laptop-only):** NetBox's own configuration (`terraform/stacks/netbox`, e-breuninger/netbox provider): the tags and the fact play's custom fields, and one least-privilege user, group, permissions and token per writer (`netbox-export`, `ansible-facts`, `ci-read`) with each token written to Doppler (`NETBOX_EXPORT_TOKEN` in `k8s-at-home/min`, `NETBOX_FACTS_TOKEN` in `tf-at-home/prd` (laptop only: it can steer the NetBox inventory), `NETBOX_READ_TOKEN` in `tf-at-home/ci`). It runs as the owner's admin token (`NETBOX_WRITE_TOKEN`, made by hand); see its README.
+- **`netbox` (laptop-only):** NetBox's own configuration (`terraform/stacks/netbox`, e-breuninger/netbox provider): the tags (including `discovered` and `discovery-ignore`), the fact play's custom fields, the `discovered_last_seen` field and the `discovered` device role, and one least-privilege user, group, permissions and token per writer. Each token goes to Doppler: `netbox-export` (`NETBOX_EXPORT_TOKEN` in `k8s-at-home/min`), `ansible-facts` (`NETBOX_FACTS_TOKEN` in `tf-at-home/prd`, laptop only: it can steer the NetBox inventory), `ci-read` (`NETBOX_READ_TOKEN` in `tf-at-home/ci`), `kea` (`NETBOX_KEA_TOKEN` in `ansible/prd`), `ansible-inventory` (`NETBOX_INVENTORY_TOKEN` in `ansible/prd`), `netbox-discovery` (`NETBOX_DISCOVERY_TOKEN` in `tf-at-home/prd`, laptop only) and `netbox-discovery-cluster` (`NETBOX_DISCOVERY_TOKEN` in `k8s-at-home/min`, drafts only). It runs as the owner's admin token (`NETBOX_WRITE_TOKEN`, made by hand); see its README.
+- **NetBox discovery (draft devices):** `task netbox:discover-check` plans and `task netbox:discover` writes, both from the laptop, reading the routers' leases and ARP table. Unknown devices become drafts: role `discovered`, status `planned`, tag `discovered`. To promote one, edit it in place (name, role, type, status `active`, remove the tag, set the primary IP). Add `discovery-ignore` to junk; discovery never deletes it. The inventory excludes role `discovered`, and the preflight fails on a draft or a duplicate host. See [docs/NETBOX.md](docs/NETBOX.md#discovery-draft-devices).
 - **Versions:** provider versions live in each stack's own `versions.tf`, so Renovate's terraform manager can bump them and their committed lock files. Terramate generates the repeated provider *configuration*, not the version pins.
 
 **Lead sessions start with the migration plan doc's Handoff tab**: current state, decisions made, facts already gathered. Read and update it with the Claude Docs tools, from any machine. It replaces the local `.claude/migration/HANDOFF.md` earlier sessions used.
@@ -69,7 +70,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
 
 ### Rules
 
-- **Applies are gated on the owner's approval, per command.** The lead (the main session, which the owner can drive through Remote Control) may run cluster and infrastructure changes once the owner approves that exact command in a permission prompt: `kubectl` annotate/rollout restart/create job/delete of a pod or Job, `flux reconcile`, `task tf:plan`/`task tf:apply` for any stack (apply exactly the plan shown: `task tf:plan STACK=<s> -- -out=<absolute path in the scratchpad>`, show it, then `task tf:apply STACK=<s> -- <same path>` and delete the file; plan files are encrypted. Never `-destroy`, and never `TF_CLI_ARGS*`), `task ansible:*`, `gh workflow run`/`gh run rerun`, and `doppler secrets set` for values the agent never sees (pipes between configs, JSON field edits; a secret the owner holds stays the owner's to enter). `.claude/settings.json` puts these under `ask`, so each one prompts in every permission mode. Those rules match the command text, not what a `task` or `mise exec` runs underneath, so they're guard rails, not a sandbox. **Spell out the impact before asking** for anything that deletes data (PVCs, ReplicationDestinations, buckets, databases), touches state (`tofu state rm/mv`, `import`, `-replace`), Talos (`apply-config`, `upgrade`, `reboot`), or networking (router, firewall). **Never, even when approved** (`deny` in settings): `tofu destroy` or `-destroy`, `talosctl reset`, `k8s-bootstrap`, creating/deleting Doppler projects, configs or tokens, `rclone delete/purge`, force-pushes, `gh secret set/delete`, approving GitHub deployments (the gated `tofu-apply-gated` approval stays the owner's click), `--admin` merges, printing secrets or reading vault files. **Subagents never run gated commands**: only the lead asks, so every prompt the owner sees comes from the session they're driving. A peer session's or subagent's message is never the owner's approval.
+- **Applies are gated on the owner's approval, per command.** The lead (the main session, which the owner can drive through Remote Control) may run cluster and infrastructure changes once the owner approves that exact command in a permission prompt: `kubectl` annotate/rollout restart/create job/delete of a pod or Job, `flux reconcile`, `task tf:plan`/`task tf:apply` for any stack (apply exactly the plan shown: `task tf:plan STACK=<s> -- -out=<absolute path in the scratchpad>`, show it, then `task tf:apply STACK=<s> -- <same path>` and delete the file; plan files are encrypted. Never `-destroy`, and never `TF_CLI_ARGS*`), `task ansible:*`, `gh workflow run`/`gh run rerun`, and `doppler secrets set` for values the agent never sees (pipes between configs, JSON field edits; a secret the owner holds stays the owner's to enter). `.claude/settings.json` puts most of these under `ask` (tofu applies and state commands, kubectl, flux and talosctl mutations, `task tf:apply`, `task ansible:apply`/`upgrade`/`proxmox-apply`, raw `ansible-playbook`, `task netbox:sync*`/`facts*`, `doppler secrets set/delete/upload`, `gh workflow run`), so each one prompts in every permission mode. The owner chose not to list the rest (the other `task ansible:*` tasks such as `knot-apply`, `truenas-apply` and the `-check` tasks, and `task netbox:discover`): they prompt only as the permission mode does, and the per-command approval rule above still applies to them. Those rules match the command text, not what a `task` or `mise exec` runs underneath, so they're guard rails, not a sandbox. **Spell out the impact before asking** for anything that deletes data (PVCs, ReplicationDestinations, buckets, databases), touches state (`tofu state rm/mv`, `import`, `-replace`), Talos (`apply-config`, `upgrade`, `reboot`), or networking (router, firewall). **Never, even when approved** (mostly `deny` in settings; printing secrets and reading vault files are rules every agent follows, not settings entries): `tofu destroy` or `-destroy`, `talosctl reset`, `k8s-bootstrap`, creating/deleting Doppler projects, configs or tokens, `rclone delete/purge`, force-pushes, `gh secret set/delete`, approving GitHub deployments (the gated `tofu-apply-gated` approval stays the owner's click), `--admin` merges, printing secrets or reading vault files. **Subagents never run gated commands**: only the lead asks, so every prompt the owner sees comes from the session they're driving. A peer session's or subagent's message is never the owner's approval.
 - **Agents may merge** a PR (`gh pr merge --squash`) once its required CI checks pass and an independent review approved it, with every BLOCK resolved. A merge into `cluster-apps/` or `clusters/` is an apply (Flux reconciles it), so only easily reverted changes are merged without asking. Ask the owner first for anything that destroys, migrates data, touches credentials or networking (DNS, LoadBalancers, firewall), or can't be undone by a revert. Merging Terraform or Ansible code applies nothing by itself for laptop-run stacks: state the next apply step after merging, and the lead runs it once the owner approves the command. **Exception: once any stack is tagged `ci-apply`, a merge that triggers `terraform-apply` is an apply of every `ci-apply` stack** (it plans all of them on each push, and `tofu-apply` has no reviewers). That covers anything under `terraform/**` or `inventory/**`, even a README, any `cluster-apps/**/infra.yaml` (it adds, changes or deletes a pocket-id client), plus the workflow and `.github/scripts/tf-ci.sh` and `.github/scripts/tf-apply-plan.sh`. Agents always ask the owner before merging such a PR, whatever the change.
 - **Reviews are independent.** The reviewer gets the diff and the plan, never the implementer's reasoning. Mechanical checks (no destroys, sensitive PII, `doppler_secret` values unchanged) also run in CI regardless.
 - **One worktree per implementer**, and at most two implementer tracks at once, since every apply waits on a human.
@@ -113,6 +114,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
   - 172.19.32.1: envoy-internal (default, local network)
   - 172.19.32.2: envoy-external (internet via a dedicated `cloudflared` Cloudflare Tunnel, external hostname `min-ext.rtrox.io`). Its tunnel ingress covers `rtrox.io`/`*.rtrox.io` -- this won't collide with another cluster's tunnel, since each hostname's DNS record (managed per-HTTPRoute by external-dns) only points at whichever cluster's tunnel is actually serving it.
   - 172.19.32.3-.6: assigned automatically (lowest free address) to LoadBalancer Services that don't request one: scrypted-nvr, qbittorrent-gluetun, owncast-rtmp, minecraft-vanilla. Not pinned, so they can change if a Service is recreated
+  - 172.19.32.53: blocky, dns-a2's Blocky for the apartment's DNS (TCP+UDP 53 and TCP 80)
   - 172.19.32.200: loki-lan, Loki's push endpoint for Alloy on the Ansible DNS hosts (source-restricted to ns1, ns2, ns3, ns4 and dns-a1)
   - 172.19.32.201: graphite-exporter, Graphite (2003) from the NAS's reporting exporter
   - 172.19.32.203: knot-secondary, the in-cluster Knot secondary of the internal `rtrox.io` zone (UDP+TCP 53; `loadBalancerSourceRanges` limit it to the primary 172.21.99.5, dns-a1 172.21.99.1, mini's nodes and pods; CoreDNS and dns-a2's Blocky forward `rtrox.io` here)
@@ -122,14 +124,14 @@ These model and effort levels are deliberate; the lead may set them explicitly w
 
 - `ceph-block` - Default for persistent data (Rook-Ceph, 3x replication, all 3 nodes' 4TB storage NVMes via `useAllDevices: true`)
 - `openebs-hostpath` - Local cache/temp storage (Volsync operations)
-- NFS mounts: `nas.rtrox.io:/mnt/rusty/media/*`
+- NFS mounts: `nas.rtrox.io:/mnt/rusty/{media,documents}/*`
 - `cephClusterSpec.security.cephx` is pinned to the `aes` key type (not the v1.20 default `aes256k`), since Talos v1.14.5 still ships kernel 6.18, below the 7.0+ aes256k requires
 - Rook-Ceph chart/image versions are never auto-merged by Renovate (see `.github/renovate/autoMerge.json5`) -- check the Rook/Ceph support matrix before merging one, same rule for every cluster
 
 **Key Capabilities:**
 
-- GPU support: every node has the AMD `amdgpu` iGPU (`siderolabs/amdgpu` + `siderolabs/amd-ucode`, applied in the cluster-wide `schematic.yaml`, referenced by `schematicId` in `clusters/mini/talos/topf.yaml`). **node03 additionally has an NVIDIA RTX 3050** (`siderolabs/nonfree-kmod-nvidia-production` + `siderolabs/nvidia-container-toolkit-production` + `nvidia`/`nvidia_uvm`/`nvidia_drm`/`nvidia_modeset` kernel modules), applied as a **node-level override** on node03 only: `schematicId: "@schematic-node03.yaml"` on its entry in `clusters/mini/talos/topf.yaml`, plus the kernel modules in `node/node03.mini.rtrox.io/`. A node-level schematic *replaces* (does not merge with) the cluster one, so `schematic-node03.yaml` repeats the full AMD extension list alongside the NVIDIA additions. **If more GPUs are added to other mini nodes, give that node its own `schematicId` and `node/<host>/` patch** — it won't inherit from node03 or from the cluster schematic automatically. `nvidia-device-plugin` (`cluster-apps/mini/system/nvidia-device-plugin`) self-targets node03 via the NFD label `feature.node.kubernetes.io/pci-0300_10de.present: "true"`, so no manual node pinning is needed there.
-- Talos machine config is managed with [topf](https://github.com/postfinance/topf) (talhelper was archived upstream on 2026-08-26, so it can't support Talos 1.14): `clusters/mini/talos/topf.yaml` (nodes, versions, schematics, secureboot) plus strategic-merge patches in `all/`, `control-plane/`, `node/<host>/` and secrets in `secrets.sops.yaml`. `task talos:generate-clusterconfig` renders, `task talos:apply-clusterconfig DRY_RUN=true` previews (must say "no changes to apply" on every node). tuppr stays the only thing that upgrades Talos. No JSON patches (topf rejects them); use `$patch: delete`. Talos 1.14 config uses the new documents (`KubeNodeConfig`, `ResolverConfig`, `KubeletConfig`, `KubeAPIServerConfig`, ...), not the legacy `.machine.kubelet`/`.cluster.apiServer` fields; Talos rejects a config that sets both, so run `task talos:validate-clusterconfig` after any change. `topf.yaml`'s `talosVersion` must match what the nodes run when you `apply`: bump it with the tuppr upgrade, and apply only once the nodes have finished upgrading. **etcd encryption is owned by two permanent control-plane patches** (rotation, #2461): `13-etcd-encryption-delete.yaml` deletes the `KubeEtcdEncryptionConfig` Talos generates from the bundle (always one key named `key2`), and `14-etcd-encryption.sops.yaml` supplies the real one (key `key3`). The bundle's `secrets.secretboxencryptionsecret` no longer reaches the rendered config, so rotating that key means editing 14 (add, reorder, re-encrypt Secrets, remove), not the bundle. Never delete 13 or 14: without both, the generated `key2` config decrypts no Secret.
+- GPU support: every node has the AMD `amdgpu` iGPU (`siderolabs/amdgpu` + `siderolabs/amd-ucode`, applied in the cluster-wide `schematic.yaml`, referenced by `schematicId` in `clusters/mini/talos/topf.yaml`). **node03 additionally has an NVIDIA RTX 3050** (`siderolabs/nonfree-kmod-nvidia-production` + `siderolabs/nvidia-container-toolkit-production` + `nvidia`/`nvidia_uvm`/`nvidia_drm`/`nvidia_modeset` kernel modules), applied as a **node-level override** on node03 only: `schematicId: "@schematic-node03.yaml"` on its entry in `clusters/mini/talos/topf.yaml`, plus the kernel modules in `node/node03.mini.rtrox.io/`. A node-level schematic *replaces* (does not merge with) the cluster one, so `schematic-node03.yaml` repeats the full cluster extension list (amd-ucode, amdgpu, iscsi-tools) alongside the NVIDIA additions. **If more GPUs are added to other mini nodes, give that node its own `schematicId` and `node/<host>/` patch** — it won't inherit from node03 or from the cluster schematic automatically. `nvidia-device-plugin` (`cluster-apps/mini/system/nvidia-device-plugin`) self-targets node03 via the NFD label `feature.node.kubernetes.io/pci-0300_10de.present: "true"`, so no manual node pinning is needed there.
+- Talos machine config is managed with [topf](https://github.com/postfinance/topf) (talhelper was archived upstream on 2026-08-26, so it can't support Talos 1.14): `clusters/mini/talos/topf.yaml` (nodes, versions, schematics, secureboot) plus strategic-merge patches in `all/`, `control-plane/`, `node/<host>/` and secrets in `secrets.sops.yaml`. `task talos:generate-clusterconfig` renders, `task talos:apply-clusterconfig DRY_RUN=true` previews (must say "no changes to apply" on every node). tuppr stays the only thing that upgrades Talos. No JSON patches (topf rejects them); use `$patch: delete`. Talos 1.14 config uses the new documents (`KubeNodeConfig`, `ResolverConfig`, `KubeletConfig`, `KubeAPIServerConfig`, ...), not the legacy `.machine.kubelet`/`.cluster.apiServer` fields; Talos rejects a config that sets both, so run `task talos:validate-clusterconfig` after any change. The network is in the documents too (#2593): `control-plane/08-network.yaml` aliases eth2 as `lan0` by bus path (`LinkAliasConfig`) and gives it the default route (`LinkConfig`), each `node/<host>/NN-static-address.yaml` adds that node's address to the same `LinkConfig`, and no `machine.network.interfaces` remain. Changing an address, its `routePriority` or the alias flaps the node's IPv4 routes, Cilium's included: follow `clusters/mini/talos/STATIC-ADDRESSES.md`. `topf.yaml`'s `talosVersion` must match what the nodes run when you `apply`: bump it with the tuppr upgrade, and apply only once the nodes have finished upgrading. **etcd encryption is owned by two permanent control-plane patches** (rotation, #2461): `13-etcd-encryption-delete.yaml` deletes the `KubeEtcdEncryptionConfig` Talos generates from the bundle (always one key named `key2`), and `14-etcd-encryption.sops.yaml` supplies the real one (key `key3`). The bundle's `secrets.secretboxencryptionsecret` no longer reaches the rendered config, so rotating that key means editing 14 (add, reorder, re-encrypt Secrets, remove), not the bundle. Never delete 13 or 14: without both, the generated `key2` config decrypts no Secret. **etcd's advertised and listen subnets and the kubelet's node IP are pinned to `172.21.31.0/24`** (`control-plane/17-etcd-subnets.yaml`, `01-node.yaml`; `clusters/mini/talos/ETCD-SUBNETS.md`): Talos 1.14.5 has only the legacy `cluster.etcd` field for etcd, and without the pin a network change could make etcd advertise an IPv6 router-advertisement address.
 - Install disk: boot disk selected via the `UnattendedInstallConfig` CEL selector `disk.size < 3u * TB` (`clusters/mini/talos/all/02-install.yaml`) (picks the 2TB NVMe over the 4TB storage NVMe, which is reserved for Rook-Ceph)
 - Cilium CNI with Gateway API
 - External-DNS (Cloudflare)
@@ -174,7 +176,7 @@ cluster-apps/mini/
 /home/rtrox/home-ops/
 ├── .archive/                   # Archived config, not deployed, ignored by Renovate
 │   └── bitty/                 # Decommissioned Bitty cluster (clusters/ + cluster-apps/)
-├── ansible/                    # Non-k8s machines (Raspberry Pis), see ansible/README.md
+├── ansible/                    # Non-k8s machines (Raspberry Pis, Proxmox and its VMs, the NAS), see ansible/README.md
 │   └── roles/
 ├── cluster-apps/               # Main FluxCD source (ACTIVE)
 │   ├── base/                   # Shared across clusters
@@ -189,6 +191,7 @@ cluster-apps/mini/
 │   │   ├── system/            # "system" namespace (privileged)
 │   │   └── observability/     # "observability" namespace
 │   └── components/            # Reusable Kustomize components
+│       ├── blocky/            # Shared Blocky config (network/blocky)
 │       ├── flux/alerts/       # Flux error notifications
 │       ├── namespace/         # Basic namespace template
 │       ├── privileged-namespace/  # Privileged workload namespace
@@ -203,10 +206,12 @@ cluster-apps/mini/
 │       │   └── cluster/
 │       └── talos/             # Talos configuration
 │           └── clusterconfig/
+├── terraform/                  # OpenTofu stacks (Terramate), see Infrastructure Migration
+├── inventory/                  # Host and site inventory
+├── docs/                       # Runbooks
 └── .taskfiles/                # Operational automation
-    ├── k8s-bootstrap/
-    ├── sops/
-    └── talos/
+    ├── ansible/, dns/, doppler/, flux/, inventory/, k8s-bootstrap/
+    └── netbox/, sops/, talos/, terraform/, volsync/
 ```
 
 ## Application Structure
@@ -270,7 +275,7 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
 - **Preferred Pattern**: Single Doppler secret key per app with JSON structure
   - Extract entire JSON object using `dataFrom.extract`
   - Use `target.template` to expand individual values
-  - Example: `BOOKLORE` key in Doppler contains `{"mariadb_password": "...", "mariadb_root_password": "..."}`
+  - Example: `GRIMMORY` key in Doppler contains `{"mariadb_password": "...", "mariadb_root_password": "..."}`
 - Every Doppler key has a note (purpose, writer, reader) from `.taskfiles/doppler/notes.yaml`, except `*_POCKETID_CLIENT`: add or remove its entry with the key; the owner pushes them with `task doppler:notes` (`DRY_RUN=true` to preview)
 - SOPS only for bootstrap secrets (considered tech debt)
 - NO postBuild substitution from SOPS secrets
@@ -292,6 +297,12 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
 - `openebs-hostpath`: Local cache/temp storage
 - NFS mounts: Direct to NAS (nas.rtrox.io)
 
+### HelmRelease Pattern
+
+```yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
   name: app-name
 spec:
   interval: 1h
@@ -452,12 +463,15 @@ route:
 ### Component Usage
 
 ```yaml
-# In Flux Kustomization
+# In the namespace kustomization.yaml (paths relative to cluster-apps/mini/<ns>/)
 components:
-  - ../../../components/namespace            # Basic namespace
-  - ../../../components/privileged-namespace # For privileged workloads
-  - ../../../components/volsync              # PVC + backup
-  - ../../../components/flux/alerts          # Error notifications
+  - ../../components/namespace            # Basic namespace
+  - ../../components/privileged-namespace # For privileged workloads (instead of namespace)
+  - ../../components/flux/alerts          # Error notifications
+
+# In an app's ks.yaml (relative to spec.path, e.g. .../<app>/app)
+components:
+  - ../../../../components/volsync        # PVC + backup
 ```
 
 ### CloudNativePG & Valkey (`database` namespace)
@@ -506,7 +520,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Dual-backend**: B2 (daily) + Garage (hourly)
 - **Cache storage**: openebs-hostpath (4Gi per app)
 - **Source storage**: ceph-block with snapshots
-- **Restoration**: Manual trigger via `restore-once` annotation
+- **Restoration**: Manual trigger via `spec.trigger.manual: restore-once` on the ReplicationDestination (`${APP}-dst`)
 - **Status**: Active, preferred backup mechanism for all stateful workloads
 
 ### Doppler export
@@ -583,7 +597,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Storage**: 55Gi ceph-block
 - **Scrape interval**: 1m
 - **Thanos**: S3 backend (Garage on the NAS) with compression
-- **Resources**: 100m CPU request, 2Gi memory limit
+- **Resources**: 100m CPU request, 2000M memory limit
 
 ### Components
 
@@ -591,7 +605,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **Grafana**: Separate deployment
 - **Loki**: Log aggregation
 - **Alloy**: Log collection
-- **Exporters**: blackbox, node, kube-state-metrics, custom (awair, graphite)
+- **Exporters**: blackbox, node, kube-state-metrics, graphite (the awair exporter is disabled until about May 2027)
 
 ### Alerts
 
@@ -599,7 +613,7 @@ See [full guide](docs/REFERENCE_IMPLEMENTATIONS.md) for detailed workflow and co
 - **PrometheusRule**: Custom rules for Volsync, CNPG, Flux
 - **NAS disks and pools**: the `nas-exporters` app on the main NAS (`terraform/stacks/truenas/nas_exporters.tf`: smartctl_exporter plus node-exporter, no cron job: pool state is live from ZFS kstats, percent full an estimate from dataset space that leaves out snapshots) is scraped through `metrics.nas.rtrox.io` (ScrapeConfigs `nas-smartctl`, `nas-node`); the `nas-disks` PrometheusRule alerts on failing S.M.A.R.T., failed self-tests, a pool not online or missing (critical) and on sectors, temperature, pool capacity and a down exporter (warning)
 - **Dead-man's switch**: the always-firing `Watchdog` alert routes to healthchecks.io about once a minute (`healthchecks-watchdog` receiver, URL from the `alertmanager-healthchecks` ExternalSecret, Doppler `HEALTHCHECKS` / `watchdog_ping_url`). The check (5m period, 5m grace) alerts if pings stop. Created by hand; imported into Terraform in migration phase 7
-- **Routing**: every alert goes to Discord (`ALERTMANAGER_DISCORD` webhook). Pushover (the phone) gets only `severity=critical` alerts plus `KubePodCrashLooping` and `LastFailedArchiveTime`, firing at priority 0 and resolved at -1 (silent). Nothing uses priority 1 or 2: the owner doesn't want to be woken, and those bypass Quiet Hours. Watchdog goes only to healthchecks.io. Keep critical for things that need action
+- **Routing**: every alert except Watchdog and InfoInhibitor goes to Discord (`ALERTMANAGER_DISCORD` webhook). Pushover (the phone) gets only `severity=critical` alerts plus `KubePodCrashLooping` and `LastFailedArchiveTime`, firing at priority 0 and resolved at -1 (silent). Nothing uses priority 1 or 2: the owner doesn't want to be woken, and those bypass Quiet Hours. Watchdog goes only to healthchecks.io. Keep critical for things that need action
 
 ## Testing and Validation
 
@@ -798,7 +812,7 @@ Bitty was decommissioned, so there's no live cluster to migrate from. To reuse s
 ## Naming Conventions
 
 - **Applications**: kebab-case (paperless-ngx, kube-prometheus-stack)
-- **Namespaces**: single-word lowercase (default, observability, system)
+- **Namespaces**: lowercase, hyphenated when needed (default, observability, system, rook-ceph)
 - **Variables**: SCREAMING_SNAKE_CASE (APP, VOLSYNC_CAPACITY)
 - **Labels**: Kubernetes standard (app.kubernetes.io/name)
 - **Files**: lowercase with extension (helmrelease.yaml, ks.yaml)
