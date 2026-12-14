@@ -188,6 +188,19 @@ globals {
     netbox = [
       { env = "NETBOX_API_TOKEN", project = "tf-at-home", key = "NETBOX_WRITE_TOKEN" },
     ]
+    # The DigitalOcean provider reads DIGITALOCEAN_TOKEN itself: a read-scope
+    # token in prd, ci and ci-apply until the apply credentials exist (network
+    # stack README).
+    digitalocean = [
+      { env = "DIGITALOCEAN_TOKEN", project = "tf-at-home", key = "DIGITALOCEAN_TOKEN" },
+    ]
+    # RouterOS has no environment variable per router, so ROUTEROS_TF_PLAN (JSON
+    # {"apartment": "<password>", "house": "<password>"}, the read-only
+    # `tf-plan` user on each router) goes in as the sensitive variable
+    # routeros_tf_plan (declared in the generated _providers.tf).
+    routeros = [
+      { env = "TF_VAR_routeros_tf_plan", project = "tf-at-home", key = "ROUTEROS_TF_PLAN" },
+    ]
     # The token is written to hosts-at-home by the Ansible proxmox role.
     proxmox = [
       { env = "PROXMOX_VE_API_TOKEN", project = "hosts-at-home", key = "PVE_TERRAFORM_API_TOKEN" },
@@ -209,6 +222,12 @@ globals {
   netbox_url = "https://netbox.rtrox.io"
 
   proxmox_endpoint = "https://pve.rtrox.io:8006/"
+
+  # The apartment router's REST API (RouterOS 7, HTTPS), at the management
+  # VLAN's router address in the inventory. The house router is left out until
+  # its management address is confirmed (sites.yaml, "TODO confirm" on the
+  # house management VLAN); when it is, add a `house` provider alias below.
+  routeros_apartment_host = tm_yamldecode(tm_file("${terramate.root.path.fs.absolute}/inventory/sites.yaml")).sites.apartment.vlans.management.router
 
   # HTTPS only: TrueNAS revokes an API key sent over plain HTTP.
   truenas_url = "https://nas.rtrox.io"
@@ -369,6 +388,45 @@ generate_hcl "_providers.tf" {
       labels   = ["netbox"]
       attributes = {
         server_url = global.netbox_url
+      }
+    }
+
+    # The digitalocean provider reads DIGITALOCEAN_TOKEN itself.
+    tm_dynamic "provider" {
+      for_each = tm_contains(global.providers, "digitalocean") ? [1] : []
+      labels   = ["digitalocean"]
+      content {}
+    }
+
+    # The routeros provider (terraform-routeros/routeros) takes the credentials
+    # as attributes; ROUTEROS_TF_PLAN is a JSON object of passwords by site.
+    # TLS: the provider can verify against a CA file (`ca_certificate`) or skip
+    # verification (`insecure`); it has no fingerprint pinning. The routers use
+    # self-signed certificates, so the CA file is the router's own certificate
+    # (public), committed as routeros-ca/<site>.pem in the stack, which pins it.
+    # `insecure` stays false.
+    #
+    # Unaliased for now: tflint flags an unused alias, and the skeleton has no
+    # resources. The PR that adds the first import (with the house router)
+    # turns these into `apartment` and `house` aliases.
+    tm_dynamic "variable" {
+      for_each = tm_contains(global.providers, "routeros") ? [1] : []
+      labels   = ["routeros_tf_plan"]
+      attributes = {
+        type      = tm_hcl_expression("string")
+        sensitive = true
+      }
+    }
+
+    tm_dynamic "provider" {
+      for_each = tm_contains(global.providers, "routeros") ? [1] : []
+      labels   = ["routeros"]
+      attributes = {
+        hosturl       = "https://${global.routeros_apartment_host}"
+        username       = "tf-plan"
+        password       = tm_hcl_expression("jsondecode(var.routeros_tf_plan)[\"apartment\"]")
+        ca_certificate = tm_hcl_expression("\"$${path.module}/routeros-ca/apartment.pem\"")
+        insecure       = false
       }
     }
 
