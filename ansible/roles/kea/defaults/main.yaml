@@ -96,6 +96,12 @@ kea_ha_max_ack_delay: 5000
 kea_ha_max_unacked_clients: 0
 
 # --- Leases ---
+# The lease memfile, written out although it is Kea's default location: the
+# Stork agent's lease tracking (roles/stork-agent) needs an absolute path in
+# the config, since Kea 3.0's status API doesn't report it (fixed in 3.1);
+# without it the agent fails every daemon state refresh. Kea 3.0 only accepts
+# a lease file inside its data directory, /var/lib/kea.
+kea_lease_file: /var/lib/kea/kea-leases4.csv
 # memfile in /var/lib/kea (Kea 3.0 refuses any other directory): an append per
 # lease event, compacted by kea-lfc hourly. HA re-syncs from the partner after
 # a restart.
