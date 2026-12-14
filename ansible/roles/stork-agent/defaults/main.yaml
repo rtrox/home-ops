@@ -72,6 +72,20 @@ stork_agent_bind9_exporter_address: 127.0.0.1
 stork_agent_bind9_exporter_port: 9119
 stork_agent_log_level: INFO
 
+# Lease tracking: the agent watches Kea's lease memfile (readable through the
+# _kea group) and keeps lease changes in RAM for the server's Kea leases
+# puller, which shows leases in the Stork UI without a search. Stork 2.6 calls
+# it unfinished and warns it "may fill your RAM"; the agent caps it at
+# max_updates per Kea daemon (100000 by default, about 15 MB; 20000 is about
+# 3 MB, far above what the apartment's VLANs change between two pulls).
+# stork_agent_memory_max is the backstop: systemd kills an agent that goes over
+# it and restarts it (Restart=on-failure); Kea is a separate process and keeps
+# serving. With tracking off, set the server's Kea leases puller interval to 0
+# in Stork's Settings, or it logs an error every pull.
+stork_agent_lease_tracking: true
+stork_agent_lease_tracking_max_updates: 20000
+stork_agent_memory_max: 256M
+
 # --- Registration (agent token) ---
 # Once, when the host has no agent certificate: `stork-agent register` without
 # a server token sends a CSR to the server, which signs it; the machine then
