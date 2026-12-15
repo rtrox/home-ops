@@ -13,3 +13,5 @@ EnvironmentFile={{ ztnet_backup_dir }}/backup.env
 ExecStart={{ ztnet_backup_script }}
 TimeoutStartSec=1h
 Nice=10
+# The temp directory (mktemp) is private to the job, and gone with it.
+PrivateTmp=yes

@@ -7,7 +7,7 @@
 # age-encrypts each to the post-quantum recipients only, writes a manifest (file
 # names, sizes and sha256, no values) and uploads all of it to
 # <bucket>/<prefix>/<YYYY-MM-DD>/ in B2. Plaintext lives only in a root-only
-# temp directory that is removed on exit. Nothing here prints a secret.
+# temp directory (private to the unit's PrivateTmp) that is removed on exit. Nothing here prints a secret.
 set -euo pipefail
 umask 077
 
@@ -68,7 +68,7 @@ command -v rclone >/dev/null 2>&1 || bad TOOLS
 command -v docker >/dev/null 2>&1 || bad TOOLS
 
 date=$(date -u +%Y-%m-%d)
-tmp=$(mktemp -d /var/tmp/ztnet-backup.XXXXXX) || die "cannot create the temp directory"
+tmp=$(mktemp -d /tmp/ztnet-backup.XXXXXX) || die "cannot create the temp directory"
 work="$tmp/plain"
 out="$tmp/enc"
 mkdir "$work" "$out"
@@ -128,7 +128,13 @@ rm -rf -- "$work"
 # no bucket creation. A listing afterwards confirms every file arrived at its
 # size.
 dest="ztnetb2:$B2_BUCKET/$B2_PREFIX/$date"
-rclone copy "$out" "$dest" --s3-no-check-bucket --s3-no-head --retries 3 --stats-one-line -v \
+# --no-check-dest (rclone 1.64+; Debian trixie's 1.60 lacks it, so it is used
+# only if this rclone knows it) skips the listing and HEADs of the destination,
+# so a same-day rerun needs no read.
+extra=()
+rclone_help=$(rclone copy --help 2>/dev/null || true)
+case "$rclone_help" in *--no-check-dest*) extra+=(--no-check-dest) ;; esac
+rclone copy "$out" "$dest" "${extra[@]}" --s3-no-check-bucket --s3-no-head --retries 3 --stats-one-line -v \
   || die "upload to B2 failed"
 rclone lsf --format ps --separator ';' "$dest" >"$tmp/remote.txt" || die "listing the upload failed"
 for f in "$out"/*; do

@@ -22,6 +22,16 @@
     fail_msg: "sudo does not give root for {{ ansible_user }}; not disabling root login"
     quiet: true
 
+# A fresh login, under the sshd configuration secure-ssh just wrote (its
+# handlers were flushed), proves the admin user can still get in before root
+# can't. A new connection is made (not the cached one), and a failure stops the
+# play here.
+- name: Drop the cached SSH connection
+  ansible.builtin.meta: reset_connection
+
+- name: Log in again as the admin user
+  ansible.builtin.ping:
+
 # 02- sorts after secure-ssh's 00-hardening.conf and 01-pq-kex.conf and before
 # cloud-init's 50-*; sshd keeps the first value it reads. Checked with sshd -t
 # before it is written.

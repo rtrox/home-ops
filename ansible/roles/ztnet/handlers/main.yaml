@@ -3,7 +3,7 @@
 # the rest. Never `down`, never `-v`, never --remove-orphans.
 - name: Apply the ztnet compose stack
   ansible.builtin.command:
-    cmd: docker compose up -d --wait --wait-timeout 180
+    cmd: docker compose -f docker-compose.yml up -d --wait --wait-timeout 180
     chdir: "{{ ztnet_dir }}"
   changed_when: true
   when: not (docker_unchecked | default(false))

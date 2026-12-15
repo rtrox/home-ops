@@ -21,8 +21,9 @@
         that: groups['ztnet'] | default([]) | length == 1
         fail_msg: >-
           Group ztnet has {{ groups['ztnet'] | default([]) | length }} hosts,
-          expected 1. In NetBox the droplet needs role ztnet, the tag
-          ansible-managed and status active (docs/NETBOX.md, "Cloud hosts").
+          expected 1. In NetBox the droplet VM needs role ztnet, the tag
+          ansible-managed and status active; the network stack writes it
+          (docs/NETBOX.md, "Cloud hosts").
         quiet: true
 
 # Step 1. The first run is `-e ansible_user=root` (the droplet has only root);

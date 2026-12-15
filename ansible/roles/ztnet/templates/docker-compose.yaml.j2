@@ -17,6 +17,7 @@ services:
     image: {{ ztnet_postgres_image }}
     container_name: {{ ztnet_postgres_container }}
     restart: unless-stopped
+    stop_grace_period: 1m
     logging: *logging
     environment:
       POSTGRES_USER: {{ ztnet_postgres_user }}
@@ -29,7 +30,7 @@ services:
 
   zerotier:
     image: {{ ztnet_zerotier_image }}
-    container_name: zerotier
+    container_name: {{ ztnet_zerotier_container }}
     hostname: zerotier
     restart: unless-stopped
     logging: *logging
@@ -50,7 +51,7 @@ services:
 
   ztnet:
     image: {{ ztnet_app_image }}
-    container_name: ztnet
+    container_name: {{ ztnet_app_container }}
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -72,7 +73,7 @@ services:
 
   caddy:
     image: {{ ztnet_caddy_image }}
-    container_name: ztnet-caddy
+    container_name: {{ ztnet_caddy_container }}
     restart: unless-stopped
     logging: *logging
     depends_on:

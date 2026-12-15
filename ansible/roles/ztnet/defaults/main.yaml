@@ -31,6 +31,9 @@ ztnet_caddy_image: "caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36
 
 # The Postgres container's name and database (the backup docker-execs into it).
 ztnet_postgres_container: postgres
+ztnet_zerotier_container: zerotier
+ztnet_app_container: ztnet
+ztnet_caddy_container: ztnet-caddy
 ztnet_postgres_user: postgres
 ztnet_postgres_db: ztnet
 

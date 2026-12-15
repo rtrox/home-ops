@@ -121,23 +121,30 @@ through `hostvars`.
 `ztnet.rtrox.io` is a DigitalOcean droplet with a public address: it has no home
 site, VLAN or private subnet, so it is **not in `inventory/hosts.yaml`**
 (`task inventory:check` needs a site inside the private supernet and a VLAN, and
-every host there gets internal DNS records, PTRs and Kea guards). Ansible reads it
-from NetBox only: a device (or VM) with the **role `ztnet`** (the slug is the
-group the play targets), the tag `ansible-managed`, status `active`, and its public
-address as the primary IP. Its playbook is `ansible/ztnet.yaml` (like the NAS, not
-in `site.yaml`; `ztnet` is not in `preflight_required_groups`, and the playbook
-asserts its group has exactly one host). Build and restore:
+every host there gets internal DNS records, PTRs and Kea guards). It is a
+NetBox **VM** written by the `network` Terraform stack, not made by hand:
+`ztnet.rtrox.io` in the cluster `digitalocean-sfo3`, site `digitalocean`, role
+`ztnet`, tags `managed-by-terraform` and `ansible-managed`, status `active`, its
+public address as the primary IP. Change them in the stack, not in the UI.
+Ansible reads it from NetBox only: `inventory/netbox.yaml` puts it in the group
+named by its role slug (`ztnet`, from the `keyed_groups` role rule: tagged and
+active), and not in `vms` (that group is cluster `pve` only). Its playbook is
+`ansible/ztnet.yaml` (like the NAS, not in `site.yaml`; `ztnet` is not in
+`preflight_required_groups`, and the playbook asserts its group has exactly one
+host). Build and restore:
 [ansible/roles/ztnet/README.md](../ansible/roles/ztnet/README.md).
 
 Things to know:
-- `task netbox:inventory-diff` reports it as present only in NetBox, since
-  hosts.yaml doesn't have it.
+- `task netbox:inventory-diff` ignores hosts in the cluster `digitalocean-sfo3`
+  (`NETBOX_ONLY_CLUSTERS` in `ansible/netbox/inventory_diff.py`): it lists them as
+  "expected only in netbox", and a group only they are in (`ztnet`) isn't
+  reported. Any other NetBox-only host is still flagged.
 - `auto_upgrade_slot` counts managed hosts by sorted name; `ztnet.rtrox.io` sorts
   after every current one, so no slot moves.
 - The Kea guard sees its public address as a guarded address (it only refuses
   reservations of it; nothing else).
-- The `dns` stack already owns its public `ztnet` record (`host_records.tf`); NetBox's
-  IP and that record must agree when the droplet changes address.
+- The `dns` stack owns its public `ztnet` record (`host_records.tf`); NetBox's IP
+  and that record must agree when the droplet changes address.
 
 ## New VM (Proxmox)
 

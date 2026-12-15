@@ -47,7 +47,7 @@ task ansible:truenas-apply
 
 ## ZTNet droplet
 
-`ztnet.rtrox.io` (DigitalOcean, Debian 13) has its own playbook, `ztnet.yaml`, with the `ztnet` role: the compose stack (Postgres, ZeroTier, ZTNet, Caddy) and a nightly age-encrypted backup to B2, plus `admin-user`, `secure-ssh`, `geerlingguy.docker` and `node-exporter`. Root login is turned off last, only over the admin user's own connection. Not in `site.yaml`, and not in `inventory/hosts.yaml` (a cloud host with a public address; NetBox role `ztnet`, see [docs/NETBOX.md](../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet)). Needs `ZTNET`, `ZTNET_BACKUP_BACKBLAZE_BUCKET` and `ZTNET_BACKUP_PING_URL` from `ansible/prd`. Build, bootstrap, restore and rebuild: [roles/ztnet/README.md](roles/ztnet/README.md).
+`ztnet.rtrox.io` (DigitalOcean, Debian 13) has its own playbook, `ztnet.yaml`, with the `ztnet` role: the compose stack (Postgres, ZeroTier, ZTNet, Caddy) and a nightly age-encrypted backup to B2, plus `admin-user`, `secure-ssh`, `geerlingguy.docker` and `node-exporter`. Root login is turned off last, only over the admin user's own connection. Not in `site.yaml`, and not in `inventory/hosts.yaml` (a cloud host with a public address; a NetBox VM in cluster `digitalocean-sfo3`, role `ztnet`, see [docs/NETBOX.md](../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet)). Needs `ZTNET`, `ZTNET_BACKUP_BACKBLAZE_BUCKET` and `ZTNET_BACKUP_PING_URL` from `ansible/prd`. Build, bootstrap, restore and rebuild: [roles/ztnet/README.md](roles/ztnet/README.md).
 
 ```sh
 task ansible:ztnet-check -- -e ansible_user=root   # first run: the droplet only has root
@@ -309,7 +309,7 @@ Secrets are in Doppler `hosts-at-home/prd` (set by hand) and `ansible/prd` (gene
 | `NETBOX_KEA_TOKEN` (`ansible/prd`, from the `netbox` stack) | `kea`, only with `kea_reservations_from_netbox: true`: view-only, sent as `Authorization: Bearer` |
 | `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ`, `CI_DOPPLER_HOSTS_READ` | `github-runner` |
 | `ZTNET` (`ansible/prd`, by hand) | `ztnet`: JSON `{postgres_password, nextauth_secret}` of the droplet's stack |
-| `ZTNET_BACKUP_BACKBLAZE_BUCKET` (`ansible/prd`, from `foundation`), `ZTNET_BACKUP_PING_URL` (`ansible/prd`, by hand) | `ztnet`: the nightly backup's B2 key (list and write under `ztnet/` only) and healthchecks ping URL |
+| `ZTNET_BACKUP_BACKBLAZE_BUCKET` (`ansible/prd`, from `foundation`), `ZTNET_BACKUP_PING_URL` (`ansible/prd`, from `observability`) | `ztnet`: the nightly backup's B2 key (list and write under `ztnet/` only) and healthchecks ping URL |
 
 ## Linting
 
