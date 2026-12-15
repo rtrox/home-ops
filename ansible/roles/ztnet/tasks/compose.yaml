@@ -132,14 +132,17 @@
 - name: Compare the running containers' secrets with Doppler
   ansible.builtin.shell: |
     set -o pipefail
+    read -r EXPECT
     v=$(docker inspect --format '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' "$CTR" | sed -n "s/^$VAR=//p")
     if [ "$(printf %s "$v" | sha256sum | cut -d' ' -f1)" = "$EXPECT" ]; then echo same; else echo differ; fi
   args:
     executable: /bin/bash
+    # The expected hash goes on stdin, inside the module payload: an
+    # environment value would show in the SSH command line at -vvv.
+    stdin: "{{ ztnet_secret[item.field] | string | hash('sha256') }}"
   environment:
     CTR: "{{ ztnet_containers[item.svc] | default('') }}"
     VAR: "{{ item.env }}"
-    EXPECT: "{{ ztnet_secret[item.field] | string | hash('sha256') }}"
   loop:
     - svc: postgres
       env: POSTGRES_PASSWORD
