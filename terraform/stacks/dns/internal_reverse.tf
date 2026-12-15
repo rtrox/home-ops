@@ -6,8 +6,9 @@
 # an address, plus knot-primary (internal_zone.tf's hosts from inventory/
 # hosts.yaml), that lie in a reverse zone the primary serves (one per apartment
 # VLAN /16, as dns_apartment_reverse_zones in inventory/group_vars/all.yaml
-# derives them) and not in a /24 a DHCP pool touches: Kea DHCP-DDNS writes
-# those PTRs (Knot ACL kea-ddns-reverse), and `task inventory:check` fails on a
+# derives them) and not in a /24 a DHCP pool touches or a Kea reservation
+# subnet covers (`kea_reservations` in sites.yaml): Kea DHCP-DDNS writes those
+# PTRs (Knot ACL kea-ddns-reverse), and `task inventory:check` fails on a
 # static address there anyway. House addresses (ns1, ns2, avahi, backup,
 # unifi) have no reverse zone yet, so no PTR. ztnet is left out: its address
 # is public, and it comes from a resource, which would make the for_each keys
@@ -34,12 +35,31 @@ locals {
 
   # Every /24 a DHCP pool touches, as its first three octets ("172.21.250").
   # The Knot role checks each pool stays inside one /16.
-  internal_pool_slash24s = toset(flatten([
+  internal_pool_only_slash24s = flatten([
     for v in local.apartment_vlans : [
       for c in range(tonumber(split(".", v.dhcp.start)[2]), tonumber(split(".", v.dhcp.end)[2]) + 1) :
       format("%s.%s.%d", split(".", v.dhcp.start)[0], split(".", v.dhcp.start)[1], c)
     ] if try(v.dhcp, null) != null
-  ]))
+  ])
+
+  # Every /24 of a subnet flagged `kea_reservations: true` in sites.yaml (the
+  # iot device-class subnets): Kea holds named reservations there and writes
+  # their PTRs. A /23 is two /24s; a subnet smaller than a /24 is its whole /24.
+  internal_reservation_slash24s = flatten([
+    for v in local.apartment_vlans : [
+      for s in values(try(v.subnets, {})) : [
+        for i in range(pow(2, max(0, 24 - tonumber(split("/", s.cidr)[1])))) :
+        join(".", slice(split(".", cidrsubnet(
+          format("%s/%d", cidrhost(s.cidr, 0), min(24, tonumber(split("/", s.cidr)[1]))),
+          max(0, 24 - tonumber(split("/", s.cidr)[1])),
+          i,
+        )), 0, 3))
+      ] if try(s.kea_reservations, false)
+    ]
+  ])
+
+  # Kea's /24s: the pools' and the reservation subnets'. No static PTR here.
+  internal_pool_slash24s = toset(concat(local.internal_pool_only_slash24s, local.internal_reservation_slash24s))
 
   # Keyed by address. zone: the reverse zone; name: the owner relative to it
   # ("21.1" for 172.21.1.21); ptr: the host's name, fully qualified.

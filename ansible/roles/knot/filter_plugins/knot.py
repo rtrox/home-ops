@@ -91,6 +91,53 @@ def knot_static_ptr_names(hosts_doc, reverse_zones, pool_reverse_names, extra_ho
     return sorted(names)
 
 
+def knot_reservation_reverse_names(vlans):
+    """The /24 reverse names of the subnets that may hold Kea reservations.
+
+    vlans: a site's `vlans` from sites.yaml. A subnet with `kea_reservations:
+    true` is covered /24 by /24 (a /23 is two, a /25 is its whole /24), in
+    order, e.g. 172.22.10.0/23 gives 10.22.172.in-addr.arpa. and
+    11.22.172.in-addr.arpa. Kea publishes the reserved devices' PTRs there
+    (ACL kea-ddns-reverse), so they join the DHCP pools' /24s and are never
+    static-PTR names.
+
+    A flagged subnet must be in a VLAN that declares DHCP (Kea serves it), no
+    larger than a /16 (one reverse zone per VLAN /16), and share no /24 with
+    that VLAN's pool (the pool's names are already covered; a shared /24 is a
+    sites.yaml mistake).
+    """
+    out: list[str] = []
+    for vname, v in (vlans or {}).items():
+        flagged = {n: s for n, s in (v.get("subnets") or {}).items() if s.get("kea_reservations")}
+        if not flagged:
+            continue
+        if not v.get("dhcp"):
+            raise AnsibleFilterError(f"knot_reservation_reverse_names: VLAN {vname} has kea_reservations subnets but no dhcp")
+        pool_prefix = ".".join(v["dhcp"]["start"].split(".")[:2])
+        pool = set(range(int(v["dhcp"]["start"].split(".")[2]), int(v["dhcp"]["end"].split(".")[2]) + 1))
+        for sname, s in flagged.items():
+            try:
+                net = ipaddress.IPv4Network(s["cidr"])
+            except (KeyError, ValueError) as e:
+                raise AnsibleFilterError(f"knot_reservation_reverse_names: {vname}/{sname}: bad cidr") from e
+            if net.prefixlen < 16:
+                raise AnsibleFilterError(f"knot_reservation_reverse_names: {vname}/{sname}: {net} is larger than a /16")
+            parent = net if net.prefixlen <= 24 else net.supernet(new_prefix=24)
+            for n24 in parent.subnets(new_prefix=24):
+                o = str(n24.network_address).split(".")
+                if ".".join(o[:2]) == pool_prefix and int(o[2]) in pool:
+                    raise AnsibleFilterError(
+                        f"knot_reservation_reverse_names: {vname}/{sname}: {n24} is in the DHCP pool's /24s"
+                    )
+                name = f"{o[2]}.{o[1]}.{o[0]}.in-addr.arpa."
+                if name not in out:
+                    out.append(name)
+    return out
+
+
 class FilterModule:
     def filters(self):
-        return {"knot_static_ptr_names": knot_static_ptr_names}
+        return {
+            "knot_static_ptr_names": knot_static_ptr_names,
+            "knot_reservation_reverse_names": knot_reservation_reverse_names,
+        }

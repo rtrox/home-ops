@@ -125,7 +125,8 @@
             "additionalProperties": false,
             "properties": {
               "cidr": { "$ref": "#/$defs/cidr4" },
-              "purpose": { "type": "string" }
+              "purpose": { "type": "string" },
+              "kea_reservations": { "type": "boolean" }
             }
           }
         }

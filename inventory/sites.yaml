@@ -153,17 +153,37 @@ sites:
         # The apartment DNS VIP first, then ns3 and ns4 (as guest).
         dns_servers: [172.21.99.10, 172.21.99.3, 172.21.99.4]
         lease_time: 86400
+        # kea_reservations: Kea may hold named reservations in the subnet (the
+        # device's NetBox name becomes its DNS name). Kea then owns the subnet's
+        # /24 PTRs, so no static host or LoadBalancer address may sit there
+        # (task inventory:check), and Knot's kea-ddns-reverse ACL covers them.
         subnets:
           home-automation:
             {
               cidr: 172.22.10.0/23,
               purpose: "Sensors, thermostats, locks, lights",
+              kea_reservations: true,
             }
           printers-scanners:
-            { cidr: 172.22.12.0/24, purpose: 2D printers and scanners }
-          streaming: { cidr: 172.22.13.0/24, purpose: "Rokus, FireTVs, etc" }
-          printers-3d: { cidr: 172.22.14.0/24, purpose: 3D printers }
-          cameras: { cidr: 172.22.15.0/24, purpose: Cameras }
+            {
+              cidr: 172.22.12.0/24,
+              purpose: 2D printers and scanners,
+              kea_reservations: true,
+            }
+          streaming:
+            {
+              cidr: 172.22.13.0/24,
+              purpose: "Rokus, FireTVs, etc",
+              kea_reservations: true,
+            }
+          printers-3d:
+            {
+              cidr: 172.22.14.0/24,
+              purpose: 3D printers,
+              kea_reservations: true,
+            }
+          cameras:
+            { cidr: 172.22.15.0/24, purpose: Cameras, kea_reservations: true }
       guest:
         id: 300
         purpose: Guest network, no privileges, port isolation

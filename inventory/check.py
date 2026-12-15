@@ -10,7 +10,8 @@ servers valid IPv4, a router (inside the VLAN) on every VLAN that declares DHCP
 options, no
 duplicate addresses or names (reserved LoadBalancer addresses and moves_to
 destinations included), every site block inside the supernet, every host has a site and a vlan that exist,
-no host or reserved address in a /24 that a DHCP pool touches (Kea owns those PTRs),
+no host or reserved address in a /24 that a DHCP pool touches or that a subnet with
+`kea_reservations: true` covers (Kea owns those PTRs),
 and the static copies of the apartment's reverse-zone list (cluster-apps) equal the list
 derived from sites.yaml (the same derivation as dns_apartment_reverse_zones in group_vars/all.yaml).
 Exits non-zero on any error. Warnings (a router outside a VLAN that has no DHCP options) don't fail.
@@ -33,7 +34,8 @@ errors: list[str] = []
 # (address, owner, moves_to address or None) for every reserved LoadBalancer address,
 # filled by check_sites and claimed alongside the hosts' addresses.
 reserved_claims: list[tuple[ip.IPv4Address, str, ip.IPv4Address | None]] = []
-# (a /24 a VLAN's DHCP pool touches, the pool's label), filled by check_sites.
+# (a /24 a VLAN's DHCP pool touches, or one a subnet with `kea_reservations: true`
+# covers, and its label), filled by check_sites.
 # Kea's DDNS key may write any PTR in these /24s (Knot ACL kea-ddns-reverse,
 # issue #2556), so no claimed address may sit in one.
 pool_nets: list[tuple[ip.IPv4Network, str]] = []
@@ -150,6 +152,20 @@ def check_sites(sites: dict, supernet_cidr: str) -> dict:
                 if not snet.subnet_of(vnet):
                     err(f"{where}.subnets.{subname}: {snet} is outside the VLAN {vnet}")
                 subnets.append((subname, snet))
+                if sub.get("kea_reservations"):
+                    # Reservations of named devices (Kea publishes their NetBox names):
+                    # their PTRs are Kea's too, so the whole /24s count like a pool's.
+                    sl = f"{where}.subnets.{subname}"
+                    if "dhcp" not in vlan:
+                        err(f"{sl}: kea_reservations needs the VLAN to declare dhcp (Kea serves it)")
+                    elif snet.prefixlen < 16:
+                        err(f"{sl}: kea_reservations needs a subnet no larger than a /16, got {snet}")
+                    else:
+                        parent = snet if snet.prefixlen <= 24 else snet.supernet(new_prefix=24)
+                        for n24 in parent.subnets(new_prefix=24):
+                            if any(n24 == p for p, lbl in pool_nets if lbl == f"{where}.dhcp"):
+                                err(f"{sl}: {n24} is also a /24 of the DHCP pool (reservation subnets sit outside it)")
+                            pool_nets.append((n24, f"{sl} (kea_reservations)"))
             overlapping(subnets, f"{where}.subnets")
             parsed[sname][vname] = (vnet, dict(subnets))
         overlapping(vlan_nets, f"sites.{sname}.vlans")
