@@ -5,7 +5,15 @@ The two Mikrotik routers (RouterOS 7, REST API) and the ZTNet droplet
 the skeleton plus the first import: the ZTNet droplet (`ztnet.tf`, imported
 with no change, `prevent_destroy`, and `image`, `ssh_keys` and `user_data`
 ignored since the API doesn't return them reliably and a change replaces the
-droplet). No router resources yet.
+droplet), and its DigitalOcean firewall (`ztnet_firewall.tf`, owner decisions
+Dec 14, 2026: SSH (keys only), HTTP/HTTPS and ZeroTier's UDP 9993 open to
+anywhere, ICMP in, everything out). No router resources yet.
+
+Firewall rollback: revert and apply (a destroy, so it goes through the gated
+approval and needs the token's firewall delete), or in an emergency detach it
+in the DigitalOcean console (drift: the next apply re-attaches it). The
+Recovery Console reaches the droplet whatever the firewall says; the
+agent-based Droplet Console uses SSH, so it needs 22/tcp open.
 
 ## Plan for the stack
 
@@ -46,9 +54,14 @@ Doppler keys (`tf-at-home`, in `prd`, `ci` and `ci-apply`; notes in
 - `ROUTEROS_TF_PLAN`: JSON `{"apartment": "<password>", "house": "<password>"}`,
   the read-only `tf-plan` user (group policy `read,api,rest-api`) on each
   router. Exported as `TF_VAR_routeros_tf_plan`.
-- `DIGITALOCEAN_TOKEN`: read scope.
+- `DIGITALOCEAN_TOKEN`: in `ci` a read-scope token (PR plans, drift). In
+  `ci-apply` and `prd` a custom-scoped write token with an expiry (Dec 14,
+  2026). It needs at least `firewall` create/read/update/delete and `droplet`
+  read; the owner gave it broader write scopes for DigitalOcean resources this
+  stack will manage later. Check its scopes whenever a new resource type is
+  added here, and renew it before it expires.
 
-The write users and tokens come later, with the guard.
+The RouterOS write users come later, with the guard.
 
 ### TLS
 

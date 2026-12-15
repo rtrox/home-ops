@@ -189,7 +189,7 @@ globals {
       { env = "NETBOX_API_TOKEN", project = "tf-at-home", key = "NETBOX_WRITE_TOKEN" },
     ]
     # The DigitalOcean provider reads DIGITALOCEAN_TOKEN itself: a read-scope
-    # token in prd, ci and ci-apply until the apply credentials exist (network
+    # token in ci; in ci-apply and prd a custom-scoped write token (network
     # stack README).
     digitalocean = [
       { env = "DIGITALOCEAN_TOKEN", project = "tf-at-home", key = "DIGITALOCEAN_TOKEN" },

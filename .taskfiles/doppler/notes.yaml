@@ -321,7 +321,7 @@ tf-at-home:
     written_by: "foundation"
     read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DIGITALOCEAN_TOKEN:
-    what: "DigitalOcean API token (read scope) for the network stack's ZTNet droplet; in prd, ci and ci-apply until a write token exists"
+    what: "DigitalOcean API token for the network stack's ZTNet droplet and its firewall: in ci a read-scope token (plans, drift); in ci-apply and prd a custom-scoped write token with an expiry (scopes in the network stack README)"
     written_by: "the owner, by hand (DigitalOcean API settings)"
     read_by: "network (task tf:* and CI, as DIGITALOCEAN_TOKEN)"
   DOPPLER_ANSIBLE_WRITE_TOKEN:
