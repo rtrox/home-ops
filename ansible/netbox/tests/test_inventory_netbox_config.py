@@ -223,7 +223,8 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         # ns1's context has ansible_user: root; group_vars/all.yaml says rtrox.
         self.assertEqual(self.all_vars["ns1.rtrox.io"]["ansible_user"], "rtrox")
         self.assertIn("blocky_redis_address", self.all_vars["ns1.rtrox.io"])  # group_vars/dns.yaml
-        self.assertEqual(self.all_vars["ns3.rtrox.io"]["blocky_upstream"], "172.21.254.1")
+        # the apartment Pis ask their own Knot secondary (a template, so check the prefix)
+        self.assertTrue(str(self.all_vars["ns3.rtrox.io"]["blocky_upstream"]).startswith("127.0.0.1:"))
 
     def test_parsed(self):
         # A plugin failure only warns and leaves an empty inventory.
