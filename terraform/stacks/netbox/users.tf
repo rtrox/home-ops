@@ -35,6 +35,14 @@ locals {
       description   = "Ansible's inventory (netbox.netbox.nb_inventory): reads hosts, roles, IPs and config contexts (read only)"
       write_enabled = false
     }
+    network-stack = {
+      description   = "The network stack's apply (CI): writes the ZTNet droplet's VM, interface and IP in the cloud cluster only"
+      write_enabled = true
+    }
+    network-stack-plan = {
+      description   = "The network stack's CI plan: reads what the stack manages (read only)"
+      write_enabled = false
+    }
   }
 
   # The 15 object types the export reads (cluster-apps/mini/network/netbox-export).
@@ -78,6 +86,22 @@ locals {
   # targets (dns, proxmox, truenas, ...) is refused with a 403 and rolled back.
   # Add the owner's network role here when one exists.
   network_device_roles = ["unmanaged", "discovered"]
+
+  # What the network stack's provider reads for its 4 resources and 3 data
+  # sources (site, cluster, device role; the VM, its interface, IP and primary
+  # IP), no more: the cluster's type, the VM's platform (the fact play sets it)
+  # and tenant, and tags.
+  network_stack_read_types = [
+    "dcim.site", "virtualization.cluster", "virtualization.clustertype",
+    "dcim.devicerole", "dcim.platform", "virtualization.virtualmachine",
+    "virtualization.vminterface", "ipam.ipaddress", "extras.tag", "tenancy.tenant",
+    # Definitions only, never values: the provider lists them to type the VM's
+    # custom fields on every update once the fact play has written any.
+    "extras.customfield",
+  ]
+
+  # The one VM the network stack's token may write (the ZTNet droplet).
+  cloud_vm_name = "ztnet.rtrox.io"
 
   # permission key -> writer, actions and object types. The fact play gets no
   # change or add on ipam: an address is the owner's (or Terraform's) to edit.
@@ -269,6 +293,56 @@ locals {
       types       = ["dcim.cable"]
       constraints = jsonencode({ tags__slug = "discovered-cable" })
     }
+    # The network stack (terraform/stacks/network, ztnet_netbox.tf): the one VM,
+    # its interface and its IP, nothing else. The primary IP is a change to the
+    # VM, so the VM change covers it. NetBox applies a constraint to the new
+    # object on add and to the saved one on change (perform_create and
+    # perform_update call _validate_objects, netbox/api/viewsets/mixins.py,
+    # v4.7.7), so the token can't create a VM in another cluster, role or name,
+    # or move this one out. One permission per type, since a constraint applies
+    # to the model it is written for. The interface and IP constraints chain
+    # through the VM's name and cluster. `vminterface` is the related_query_name
+    # of VMInterface.ip_addresses (virtualization/models/virtualmachines.py,
+    # v4.7.7). The IP is created already assigned, in the same request, so the
+    # filter matches; an unassigned address can't be created by this token.
+    network-stack-view = {
+      writer  = "network-stack"
+      actions = ["view"]
+      types   = local.network_stack_read_types
+    }
+    network-stack-plan-view = {
+      writer  = "network-stack-plan"
+      actions = ["view"]
+      types   = local.network_stack_read_types
+    }
+    network-stack-vm = {
+      writer  = "network-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["virtualization.virtualmachine"]
+      constraints = jsonencode({
+        cluster__name = local.cloud_cluster_name
+        role__slug    = "ztnet"
+        name          = local.cloud_vm_name
+      })
+    }
+    network-stack-vminterface = {
+      writer  = "network-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["virtualization.vminterface"]
+      constraints = jsonencode({
+        virtual_machine__cluster__name = local.cloud_cluster_name
+        virtual_machine__name          = local.cloud_vm_name
+      })
+    }
+    network-stack-ip = {
+      writer  = "network-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["ipam.ipaddress"]
+      constraints = jsonencode({
+        vminterface__virtual_machine__cluster__name = local.cloud_cluster_name
+        vminterface__virtual_machine__name          = local.cloud_vm_name
+      })
+    }
     ci-read-view = {
       writer  = "ci-read"
       actions = ["view"]
@@ -433,4 +507,30 @@ resource "doppler_secret" "inventory_token" {
   config  = "prd"
   name    = "NETBOX_INVENTORY_TOKEN"
   value   = local.token_value["ansible-inventory"]
+}
+
+# The network stack's token under one key name in three configs, so the stack's
+# `provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }` finds its own
+# credential wherever it runs: write in prd (laptop) and ci-apply (apply job),
+# view only in ci (PR plans and drift). Default Doppler provider, as read_token.
+# (Not NETBOX_NETWORK_TOKEN: that is the network collector's.)
+resource "doppler_secret" "network_stack_token_prd" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_NETWORK_STACK_TOKEN"
+  value   = local.token_value["network-stack"]
+}
+
+resource "doppler_secret" "network_stack_token_apply" {
+  project = "tf-at-home"
+  config  = "ci-apply"
+  name    = "NETBOX_NETWORK_STACK_TOKEN"
+  value   = local.token_value["network-stack"]
+}
+
+resource "doppler_secret" "network_stack_token_plan" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "NETBOX_NETWORK_STACK_TOKEN"
+  value   = local.token_value["network-stack-plan"]
 }

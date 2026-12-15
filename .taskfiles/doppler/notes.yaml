@@ -412,6 +412,10 @@ tf-at-home:
     what: "Read-only SNMP v2c community of the three SwOS switches (changed from the default on 2026-12-10). In tf-at-home/prd, laptop only"
     written_by: "the owner, by hand (the switches and Doppler)"
     read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
+  NETBOX_NETWORK_STACK_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) the network stack's netbox provider uses (not the network collector's NETBOX_NETWORK_TOKEN). prd and ci-apply: the network-stack user, view on the inventory models and add, change and delete only on VMs, VM interfaces and IP addresses of the digitalocean-sfo3 cluster. ci: the network-stack-plan user, view only"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["network-stack"] or ["network-stack-plan"])'
+    read_by: "the network stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
   NETBOX_READ_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'

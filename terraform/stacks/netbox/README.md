@@ -20,6 +20,7 @@ task tf:apply STACK=netbox -- <same path>
 | --- | --- |
 | `tags.tf`, `imports.tf` | the tags `managed-by-terraform`, `ansible-managed`, `inventory-sync`, `mac-import`, `gateway`, `dhcp`, `dhcp-reservation`, `discovered`, `discovery-ignore`, `network-collector`, `swos`, `routeros`, `discovered-cable`; names and slugs match the ones the sync and the MAC importer already created |
 | `custom_fields.tf` | `os_version`, `kernel` (text; devices and VMs), `cpu_model` (text), `memory_mb` (integer), `facts_updated` (datetime); devices only; `discovered_last_seen` (datetime, devices, group "Discovery"); `seen_interfaces` (multiobject, interfaces) and `discovered_cable_misses` (integer, cables) for the network collector; the device role `discovered` that drafts get |
+| `cloud.tf` | the cloud scaffolding the `network` stack writes the ZTNet droplet into: site `digitalocean`, cluster type `cloud`, cluster `digitalocean-sfo3`, device role `ztnet` (`vm_role`). The `network` stack looks them up by name and creates none; this stack reads nothing from it |
 | `users.tf` | a user, a group, object permissions and a v2 API token for each writer below, and the token's Doppler secret |
 
 | User | Permissions | Token written to |
@@ -29,6 +30,8 @@ task tf:apply STACK=netbox -- <same path>
 | `netbox-discovery` | view on dcim, ipam and virtualization models and tags; add on devices (status `planned`, role `discovered`), interfaces, IP addresses and MAC addresses (each only on a device with role `discovered`); change on interfaces of `discovered` devices and on devices (last-seen); no delete, no change on ipam or VMs. **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so this token can change any device's role, tags, status or primary IP, as the fact play's can; hence laptop-only | `tf-at-home/prd` `NETBOX_DISCOVERY_TOKEN` (laptop tasks only) |
 | `netbox-discovery-cluster` | the same as `netbox-discovery`, except that the device change is constrained to role `discovered` and status `planned`: it can change only drafts, and NetBox refuses (403, rolled back) a change that moves one out of the constraint, such as status `active` (NetBox 4.7.7 `netbox/api/viewsets/__init__.py` `perform_update` then `mixins.py` `_validate_objects`). No last-seen on promoted devices | `k8s-at-home/min` `NETBOX_DISCOVERY_TOKEN` (the nightly `network/netbox-discovery` CronJob; the cluster can read it) |
 | `netbox-network` | the network collector (`task netbox:network`): view on dcim, ipam, virtualization, tags, cables and custom fields; change on devices only with the tag `network-collector` and a role in `network_device_roles` (`unmanaged`, `discovered`); add on platforms, manufacturers and device types; add and change on interfaces of those same devices only (never a host's); add, change and delete on cables tagged `discovered-cable` only. Nothing on ipam or VMs, so it can't steer the Ansible inventory beyond those few devices | `tf-at-home/prd` `NETBOX_NETWORK_TOKEN` (laptop tasks only) |
+| `network-stack` | the `network` stack's apply: view on the 10 types its provider reads (sites, clusters and cluster types, device roles, platforms, VMs, VM interfaces, IP addresses, tags, tenants); add, change and delete on one VM only: name `ztnet.rtrox.io`, cluster `digitalocean-sfo3`, role `ztnet` (so it can't create a VM in another role, which would put it in another Ansible group, or another name), on that VM's interfaces, and on IP addresses assigned to those interfaces. Setting the primary IP is a change to the VM. Nothing else: no devices, no roles, no scaffolding. **Limit:** it can set `dns_name`, tags and status on its own IP, which DNS and Kea tooling read from NetBox: when they read NetBox, they must filter this cluster | `tf-at-home/prd` and `tf-at-home/ci-apply` `NETBOX_NETWORK_STACK_TOKEN` |
+| `network-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_NETWORK_STACK_TOKEN` (same key name, so the stack's `provider_keys` finds it in every config) |
 | `ci-read` | view on dcim, ipam and virtualization models and tags | `tf-at-home/ci` `NETBOX_READ_TOKEN` (nothing reads it yet) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
 | `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |
@@ -41,6 +44,12 @@ Doppler provider, the owner's token, because `tf-at-home` has no write token.
 
 The `generic` manufacturer and device type that a discovery draft gets are
 seeded by `task netbox:sync` and not managed here.
+
+The `network-stack` constraints are applied by NetBox on add and on change
+(`_validate_objects` after `perform_create` and `perform_update`, NetBox v4.7.7
+`netbox/api/viewsets/mixins.py`). The IP constraint's `vminterface` is the
+related_query_name of `VMInterface.ip_addresses` (v4.7.7
+`virtualization/models/virtualmachines.py`).
 
 ## Provider
 
