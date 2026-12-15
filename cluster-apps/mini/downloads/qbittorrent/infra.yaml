@@ -1,0 +1,9 @@
+# pocket-id client, made by the clusters/mini-services stack (its README).
+# Writes QBITTORRENT_POCKETID_CLIENT to Doppler k8s-at-home/min-ci.
+# Used by Envoy Gateway's OIDC SecurityPolicy on the mousehole route
+# (app/securitypolicy-mousehole.yaml); /oauth2/callback is the path Envoy
+# serves, not the app.
+oidc:
+  callback: https://mousehole.rtrox.io/oauth2/callback
+  groups: [admins]
+  name: Mousehole
