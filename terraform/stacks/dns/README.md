@@ -69,8 +69,9 @@ address), TTL 300, pointing at the host's name, for the inventory hosts with an
 
 - lies in one of those zones (house hosts, `172.28-30.*`, get none until the
   house has reverse zones, and ztnet's public address none at all); and
-- is not in a /24 a DHCP pool touches (`250-252` today): Kea DHCP-DDNS owns
-  those names (`task inventory:check` refuses a static address there anyway).
+- is not in a /24 a DHCP pool touches (`250-252` today) or that a subnet
+  flagged `kea_reservations` covers (`172.22.10-15`, the iot device-class
+  subnets): Kea DHCP-DDNS owns those names (`task inventory:check` refuses a static address there anyway).
 
 Today that is pve, runner, nas, node01-03.mini, dns-a1, ns3, ns4 and
 knot-primary, all in `21.172.in-addr.arpa`. Not covered: addresses without an

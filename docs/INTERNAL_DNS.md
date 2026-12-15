@@ -71,32 +71,39 @@ ACLs are in `ansible/roles/knot`):
     AAAA, DHCID, TXT (and its delete-all of a name). Names are per VLAN,
     `<label>.<vlan>.apt.rtrox.io`: every VLAN keeps the first label of the
     client's own name (a client's FQDN is never used as is); a client that
-    sends none gets `dhcp-<address>`. Kea's `check-with-dhcid`
+    sends none gets `dhcp-<address>`. A device with a Kea reservation in a
+    `kea_reservations` subnet (`sites.yaml`: the iot device-class subnets)
+    gets its NetBox name's first label instead, so devices that send the same
+    name (the Sonos) stay distinct. Kea's `check-with-dhcid`
     conflict resolution keeps one client from taking a name another holds.
     The ddns-tuning hook that trims the name fails open (an evaluation error
     leaves the client's sanitised FQDN); Knot's ACL is the backstop that keeps
     even that below `apt.rtrox.io`.
 - **Reverse names (`20-23.172.in-addr.arpa`):**
   - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
-    `172.2x.250-252.*` today): Kea (key `kea-ddns`), only names below those
-    /24s, types PTR, DHCID, TXT (and its delete-all of a name);
+    `172.2x.250-252.*` today) and of the subnets flagged `kea_reservations:
+    true` (the iot device-class subnets, `172.22.10-15.*`): Kea (key
+    `kea-ddns`), only names below those /24s, types PTR, DHCID, TXT (and its delete-all of a name);
   - the static hosts' PTRs (ns3, ns4, dns-a1, mini's nodes, the VMs, pve,
     the NAS): the `dns` stack (`internal_reverse.tf`, key `tf-apply`), which
     may update only PTR records at exactly those names (ACL
     `tf-apply-reverse`, `update-owner-match: equal`). The Knot role derives
     the list from `inventory/hosts.yaml`, the file the stack reads, by the
     same rule (`filter_plugins/knot.py`), and fails if a name falls in a pool's
-    /24; a name the stack has and the ACL lacks gets NOTAUTH on apply, so
+    or a reservation subnet's /24; a name the stack has and the ACL lacks gets NOTAUTH on apply, so
     apply the Knot role first when a static host is added;
   - nothing else: a static address with no `rtrox.io` `dns_name` (the
     NAS's apps address, the VIPs) gets no PTR.
 
-So Kea must never send a reverse update for an address outside the pools (a
-reservation outside them, a static host): Knot would refuse it, and Kea would
-log a failed update. The `kea` role turns DDNS off globally and per subnet and
-on only per pool, so a reservation outside a pool sends no update at all. The other way round, `task inventory:check`
-fails if any inventory or reserved address sits in a /24 that a DHCP pool
-touches, since Kea could write that address's PTR.
+So Kea must never send a reverse update for an address outside those /24s (a
+static host, a reservation elsewhere): Knot would refuse it, and Kea would log
+a failed update. The `kea` role turns DDNS off globally and per subnet and on
+per pool, and per subnet only when it holds a reservation outside the pool; its
+guard fails a reservation that is in neither the pool nor a `kea_reservations`
+subnet. The other way round, `task inventory:check` fails if any inventory or
+reserved address sits in a /24 that a DHCP pool touches or a `kea_reservations`
+subnet covers, since Kea could write that address's PTR. The `dns` stack's
+static PTRs skip the same /24s.
 
 The resolver addresses are hard-coded in several places (Talos, CoreDNS,
 Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving

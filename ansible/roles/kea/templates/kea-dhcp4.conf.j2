@@ -70,6 +70,7 @@
     'ddns-qualifying-suffix': kea_ddns_qualifying_suffix,
     'hostname-char-set': kea_hostname_char_set,
     'hostname-char-replacement': kea_hostname_char_replacement,
+    'client-classes': [{'name': 'named-reservation'}],
     'subnet4': kea_subnets,
     'loggers': [{
       'name': 'kea-dhcp4',
@@ -99,9 +100,12 @@
     does. HA multi-threading needs that listener, so it is off, and so is core
     multi-threading (Kea warns about HA single-threaded under MT cores). A home
     network's lease rate is far below what single-threaded Kea handles.
-  - DDNS: off globally and per subnet, on per pool: only addresses in a pool
-    get forward and reverse updates (their PTRs are in the /24s Knot lets
-    kea-ddns write). A reservation outside a pool sends nothing.
+  - DDNS: off globally and per subnet, on per pool: addresses in a pool get
+    forward and reverse updates (their PTRs are in the /24s Knot lets kea-ddns
+    write). A reservation outside the pool needs its subnet to send updates
+    (kea_subnets turns `ddns-send-updates` on for a subnet that holds one); the
+    guard only lets such a reservation sit in a subnet flagged kea_reservations
+    in sites.yaml, whose /24s Knot also lets kea-ddns write.
   - Names: each subnet has its own suffix, <vlan>.apt.rtrox.io. VLANs in
     kea_ddns_keep_hostnames use `when-not-present` plus a ddns-tuning
     hostname-expr in the subnet's user-context that keeps only the client's
@@ -113,6 +117,12 @@
     subnet expressions when the server is configured, so a bad one stops
     kea-dhcp4 at start (kea-dhcp4 -t doesn't run that hook point).
     check-with-dhcid: a client can't take over a name another client holds.
+  - Reservation names: a reservation carries `hostname` (its NetBox name's
+    first label) and joins the `named-reservation` class, defined here with no
+    test so only reservations are in it. Kea prefers a reserved hostname to
+    the client's, but the ddns-tuning hook replaces whatever Kea chose with its
+    expression's result when that is not empty, so the expression returns ''
+    for members of the class.
   - Leases: memfile in /var/lib/kea (the only directory Kea 3.0 allows),
     compacted by kea-lfc every kea_lfc_interval seconds.
   - Logs: stdout, which systemd hands to journald.

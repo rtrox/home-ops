@@ -91,5 +91,60 @@ class StaticPtrNames(unittest.TestCase):
             self.assertNotIn(n.split(".", 1)[1], pools)
 
 
+reserved = knot.knot_reservation_reverse_names
+
+
+def vlans(**subnets):
+    return {"iot": {"dhcp": {"start": "172.22.250.2", "end": "172.22.251.254"},
+                    "subnets": {n: {"cidr": c, **extra} for n, (c, extra) in subnets.items()}}}
+
+
+class ReservationReverseNames(unittest.TestCase):
+    def test_a_slash23_is_two_slash24s_and_a_slash24_one(self):
+        v = vlans(ha=("172.22.10.0/23", {"kea_reservations": True}), cam=("172.22.15.0/24", {"kea_reservations": True}))
+        self.assertEqual(reserved(v), ["10.22.172.in-addr.arpa.", "11.22.172.in-addr.arpa.", "15.22.172.in-addr.arpa."])
+
+    def test_unflagged_subnets_are_left_out(self):
+        v = vlans(ha=("172.22.10.0/23", {"kea_reservations": True}), other=("172.22.20.0/24", {}),
+                  off=("172.22.30.0/24", {"kea_reservations": False}))
+        self.assertEqual(reserved(v), ["10.22.172.in-addr.arpa.", "11.22.172.in-addr.arpa."])
+
+    def test_a_slash25_covers_its_whole_slash24(self):
+        self.assertEqual(reserved(vlans(a=("172.22.12.128/25", {"kea_reservations": True}))), ["12.22.172.in-addr.arpa."])
+
+    def test_no_flag_no_names(self):
+        self.assertEqual(reserved(vlans(a=("172.22.12.0/24", {}))), [])
+        self.assertEqual(reserved({}), [])
+
+    def test_a_subnet_sharing_a_slash24_with_the_pool_fails(self):
+        with self.assertRaisesRegex(knot.AnsibleFilterError, "pool"):
+            reserved(vlans(a=("172.22.250.0/24", {"kea_reservations": True})))
+
+    def test_a_flagged_subnet_in_a_vlan_without_dhcp_fails(self):
+        with self.assertRaisesRegex(knot.AnsibleFilterError, "no dhcp"):
+            reserved({"x": {"subnets": {"a": {"cidr": "172.22.12.0/24", "kea_reservations": True}}}})
+
+    def test_larger_than_a_slash16_fails(self):
+        with self.assertRaises(knot.AnsibleFilterError):
+            reserved(vlans(a=("172.16.0.0/12", {"kea_reservations": True})))
+
+    def test_a_static_host_in_a_reservation_slash24_fails_the_static_filter(self):
+        reverse = reserved(vlans(a=("172.22.12.0/24", {"kea_reservations": True})))
+        d = doc(a={"bad.rtrox.io": {"address": "172.22.12.9", "dns_name": "bad.rtrox.io"}})
+        with self.assertRaisesRegex(knot.AnsibleFilterError, "DHCP pool"):
+            names(d, ZONES + ["22.172.in-addr.arpa"], POOLS + reverse)
+
+    def test_the_real_sites_yaml(self):
+        import yaml
+
+        inv = ROOT.parents[2] / "inventory"
+        v = yaml.safe_load((inv / "sites.yaml").read_text())["sites"]["apartment"]["vlans"]
+        got = reserved(v)
+        self.assertEqual(got, [f"{c}.22.172.in-addr.arpa." for c in (10, 11, 12, 13, 14, 15)])
+        hosts = yaml.safe_load((inv / "hosts.yaml").read_text())
+        zones = [f"{x['cidr'].split('.')[1]}.{x['cidr'].split('.')[0]}.in-addr.arpa" for x in v.values()]
+        names(hosts, zones, got, ["knot-primary.rtrox.io"])  # raises if a static PTR lands in a reservation /24
+
+
 if __name__ == "__main__":
     unittest.main()

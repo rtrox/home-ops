@@ -61,3 +61,19 @@
       Tagged {{ kea_netbox_tag }} in NetBox but core static (never DHCP), remove the tag:
       {% for h in kea_core_hits %}{{ h.address }} ({{ h.host }}: {{ h.reason }}){{ '; ' if not loop.last }}{% endfor %}
     quiet: true
+
+# Knot lets the kea-ddns key write PTRs only in the pools' /24s and in the /24s
+# of the subnets flagged kea_reservations (sites.yaml), and core hosts live in
+# the VLAN's other subnets: a reservation elsewhere in a served VLAN is refused.
+- name: Find tagged addresses outside the pool and the reservation subnets
+  ansible.builtin.set_fact:
+    kea_misplaced: "{{ kea_nb.reservations | kea_reservation_misplaced(kea_site_vlans, kea_serve_vlans) }}"
+
+- name: Check that every tagged address is in a pool or a reservation subnet
+  ansible.builtin.assert:
+    that: kea_misplaced | length == 0
+    fail_msg: >-
+      Tagged {{ kea_netbox_tag }} in NetBox but outside the DHCP pool and the subnets flagged
+      kea_reservations in inventory/sites.yaml, so Kea couldn't publish its name:
+      {% for h in kea_misplaced %}{{ h.address }} ({{ h.host }}){{ '; ' if not loop.last }}{% endfor %}
+    quiet: true
