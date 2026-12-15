@@ -12,6 +12,11 @@ terraform {
       source  = "digitalocean/digitalocean"
       version = "2.111.0"
     }
+    # The ZTNet droplet's VM in NetBox (ztnet_netbox.tf).
+    netbox = {
+      source  = "e-breuninger/netbox"
+      version = "6.0.1"
+    }
     # RouterOS 7 REST API. Read-only `tf-plan` user until the guarded write
     # user exists (README.md).
     routeros = {

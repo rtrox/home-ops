@@ -17,5 +17,9 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers = ["digitalocean", "routeros"]
+  providers = ["digitalocean", "netbox", "routeros"]
+
+  # NetBox: the network-stack token (write in prd and ci-apply, view only in ci),
+  # not the owner's admin token the netbox stack uses.
+  provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }
 }

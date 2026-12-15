@@ -34,7 +34,10 @@
     netbox_headers:
       Authorization: "{{ 'Bearer ' if netbox_token.startswith('nbt_') else 'Token ' }}{{ netbox_token }}"
     facts_now: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
-    is_vm: "{{ inventory_hostname in groups['vms'] | default([]) }}"
+    # Any NetBox VM (is_virtual, renamed netbox_is_virtual by inventory/netbox.yaml),
+    # not only the Proxmox guests in group `vms`: the ZTNet droplet is a VM in
+    # cluster digitalocean-sfo3. `groups['vms']` stays for an inventory without it.
+    is_vm: "{{ (netbox_is_virtual | default(false) | bool) or inventory_hostname in groups['vms'] | default([]) }}"
   pre_tasks:
     - name: Require the token
       ansible.builtin.assert:

@@ -182,9 +182,13 @@ globals {
     garage = [
       { env = "TF_VAR_garage_admin_token", project = "tf-at-home", key = "GARAGE_ADMIN_TOKEN" },
     ]
-    # NetBox (e-breuninger/netbox) reads NETBOX_API_TOKEN itself. prd: the
-    # owner's admin token (made by hand in the NetBox UI); only the laptop-only
-    # netbox stack uses it, so there is no ci row yet.
+    # NetBox (e-breuninger/netbox) reads NETBOX_API_TOKEN itself. The default key
+    # is the owner's admin token in prd (made by hand in the NetBox UI), used by
+    # the laptop-only netbox stack, which has no ci copy. A CI-planned stack sets
+    # provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }: that key exists in
+    # tf-at-home prd and ci-apply (write, network-stack user) and ci (view only,
+    # network-stack-plan user), all written by the netbox stack, so no extra row
+    # is needed.
     netbox = [
       { env = "NETBOX_API_TOKEN", project = "tf-at-home", key = "NETBOX_WRITE_TOKEN" },
     ]
