@@ -175,6 +175,9 @@ spec:
               - path: /app/config/bookmarks.yaml
                 subPath: bookmarks.yaml
                 readOnly: true
+              - path: /app/config/custom.css
+                subPath: custom.css
+                readOnly: true
               - path: /app/config/kubernetes.yaml
                 subPath: kubernetes.yaml
                 readOnly: true
@@ -195,6 +198,9 @@ spec:
             main:
               - path: /app/config/bookmarks.yaml
                 subPath: bookmarks.yaml
+                readOnly: true
+              - path: /app/config/custom.css
+                subPath: custom.css
                 readOnly: true
               - path: /app/config/kubernetes.yaml
                 subPath: kubernetes.yaml

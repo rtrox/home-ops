@@ -5,17 +5,17 @@
         href: https://fin.rtrox.io
         description: Movies and shows
     - Requests:
-        icon: jellyseerr.svg
+        icon: seerr.svg
         href: https://requests.rtrox.io
         description: Ask for a movie or show
 
 - Books:
     - Grimmory:
-        icon: mdi-bookshelf
+        icon: sh-grimmory.svg
         href: https://books.rtrox.io
         description: Read books in the browser
     - Shelfmark:
-        icon: mdi-book-search
+        icon: sh-shelfmark.svg
         href: https://shelfmark.rtrox.io
         description: Find and add new books
 

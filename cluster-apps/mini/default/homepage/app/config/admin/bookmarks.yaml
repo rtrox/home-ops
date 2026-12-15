@@ -1,2 +1,27 @@
 ---
-[]
+# Plain links: no account IDs, project IDs or tokens in any URL.
+- Links:
+    - GitHub:
+        - icon: si-github
+          href: https://github.com/rtrox/home-ops
+          abbr: GH
+    - Actions:
+        - icon: si-githubactions
+          href: https://github.com/rtrox/home-ops/actions
+          abbr: CI
+    - Doppler:
+        - icon: doppler.svg
+          href: https://dashboard.doppler.com
+          abbr: DP
+    - Cloudflare:
+        - icon: cloudflare.svg
+          href: https://dash.cloudflare.com
+          abbr: CF
+    - Backblaze:
+        - icon: backblaze.svg
+          href: https://secure.backblaze.com/b2_buckets.htm
+          abbr: B2
+    - healthchecks.io:
+        - icon: healthchecks.svg
+          href: https://healthchecks.io/projects/
+          abbr: HC

@@ -1,0 +1,164 @@
+/*
+  Admin page (lab.rtrox.io): Catppuccin Mocha. Served without sign-in (custom.css
+  is public even with auth on): no secrets here.
+  Everything below is scoped to html.dark: it needs `theme: dark` in settings.yaml.
+
+  Selectors come from Homepage v2.10.0's own markup:
+    .services-group, .service-group-icon, .service-group-name  src/components/services/group.jsx:32,45,49
+    .service-card, .service-icon, .service-name, .service-description,
+    .service-tags                                              src/components/services/item.jsx:46,56,74,76,95
+    .bookmark-group, .bookmark-group-name, .bookmark, .bookmark-icon
+                                                               src/components/bookmarks/group.jsx:27,41,45 and item.jsx:103,119
+    #services, #bookmarks, #information-widgets                src/pages/index.jsx:321,335,419
+  Groups carry no id or data attribute, so the per-group accent follows the
+  order in services.yaml (Media & books, Downloads, Apps, Infrastructure,
+  Observability) and the Links bookmark group: keep them in step.
+*/
+
+html.dark {
+  --bg-color: 30 30 46;
+}
+
+html.dark,
+html.dark body,
+html.dark #__next {
+  background-color: #1e1e2e;
+  background-image: radial-gradient(circle at 50% -20%, #313244 0%, #1e1e2e 55%, #11111b 100%);
+  background-attachment: fixed;
+}
+
+#information-widgets {
+  color: #cdd6f4;
+}
+
+.services-group,
+.bookmark-group {
+  --accent: #b4befe;
+  padding: 0.25rem 0.4rem !important;
+}
+
+/* Catppuccin Mocha accents: mauve, peach, blue, green, yellow. */
+#services > .services-group:nth-child(1) {
+  --accent: #cba6f7;
+}
+#services > .services-group:nth-child(2) {
+  --accent: #fab387;
+}
+#services > .services-group:nth-child(3) {
+  --accent: #89b4fa;
+}
+#services > .services-group:nth-child(4) {
+  --accent: #a6e3a1;
+}
+#services > .services-group:nth-child(5) {
+  --accent: #f9e2af;
+}
+
+.service-group-name,
+.bookmark-group-name {
+  color: var(--accent);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.service-group-icon,
+.bookmark-group-icon {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.service-group-icon > div,
+.bookmark-group-icon > div {
+  background: var(--accent) !important;
+}
+
+/* A thin accent rule under each group header. */
+.services-group > button,
+.bookmark-group > button {
+  padding-bottom: 0.35rem;
+  border-bottom: 2px solid var(--accent);
+}
+
+.services-list {
+  margin-top: 0.6rem;
+}
+
+.service-card {
+  margin-bottom: 0.3rem;
+  padding: 0;
+  border-radius: 0.5rem;
+  background: #313244;
+  border: 1px solid #45475a;
+  border-left: 3px solid var(--accent);
+  box-shadow: none;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.service-card:hover {
+  background: #3b3d52;
+  border-color: var(--accent);
+}
+
+.service-icon {
+  width: 2.75rem;
+}
+
+.service-icon img,
+.service-icon > div {
+  width: 26px !important;
+  height: 26px !important;
+}
+
+.service-icon > div {
+  background: var(--accent) !important;
+}
+
+.service-name {
+  padding: 0.4rem 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #cdd6f4;
+}
+
+.service-description {
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: #a6adc8;
+}
+
+/* siteMonitor dots: smaller, in Mocha green and red. */
+.service-tags .site-monitor-status {
+  padding: 0.35rem;
+}
+
+.service-tags .site-monitor-status > div {
+  width: 0.55rem;
+  height: 0.55rem;
+}
+
+.service-tags .bg-emerald-500 {
+  background-color: #a6e3a1;
+}
+
+.service-tags .bg-rose-500 {
+  background-color: #f38ba8;
+}
+
+/* Bookmarks, icons only: square tiles in the same palette. */
+.bookmark > a {
+  background: #313244;
+  border: 1px solid #45475a;
+  border-radius: 0.6rem;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.bookmark > a:hover {
+  background: #3b3d52;
+  border-color: var(--accent);
+}
