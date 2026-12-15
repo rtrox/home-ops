@@ -57,9 +57,10 @@ Doppler keys (`tf-at-home`, in `prd`, `ci` and `ci-apply`; notes in
 - `DIGITALOCEAN_TOKEN`: in `ci` a read-scope token (PR plans, drift). In
   `ci-apply` and `prd` a custom-scoped write token, created Dec 14, 2026,
   with an expiry (see the DigitalOcean console). It needs at least `firewall`
-  create/read/update/delete and `droplet` read and update (backups); the owner gave it broader write scopes for DigitalOcean resources this
-  stack will manage later. Check its scopes whenever a new resource type is
-  added here, and renew it before it expires.
+  create/read/update/delete and `droplet` read and update (backups); the
+  owner gave it broader write scopes for DigitalOcean resources this stack
+  will manage later. Check its scopes whenever a new resource type is added
+  here, and renew it before it expires.
 
 The RouterOS write users come later, with the guard.
 
