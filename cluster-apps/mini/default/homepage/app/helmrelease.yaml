@@ -19,9 +19,9 @@ spec:
   values:
     # Two instances of one image, one config each:
     #   family  home.rtrox.io  links only, no auth, no secrets, no API access
-    #   admin   lab.rtrox.io   pocket-id sign-in, widgets, read-only cluster API
+    #   admin   lab.rtrox.io   pocket-id sign-in, widgets, no cluster API access
     defaultPodOptions:
-      # Only the admin controller gets a token (see its `pod` below).
+      # Neither page talks to the Kubernetes API.
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -77,13 +77,15 @@ spec:
           reloader.stakater.com/auto: "true"
         serviceAccount:
           identifier: admin
-        pod:
-          automountServiceAccountToken: true
         containers:
           main:
             image: *image
             env:
               HOMEPAGE_ALLOWED_HOSTS: lab.rtrox.io
+              # NextAuth sessions last 30 days: removing someone from the
+              # pocket-id admins group doesn't end a session they already
+              # have. Deleting the homepage-auth-secret Secret (the Password
+              # generator makes a new one) signs everyone out.
               HOMEPAGE_AUTH_ENABLED: "true"
               HOMEPAGE_EXTERNAL_URL: https://lab.rtrox.io
               HOMEPAGE_OIDC_ISSUER: https://auth.rtrox.io
@@ -108,33 +110,10 @@ spec:
             resources: *resources
             securityContext: *securityContext
     serviceAccount:
-      # family has its own, unbound account, so it never shares the admin's
-      # cluster role even if a token were ever mounted.
+      # Own accounts with no roles bound, so a later RBAC grant to one never
+      # reaches the other.
       family: {}
       admin: {}
-    rbac:
-      roles:
-        admin:
-          type: ClusterRole
-          # From https://gethomepage.dev/installation/k8s/, minus the
-          # ingress and traefik rules (this cluster uses Gateway API).
-          rules:
-            - apiGroups: [""]
-              resources: [namespaces, pods, nodes]
-              verbs: [get, list]
-            - apiGroups: [gateway.networking.k8s.io]
-              resources: [httproutes, gateways]
-              verbs: [get, list]
-            - apiGroups: [metrics.k8s.io]
-              resources: [nodes, pods]
-              verbs: [get, list]
-      bindings:
-        admin:
-          type: ClusterRoleBinding
-          roleRef:
-            identifier: admin
-          subjects:
-            - identifier: admin
     service:
       family:
         controller: family
