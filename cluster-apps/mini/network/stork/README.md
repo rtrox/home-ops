@@ -70,10 +70,14 @@ under `check-with-dhcid`), expiry and the Stork machine(s) holding it.
   clients whose packets were logged after the logging went on (7 days back).
   HA keeps both daemons' leases, so every lease shows both machines.
 - **Fingerprint columns** (vendor class, option 60; parameter request list,
-  option 55) come from `DHCP4_QUERY_DATA`, which Kea's `kea-dhcp4.packets`
-  logger writes at debug 55 (`kea_log_client_fingerprint`): a full dump of each
-  received packet (about 0.5 to 1 KB), not stored in any table. A client that
-  sent different values over 7 days shows one row per value.
+  option 55, in hex) come from Kea's forensic-log hook (`libdhcp_legal_log.so`,
+  syslog mode, `kea_log_client_fingerprint`), which writes one single-line
+  journal entry per acknowledged DHCPREQUEST (a new lease or a renewal; about
+  100 bytes, so roughly two a day per client and nothing on the SD card)
+  tagged `KEAFP`, shipped by Alloy like the rest of the journal. Nothing is
+  stored in any table. A client that sent different values over 7 days shows
+  one row per combination. The lines hold each client's MAC and fingerprint:
+  keep the dashboard private.
 - **Keep the dashboard private** (no public dashboard link): it shows MACs. If
   the Stork data source fails right after the first deploy, restart Grafana
   once (Reloader doesn't reload on a Secret's creation).
