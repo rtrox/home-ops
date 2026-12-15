@@ -15,7 +15,11 @@ resource "digitalocean_droplet" "ztnet" {
   # the creation-time image reliably, so it is ignored below.
   image = "debian-13-x64"
 
-  backups    = false
+  # DigitalOcean's own backups (in place, about 20% of the droplet's price), a
+  # second layer under the nightly ZTNet backup job (#2555): a weekly whole-disk
+  # image (the default policy; daily costs 30%), kept by DigitalOcean, not under
+  # our Object Lock.
+  backups    = true
   monitoring = false
   ipv6       = false
   tags       = ["docker"]
