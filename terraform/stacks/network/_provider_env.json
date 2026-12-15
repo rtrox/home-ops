@@ -1,1 +1,1 @@
-[{"env":"DIGITALOCEAN_TOKEN","key":"DIGITALOCEAN_TOKEN","project":"tf-at-home"},{"env":"TF_VAR_routeros_tf_plan","key":"ROUTEROS_TF_PLAN","project":"tf-at-home"}]
+[{"env":"DIGITALOCEAN_TOKEN","key":"DIGITALOCEAN_TOKEN","project":"tf-at-home"},{"env":"NETBOX_API_TOKEN","key":"NETBOX_NETWORK_STACK_TOKEN","project":"tf-at-home"},{"env":"TF_VAR_routeros_tf_plan","key":"ROUTEROS_TF_PLAN","project":"tf-at-home"}]

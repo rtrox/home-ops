@@ -2,6 +2,9 @@
 
 provider "doppler" {
 }
+provider "netbox" {
+  server_url = "https://netbox.rtrox.io"
+}
 provider "digitalocean" {
 }
 variable "routeros_tf_plan" {
