@@ -130,10 +130,15 @@ sites:
         purpose: Trusted network, only controlled devices
         cidr: 172.21.0.0/16
         router: 172.21.254.1
-        # From the Mikrotik's /ip pool (pool-trusted), 2026-11-22.
-        dhcp: { start: 172.21.250.2, end: 172.21.252.254 }
-        # dns-a2 (Blocky in mini), then dns-a1.
-        dns_servers: [172.19.32.53, 172.21.99.1]
+        # The Mikrotik's pool-trusted was 172.21.250.2-172.21.252.254 (2026-11-22).
+        # Narrowed for the Kea cutover (#2670): the router's dynamic leases were
+        # all in 172.21.252.x (1-hour leases), so Kea stays below them until
+        # they have expired; widen back to .252.254 afterwards, with a
+        # knot-apply so kea-ddns-reverse covers 252.21.172 again.
+        dhcp: { start: 172.21.250.2, end: 172.21.251.254 }
+        # The apartment DNS VIP first, then ns3 and ns4, as on the other VLANs
+        # (was dns-a2, then dns-a1).
+        dns_servers: [172.21.99.10, 172.21.99.3, 172.21.99.4]
         lease_time: 86400
         subnets:
           # The sheet had the NAS under 172.21.11.0/24, which is cluster slot 1.
