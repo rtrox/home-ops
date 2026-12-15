@@ -10,6 +10,7 @@
     .bookmark-group, .bookmark-group-name, .bookmark, .bookmark-icon
                                                                src/components/bookmarks/group.jsx:27,41,45 and item.jsx:103,119
     #services, #bookmarks, #information-widgets                src/pages/index.jsx:321,335,419
+    #layout-groups (replaces #services when settings.yaml has a layout) src/pages/index.jsx
   Groups carry no id or data attribute, so the per-group accent follows the
   order in services.yaml (Media & books, Downloads, Apps, Infrastructure,
   Observability) and the Links bookmark group: keep them in step.
@@ -38,19 +39,19 @@ html.dark #__next {
 }
 
 /* Catppuccin Mocha accents: mauve, peach, blue, green, yellow. */
-#services > .services-group:nth-child(1) {
+:is(#services, #layout-groups) > .services-group:nth-child(1) {
   --accent: #cba6f7;
 }
-#services > .services-group:nth-child(2) {
+:is(#services, #layout-groups) > .services-group:nth-child(2) {
   --accent: #fab387;
 }
-#services > .services-group:nth-child(3) {
+:is(#services, #layout-groups) > .services-group:nth-child(3) {
   --accent: #89b4fa;
 }
-#services > .services-group:nth-child(4) {
+:is(#services, #layout-groups) > .services-group:nth-child(4) {
   --accent: #a6e3a1;
 }
-#services > .services-group:nth-child(5) {
+:is(#services, #layout-groups) > .services-group:nth-child(5) {
   --accent: #f9e2af;
 }
 
