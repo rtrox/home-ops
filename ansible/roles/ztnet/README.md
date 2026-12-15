@@ -88,3 +88,18 @@ To rehearse the restore without touching the droplet, load the dump into a throw
 - **Logging**: each container gets the `json-file` driver with 10 MB x 3 files, so logs can't fill the disk. It is part of the container configuration, so the first apply recreates the containers (about a minute of downtime for the controller, Caddy and ZeroTier; members keep their sessions).
 - No resource limits are set in the compose file (the droplet's size isn't in the inventory).
 - The droplet isn't in `inventory/hosts.yaml`: it has no private address, site or VLAN, which `task inventory:check` requires. It is a NetBox VM written by the `network` Terraform stack (cluster `digitalocean-sfo3`). See [docs/NETBOX.md](../../../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet).
+
+## Swap
+
+The droplet has 512 MB and no swap of its own. Steady state fits, but apt and
+image pulls during an Ansible run don't: on Dec 15, 2026 one check run made the
+kernel OOM-kill ZTNet's web UI six times. `tasks/swap.yaml` (run from
+`ztnet.yaml`'s pre_tasks, before any apt work) adds a 1 GB `/swapfile` with
+`vm.swappiness = 10`, for those peaks only. If ZTNet itself starts swapping in
+normal use (watch node-exporter's swap metrics), resize the droplet instead
+(`s-1vcpu-1gb`, about $2.40 a month more with backups).
+
+The swap tasks are tagged `swap`. On a host without swap, create it alone
+first (`task ansible:ztnet-apply -- --tags swap`), since a check run creates
+nothing and would hit the same memory peak. Changing `ztnet_swap_size_mb`
+later doesn't resize an existing `/swapfile`: `swapoff`, remove it and re-run.
