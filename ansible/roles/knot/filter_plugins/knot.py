@@ -9,9 +9,10 @@ the same file (inventory/hosts.yaml) by the same rule, so the two agree:
     (`<label>.rtrox.io`, never the apex), plus the hosts named in `extra_hosts`
     by inventory name (knot-primary, which has no dns_name);
   - whose address lies in one of the reverse zones (one per apartment VLAN /16);
-  - and not in a /24 a DHCP pool touches (Kea's names, ACL kea-ddns-reverse).
+  - and not in a /24 a DHCP pool touches or a `kea_reservations` subnet covers
+    (Kea's names, ACL kea-ddns-reverse).
 
-A static address in a pool's /24 is an error, not a skip: `task
+A static address in such a /24 is an error, not a skip: `task
 inventory:check` already refuses it, and the role must never hand tf-apply a
 name Kea may write. Errors name addresses and hosts only.
 """
@@ -81,7 +82,7 @@ def knot_static_ptr_names(hosts_doc, reverse_zones, pool_reverse_names, extra_ho
         slash24 = f"{o[2]}.{o[1]}.{o[0]}.in-addr.arpa."
         if slash24 in pools:
             raise AnsibleFilterError(
-                f"knot_static_ptr_names: {host}: {a} is in a /24 a DHCP pool touches "
+                f"knot_static_ptr_names: {host}: {a} is in a /24 a DHCP pool touches or a kea_reservations subnet covers "
                 "(Kea writes its PTR); task inventory:check refuses it too"
             )
         owner = f"{o[3]}.{slash24}"

@@ -86,8 +86,8 @@ acl:
   # The static hosts' PTRs, written by the dns stack (issue #2615): updates of
   # PTR records at exactly these names (`equal`), fully qualified so each
   # matches in its own zone only. Every record in an update must match, else
-  # the entry doesn't and the update is refused. None is in a DHCP pool's /24
-  # (primary.yaml checks), so this and kea-ddns-reverse never share a name. The
+  # the entry doesn't and the update is refused. None is in a DHCP pool's or
+  # reservation subnet's /24 (primary.yaml checks), so this and kea-ddns-reverse never share a name. The
   # entry also admits tf-apply's signed reads there (Knot skips the action and
   # update rules for queries).
   - id: tf-apply-reverse
@@ -116,7 +116,8 @@ acl:
     update-owner-match: sub
     update-owner-name: [{{ knot_kea_ddns_forward_names | join(', ') }}]
 {% if knot_reverse_zones | length > 0 and knot_kea_ddns_reverse_names | length > 0 %}
-  # Only the PTR names of the DHCP pools' /24s (from sites.yaml): a static
+  # Only the PTR names of the DHCP pools' /24s and the kea_reservations
+  # subnets' /24s (from sites.yaml): a static
   # host's PTR is the dns stack's.
   - id: kea-ddns-reverse
     key: kea-ddns
