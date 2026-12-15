@@ -45,6 +45,12 @@ IGNORED = {
     "omit",
 }
 
+# Hosts in these NetBox clusters are not in hosts.yaml on purpose: the cloud
+# hosts (the ZTNet droplet, written by Terraform's `network` stack) have a
+# public address and no site, VLAN or subnet there. They are listed as
+# "expected" and never counted. See docs/NETBOX.md, "Cloud hosts".
+NETBOX_ONLY_CLUSTERS = frozenset({"digitalocean-sfo3"})
+
 # Vars compared on some hosts only; every other var is compared on every host.
 #   managed          hosts not in `unmanaged` (in either inventory)
 #   group:<name>     hosts in that group (in either inventory)
@@ -121,6 +127,13 @@ class Inventory:
         return set(self.hostvars.get(host) or {})
 
 
+def cluster_name(value) -> str:
+    """A host's cluster name, whether the plugin gives a name or an object."""
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("slug") or ""
+    return str(value or "")
+
+
 def redact(value):
     """Drop values under sensitive-looking keys, at any depth."""
     if isinstance(value, dict):
@@ -160,6 +173,7 @@ def compare(
     scoped: dict[str, str] = SCOPED,
     expect_only_in_a: set[str] = frozenset(),
     expect_group_diff: set[str] = frozenset(),
+    netbox_only_clusters: frozenset[str] = NETBOX_ONLY_CLUSTERS,
 ) -> dict:
     """Return the differences as plain data (lists sorted).
 
@@ -169,7 +183,13 @@ def compare(
     side). Its host vars are still compared.
     """
     only_a = sorted(a.hosts - b.hosts - set(expect_only_in_a))
-    only_b = sorted(b.hosts - a.hosts)
+    cloud = {
+        h
+        for h in b.hosts - a.hosts
+        if cluster_name(b.var(h, "netbox_cluster")) in netbox_only_clusters
+    }
+    only_b = sorted(b.hosts - a.hosts - cloud)
+    expected_b = sorted(cloud)
     expected = sorted((a.hosts - b.hosts) & set(expect_only_in_a))
     common = sorted(a.hosts & b.hosts)
     expect_group_diff = set(expect_group_diff)
@@ -177,6 +197,8 @@ def compare(
     groups = []
     expected_groups = []
     for g in sorted(a.groups() | b.groups()):
+        if g not in a.members and b.members.get(g, set()) <= cloud:
+            continue  # a group only the NetBox-only hosts are in (ztnet)
         ma = a.members.get(g, set()) & set(common)
         mb = b.members.get(g, set()) & set(common)
         if not (g not in a.members or g not in b.members or ma != mb):
@@ -212,6 +234,7 @@ def compare(
         "only_a": only_a,
         "only_b": only_b,
         "expected_only_a": expected,
+        "expected_only_b": expected_b,
         "expected_groups": expected_groups,
         "groups": groups,
         "vars": vars_,
@@ -225,6 +248,8 @@ def report(diff: dict, a_name: str, b_name: str, out=None) -> bool:
     found = False
     if diff["expected_only_a"]:
         p(f"Expected only in {a_name} (ignored): {', '.join(diff['expected_only_a'])}")
+    if diff.get("expected_only_b"):
+        p(f"Expected only in {b_name} (ignored, NetBox-only clusters): {', '.join(diff['expected_only_b'])}")
     for e in diff.get("expected_groups", []):
         side = a_name if e["in"] == "a" else b_name
         p(f"Expected group difference (ignored): {e['group']}: {e['host']} only in {side}")

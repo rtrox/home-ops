@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/ztnet).
+[Unit]
+Description=ZTNet nightly backup
+
+[Timer]
+OnCalendar={{ ztnet_backup_oncalendar }}
+RandomizedDelaySec={{ ztnet_backup_random_delay }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

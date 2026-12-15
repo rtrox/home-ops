@@ -1,0 +1,147 @@
+#!/bin/bash
+# Managed by Ansible (roles/ztnet). The nightly ZTNet backup, run by
+# ztnet-backup.service with /etc/ztnet-backup/backup.env in the environment.
+#
+# Pings healthchecks.io (/start, then the URL, or /fail on any failure), dumps
+# Postgres, tars the ZeroTier controller's state, copies the compose files,
+# age-encrypts each to the post-quantum recipients only, writes a manifest (file
+# names, sizes and sha256, no values) and uploads all of it to
+# <bucket>/<prefix>/<YYYY-MM-DD>/ in B2. Plaintext lives only in a root-only
+# temp directory (private to the unit's PrivateTmp) that is removed on exit. Nothing here prints a secret.
+set -euo pipefail
+umask 077
+
+# The URL is a secret: it goes through curl's config on stdin, never argv.
+ping() {
+  curl -fsS -m 15 --retry 3 -o /dev/null -K - <<<"url = \"${HC_PING_URL}$1\"" >/dev/null 2>&1 || true
+}
+
+# Input checks print the variable's name, never its value.
+bad() {
+  echo "FAILED: invalid input $1" >&2
+  exit 1
+}
+
+case "${HC_PING_URL:-}" in https://hc-ping.com/*) ;; *) bad HC_PING_URL ;; esac
+
+tmp=""
+cleanup() {
+  rc=$?
+  trap - EXIT
+  if [ -n "$tmp" ]; then rm -rf -- "$tmp"; fi
+  if [ "$rc" -ne 0 ]; then ping /fail; fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT
+
+die() {
+  echo "FAILED: $1" >&2
+  exit 1
+}
+
+ping /start
+
+# ---- Inputs -------------------------------------------------------------
+case "${B2_BUCKET:-}" in "" | *[!a-zA-Z0-9-]*) bad B2_BUCKET ;; esac
+case "${B2_PREFIX:-}" in "" | *[!a-zA-Z0-9_-]*) bad B2_PREFIX ;; esac
+for v in RCLONE_CONFIG_ZTNETB2_ENDPOINT RCLONE_CONFIG_ZTNETB2_REGION RCLONE_CONFIG_ZTNETB2_ACCESS_KEY_ID RCLONE_CONFIG_ZTNETB2_SECRET_ACCESS_KEY; do
+  eval "val=\${$v:-}"
+  case "$val" in "" | "{"* | *[[:space:]]*) bad "$v" ;; esac
+done
+case "$RCLONE_CONFIG_ZTNETB2_ENDPOINT" in https://s3.*.backblazeb2.com*) ;; *) bad RCLONE_CONFIG_ZTNETB2_ENDPOINT ;; esac
+for v in ZTNET_DIR ZTNET_PG_CONTAINER ZTNET_PG_USER ZTNET_PG_DB ZTNET_ZT_VOLUME; do
+  eval "val=\${$v:-}"
+  case "$val" in "" | *[[:space:]]*) bad "$v" ;; esac
+done
+# Post-quantum recipients only (#2461): a classic age1... key here would make
+# age refuse the whole list.
+case "${AGE_PQ_RECIPIENTS:-}" in "") bad AGE_PQ_RECIPIENTS ;; esac
+pqargs=()
+for r in $AGE_PQ_RECIPIENTS; do
+  case "$r" in age1pq1*[!a-z0-9]* | age1pq1) bad AGE_PQ_RECIPIENTS ;; age1pq1*) ;; *) bad AGE_PQ_RECIPIENTS ;; esac
+  pqargs+=(-r "$r")
+done
+age_bin=${ZTNET_AGE_BIN:-/usr/local/bin/age}
+[ -x "$age_bin" ] || bad TOOLS
+command -v rclone >/dev/null 2>&1 || bad TOOLS
+command -v docker >/dev/null 2>&1 || bad TOOLS
+
+date=$(date -u +%Y-%m-%d)
+tmp=$(mktemp -d /tmp/ztnet-backup.XXXXXX) || die "cannot create the temp directory"
+work="$tmp/plain"
+out="$tmp/enc"
+mkdir "$work" "$out"
+
+# ---- 1. Postgres --------------------------------------------------------
+docker exec "$ZTNET_PG_CONTAINER" pg_dump -U "$ZTNET_PG_USER" -Fc "$ZTNET_PG_DB" >"$work/ztnet-postgres.dump" \
+  || die "pg_dump failed"
+[ -s "$work/ztnet-postgres.dump" ] || die "the Postgres dump is empty"
+# A dump pg_restore can read its table of contents of is a complete one.
+docker exec -i "$ZTNET_PG_CONTAINER" pg_restore --list <"$work/ztnet-postgres.dump" >/dev/null \
+  || die "the Postgres dump is unreadable"
+pg_version=$(docker exec "$ZTNET_PG_CONTAINER" postgres --version) || die "cannot read the Postgres version"
+
+# ---- 2. ZeroTier controller state ---------------------------------------
+# identity.secret is what keeps the network IDs; also controller.d (the
+# networks and members), local.conf, authtoken.secret, planet and peers.d.
+# Not the pid, port or metrics files.
+zt_dir=$(docker volume inspect --format '{{ .Mountpoint }}' "$ZTNET_ZT_VOLUME") || die "cannot find the ZeroTier volume"
+[ -f "$zt_dir/identity.secret" ] || die "the ZeroTier volume has no identity.secret"
+# tar exits 1 when a file changed while it was read (the controller is live):
+# the archive is still written. Anything above 1 is a failure.
+set +e
+tar -C "$zt_dir" --exclude=zerotier-one.pid --exclude=zerotier-one.port --exclude=metrics.prom \
+  -czf "$work/zerotier-volume.tar.gz" .
+rc=$?
+set -e
+[ "$rc" -le 1 ] || die "tar of the ZeroTier volume failed"
+members=$(tar -tzf "$work/zerotier-volume.tar.gz") || die "the ZeroTier archive is unreadable"
+grep -qx './identity.secret' <<<"$members" || die "the ZeroTier archive lacks identity.secret"
+grep -qx './identity.public' <<<"$members" || die "the ZeroTier archive lacks identity.public"
+grep -q '^./controller.d' <<<"$members" || die "the ZeroTier archive lacks controller.d"
+
+# ---- 3. The compose files (the secrets are in .env) ---------------------
+cp "$ZTNET_DIR/docker-compose.yml" "$work/docker-compose.yml" || die "cannot copy the compose file"
+cp "$ZTNET_DIR/.env" "$work/ztnet.env" || die "cannot copy .env"
+
+# ---- 4. Encrypt, then the manifest --------------------------------------
+{
+  echo "# file size_bytes sha256"
+} >"$out/manifest.txt"
+for src in ztnet-postgres.dump zerotier-volume.tar.gz docker-compose.yml ztnet.env; do
+  dst="$src.pq.age"
+  "$age_bin" "${pqargs[@]}" -o "$out/$dst" "$work/$src" >/dev/null 2>&1 || die "encryption of $dst failed"
+  rm -f -- "$work/$src"
+  [ -s "$out/$dst" ] || die "the encrypted $dst is empty"
+  echo "$dst $(wc -c <"$out/$dst") $(sha256sum "$out/$dst" | cut -d' ' -f1)" >>"$out/manifest.txt"
+done
+{
+  echo "# date $date"
+  echo "# postgres $pg_version"
+} >>"$out/manifest.txt"
+rm -rf -- "$work"
+
+# ---- 5. Upload ----------------------------------------------------------
+# The key can list and write under <prefix>/ only: no read, no delete, no
+# bucket checks. So no `rclone check` (it reads), no HEAD after the upload, and
+# no bucket creation. A listing afterwards confirms every file arrived at its
+# size.
+dest="ztnetb2:$B2_BUCKET/$B2_PREFIX/$date"
+# --no-check-dest skips the listing and HEADs of the destination, so a same-day
+# rerun needs no read. It is a global flag: older rclone (Debian trixie's 1.60)
+# lists globals only in `rclone help flags`, not in `rclone copy --help`.
+extra=()
+rclone_help=$(rclone help flags 2>/dev/null || true)
+case "$rclone_help" in *--no-check-dest*) extra+=(--no-check-dest) ;; esac
+rclone copy "$out" "$dest" "${extra[@]}" --s3-no-check-bucket --s3-no-head --retries 3 --stats-one-line -v \
+  || die "upload to B2 failed"
+rclone lsf --format ps --separator ';' "$dest" >"$tmp/remote.txt" || die "listing the upload failed"
+for f in "$out"/*; do
+  name=$(basename "$f")
+  size=$(wc -c <"$f")
+  grep -qxF "$name;$size" "$tmp/remote.txt" || die "upload verification failed for $name"
+done
+
+echo "backed up 4 artifacts and the manifest to $B2_PREFIX/$date"
+ping ""

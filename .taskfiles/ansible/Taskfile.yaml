@@ -83,6 +83,8 @@ tasks:
         vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "proxmox.yaml --syntax-check"}
       - task: _play
         vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "truenas.yaml --syntax-check"}
+      - task: _play
+        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "ztnet.yaml --syntax-check"}
 
   check:
     desc: Dry-run the playbook against a host or group, showing diffs (HOST=ns2.rtrox.io; OFFLINE=true uses the snapshot)
@@ -154,3 +156,19 @@ tasks:
     cmds:
       - task: _play
         vars: {OFFLINE: "{{.OFFLINE}}", TAIL: "truenas.yaml {{.CLI_ARGS}}"}
+
+  # The ZTNet droplet (ztnet.yaml). The first run is the bootstrap, as root:
+  #   task ansible:ztnet-apply -- -e ansible_user=root
+  ztnet-check:
+    desc: "Dry-run the ZTNet droplet playbook, showing diffs (secrets are never shown; first run: -- -e ansible_user=root)"
+    deps: [_preconditions]
+    cmds:
+      - task: _play
+        vars: {OFFLINE: "{{.OFFLINE}}", TAIL: "ztnet.yaml --check --diff {{.CLI_ARGS}}"}
+
+  ztnet-apply:
+    desc: "Apply the ZTNet droplet playbook (first run: -- -e ansible_user=root, then again without it)"
+    deps: [_preconditions]
+    cmds:
+      - task: _play
+        vars: {OFFLINE: "{{.OFFLINE}}", TAIL: "ztnet.yaml {{.CLI_ARGS}}"}
