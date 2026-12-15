@@ -1,14 +1,28 @@
 # The existing notification integrations, looked up by kind (both have empty
-# names). Every check gets both, as the hand-made ones do. If a kind isn't
-# found the data source returns an empty id, which fails the checks' channel
-# validation (must be a UUID) at plan time, so a check is never made without
-# its alerts.
+# names; the lookup takes the first of each kind, and the account has exactly
+# one discord and one email integration today). An unmatched kind returns an
+# empty id, and empty channel ids are silently dropped by the provider, so the
+# postconditions fail the plan instead of creating a check without its alerts.
 data "healthchecksio_channel" "discord" {
   kind = "discord"
+
+  lifecycle {
+    postcondition {
+      condition     = self.id != ""
+      error_message = "No discord integration found in healthchecks.io."
+    }
+  }
 }
 
 data "healthchecksio_channel" "email" {
   kind = "email"
+
+  lifecycle {
+    postcondition {
+      condition     = self.id != ""
+      error_message = "No email integration found in healthchecks.io."
+    }
+  }
 }
 
 locals {

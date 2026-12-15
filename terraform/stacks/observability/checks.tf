@@ -1,7 +1,8 @@
 # Every check is created fresh (no imports): the ping URLs of the oldest hand-made
 # ones leaked in Nov 2026 and healthchecks.io can't regenerate a ping URL. Slugs are
-# left unset (healthchecks.io derives them from the name), so they don't clash
-# with the old checks' while both exist.
+# left unset: the provider generates them from the name, so they may duplicate
+# the old checks' slugs while both exist. Harmless: consumers use the ping URL
+# (it carries the check's UUID) and healthchecks.io allows duplicate slugs.
 #
 # A cron check sets schedule (+ timezone); a simple one sets timeout. Both in
 # seconds, grace included. Add a check here, then to the Doppler secret in
@@ -88,4 +89,13 @@ resource "healthchecksio_check" "check" {
   schedule = try(each.value.schedule, null)
   timezone = try(each.value.schedule, null) == null ? null : "UTC"
   grace    = each.value.grace
+
+  lifecycle {
+    # A read-only API key returns no ping_url; without this an apply would
+    # write empty URLs to Doppler.
+    postcondition {
+      condition     = startswith(self.ping_url, "https://hc-ping.com/")
+      error_message = "healthchecks.io returned no ping URL (read-only API key?)."
+    }
+  }
 }
