@@ -30,6 +30,10 @@ spec:
         chunk_encoding: snappy
       limits_config:
         retention_period: 14d
+        # Default 500. The DNS Queries (Blocky) dashboard's "Top domains"
+        # panel aggregates by question_name before topk, and an hour of
+        # queries already has more than 500 distinct names.
+        max_query_series: 10000
       schemaConfig:
         configs:
           - from: "2024-04-01"
