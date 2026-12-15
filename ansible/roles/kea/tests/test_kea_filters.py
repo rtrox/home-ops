@@ -192,6 +192,13 @@ class Subnets(unittest.TestCase):
         self.assertEqual(subnets["guest"]["ddns-replace-client-name"], "always")
         self.assertNotIn("ddns-tuning", subnets["guest"]["user-context"])
         self.assertEqual(subnets["trusted"]["id"], 100)
+        self.assertEqual(subnets["trusted"]["user-context"]["subnet-name"], "trusted")
+        self.assertEqual(subnets["guest"]["user-context"]["subnet-name"], "guest")
+        self.assertEqual(subnets["trusted"]["user-context"]["vlan"], "trusted")
+        self.assertNotIn("description", subnets["trusted"]["user-context"])
+        with_purpose = {k: dict(v, purpose="Trusted network") for k, v in vlans.items()}
+        described = {s["user-context"]["vlan"]: s for s in kea.kea_subnets(with_purpose, ["trusted"], [], [])}
+        self.assertEqual(described["trusted"]["user-context"]["description"], "Trusted network")
 
     def test_unknown_vlan(self):
         with self.assertRaises(Exception):

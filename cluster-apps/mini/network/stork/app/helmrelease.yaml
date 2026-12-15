@@ -215,6 +215,7 @@ spec:
                 GRANT SELECT (id, name, machine_id) ON public.daemon TO grafana_stork;
                 GRANT SELECT (id, address) ON public.machine TO grafana_stork;
                 GRANT SELECT (id, prefix) ON public.subnet TO grafana_stork;
+                GRANT SELECT (subnet_id, daemon_id, user_context) ON public.local_subnet TO grafana_stork;
                 COMMIT;
                 SQL
                 then
