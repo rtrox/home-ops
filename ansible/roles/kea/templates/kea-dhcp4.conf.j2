@@ -55,7 +55,15 @@
         },
       },
       {'library': 'libdhcp_ddns_tuning.so', 'parameters': {}},
-    ],
+    ] + ([{
+      'library': 'libdhcp_legal_log.so',
+      'parameters': {
+        'type': 'syslog',
+        'pattern': '%m',
+        'request-parser-format': kea_log_client_fingerprint_request_format,
+        'response-parser-format': kea_log_client_fingerprint_response_format,
+      },
+    }] if kea_log_client_fingerprint else []),
     'dhcp-ddns': {
       'enable-updates': true,
       'server-ip': '127.0.0.1',

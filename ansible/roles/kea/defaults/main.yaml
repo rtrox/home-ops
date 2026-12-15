@@ -188,3 +188,24 @@ kea_log_severity: INFO
 # the volume is one line per packet that carries a name option.
 kea_log_client_names: true
 kea_log_client_names_debuglevel: 55
+
+# The client's DHCP fingerprint (vendor class, option 60, and parameter request
+# list, option 55) is in no lease either; the Grafana "DHCP leases" dashboard
+# reads it from Kea's forensic (legal) log hook, libdhcp_legal_log.so, in its
+# syslog mode: one single-line entry per DHCPREQUEST that Kea acknowledged
+# (first lease and every renewal), straight into journald (no file, nothing on
+# the SD card), shipped by Alloy. Line, request part then response part:
+#   KEAFP mac=<aa:bb:..> vc=<option 60 text> prl=<option 55 bytes, hex, comma-separated> ip=<address>
+# The parameter request list is in hex because Kea's expression language can't
+# turn a byte list into decimal text. The line holds the client's MAC and what
+# it asked for, nothing secret. Other entries of this hook (an operator's or the
+# HA partner's lease commands) use its default text and don't start with KEAFP.
+kea_log_client_fingerprint: true
+kea_log_client_fingerprint_request_format: >-
+  ifelse(pkt4.msgtype == 3,
+  'KEAFP mac=' + hexstring(pkt4.mac, ':')
+  + ' vc=' + ifelse(option[60].exists, option[60].text, '')
+  + ' prl=' + ifelse(option[55].exists, hexstring(option[55].hex, ','), ''),
+  '')
+kea_log_client_fingerprint_response_format: >-
+  ifelse(pkt4.msgtype == 5, ' ip=' + addrtotext(pkt4.yiaddr), '')

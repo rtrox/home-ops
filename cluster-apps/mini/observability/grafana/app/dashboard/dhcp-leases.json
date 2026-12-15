@@ -203,7 +203,16 @@
             "type": "loki",
             "uid": "${loki}"
           },
-          "expr": "max by (MAC, req) (count_over_time({job=\"systemd-journal\", unit=\"isc-kea-dhcp4-server.service\"} |~ \"[Cc]lient sent (Hostname|FQDN) option\" | regexp \"hwtype=\\\\d+ (?P<MAC>[0-9a-fA-F:]{17}).*[Cc]lient sent (?:Hostname option: (?P<h>.*)|FQDN option: .*domain-name='(?P<f>[^']*)'.*)$\" | label_format req=`{{ if .h }}{{ .h }}{{ else }}{{ .f }}{{ end }}` [7d]))",
+          "expr": "max by (MAC, req) (count_over_time({job=\"systemd-journal\", unit=\"isc-kea-dhcp4-server.service\"} |~ \"[Cc]lient sent (Hostname|FQDN) option\" | regexp \"hwtype=\\\\d+ (?P<MAC>[0-9a-fA-F:]{17}).*[Cc]lient sent (?:Hostname option: (?P<h>.*)|FQDN option: .*domain-name='(?P<f>[^']*)'.*)$\" | __error__=\"\" | label_format req=`{{ if .h }}{{ .h }}{{ else }}{{ .f }}{{ end }}` [7d]))",
+          "queryType": "instant"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "max by (MAC, vc, prl) (count_over_time({job=\"systemd-journal\", unit=\"isc-kea-dhcp4-server.service\"} |= \"KEAFP mac=\" | regexp \"KEAFP mac=(?P<MAC>[0-9a-fA-F:]{17}) vc=(?P<vc>.*) prl=(?P<prl>[0-9a-fA-F,]*) ip=\" | __error__=\"\" | label_format MAC=`{{ ToLower .MAC }}` [7d]))",
           "queryType": "instant"
         }
       ],
@@ -237,11 +246,15 @@
               "Time": true,
               "Value": true,
               "Value #B": true,
+              "Value #C": true,
+              "Time 3": true,
               "Time 1": true,
               "Time 2": true
             },
             "renameByName": {
-              "req": "Requested name"
+              "req": "Requested name",
+              "vc": "Vendor class (opt 60)",
+              "prl": "Param request list (opt 55)"
             },
             "indexByName": {
               "Address": 0,
@@ -252,7 +265,9 @@
               "Holders of name": 5,
               "Expires": 6,
               "Kea (Stork machine)": 7,
-              "MAC": 8
+              "Vendor class (opt 60)": 8,
+              "Param request list (opt 55)": 9,
+              "MAC": 10
             }
           }
         }
