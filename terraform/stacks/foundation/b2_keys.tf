@@ -83,7 +83,7 @@ locals {
     # list and write under the `ztnet/` prefix of the secrets-backup bucket,
     # never read or delete, like netbox-export. The bucket's Object Lock
     # (compliance, 90 days) holds every upload.
-    "ztnet-backup-2026-12" = {
+    "k8s-mini-rtrox-io-ztnet-backup-2026-12" = {
       bucket       = "k8s-mini-rtrox-io-secrets-backup"
       capabilities = ["listBuckets", "listFiles", "writeFiles"]
       name_prefix  = "ztnet/"
@@ -145,7 +145,7 @@ locals {
     # network/netbox-export (ExternalSecret netbox-export).
     "k8s-at-home/min/NETBOX_EXPORT_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-netbox-export-2026-12"
     # The ztnet Ansible role's backup job on the droplet.
-    "ansible/prd/ZTNET_BACKUP_BACKBLAZE_BUCKET" = "ztnet-backup-2026-12"
+    "ansible/prd/ZTNET_BACKUP_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-ztnet-backup-2026-12"
     # A copy for the owner: the truenas stack writes the key to TrueNAS itself,
     # from TRUENAS_BACKUP_B2_KEY below.
     "hosts-at-home/prd/TRUENAS_BACKUP_BUCKET" = "nas-rtrox-io-truenas-backup-locked-2026-12"
