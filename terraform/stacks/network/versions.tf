@@ -7,7 +7,7 @@ terraform {
       source  = "DopplerHQ/doppler"
       version = "1.24.0"
     }
-    # The ZTNet droplet (read-only token until the apply credentials exist).
+    # The ZTNet droplet and its firewall (token scopes: stack README).
     digitalocean = {
       source  = "digitalocean/digitalocean"
       version = "2.111.0"
