@@ -114,7 +114,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
 - **Load Balancer Pool**: 172.19.32.0/24 (Cilium LBIPAM, must stay distinct from any other cluster's pool since these networks are routable to each other)
   - 172.19.32.1: envoy-internal (default, local network)
   - 172.19.32.2: envoy-external (internet via a dedicated `cloudflared` Cloudflare Tunnel, external hostname `min-ext.rtrox.io`). Its tunnel ingress covers `rtrox.io`/`*.rtrox.io` -- this won't collide with another cluster's tunnel, since each hostname's DNS record (managed per-HTTPRoute by external-dns) only points at whichever cluster's tunnel is actually serving it.
-  - 172.19.32.3-.6: assigned automatically (lowest free address) to LoadBalancer Services that don't request one: scrypted-nvr, qbittorrent-gluetun, owncast-rtmp, minecraft-vanilla. Not pinned, so they can change if a Service is recreated
+  - 172.19.32.3-.6: assigned automatically (lowest free address) to LoadBalancer Services that don't request one: scrypted-nvr, owncast-rtmp, minecraft-vanilla (qbittorrent-gluetun's SOCKS proxy became ClusterIP-only, freeing its address). Not pinned, so they can change if a Service is recreated
   - 172.19.32.53: blocky, dns-a2's Blocky for the apartment's DNS (TCP+UDP 53 and TCP 80)
   - 172.19.32.200: loki-lan, Loki's push endpoint for Alloy on the Ansible DNS hosts (source-restricted to ns1, ns2, ns3, ns4 and dns-a1)
   - 172.19.32.201: graphite-exporter, Graphite (2003) from the NAS's reporting exporter
