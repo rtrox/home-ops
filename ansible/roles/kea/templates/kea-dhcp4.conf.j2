@@ -81,7 +81,12 @@
       'output-options': [{'output': 'stdout', 'pattern': '%-5p [%c/%i.%t] %m\n'}],
       'severity': 'DEBUG',
       'debuglevel': kea_log_client_names_debuglevel,
-    }] if kea_log_client_names else []),
+    }] if kea_log_client_names else []) + ([{
+      'name': 'kea-dhcp4.packets',
+      'output-options': [{'output': 'stdout', 'pattern': '%-5p [%c/%i.%t] %m\n'}],
+      'severity': 'DEBUG',
+      'debuglevel': kea_log_client_fingerprint_debuglevel,
+    }] if kea_log_client_fingerprint else []),
   }
 } %}
 {#

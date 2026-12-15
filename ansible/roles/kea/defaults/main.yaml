@@ -188,3 +188,14 @@ kea_log_severity: INFO
 # the volume is one line per packet that carries a name option.
 kea_log_client_names: true
 kea_log_client_names_debuglevel: 55
+
+# The client's DHCP fingerprint (vendor class, option 60, and parameter request
+# list, option 55) is in no lease either; the dashboard reads it from
+# DHCP4_QUERY_DATA ("<label>, packet details: <dump>"), which the
+# `kea-dhcp4.packets` logger writes for every received packet at debug level
+# 55. That is a full dump of the client's packet (all its options; a client
+# packet holds nothing secret), about 0.5 to 1 KB over several lines per packet
+# (a lease cycle is a handful of packets per client), so a home network
+# produces well under a few MB a day. The journal is in RAM, and Alloy ships it.
+kea_log_client_fingerprint: true
+kea_log_client_fingerprint_debuglevel: 55

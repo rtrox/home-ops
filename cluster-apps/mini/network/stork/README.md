@@ -69,6 +69,11 @@ under `check-with-dhcid`), expiry and the Stork machine(s) holding it.
   journal to Loki, and the dashboard joins the two by MAC. It only covers
   clients whose packets were logged after the logging went on (7 days back).
   HA keeps both daemons' leases, so every lease shows both machines.
+- **Fingerprint columns** (vendor class, option 60; parameter request list,
+  option 55) come from `DHCP4_QUERY_DATA`, which Kea's `kea-dhcp4.packets`
+  logger writes at debug 55 (`kea_log_client_fingerprint`): a full dump of each
+  received packet (about 0.5 to 1 KB), not stored in any table. A client that
+  sent different values over 7 days shows one row per value.
 - **Keep the dashboard private** (no public dashboard link): it shows MACs. If
   the Stork data source fails right after the first deploy, restart Grafana
   once (Reloader doesn't reload on a Secret's creation).
