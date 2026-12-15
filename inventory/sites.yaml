@@ -109,7 +109,9 @@ sites:
     # on the router and isn't recorded here.
     vlans:
       management:
-        id: 11
+        # VLAN 10 on the Mikrotik (vlan-10-mgmt; owner, 2026-12-15). It was 11
+        # here by mistake. Kea uses it as the subnet id.
+        id: 10
         purpose: Management network for DRACs, IPMIs, KVMs, network gear
         cidr: 172.20.0.0/16
         router: 172.20.254.1
