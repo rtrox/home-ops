@@ -73,7 +73,7 @@
       - docker
       - inspect
       - --format
-      - '{% raw %}{{range .Mounts}}{{.Name}} {{end}}{% endraw %}'
+      - "{% raw %}{{range .Mounts}}{{.Name}} {{end}}{% endraw %}"
       - "{{ item.value }}"
   loop: "{{ ztnet_containers | dict2items }}"
   loop_control:
@@ -141,9 +141,18 @@
     VAR: "{{ item.env }}"
     EXPECT: "{{ ztnet_secret[item.field] | string | hash('sha256') }}"
   loop:
-    - { svc: postgres, env: POSTGRES_PASSWORD, field: postgres_password, where: the postgres container }
-    - { svc: ztnet, env: POSTGRES_PASSWORD, field: postgres_password, where: the ztnet container }
-    - { svc: ztnet, env: NEXTAUTH_SECRET, field: nextauth_secret, where: the ztnet container }
+    - svc: postgres
+      env: POSTGRES_PASSWORD
+      field: postgres_password
+      where: the postgres container
+    - svc: ztnet
+      env: POSTGRES_PASSWORD
+      field: postgres_password
+      where: the ztnet container
+    - svc: ztnet
+      env: NEXTAUTH_SECRET
+      field: nextauth_secret
+      where: the ztnet container
   loop_control:
     label: "{{ item.where }} {{ item.env }}"
   register: ztnet_running_secrets
