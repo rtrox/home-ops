@@ -58,10 +58,12 @@ spec:
         - ports:
             - port: "5010"
               protocol: TCP
-    # SOCKS proxy (LoadBalancer qbittorrent-gluetun): unchanged, open to the LAN
-    - fromEntities:
-        - world
-        - cluster
+    # SOCKS proxy (Service qbittorrent-gluetun, ClusterIP): Prowlarr's
+    # indexer proxy only.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: prowlarr
       toPorts:
         - ports:
             - port: "8388"

@@ -135,9 +135,11 @@ spec:
             port: *port
           mousehole:
             port: *mousehole-port
+      # The VPN's SOCKS proxy, for Prowlarr's indexer proxy. ClusterIP only:
+      # it has no auth, so a LoadBalancer let any LAN or guest device send
+      # traffic out through the VPN. networkpolicy.yaml limits it to Prowlarr.
       gluetun:
         controller: qbittorrent
-        type: LoadBalancer
         ports:
           socks-proxy:
             enabled: true
