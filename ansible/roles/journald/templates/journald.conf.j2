@@ -3,3 +3,6 @@
 Storage={{ journald_storage }}
 RuntimeMaxUse={{ journald_runtime_max_use }}
 RuntimeMaxFileSize={{ journald_runtime_max_file_size }}
+{% if journald_system_max_use is defined %}
+SystemMaxUse={{ journald_system_max_use }}
+{% endif %}
