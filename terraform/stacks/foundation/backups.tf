@@ -148,6 +148,14 @@ module "mini_secrets_backup" {
       days_from_hiding_to_deleting                           = 30
       days_from_starting_to_canceling_unfinished_large_files = 7
     },
+    # Nightly ZTNet droplet backups (#2555): the Postgres dump and the
+    # ZeroTier controller's identity.
+    {
+      file_name_prefix                                       = "ztnet/"
+      days_from_uploading_to_hiding                          = 365
+      days_from_hiding_to_deleting                           = 30
+      days_from_starting_to_canceling_unfinished_large_files = 7
+    },
   ]
 
   keys = {

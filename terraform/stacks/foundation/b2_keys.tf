@@ -79,6 +79,15 @@ locals {
       capabilities = ["listBuckets", "listFiles", "writeFiles"]
       name_prefix  = "netbox/"
     }
+    # The ZTNet droplet's nightly backup job (Ansible `ztnet` role, #2555):
+    # list and write under the `ztnet/` prefix of the secrets-backup bucket,
+    # never read or delete, like netbox-export. The bucket's Object Lock
+    # (compliance, 90 days) holds every upload.
+    "k8s-mini-rtrox-io-ztnet-backup-2026-12" = {
+      bucket       = "k8s-mini-rtrox-io-secrets-backup"
+      capabilities = ["listBuckets", "listFiles", "writeFiles"]
+      name_prefix  = "ztnet/"
+    }
     # The main TrueNAS's Cloud Sync task (the truenas stack's cloud_sync.tf):
     # uploads and hides, never delete or bypass the lock. legacy_api: TrueNAS's
     # rclone (1.70.2 on 25.10.8) logs in with B2's v1 API, which refuses a v4
@@ -135,6 +144,8 @@ locals {
     "hosts-at-home/prd/KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET" = "nas-rtrox-io-kopia-offsite-restore-2026-12"
     # network/netbox-export (ExternalSecret netbox-export).
     "k8s-at-home/min/NETBOX_EXPORT_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-netbox-export-2026-12"
+    # The ztnet Ansible role's backup job on the droplet.
+    "ansible/prd/ZTNET_BACKUP_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-ztnet-backup-2026-12"
     # A copy for the owner: the truenas stack writes the key to TrueNAS itself,
     # from TRUENAS_BACKUP_B2_KEY below.
     "hosts-at-home/prd/TRUENAS_BACKUP_BUCKET" = "nas-rtrox-io-truenas-backup-locked-2026-12"

@@ -50,6 +50,10 @@ ansible:
     what: "Valkey password on ns1 and ns2"
     written_by: "dns"
     read_by: "the valkey and blocky roles"
+  ZTNET_BACKUP_BACKBLAZE_BUCKET:
+    what: "B2 key (application_key_id, application_key, endpoint, bucket) for the ZTNet droplet's nightly backup: the ztnet/ prefix of the secrets-backup bucket only, list and write, no read or delete"
+    written_by: "foundation"
+    read_by: "the ztnet Ansible role (backup job on the droplet)"
   ZTNET_BACKUP_PING_URL:
     what: "healthchecks.io ping URL for the ZTNet droplet's nightly backup job"
     written_by: "observability"
