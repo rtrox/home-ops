@@ -1,5 +1,6 @@
 /*
   Family page (home.rtrox.io). Served publicly: no secrets here.
+  Everything below is scoped to html.dark: it needs `theme: dark` in settings.yaml.
 
   Selectors come from Homepage v2.10.0's own markup:
     .services-group, .service-group-icon, .service-group-name  src/components/services/group.jsx:32,45,49

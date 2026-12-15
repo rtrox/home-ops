@@ -125,7 +125,7 @@
         description: IRC client
         siteMonitor: http://thelounge.default.svc.cluster.local:9000
     - NVR:
-        icon: sh-scrypted.svg
+        icon: sh-scrypted.png
         href: https://nvr.rtrox.io
         description: Cameras
         siteMonitor: http://scrypted-app.home.svc.cluster.local:11080
