@@ -124,10 +124,10 @@ site, VLAN or private subnet, so it is **not in `inventory/hosts.yaml`**
 every host there gets internal DNS records, PTRs and Kea guards). It is a
 NetBox **VM** written by the `network` Terraform stack, not made by hand:
 `ztnet.rtrox.io` in the cluster `digitalocean-sfo3`, site `digitalocean`, role
-`ztnet`, tag `managed-by-terraform`, its public address as the primary IP.
-Terraform does not set `ansible-managed`: **the owner adds that tag in NetBox**
-(and the status `active`), the explicit step that puts the VM in the Ansible
-inventory, before the bootstrap. Until then it is in `unmanaged` and no play
+`ztnet`, status `active`, tag `managed-by-terraform`, its public address as the
+primary IP. Terraform does not set `ansible-managed`: **the owner adds that tag
+in NetBox**, the explicit step that puts the VM in the Ansible inventory, before
+the bootstrap. Until then it is in `unmanaged` and no play
 touches it. Change the Terraform-owned fields in the stack, not in the UI.
 Ansible reads it from NetBox only: `inventory/netbox.yaml` puts it in the group
 named by its role slug (`ztnet`, from the `keyed_groups` role rule: tagged and
