@@ -13,9 +13,14 @@ spec:
       app.kubernetes.io/name: qbittorrent
       app.kubernetes.io/controller: qbittorrent
   ingress:
-    # Kubelet probes (explicit, in case host traffic is ever not allowed by default)
+    # Kubelet probes (explicit, in case host traffic is ever not allowed by default).
+    # Only the app container has probes, both on 8080.
     - fromEntities:
         - host
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # WebUI: the download clients only
     - fromEndpoints:
         - matchLabels:
@@ -33,6 +38,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: downloads
             app.kubernetes.io/name: qui
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: shelfmark
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: default
             app.kubernetes.io/name: homepage
