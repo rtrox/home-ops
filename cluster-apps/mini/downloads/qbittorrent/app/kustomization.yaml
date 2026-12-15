@@ -8,3 +8,4 @@ resources:
   - ./securitypolicy-mousehole.yaml
   - ./ocirepository.yaml
   - ./externalsecret.yaml
+  - ./networkpolicy.yaml
