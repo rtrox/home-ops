@@ -8,6 +8,7 @@ resources:
   - ./bluesky-pds/ks.yaml
   - ./echo-server/ks.yaml
   - ./grimmory/ks.yaml
+  - ./homepage/ks.yaml
   - ./jellyfin/ks.yaml
   - ./minecraft-vanilla/ks.yaml
   - ./n8n/ks.yaml

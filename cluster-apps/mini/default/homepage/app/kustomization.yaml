@@ -1,0 +1,29 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./externalsecret.yaml
+  - ./helmrelease.yaml
+  - ./ocirepository.yaml
+configMapGenerator:
+  # One ConfigMap per page; each controller mounts only its own.
+  - name: homepage-family-config
+    files:
+      - config/family/bookmarks.yaml
+      - config/family/kubernetes.yaml
+      - config/family/services.yaml
+      - config/family/settings.yaml
+      - config/family/widgets.yaml
+  - name: homepage-admin-config
+    files:
+      - config/admin/bookmarks.yaml
+      - config/admin/kubernetes.yaml
+      - config/admin/services.yaml
+      - config/admin/settings.yaml
+      - config/admin/widgets.yaml
+generatorOptions:
+  # The HelmRelease names these ConfigMaps; Kustomize can't rewrite names in Helm values.
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
