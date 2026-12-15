@@ -27,6 +27,8 @@ Before it writes anything into `/opt/ztnet`, the role looks at the host's contai
 
 ## First run (bootstrap) and normal runs
 
+First, in NetBox, the owner adds the tag `ansible-managed` to the VM `ztnet.rtrox.io` and sets its status `active` (the `network` stack sets only `managed-by-terraform`); that is what puts it in the `ztnet` group. Then bootstrap:
+
 The droplet starts with root and keys only. The first run connects as root and stops after creating the admin user:
 
 ```sh

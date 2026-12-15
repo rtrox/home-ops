@@ -47,7 +47,7 @@ task ansible:truenas-apply
 
 ## ZTNet droplet
 
-`ztnet.rtrox.io` (DigitalOcean, Debian 13) has its own playbook, `ztnet.yaml`, with the `ztnet` role: the compose stack (Postgres, ZeroTier, ZTNet, Caddy) and a nightly age-encrypted backup to B2, plus `admin-user`, `secure-ssh`, `geerlingguy.docker` and `node-exporter`. Root login is turned off last, only over the admin user's own connection. Not in `site.yaml`, and not in `inventory/hosts.yaml` (a cloud host with a public address; a NetBox VM in cluster `digitalocean-sfo3`, role `ztnet`, see [docs/NETBOX.md](../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet)). Needs `ZTNET`, `ZTNET_BACKUP_BACKBLAZE_BUCKET` and `ZTNET_BACKUP_PING_URL` from `ansible/prd`. Build, bootstrap, restore and rebuild: [roles/ztnet/README.md](roles/ztnet/README.md).
+`ztnet.rtrox.io` (DigitalOcean, Debian 13) has its own playbook, `ztnet.yaml`, with the `ztnet` role: the compose stack (Postgres, ZeroTier, ZTNet, Caddy) and a nightly age-encrypted backup to B2, plus `admin-user`, `secure-ssh`, `geerlingguy.docker` and `node-exporter`. Root login is turned off last, only over the admin user's own connection. Not in `site.yaml`, and not in `inventory/hosts.yaml` (a cloud host with a public address; a NetBox VM in cluster `digitalocean-sfo3`, role `ztnet`, written by the `network` stack; the owner adds the `ansible-managed` tag, see [docs/NETBOX.md](../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet)). Needs `ZTNET`, `ZTNET_BACKUP_BACKBLAZE_BUCKET` and `ZTNET_BACKUP_PING_URL` from `ansible/prd`. Build, bootstrap, restore and rebuild: [roles/ztnet/README.md](roles/ztnet/README.md).
 
 ```sh
 task ansible:ztnet-check -- -e ansible_user=root   # first run: the droplet only has root
