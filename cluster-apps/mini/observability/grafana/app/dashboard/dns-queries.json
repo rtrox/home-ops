@@ -1,7 +1,7 @@
 {
   "title": "DNS Queries (Blocky)",
   "uid": "dns-queries-blocky",
-  "description": "Per-query Blocky logs from the Ansible DNS hosts, shipped by Alloy to Loki (stream=\"dns-query\"). Metrics-based view: the Blocky dashboard.",
+  "description": "Per-query Blocky logs from the Ansible DNS hosts and dns-a2 (the in-cluster Blocky), shipped by Alloy to Loki (stream=\"dns-query\"). Metrics-based view: the Blocky dashboard.",
   "tags": [
     "dns",
     "blocky",
@@ -87,7 +87,10 @@
           "expr": "sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range]))",
           "refId": "A",
           "legendFormat": "",
-          "queryType": "instant"
+          "queryType": "instant",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
         }
       ],
       "options": {
@@ -129,7 +132,10 @@
           "expr": "100 * sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | response_type=\"BLOCKED\" [$__range])) / sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range]))",
           "refId": "A",
           "legendFormat": "",
-          "queryType": "instant"
+          "queryType": "instant",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
         }
       ],
       "options": {
@@ -172,7 +178,10 @@
           "expr": "100 * sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | response_type=\"CACHED\" [$__range])) / sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range]))",
           "refId": "A",
           "legendFormat": "",
-          "queryType": "instant"
+          "queryType": "instant",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
         }
       ],
       "options": {
@@ -215,7 +224,10 @@
           "expr": "count(sum by (client_names) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range])))",
           "refId": "A",
           "legendFormat": "",
-          "queryType": "instant"
+          "queryType": "instant",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
         }
       ],
       "options": {
@@ -305,7 +317,11 @@
           },
           "expr": "topk(15, sum by (question_name) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range])))",
           "refId": "A",
-          "queryType": "instant"
+          "queryType": "instant",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "legendFormat": "{{question_name}}"
         }
       ],
       "options": {
@@ -316,8 +332,7 @@
           "calcs": [
             "lastNotNull"
           ],
-          "values": true,
-          "fields": "/^Value$/"
+          "fields": ""
         },
         "namePlacement": "left",
         "minVizHeight": 12
@@ -340,42 +355,7 @@
           }
         },
         "overrides": []
-      },
-      "transformations": [
-        {
-          "id": "labelsToFields",
-          "options": {
-            "mode": "columns",
-            "keepLabels": [
-              "question_name"
-            ]
-          }
-        },
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "fields": {},
-            "sort": [
-              {
-                "field": "Value",
-                "desc": true
-              }
-            ]
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            }
-          }
-        }
-      ]
+      }
     },
     {
       "id": 7,
@@ -399,7 +379,11 @@
           },
           "expr": "topk(15, sum by (question_name) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | response_type=\"BLOCKED\" [$__range])))",
           "refId": "A",
-          "queryType": "instant"
+          "queryType": "instant",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "legendFormat": "{{question_name}}"
         }
       ],
       "options": {
@@ -410,8 +394,7 @@
           "calcs": [
             "lastNotNull"
           ],
-          "values": true,
-          "fields": "/^Value$/"
+          "fields": ""
         },
         "namePlacement": "left",
         "minVizHeight": 12
@@ -435,42 +418,7 @@
           }
         },
         "overrides": []
-      },
-      "transformations": [
-        {
-          "id": "labelsToFields",
-          "options": {
-            "mode": "columns",
-            "keepLabels": [
-              "question_name"
-            ]
-          }
-        },
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "fields": {},
-            "sort": [
-              {
-                "field": "Value",
-                "desc": true
-              }
-            ]
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            }
-          }
-        }
-      ]
+      }
     },
     {
       "id": 8,
@@ -494,7 +442,11 @@
           },
           "expr": "topk(15, sum by (client_names) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range])))",
           "refId": "A",
-          "queryType": "instant"
+          "queryType": "instant",
+          "instant": true,
+          "range": false,
+          "editorMode": "code",
+          "legendFormat": "{{client_names}}"
         }
       ],
       "options": {
@@ -505,8 +457,7 @@
           "calcs": [
             "lastNotNull"
           ],
-          "values": true,
-          "fields": "/^Value$/"
+          "fields": ""
         },
         "namePlacement": "left",
         "minVizHeight": 12
@@ -529,42 +480,7 @@
           }
         },
         "overrides": []
-      },
-      "transformations": [
-        {
-          "id": "labelsToFields",
-          "options": {
-            "mode": "columns",
-            "keepLabels": [
-              "client_names"
-            ]
-          }
-        },
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "sortBy",
-          "options": {
-            "fields": {},
-            "sort": [
-              {
-                "field": "Value",
-                "desc": true
-              }
-            ]
-          }
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            }
-          }
-        }
-      ]
+      }
     },
     {
       "id": 9,
@@ -586,7 +502,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "{stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | line_format \"{{.client_names}}  {{.question_type}} {{.question_name}}  ->  {{.response_type}}  {{.response_reason}}  ({{.duration_ms}}ms)\"",
+          "expr": "{stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | line_format \"{{.client_names}}  {{.question_type}} {{.question_name}}  ->  {{.response_type}}  {{.response_reason}}  {{ if .duration_ms }}({{.duration_ms}}ms){{ end }}  {{ if .answer }}{{.answer}}{{ end }}\"",
           "refId": "A",
           "legendFormat": "",
           "queryType": "range"
