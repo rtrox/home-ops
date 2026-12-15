@@ -115,7 +115,8 @@ sites:
         router: 172.20.254.1
         # From the Mikrotik's /ip pool (pool-mgmt), 2026-11-22.
         dhcp: { start: 172.20.250.2, end: 172.20.252.254 }
-        dns_servers: [172.20.254.1] # the router
+        # The apartment DNS VIP first, then ns3 and ns4 (as guest and iot).
+        dns_servers: [172.21.99.10, 172.21.99.3, 172.21.99.4]
         lease_time: 86400
         subnets:
           network-gear: { cidr: 172.20.99.0/24, purpose: "Switches, etc" }
