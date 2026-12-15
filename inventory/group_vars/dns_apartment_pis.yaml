@@ -15,8 +15,12 @@ blocky_redis_address: "{{ hostvars['ns3.rtrox.io'].address }}:{{ valkey_port | d
 # these two, so any number works as long as both use the same; 1, as at the house.
 blocky_redis_database: 1
 
-# Reverse lookups of client names go to the apartment's router (Mikrotik).
-blocky_upstream: 172.21.254.1
+# Blocky's clientLookup (reverse lookups of client IPs for the query log and
+# client groups) asks this host's own Knot secondary, which carries the
+# apartment's reverse zones (static hosts' PTRs, Kea DDNS's pool PTRs). The
+# variable is named for the role's default; here it is not the router.
+# Plain DNS on Knot's port; Blocky's upstream syntax accepts host:port.
+blocky_upstream: "127.0.0.1:{{ knot_secondary_port | default(8053) }}"
 
 # NetworkManager's own DHCP client ignores dhclient.conf (roles/blocky), and
 # Raspberry Pi OS trixie doesn't ship dhclient, so don't write one.

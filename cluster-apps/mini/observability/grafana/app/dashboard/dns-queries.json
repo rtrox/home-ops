@@ -84,7 +84,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range]))",
+          "expr": "sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" [$__range]))",
           "refId": "A",
           "legendFormat": "",
           "queryType": "instant",
@@ -129,7 +129,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "100 * sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | response_type=\"BLOCKED\" [$__range])) / sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range]))",
+          "expr": "100 * sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" | response_type=\"BLOCKED\" [$__range])) / sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" [$__range]))",
           "refId": "A",
           "legendFormat": "",
           "queryType": "instant",
@@ -175,7 +175,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "100 * sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | response_type=\"CACHED\" [$__range])) / sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range]))",
+          "expr": "100 * sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" | response_type=\"CACHED\" [$__range])) / sum(count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" [$__range]))",
           "refId": "A",
           "legendFormat": "",
           "queryType": "instant",
@@ -221,7 +221,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "count(sum by (client_names) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range])))",
+          "expr": "count(sum by (client_ip) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" [$__range])))",
           "refId": "A",
           "legendFormat": "",
           "queryType": "instant",
@@ -266,7 +266,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "sum by (response_type) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__interval]))",
+          "expr": "sum by (response_type) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" [$__interval]))",
           "refId": "A",
           "legendFormat": "{{response_type}}",
           "queryType": "range"
@@ -315,7 +315,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "topk(15, sum by (question_name) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range])))",
+          "expr": "topk(15, sum by (question_name) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" [$__range])))",
           "refId": "A",
           "queryType": "instant",
           "instant": true,
@@ -401,7 +401,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "topk(15, sum by (question_name) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | response_type=\"BLOCKED\" [$__range])))",
+          "expr": "topk(15, sum by (question_name) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" | response_type=\"BLOCKED\" [$__range])))",
           "refId": "A",
           "queryType": "instant",
           "instant": true,
@@ -488,13 +488,13 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "topk(15, sum by (client_names) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" [$__range])))",
+          "expr": "topk(15, sum by (client) (count_over_time({stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" [$__range])))",
           "refId": "A",
           "queryType": "instant",
           "instant": true,
           "range": false,
           "editorMode": "code",
-          "legendFormat": "{{client_names}}"
+          "legendFormat": "{{client}}"
         }
       ],
       "options": {
@@ -574,7 +574,7 @@
             "type": "loki",
             "uid": "${datasource}"
           },
-          "expr": "{stream=\"dns-query\", host=~\"$host\"} | json | client_names=~\"$client\" | line_format \"{{.client_names}}  {{.question_type}} {{.question_name}}  ->  {{.response_type}}  {{.response_reason}}  {{ if .duration_ms }}({{.duration_ms}}ms){{ end }}  {{ if .answer }}{{.answer}}{{ end }}\"",
+          "expr": "{stream=\"dns-query\", host=~\"$host\"} | json | label_format client=\"{{ if eq .client_names .client_ip }}{{ .client_ip }}{{ else }}{{ .client_names }} ({{ .client_ip }}){{ end }}\" | client_names=~\"$client\" or client_ip=~\"$client\" | line_format \"{{.client}}  {{.question_type}} {{.question_name}}  ->  {{.response_type}}  {{.response_reason}}  {{ if .duration_ms }}({{.duration_ms}}ms){{ end }}  {{ if .answer }}{{.answer}}{{ end }}\"",
           "refId": "A",
           "legendFormat": "",
           "queryType": "range"
