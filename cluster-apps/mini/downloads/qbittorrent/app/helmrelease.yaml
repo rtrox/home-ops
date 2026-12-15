@@ -144,6 +144,11 @@ spec:
             port: *proxy-port
     route:
       mousehole:
+        # Pinned: securitypolicy-mousehole.yaml targets this route by name.
+        # Without it, app-template names a lone route after the release, so
+        # adding or removing another route would rename it and the OIDC policy
+        # would silently stop applying.
+        forceRename: qbittorrent-mousehole
         hostnames:
           - mousehole.rtrox.io
         parentRefs:
