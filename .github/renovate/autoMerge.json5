@@ -195,6 +195,20 @@
       ],
     },
     {
+      // The ZTNet droplet's images (Ansible role defaults). Merging applies
+      // nothing (the next `task ansible:ztnet-apply` does), so an automerged
+      // bump goes live unseen at whatever apply comes next, as #2776/#2777
+      // did. ZTNet migrates its database on startup (no rollback) and
+      // ZeroTier is the controller every network depends on. Has to stay
+      // after "Auto merge all patches" to win.
+      description: "Never Automerge the ZTNet droplet's images",
+      matchFileNames: ["ansible/roles/ztnet/**"],
+      automerge: false,
+      prBodyNotes: [
+        ":warning: **Manual Review Required**: this changes what the next `task ansible:ztnet-apply` deploys to the ZTNet droplet. Read the release notes (ZTNet runs one-way database migrations on startup), then after merging run `task ansible:ztnet-check` and `task ansible:ztnet-apply`, and check `zerotier-cli info` is ONLINE with the same node id.",
+      ],
+    },
+    {
       // A merge under these paths runs terraform-apply, which applies every
       // ci-apply stack right after merge (only a plan with a destroy, replace
       // or forget waits for approval). So nothing that triggers it merges
