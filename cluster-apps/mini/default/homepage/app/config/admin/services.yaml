@@ -65,6 +65,11 @@
         icon: qbittorrent.svg
         href: https://qbittorrent.rtrox.io
         description: Torrent client
+        # No credentials: qBittorrent's WebUI subnet whitelist covers the pod
+        # CIDR, so the API answers without a login.
+        widget:
+          type: qbittorrent
+          url: http://qbittorrent-app.downloads.svc.cluster.local:8080
     - qui:
         icon: qbittorrent.svg
         href: https://qui.rtrox.io
