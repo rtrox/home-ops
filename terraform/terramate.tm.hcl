@@ -201,6 +201,14 @@ globals {
     routeros = [
       { env = "TF_VAR_routeros_tf_plan", project = "tf-at-home", key = "ROUTEROS_TF_PLAN" },
     ]
+    # The healthchecksio provider (kristofferahl/healthchecksio) reads
+    # HEALTHCHECKSIO_API_KEY itself. A read-write key in prd, ci and ci-apply
+    # (owner's decision): the read-only key can't see ping URLs or channels, so
+    # CI's plan job, which runs on PRs, holds a key that can also write checks
+    # (observability README, "The ci key").
+    healthchecksio = [
+      { env = "HEALTHCHECKSIO_API_KEY", project = "tf-at-home", key = "HEALTHCHECKSIO_API_KEY" },
+    ]
     # The token is written to hosts-at-home by the Ansible proxmox role.
     proxmox = [
       { env = "PROXMOX_VE_API_TOKEN", project = "hosts-at-home", key = "PVE_TERRAFORM_API_TOKEN" },
@@ -428,6 +436,13 @@ generate_hcl "_providers.tf" {
         ca_certificate = tm_hcl_expression("\"$${path.module}/routeros-ca/apartment.pem\"")
         insecure       = false
       }
+    }
+
+    # The healthchecksio provider reads HEALTHCHECKSIO_API_KEY itself.
+    tm_dynamic "provider" {
+      for_each = tm_contains(global.providers, "healthchecksio") ? [1] : []
+      labels   = ["healthchecksio"]
+      content {}
     }
 
     # The proxmox provider reads PROXMOX_VE_API_TOKEN itself.

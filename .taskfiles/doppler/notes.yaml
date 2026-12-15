@@ -50,6 +50,10 @@ ansible:
     what: "Valkey password on ns1 and ns2"
     written_by: "dns"
     read_by: "the valkey and blocky roles"
+  ZTNET_BACKUP_PING_URL:
+    what: "healthchecks.io ping URL for the ZTNet droplet's nightly backup job"
+    written_by: "observability"
+    read_by: "the ZTNet backup role"
 k8s-at-home:
   ALERTMANAGER:
     what: "Pushover keys for alerts"
@@ -136,9 +140,13 @@ k8s-at-home:
     written_by: "by hand"
     read_by: "default/grimmory"
   HEALTHCHECKS:
-    what: "healthchecks.io ping URLs, one field per check (watchdog_ping_url, doppler_export_ping_url, netbox_export_ping_url, netbox_discovery_ping_url, ...)"
-    written_by: "by hand (healthchecks.io)"
+    what: "healthchecks.io ping URLs, one field per check (watchdog_ping_url, cnpg_offsite_ping_url, doppler_export_ping_url, kopia_offsite_ping_url, tofu_state_copy_ping_url, netbox_export_ping_url, netbox_discovery_ping_url)"
+    written_by: "observability"
     read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, netbox-discovery, netbox-export, tofu-state-copy"
+  HEALTHCHECKS_TF_DRIFT_PING_URL:
+    what: "healthchecks.io ping URL for the nightly drift check"
+    written_by: "observability"
+    read_by: "the terraform-drift workflow (through the read-only min-ci token in tf-at-home/ci)"
   KNOT_TRANSFER_TSIG:
     what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) for zone transfers of the internal zone, the same key as `transfer` in ansible/prd's KNOT_TSIG (min-ci)"
     written_by: "foundation"
@@ -357,9 +365,13 @@ tf-at-home:
     written_by: "by hand (GitHub)"
     read_by: "foundation"
   HEALTHCHECKS_TF_DRIFT_PING_URL:
-    what: "healthchecks.io ping URL for nightly drift"
+    what: "Superseded: the drift ping URL now lives in k8s-at-home/min-ci (written by observability). Delete after the cutover"
     written_by: "by hand (healthchecks.io)"
-    read_by: "the terraform-drift workflow"
+    read_by: "nothing since the cutover"
+  HEALTHCHECKSIO_API_KEY:
+    what: "healthchecks.io API key for the observability stack: read-write in prd, ci and ci-apply (a read-only key can't see ping URLs or channels)"
+    written_by: "the owner, by hand (healthchecks.io project settings, API access)"
+    read_by: "observability (task tf:* and CI, as HEALTHCHECKSIO_API_KEY)"
   KOPIA_OFFSITE_B2_KEY:
     what: "B2 key (application_key_id, application_key) for the Kopia off-site job: list, read, write, no delete; the same in prd, ci and ci-apply"
     written_by: "foundation"

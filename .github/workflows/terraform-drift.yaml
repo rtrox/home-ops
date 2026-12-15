@@ -9,8 +9,10 @@ name: terraform-drift
 # healthchecks.io check's /fail endpoint; a clean run pings it. A run that
 # never happens (runner down) is caught by the check's own schedule.
 #
-# Doppler tf-at-home/ci must also hold HEALTHCHECKS_TF_DRIFT_PING_URL, the
-# check's ping URL. Stacks with ci-plan-exclude.txt (proxmox) are planned
+# The check's ping URL is HEALTHCHECKS_TF_DRIFT_PING_URL in k8s-at-home/min-ci,
+# written by the observability stack. This job reads it with the read-only
+# min-ci token that tf-at-home/ci holds (key DOPPLER_MINI_CI_WRITE_TOKEN).
+# Stacks with ci-plan-exclude.txt (proxmox) are planned
 # partially, as in PRs, because this job's token is read-only; only plan-full
 # and the apply job (ci-apply token) plan them in full, so drift in an excluded resource is
 # not seen here.
@@ -131,7 +133,10 @@ jobs:
         run: |
           set -uo pipefail
           source .github/scripts/tf-ci.sh
-          url=$(tf_doppler_secrets "$CI_DOPPLER_TF_READ" | tf_get '.HEALTHCHECKS_TF_DRIFT_PING_URL') \
+          min_ci_token=$(tf_doppler_secrets "$CI_DOPPLER_TF_READ" | tf_get '.DOPPLER_MINI_CI_WRITE_TOKEN') \
+            || { echo "::error::could not read the min-ci token from Doppler"; exit 1; }
+          echo "::add-mask::$min_ci_token"
+          url=$(tf_doppler_secrets "$min_ci_token" | tf_get '.HEALTHCHECKS_TF_DRIFT_PING_URL') \
             || { echo "::error::could not read the healthchecks ping URL from Doppler"; exit 1; }
           echo "::add-mask::$url"
           if [ "$JOB_STATUS" = "success" ]; then suffix=""; else suffix="/fail"; fi
