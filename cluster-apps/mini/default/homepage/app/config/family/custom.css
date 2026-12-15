@@ -7,6 +7,7 @@
     .service-card, .service-icon, .service-name, .service-description
                                                                src/components/services/item.jsx:46,56,74,76
     #services, #information-widgets                            src/pages/index.jsx:321,419
+    #layout-groups (replaces #services when settings.yaml has a layout) src/pages/index.jsx
   Groups carry no id or data attribute, so the per-group accent follows the
   order in services.yaml (Watch, Books, Household): keep the two in step.
 */
@@ -37,7 +38,7 @@ html.dark #__next {
   color: #fff4ec;
 }
 
-#services {
+:is(#services, #layout-groups) {
   gap: 0.5rem;
 }
 
@@ -47,13 +48,13 @@ html.dark #__next {
 }
 
 /* One accent per group, in services.yaml order. */
-#services > .services-group:nth-child(1) {
+:is(#services, #layout-groups) > .services-group:nth-child(1) {
   --accent: #ff9f9f;
 }
-#services > .services-group:nth-child(2) {
+:is(#services, #layout-groups) > .services-group:nth-child(2) {
   --accent: #ffd27a;
 }
-#services > .services-group:nth-child(3) {
+:is(#services, #layout-groups) > .services-group:nth-child(3) {
   --accent: #8fe3cf;
 }
 
