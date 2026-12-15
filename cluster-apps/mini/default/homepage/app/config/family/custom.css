@@ -1,0 +1,154 @@
+/*
+  Family page (home.rtrox.io). Served publicly: no secrets here.
+
+  Selectors come from Homepage v2.10.0's own markup:
+    .services-group, .service-group-icon, .service-group-name  src/components/services/group.jsx:32,45,49
+    .service-card, .service-icon, .service-name, .service-description
+                                                               src/components/services/item.jsx:46,56,74,76
+    #services, #information-widgets                            src/pages/index.jsx:321,419
+  Groups carry no id or data attribute, so the per-group accent follows the
+  order in services.yaml (Watch, Books, Household): keep the two in step.
+*/
+
+/* Soft dusk gradient behind everything, no image to fetch. */
+html.dark,
+html.dark body,
+html.dark #__next {
+  background-color: #2b2140;
+  background-image:
+    radial-gradient(circle at 15% 10%, rgba(255, 170, 120, 0.28), transparent 45%),
+    radial-gradient(circle at 85% 85%, rgba(120, 140, 255, 0.25), transparent 50%),
+    linear-gradient(145deg, #2b2140 0%, #4a2c4f 45%, #7a3e4d 80%, #a65d4a 100%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+/* Greeting and clock sit on a glass panel. */
+#information-widgets {
+  margin: 1.25rem 1rem 0.5rem;
+  padding: 1rem 1.5rem;
+  border-radius: 1.5rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: #fff4ec;
+}
+
+#services {
+  gap: 0.5rem;
+}
+
+.services-group {
+  --accent: #ffb38a;
+  padding: 0.75rem !important;
+}
+
+/* One accent per group, in services.yaml order. */
+#services > .services-group:nth-child(1) {
+  --accent: #ff9f9f;
+}
+#services > .services-group:nth-child(2) {
+  --accent: #ffd27a;
+}
+#services > .services-group:nth-child(3) {
+  --accent: #8fe3cf;
+}
+
+.service-group-name {
+  color: #fff4ec;
+  font-size: 1.6rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.service-group-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+/* mdi group icons are masks: recolour them with the accent. */
+.service-group-icon > div {
+  background: var(--accent) !important;
+}
+
+.services-list {
+  margin-top: 1rem;
+}
+
+.service-card {
+  margin-bottom: 0.9rem;
+  padding: 0.6rem;
+  border-radius: 1.25rem;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-left: 5px solid var(--accent);
+  box-shadow: 0 8px 24px rgba(20, 8, 30, 0.28);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  transition:
+    transform 0.2s ease,
+    background 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.service-card:hover {
+  transform: translateY(-4px);
+  background: rgba(255, 255, 255, 0.17);
+  box-shadow: 0 14px 32px rgba(20, 8, 30, 0.38);
+}
+
+/* Larger icons. next/image sets the size inline, hence !important. */
+.service-icon {
+  width: 4.5rem;
+}
+
+.service-icon img,
+.service-icon > div {
+  width: 48px !important;
+  height: 48px !important;
+}
+
+.service-icon > div {
+  background: var(--accent) !important;
+}
+
+.service-name {
+  padding-top: 0.6rem;
+  padding-bottom: 0.6rem;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #fff7f0;
+}
+
+.service-description {
+  margin-top: 0.15rem;
+  font-size: 0.95rem;
+  font-weight: 400;
+  color: rgba(255, 244, 236, 0.78);
+}
+
+/* Phones: stay one column, keep tap targets big. */
+@media (max-width: 640px) {
+  #information-widgets {
+    margin: 0.75rem 0.5rem 0.25rem;
+    padding: 0.75rem 1rem;
+  }
+
+  .service-group-name {
+    font-size: 1.4rem;
+  }
+
+  .service-card {
+    margin-bottom: 0.7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .service-card,
+  .service-card:hover {
+    transition: none;
+    transform: none;
+  }
+}

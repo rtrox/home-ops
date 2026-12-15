@@ -11,6 +11,7 @@ configMapGenerator:
   - name: homepage-family-config
     files:
       - config/family/bookmarks.yaml
+      - config/family/custom.css
       - config/family/kubernetes.yaml
       - config/family/services.yaml
       - config/family/settings.yaml
@@ -18,6 +19,7 @@ configMapGenerator:
   - name: homepage-admin-config
     files:
       - config/admin/bookmarks.yaml
+      - config/admin/custom.css
       - config/admin/kubernetes.yaml
       - config/admin/services.yaml
       - config/admin/settings.yaml

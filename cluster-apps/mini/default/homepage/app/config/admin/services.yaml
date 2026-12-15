@@ -2,37 +2,51 @@
 # Static list (no annotations on other apps' routes). Widgets only where an
 # API key already exists in Doppler; keys arrive as HOMEPAGE_VAR_* env vars
 # from the homepage-widgets-secret and widget URLs are in-cluster Services.
+# siteMonitor (a status dot, HEAD then GET from this pod) uses the in-cluster
+# Service too; off-cluster hosts (Proxmox, NAS, ZTNet) have none, since they
+# may not answer HEAD. Any status up to 403 counts as up, so a login redirect
+# is fine. qBittorrent's CiliumNetworkPolicy lets this pod reach 8080, which
+# is what its widget already uses.
+# custom.css colours each group by its position: keep the group order in step
+# with the nth-child rules there.
 - Media & books:
     - Jellyfin:
         icon: jellyfin.svg
         href: https://fin.rtrox.io
         description: Media server
+        siteMonitor: http://jellyfin.default.svc.cluster.local:8096
     - Grimmory:
-        icon: mdi-bookshelf
+        icon: sh-grimmory.svg
         href: https://books.rtrox.io
         description: Books
+        siteMonitor: http://grimmory.default.svc.cluster.local:8080
     - Shelfmark:
-        icon: mdi-book-search
+        icon: sh-shelfmark.svg
         href: https://shelfmark.rtrox.io
         description: Book downloads
+        siteMonitor: http://shelfmark.downloads.svc.cluster.local:8084
     - Seerr:
-        icon: jellyseerr.svg
+        icon: seerr.svg
         href: https://requests.rtrox.io
         description: Media requests
+        siteMonitor: http://seerr.downloads.svc.cluster.local:5055
     - Stash:
         icon: stash.svg
         href: https://stash.rtrox.io
         description: Library
+        siteMonitor: http://stash.default.svc.cluster.local:9999
     - Owncast:
         icon: owncast.svg
         href: https://owncast.rtrox.io
         description: Live streaming
+        siteMonitor: http://owncast-app.default.svc.cluster.local:8080
 
 - Downloads:
     - Sonarr:
         icon: sonarr.svg
         href: https://sonarr.rtrox.io
         description: TV
+        siteMonitor: http://sonarr.downloads.svc.cluster.local:8080
         widget:
           type: sonarr
           url: http://sonarr.downloads.svc.cluster.local:8080
@@ -41,6 +55,7 @@
         icon: radarr.svg
         href: https://radarr.rtrox.io
         description: Movies
+        siteMonitor: http://radarr.downloads.svc.cluster.local:8080
         widget:
           type: radarr
           url: http://radarr.downloads.svc.cluster.local:8080
@@ -49,6 +64,7 @@
         icon: prowlarr.svg
         href: https://prowlarr.rtrox.io
         description: Indexers
+        siteMonitor: http://prowlarr.downloads.svc.cluster.local:8080
         widget:
           type: prowlarr
           url: http://prowlarr.downloads.svc.cluster.local:8080
@@ -57,29 +73,28 @@
         icon: sabnzbd.svg
         href: https://sab.rtrox.io
         description: Usenet downloads
+        siteMonitor: http://sabnzbd.downloads.svc.cluster.local:8080
         widget:
           type: sabnzbd
           url: http://sabnzbd.downloads.svc.cluster.local:8080
           key: "{{HOMEPAGE_VAR_SABNZBD_KEY}}"
-    - qBittorrent:
-        icon: qbittorrent.svg
+    - qui (qBittorrent):
+        icon: qui.svg
         href: https://qui.rtrox.io
         description: Torrent client
+        siteMonitor: http://qbittorrent-app.downloads.svc.cluster.local:8080
         # No credentials: qBittorrent's WebUI subnet whitelist covers the pod
         # CIDR, so the API answers without a login.
         widget:
           type: qbittorrent
           url: http://qbittorrent-app.downloads.svc.cluster.local:8080
-    - qui:
-        icon: qbittorrent.svg
-        href: https://qui.rtrox.io
-        description: qBittorrent UI
     - Autobrr:
         icon: autobrr.svg
         href: https://autobrr.rtrox.io
         description: Release automation
+        siteMonitor: http://autobrr.downloads.svc.cluster.local:80
     - Mousehole:
-        icon: mdi-mouse
+        icon: mousehole.svg
         href: https://mousehole.rtrox.io
         description: Seedbox helper
 
@@ -88,26 +103,32 @@
         icon: paperless-ngx.svg
         href: https://paper.rtrox.io
         description: Documents
+        siteMonitor: http://paperless-ngx-main.default.svc.cluster.local:8000
     - Paperless-AI:
         icon: paperless-ngx.svg
         href: https://paperless-ai.rtrox.io
         description: Document tagging
+        siteMonitor: http://paperless-ai.default.svc.cluster.local:3000
     - Sure:
-        icon: mdi-piggy-bank
+        icon: sure.svg
         href: https://sure.rtrox.io
         description: Finances
+        siteMonitor: http://sure.default.svc.cluster.local:3000
     - n8n:
         icon: n8n.svg
         href: https://n8n.rtrox.io
         description: Automation
+        siteMonitor: http://n8n.default.svc.cluster.local:5678
     - The Lounge:
         icon: thelounge.svg
         href: https://irc.rtrox.io
         description: IRC client
+        siteMonitor: http://thelounge.default.svc.cluster.local:9000
     - NVR:
-        icon: scrypted.svg
+        icon: sh-scrypted.svg
         href: https://nvr.rtrox.io
         description: Cameras
+        siteMonitor: http://scrypted-app.home.svc.cluster.local:11080
 
 - Infrastructure:
     - Proxmox:
@@ -122,18 +143,22 @@
         icon: netbox.svg
         href: https://netbox.rtrox.io
         description: Network source of truth
+        siteMonitor: http://netbox.network.svc.cluster.local:80
     - Stork:
         icon: mdi-ip-network
         href: https://stork.rtrox.io
         description: DHCP and DNS monitoring
+        siteMonitor: http://stork.network.svc.cluster.local:8080
     - pocket-id:
         icon: pocket-id.svg
         href: https://auth.rtrox.io
         description: Sign-in
+        siteMonitor: http://pocket-id.security.svc.cluster.local:1411
     - Ceph:
         icon: ceph.svg
         href: https://rook.mini.rtrox.io
         description: Rook-Ceph dashboard
+        siteMonitor: http://rook-ceph-mgr-dashboard.rook-ceph.svc.cluster.local:7000
     - ZTNet:
         icon: zerotier.svg
         href: https://ztnet.rtrox.io
@@ -144,11 +169,14 @@
         icon: grafana.svg
         href: https://grafana.mini.rtrox.io
         description: Dashboards
+        siteMonitor: http://grafana.observability.svc.cluster.local:80
     - Prometheus:
         icon: prometheus.svg
         href: https://prometheus.mini.rtrox.io
         description: Metrics
+        siteMonitor: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
     - Alertmanager:
         icon: alertmanager.svg
         href: https://alertmanager.mini.rtrox.io
         description: Alerts
+        siteMonitor: http://kube-prometheus-stack-alertmanager.observability.svc.cluster.local:9093

@@ -1,5 +1,6 @@
 ---
 # The admin page, behind pocket-id (group: admins).
+# Colours and layout polish are in custom.css (Catppuccin Mocha).
 title: Lab
 description: Cluster and home infrastructure
 theme: dark
@@ -10,6 +11,7 @@ iconStyle: theme
 useEqualHeights: true
 fullWidth: true
 maxGroupColumns: 5
+bookmarksStyle: icons
 hideVersion: true
 disableUpdateCheck: true
 disableIndexing: true
@@ -18,11 +20,19 @@ target: _blank
 layout:
   Media & books:
     style: column
+    icon: mdi-filmstrip
   Downloads:
     style: column
+    icon: mdi-download
   Apps:
     style: column
+    icon: mdi-apps
   Infrastructure:
     style: column
+    icon: mdi-server-network
   Observability:
     style: column
+    icon: mdi-chart-line
+  Links:
+    style: row
+    icon: mdi-bookmark-multiple

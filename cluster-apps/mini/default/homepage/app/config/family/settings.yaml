@@ -1,6 +1,7 @@
 ---
-# The family page: links only, no widgets that fetch, no secrets (the guest
-# VLAN can reach this on purpose).
+# The family page: links only, no widgets that fetch, no siteMonitor or ping,
+# no secrets (the guest VLAN can reach this on purpose). Look and feel is in
+# custom.css (gradient, glass cards).
 title: Home
 description: Our home services
 theme: dark
@@ -16,13 +17,19 @@ disableUpdateCheck: true
 disableIndexing: true
 statusStyle: dot
 target: _self
+quicklaunch:
+  searchDescriptions: true
+  hideInternetSearch: true
 layout:
   Watch:
     style: row
     columns: 2
+    icon: mdi-television-play
   Books:
     style: row
     columns: 2
+    icon: mdi-book-open-page-variant
   Household:
     style: row
     columns: 2
+    icon: mdi-home-heart
