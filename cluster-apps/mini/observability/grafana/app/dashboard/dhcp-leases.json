@@ -31,14 +31,14 @@
       },
       {
         "name": "vlan",
-        "label": "VLAN / subnet",
+        "label": "VLAN",
         "type": "query",
         "datasource": {
           "type": "grafana-postgresql-datasource",
           "uid": "stork-pg"
         },
-        "query": "SELECT prefix::text FROM subnet ORDER BY prefix",
-        "definition": "SELECT prefix::text FROM subnet ORDER BY prefix",
+        "query": "SELECT DISTINCT coalesce(n.vlan_name, s.prefix::text) FROM subnet s LEFT JOIN (SELECT subnet_id, min(user_context->>'subnet-name') AS vlan_name FROM local_subnet GROUP BY subnet_id) n ON n.subnet_id = s.id ORDER BY 1",
+        "definition": "SELECT DISTINCT coalesce(n.vlan_name, s.prefix::text) FROM subnet s LEFT JOIN (SELECT subnet_id, min(user_context->>'subnet-name') AS vlan_name FROM local_subnet GROUP BY subnet_id) n ON n.subnet_id = s.id ORDER BY 1",
         "includeAll": true,
         "multi": true,
         "refresh": 2,
@@ -84,7 +84,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases\" FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), names AS (\n  SELECT subnet_id, min(user_context->>'subnet-name') AS vlan_name\n    FROM local_subnet\n   GROUP BY subnet_id\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         coalesce(n.vlan_name, s.prefix::text) AS vlan,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n    LEFT JOIN names n ON n.subnet_id = c.subnet_id\n)\nSELECT count(*) AS \"Leases\" FROM named\nWHERE vlan IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
         }
       ],
       "options": {
@@ -121,7 +121,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases with a conflicting name\" FROM named\nWHERE same_name > 1 AND prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), names AS (\n  SELECT subnet_id, min(user_context->>'subnet-name') AS vlan_name\n    FROM local_subnet\n   GROUP BY subnet_id\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         coalesce(n.vlan_name, s.prefix::text) AS vlan,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n    LEFT JOIN names n ON n.subnet_id = c.subnet_id\n)\nSELECT count(*) AS \"Leases with a conflicting name\" FROM named\nWHERE same_name > 1 AND vlan IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
         }
       ],
       "fieldConfig": {
@@ -195,7 +195,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT host(ip_address) AS \"Address\",\n       prefix AS \"VLAN subnet\",\n       hostname AS \"Given name\",\n       same_name > 1 AS \"Conflict\",\n       same_name AS \"Holders of name\",\n       to_timestamp(expires_at) AS \"Expires\",\n       kea AS \"Kea (Stork machine)\",\n       mac AS \"MAC\"\n  FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\nORDER BY ip_address"
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), names AS (\n  SELECT subnet_id, min(user_context->>'subnet-name') AS vlan_name\n    FROM local_subnet\n   GROUP BY subnet_id\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         coalesce(n.vlan_name, s.prefix::text) AS vlan,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n    LEFT JOIN names n ON n.subnet_id = c.subnet_id\n)\nSELECT host(ip_address) AS \"Address\",\n       vlan AS \"VLAN\",\n       prefix AS \"Subnet\",\n       hostname AS \"Given name\",\n       same_name > 1 AS \"Conflict\",\n       same_name AS \"Holders of name\",\n       to_timestamp(expires_at) AS \"Expires\",\n       kea AS \"Kea (Stork machine)\",\n       mac AS \"MAC\"\n  FROM named\nWHERE vlan IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\nORDER BY ip_address"
         },
         {
           "refId": "B",
@@ -258,16 +258,17 @@
             },
             "indexByName": {
               "Address": 0,
-              "VLAN subnet": 1,
-              "Requested name": 2,
-              "Given name": 3,
-              "Conflict": 4,
-              "Holders of name": 5,
-              "Expires": 6,
-              "Kea (Stork machine)": 7,
-              "Vendor class (opt 60)": 8,
-              "Param request list (opt 55)": 9,
-              "MAC": 10
+              "VLAN": 1,
+              "Subnet": 2,
+              "Requested name": 3,
+              "Given name": 4,
+              "Conflict": 5,
+              "Holders of name": 6,
+              "Expires": 7,
+              "Kea (Stork machine)": 8,
+              "Vendor class (opt 60)": 9,
+              "Param request list (opt 55)": 10,
+              "MAC": 11
             }
           }
         }

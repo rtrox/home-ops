@@ -78,6 +78,10 @@ under `check-with-dhcid`), expiry and the Stork machine(s) holding it.
   stored in any table. A client that sent different values over 7 days shows
   one row per combination. The lines hold each client's MAC and fingerprint:
   keep the dashboard private.
+- **VLAN names:** the VLAN column is `subnet-name` from the Kea subnet's
+  `user-context` (the `sites.yaml` VLAN name, set by the kea role, the key Stork
+  shows as the subnet name), read from `local_subnet` (granted by
+  `grant-grafana`); until Kea is re-applied it falls back to the prefix.
 - **Keep the dashboard private** (no public dashboard link): it shows MACs. If
   the Stork data source fails right after the first deploy, restart Grafana
   once (Reloader doesn't reload on a Secret's creation).

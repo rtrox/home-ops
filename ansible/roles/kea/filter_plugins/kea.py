@@ -135,7 +135,12 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
         if ipaddress.ip_address(v["router"]) not in net:
             raise AnsibleFilterError(f"VLAN {name}: router {v['router']} is not inside {net}")
         keep = name in keep_hostnames
-        context = {"vlan": name}
+        # subnet-name is the key Stork shows as the subnet's name (its list view
+        # and filters, and the Grafana leases dashboard); description is the
+        # VLAN's purpose.
+        context = {"vlan": name, "subnet-name": name}
+        if v.get("purpose"):
+            context["description"] = str(v["purpose"])
         if keep:
             context["ddns-tuning"] = {"hostname-expr": kea_hostname_expr(prefix)}
         subnet = {
