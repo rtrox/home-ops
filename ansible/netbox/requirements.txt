@@ -1,4 +1,4 @@
 ansible-core==2.22.1
 pynetbox==7.9.0
-pyyaml==6.0.4
+pyyaml==6.0.5
 pytz==2026.6
