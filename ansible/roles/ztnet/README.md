@@ -98,3 +98,8 @@ kernel OOM-kill ZTNet's web UI six times. `tasks/swap.yaml` (run from
 `vm.swappiness = 10`, for those peaks only. If ZTNet itself starts swapping in
 normal use (watch node-exporter's swap metrics), resize the droplet instead
 (`s-1vcpu-1gb`, about $2.40 a month more with backups).
+
+The swap tasks are tagged `swap`. On a host without swap, create it alone
+first (`task ansible:ztnet-apply -- --tags swap`), since a check run creates
+nothing and would hit the same memory peak. Changing `ztnet_swap_size_mb`
+later doesn't resize an existing `/swapfile`: `swapoff`, remove it and re-run.

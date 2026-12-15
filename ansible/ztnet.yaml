@@ -81,8 +81,11 @@
       when: ansible_user == 'root'
 
     # Before any apt work: 512 MB without swap OOM-kills ZTNet's UI mid-run.
+    # Tagged so a first run can create it alone (`-- --tags swap`): a check run
+    # creates nothing, so it would hit the same memory peak without it.
     - name: Swap file
       ansible.builtin.import_tasks: roles/ztnet/tasks/swap.yaml
+      tags: [swap]
 
     - name: Detect Docker (read-only; see tasks/docker-present.yaml)
       ansible.builtin.import_tasks: tasks/docker-present.yaml

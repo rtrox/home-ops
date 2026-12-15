@@ -12,11 +12,20 @@
     path: "{{ ztnet_swap_file | default('/swapfile') }}"
   register: ztnet_swap_stat
 
-- name: Create the swap file
-  ansible.builtin.command:
-    cmd: "fallocate -l {{ ztnet_swap_size_mb | default(1024) }}M {{ ztnet_swap_file | default('/swapfile') }}"
+# Built under a temporary name and moved into place only once formatted, so a
+# run that dies halfway leaves no unformatted /swapfile for the next run to trip
+# on (a stale .tmp is simply rebuilt).
+- name: Build the swap file under a temporary name
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      tmp="{{ ztnet_swap_file | default('/swapfile') }}.tmp"
+      rm -f "$tmp"
+      fallocate -l {{ ztnet_swap_size_mb | default(1024) }}M "$tmp"
+      chmod 0600 "$tmp"
+      mkswap "$tmp" >/dev/null
+      mv "$tmp" "{{ ztnet_swap_file | default('/swapfile') }}"
     creates: "{{ ztnet_swap_file | default('/swapfile') }}"
-  register: ztnet_swap_created
 
 - name: Swap file is root-only
   ansible.builtin.file:
@@ -25,13 +34,7 @@
     group: root
     mode: "0600"
   # In check mode a new file isn't really created, so only an existing one.
-  when: ztnet_swap_stat.stat.exists or (ztnet_swap_created is changed and not ansible_check_mode)
-
-- name: Format the new swap file
-  ansible.builtin.command:
-    cmd: "mkswap {{ ztnet_swap_file | default('/swapfile') }}"
-  when: ztnet_swap_created is changed
-  changed_when: true
+  when: ztnet_swap_stat.stat.exists
 
 - name: Read active swap
   ansible.builtin.command:
