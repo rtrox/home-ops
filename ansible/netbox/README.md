@@ -91,7 +91,7 @@ pg_restore -h <host> -U <owner> -d netbox_restore --no-owner --role=<owner> netb
 
 `--no-owner` makes every object belong to the restoring role. A NetBox of the same version or newer then runs its migrations on start. The dump holds everything NetBox keeps in Postgres, including the API token hashes, so treat the plaintext like a secret and delete it afterwards. Uploaded media (image attachments) is on the PVC, which Volsync backs up.
 
-Monitoring: a healthchecks.io check (`netbox_export_ping_url` in Doppler `HEALTHCHECKS`; period 1 day, grace 2h; Discord only) pings at start, success and failure.
+Monitoring: a healthchecks.io check (`netbox_export_ping_url` in Doppler `HEALTHCHECKS`; period 1 day, grace 1h; Discord and email) pings at start, success and failure.
 
 ## MACs from a router lease export
 
