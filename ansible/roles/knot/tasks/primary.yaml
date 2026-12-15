@@ -59,9 +59,11 @@
     label: "{{ item.start }}-{{ item.end }}"
   when: knot_reverse_zones | length > 0
 
+# The items are /24 names (10.22.172.in-addr.arpa.): drop ONE label to get the
+# /16 zone. (The static-PTR check below drops two: its items are host names.)
 - name: Check that each reservation subnet's /24 lies in a reverse zone
   ansible.builtin.assert:
-    that: (item.split('.', 2)[2] | regex_replace('[.]$', '')) in knot_reverse_zones
+    that: (item.split('.', 1)[1] | regex_replace('[.]$', '')) in knot_reverse_zones
     fail_msg: "{{ item }} (a kea_reservations subnet's /24) has no zone in knot_reverse_zones"
     quiet: true
   loop: "{{ knot_kea_ddns_reservation_reverse_names }}"
