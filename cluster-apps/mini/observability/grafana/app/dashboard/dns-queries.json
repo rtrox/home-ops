@@ -332,7 +332,8 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": ""
+          "values": true,
+          "fields": "/^Last \\*$/"
         },
         "namePlacement": "left",
         "minVizHeight": 12
@@ -355,7 +356,30 @@
           }
         },
         "overrides": []
-      }
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull"
+            ]
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "id": 7,
@@ -394,7 +418,8 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": ""
+          "values": true,
+          "fields": "/^Last \\*$/"
         },
         "namePlacement": "left",
         "minVizHeight": 12
@@ -418,7 +443,30 @@
           }
         },
         "overrides": []
-      }
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull"
+            ]
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "id": 8,
@@ -457,7 +505,8 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": ""
+          "values": true,
+          "fields": "/^Last \\*$/"
         },
         "namePlacement": "left",
         "minVizHeight": 12
@@ -480,7 +529,30 @@
           }
         },
         "overrides": []
-      }
+      },
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "seriesToRows",
+            "reducers": [
+              "lastNotNull"
+            ]
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "id": 9,

@@ -269,12 +269,19 @@ spec:
             isDefault: true
             jsonData:
               prometheusType: Thanos
+              # Must match scrapeInterval in the kube-prometheus-stack
+              # HelmRelease (1m); without it Grafana assumes 15s and
+              # $__rate_interval is too short to hold two samples.
+              timeInterval: 1m
           - access: proxy
             name: Prometheus-Direct
             type: prometheus
             url: http://prometheus-operated.observability.svc.cluster.local:9090
             jsonData:
               prometheusType: Prometheus
+              # Must match scrapeInterval in the kube-prometheus-stack
+              # HelmRelease (1m), see above.
+              timeInterval: 1m
           - access: proxy
             name: Loki
             type: loki
