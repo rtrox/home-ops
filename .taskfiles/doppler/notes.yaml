@@ -143,6 +143,10 @@ k8s-at-home:
     what: "Grafana admin login"
     written_by: "by hand"
     read_by: "observability/grafana"
+  GRAFANA_STORK:
+    what: "Password (postgres_password) of the read-only grafana_stork Postgres role Grafana's Stork data source uses for the DHCP leases dashboard; SELECT on only the lease columns the dashboard reads (network/stork's grant-grafana init container)"
+    written_by: "by hand (random value; one-liner in cluster-apps/mini/network/stork/README.md)"
+    read_by: "observability/grafana, database/cloudnative-pg"
   GRIMMORY:
     what: "Grimmory's MariaDB passwords"
     written_by: "by hand"

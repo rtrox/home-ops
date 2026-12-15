@@ -179,3 +179,12 @@ kea_guard_subnets:
 # --- Logging ---
 # stdout, which systemd hands to journald (in RAM on the Pis); no log files.
 kea_log_severity: INFO
+
+# The hostname a client asked for isn't stored in the lease (only the name Kea
+# computed is), so the Grafana "DHCP leases" dashboard reads it from the log:
+# DHCP4_CLIENT_HOSTNAME_DATA / DHCP4_CLIENT_FQDN_DATA, both logged by the
+# `kea-dhcp4.ddns` child logger at debug level (the per-packet label carries
+# the client's MAC; the line has no address). Only that logger is raised, so
+# the volume is one line per packet that carries a name option.
+kea_log_client_names: true
+kea_log_client_names_debuglevel: 99

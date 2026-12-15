@@ -64,3 +64,12 @@ spec:
         login: true
         passwordSecret:
           name: stork-postgres-role
+      # Read-only role for Grafana's "DHCP leases" dashboard. Its SELECT grants
+      # on the stork database are applied by Stork's grant-grafana init
+      # container (network/stork), not here.
+      - name: grafana_stork
+        ensure: present
+        login: true
+        connectionLimit: 5
+        passwordSecret:
+          name: grafana-stork-postgres-role

@@ -75,7 +75,12 @@
       'name': 'kea-dhcp4',
       'output-options': [{'output': 'stdout', 'pattern': '%-5p [%c/%i.%t] %m\n'}],
       'severity': kea_log_severity,
-    }],
+    }] + ([{
+      'name': 'kea-dhcp4.ddns',
+      'output-options': [{'output': 'stdout', 'pattern': '%-5p [%c/%i.%t] %m\n'}],
+      'severity': 'DEBUG',
+      'debuglevel': kea_log_client_names_debuglevel,
+    }] if kea_log_client_names else []),
   }
 } %}
 {#
