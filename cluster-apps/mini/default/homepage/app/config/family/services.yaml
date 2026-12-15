@@ -1,0 +1,26 @@
+---
+- Watch:
+    - Jellyfin:
+        icon: jellyfin.svg
+        href: https://fin.rtrox.io
+        description: Movies and shows
+    - Requests:
+        icon: jellyseerr.svg
+        href: https://requests.rtrox.io
+        description: Ask for a movie or show
+
+- Books:
+    - Grimmory:
+        icon: mdi-bookshelf
+        href: https://books.rtrox.io
+        description: Read books in the browser
+    - Shelfmark:
+        icon: mdi-book-search
+        href: https://shelfmark.rtrox.io
+        description: Find and add new books
+
+- Household:
+    - Paperless:
+        icon: paperless-ngx.svg
+        href: https://paper.rtrox.io
+        description: Scanned documents

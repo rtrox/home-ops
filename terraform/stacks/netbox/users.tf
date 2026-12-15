@@ -95,6 +95,9 @@ locals {
     "dcim.site", "virtualization.cluster", "virtualization.clustertype",
     "dcim.devicerole", "dcim.platform", "virtualization.virtualmachine",
     "virtualization.vminterface", "ipam.ipaddress", "extras.tag", "tenancy.tenant",
+    # Definitions only, never values: the provider lists them to type the VM's
+    # custom fields on every update once the fact play has written any.
+    "extras.customfield",
   ]
 
   # The one VM the network stack's token may write (the ZTNet droplet).

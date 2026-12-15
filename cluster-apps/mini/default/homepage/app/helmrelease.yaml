@@ -1,0 +1,229 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: homepage
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: homepage
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    # Two instances of one image, one config each:
+    #   family  home.rtrox.io  links only, no auth, no secrets, no API access
+    #   admin   lab.rtrox.io   pocket-id sign-in, widgets, no cluster API access
+    defaultPodOptions:
+      # Neither page talks to the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      family:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        serviceAccount:
+          identifier: family
+        containers:
+          main:
+            image: &image
+              repository: ghcr.io/gethomepage/homepage
+              tag: v2.10.0@sha256:4bc3722255a9265326a963ec0897fd4281a3431f7506e0b4f72dd51187f2242f
+            env:
+              HOMEPAGE_ALLOWED_HOSTS: home.rtrox.io
+              LOG_TARGETS: stdout
+              NEXT_TELEMETRY_DISABLED: "1"
+              TZ: America/Los_Angeles
+            probes:
+              liveness: &probe
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/healthcheck
+                    port: &port 3000
+                    # The probe's own Host (the pod IP) isn't an allowed host.
+                    httpHeaders:
+                      - name: Host
+                        value: localhost:3000
+              readiness: *probe
+            resources: &resources
+              requests:
+                cpu: 10m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+            securityContext: &securityContext
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+      admin:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        serviceAccount:
+          identifier: admin
+        containers:
+          main:
+            image: *image
+            env:
+              HOMEPAGE_ALLOWED_HOSTS: lab.rtrox.io
+              # NextAuth sessions last 30 days: removing someone from the
+              # pocket-id admins group doesn't end a session they already
+              # have. Deleting the homepage-auth-secret Secret (the Password
+              # generator makes a new one) signs everyone out.
+              HOMEPAGE_AUTH_ENABLED: "true"
+              HOMEPAGE_EXTERNAL_URL: https://lab.rtrox.io
+              HOMEPAGE_OIDC_ISSUER: https://auth.rtrox.io
+              HOMEPAGE_OIDC_NAME: pocket-id
+              HOMEPAGE_OIDC_AUTO_LOGIN: "true"
+              LOG_TARGETS: stdout
+              NEXT_TELEMETRY_DISABLED: "1"
+              TZ: America/Los_Angeles
+            envFrom:
+              # HOMEPAGE_OIDC_CLIENT_ID / HOMEPAGE_OIDC_CLIENT_SECRET
+              - secretRef:
+                  name: homepage-oidc-secret
+              # HOMEPAGE_AUTH_SECRET, generated in-cluster
+              - secretRef:
+                  name: homepage-auth-secret
+              # HOMEPAGE_VAR_*_KEY, read by the widgets in services.yaml
+              - secretRef:
+                  name: homepage-widgets-secret
+            probes:
+              liveness: *probe
+              readiness: *probe
+            resources: *resources
+            securityContext: *securityContext
+    serviceAccount:
+      # Own accounts with no roles bound, so a later RBAC grant to one never
+      # reaches the other.
+      family: {}
+      admin: {}
+    service:
+      family:
+        controller: family
+        ports:
+          http:
+            port: *port
+      admin:
+        controller: admin
+        ports:
+          http:
+            port: *port
+    route:
+      family:
+        hostnames:
+          - home.rtrox.io
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+            sectionName: https
+        rules:
+          - backendRefs:
+              - identifier: family
+                port: *port
+      admin:
+        hostnames:
+          - lab.rtrox.io
+        parentRefs:
+          - name: envoy-internal
+            namespace: network
+            sectionName: https
+        rules:
+          - backendRefs:
+              - identifier: admin
+                port: *port
+    persistence:
+      # Homepage writes into /app/config at start (it copies the skeleton of
+      # any config file that is missing, and makes logs/), so that directory
+      # is an emptyDir with the ConfigMap's files mounted over it by subPath.
+      # (The *-files entries sort after *-config-dir, so the kubelet mounts the
+      # directory first.)
+      family-config-dir:
+        type: emptyDir
+        advancedMounts:
+          family:
+            main:
+              - path: /app/config
+      admin-config-dir:
+        type: emptyDir
+        advancedMounts:
+          admin:
+            main:
+              - path: /app/config
+      family-files:
+        type: configMap
+        name: homepage-family-config
+        advancedMounts:
+          family:
+            main:
+              - path: /app/config/bookmarks.yaml
+                subPath: bookmarks.yaml
+                readOnly: true
+              - path: /app/config/kubernetes.yaml
+                subPath: kubernetes.yaml
+                readOnly: true
+              - path: /app/config/services.yaml
+                subPath: services.yaml
+                readOnly: true
+              - path: /app/config/settings.yaml
+                subPath: settings.yaml
+                readOnly: true
+              - path: /app/config/widgets.yaml
+                subPath: widgets.yaml
+                readOnly: true
+      admin-files:
+        type: configMap
+        name: homepage-admin-config
+        advancedMounts:
+          admin:
+            main:
+              - path: /app/config/bookmarks.yaml
+                subPath: bookmarks.yaml
+                readOnly: true
+              - path: /app/config/kubernetes.yaml
+                subPath: kubernetes.yaml
+                readOnly: true
+              - path: /app/config/services.yaml
+                subPath: services.yaml
+                readOnly: true
+              - path: /app/config/settings.yaml
+                subPath: settings.yaml
+                readOnly: true
+              - path: /app/config/widgets.yaml
+                subPath: widgets.yaml
+                readOnly: true
+      # Next.js's runtime cache and scratch space.
+      next-cache:
+        type: emptyDir
+        advancedMounts:
+          family:
+            main:
+              - path: /app/.next/cache
+          admin:
+            main:
+              - path: /app/.next/cache
+      tmp:
+        type: emptyDir
+        advancedMounts:
+          family:
+            main:
+              - path: /tmp
+          admin:
+            main:
+              - path: /tmp

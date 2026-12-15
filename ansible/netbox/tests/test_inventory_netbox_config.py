@@ -48,7 +48,7 @@ SITES = {1: ref(1, "apartment", prefix_count=0), 2: ref(2, "house", prefix_count
 ROLES = {
     s: ref(n, s)
     for n, s in enumerate(
-        ["dns", "avahi", "dns_apartment_pis", "proxmox", "runners", "dns_apartment", "dns_primary", "unmanaged", "discovered"],
+        ["dns", "avahi", "dns_apartment_pis", "proxmox", "runners", "dns_apartment", "dns_primary", "unmanaged", "discovered", "ztnet"],
         start=1,
     )
 }
@@ -92,6 +92,7 @@ def device(i, name, role, site, ip, status="active", tags=MANAGED, ctx=None, vir
 
 
 PVE = {"id": 1, "name": "pve", "type": {"id": 1}, "group": None, "site": SITES[1]}
+DO = {"id": 2, "name": "digitalocean-sfo3", "type": {"id": 2}, "group": None, "site": SITES[1]}
 
 DEVICES = [
     # ansible_user stands for a key from a site- or role-wide context: not
@@ -125,6 +126,8 @@ VMS = [
     device(101, "runner.rtrox.io", "runners", 1, "172.21.1.30", virtual=True, cluster=PVE),
     device(102, "dns-a1.rtrox.io", "dns_apartment", 1, "172.21.99.1", virtual=True, cluster=PVE),
     device(103, "knot-primary.rtrox.io", "dns_primary", 1, "172.21.99.5", virtual=True, cluster=PVE),
+    # The ZTNet droplet (a public address in real life): a VM in a cloud cluster.
+    device(104, "ztnet.rtrox.io", "ztnet", 1, "203.0.113.9", virtual=True, cluster=DO),
 ]
 DNS_NAMES = {1: "ns1.rtrox.io", 3: "ns3.rtrox.io", 4: "pve.rtrox.io", 5: "node01.mini.rtrox.io", 101: "runner.rtrox.io"}
 
@@ -283,6 +286,7 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         self.assertEqual(self.members("dns_apartment_pis"), ["ns3.rtrox.io"])
         self.assertEqual(self.members("proxmox"), ["pve.rtrox.io"])
         self.assertEqual(self.members("runners"), ["runner.rtrox.io"])
+        self.assertEqual(self.members("ztnet"), ["ztnet.rtrox.io"])
         self.assertEqual(
             self.members("unmanaged"),
             [

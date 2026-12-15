@@ -1,0 +1,6 @@
+---
+- datetime:
+    text_size: xl
+    format:
+      timeStyle: short
+      hour12: true

@@ -1,0 +1,223 @@
+---
+# The compose project in /opt/ztnet. The template holds no secrets (they are
+# ${VAR:?} references; the secrets are in .env), but the file it replaces on the
+# live droplet does, so no task here that writes into /opt/ztnet shows a diff.
+- name: Ensure Docker service is enabled and running
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+  when: not (docker_unchecked | default(false))
+
+- name: Create the project directory
+  ansible.builtin.file:
+    path: "{{ ztnet_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+# ---- Is there a stack already? Then its data must be what the volumes hold ----
+# All read-only (check_mode: false), so they run in --check too.
+- name: List the containers
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -a
+      - --format
+      - '{% raw %}{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}{% endraw %}'
+  register: ztnet_ps
+  changed_when: false
+  check_mode: false
+  when: not (docker_unchecked | default(false))
+
+# service -> container name, for the stack's containers that exist (by their
+# configured name, or by the compose project and service labels).
+- name: Work out which stack containers exist
+  ansible.builtin.set_fact:
+    ztnet_containers: >-
+      {%- set want = {'postgres': ztnet_postgres_container, 'zerotier': ztnet_zerotier_container,
+                      'ztnet': ztnet_app_container, 'caddy': ztnet_caddy_container} -%}
+      {%- set r = {} -%}
+      {%- for l in ztnet_ps.stdout_lines | default([]) -%}
+      {%- set p = l.split('|') -%}
+      {%- for svc, name in want.items() -%}
+      {%- if svc not in r and (p[0] == name or (p[1] == ztnet_project and p[2] == svc)) -%}
+      {%- set _ = r.update({svc: p[0]}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ r }}
+    ztnet_service_volume:
+      postgres: "{{ ztnet_volume_postgres }}"
+      zerotier: "{{ ztnet_volume_zerotier }}"
+      ztnet: "{{ ztnet_volume_zerotier }}"
+      caddy: "{{ ztnet_volume_caddy }}"
+
+- name: Look for the named volumes
+  ansible.builtin.command: docker volume inspect {{ item }}
+  loop:
+    - "{{ ztnet_volume_zerotier }}"
+    - "{{ ztnet_volume_postgres }}"
+    - "{{ ztnet_volume_caddy }}"
+  register: ztnet_volume_check
+  changed_when: false
+  failed_when: false
+  check_mode: false # read-only
+  when: not (docker_unchecked | default(false))
+
+- name: Read what each existing stack container mounts
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{% raw %}{{range .Mounts}}{{.Name}} {{end}}{% endraw %}"
+      - "{{ item.value }}"
+  loop: "{{ ztnet_containers | dict2items }}"
+  loop_control:
+    label: "{{ item.value }}"
+  register: ztnet_mounts
+  changed_when: false
+  check_mode: false # read-only
+  when: not (docker_unchecked | default(false))
+
+# The stack is the live droplet's: refuse to go on (and so never create empty
+# volumes beside it) unless the named volumes exist and are the ones its
+# containers use. A rebuilt droplet has no containers, so this passes there.
+- name: Check the named volumes exist where the stack does
+  ansible.builtin.assert:
+    that: ztnet_volume_check.results | rejectattr('rc', 'equalto', 0) | list | length == 0
+    fail_msg: >-
+      A ztnet container exists ({{ ztnet_containers.values() | join(', ') }}) but not every
+      volume does ({{ ztnet_volume_zerotier }}, {{ ztnet_volume_postgres }}, {{ ztnet_volume_caddy }}).
+      Not creating volumes beside a live stack: find where its data is first.
+    quiet: true
+  when:
+    - not (docker_unchecked | default(false))
+    - ztnet_containers.postgres is defined or ztnet_containers.zerotier is defined
+
+- name: Check the containers use those volumes
+  ansible.builtin.assert:
+    that: ztnet_service_volume[item.item.key] in item.stdout.split()
+    fail_msg: >-
+      Container {{ item.item.value }} does not mount the volume
+      {{ ztnet_service_volume[item.item.key] }}: the stack on this host is not the
+      one this role describes. Not touching it.
+    quiet: true
+  loop: "{{ ztnet_mounts.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.value | default('') }}"
+  when: not (docker_unchecked | default(false))
+
+# The volumes are `external` in the compose file, so compose neither creates nor
+# removes them. Only a host with no stack container at all gets empty ones (a
+# rebuild); the restore (README.md) fills them.
+- name: Create the named volumes on a host with no stack yet
+  ansible.builtin.command: docker volume create {{ item.item }}
+  loop: "{{ ztnet_volume_check.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - not (docker_unchecked | default(false))
+    - ztnet_containers | length == 0
+    - item.rc != 0
+  changed_when: true
+
+# ---- The secrets must be the running ones ----
+# A different password here would lock the application out of its database, or
+# log everyone out. The comparison is by sha256 inside the command; the result
+# is `same` or `differ`, and only the name of the field that differs is printed.
+- name: Compare the running containers' secrets with Doppler
+  ansible.builtin.shell: |
+    set -o pipefail
+    read -r EXPECT
+    v=$(docker inspect --format '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' "$CTR" | sed -n "s/^$VAR=//p")
+    if [ "$(printf %s "$v" | sha256sum | cut -d' ' -f1)" = "$EXPECT" ]; then echo same; else echo differ; fi
+  args:
+    executable: /bin/bash
+    # The expected hash goes on stdin, inside the module payload: an
+    # environment value would show in the SSH command line at -vvv.
+    stdin: "{{ ztnet_secret[item.field] | string | hash('sha256') }}"
+  environment:
+    CTR: "{{ ztnet_containers[item.svc] | default('') }}"
+    VAR: "{{ item.env }}"
+  loop:
+    - svc: postgres
+      env: POSTGRES_PASSWORD
+      field: postgres_password
+      where: the postgres container
+    - svc: ztnet
+      env: POSTGRES_PASSWORD
+      field: postgres_password
+      where: the ztnet container
+    - svc: ztnet
+      env: NEXTAUTH_SECRET
+      field: nextauth_secret
+      where: the ztnet container
+  loop_control:
+    label: "{{ item.where }} {{ item.env }}"
+  register: ztnet_running_secrets
+  changed_when: false
+  check_mode: false # read-only
+  no_log: true
+  when:
+    - not (docker_unchecked | default(false))
+    - item.svc in ztnet_containers
+
+- name: Check Doppler ZTNET matches the running containers
+  ansible.builtin.assert:
+    that: item.stdout | trim == 'same'
+    fail_msg: >-
+      ZTNET {{ item.item.field }} in Doppler differs from the one {{ item.item.where }}
+      runs with ({{ item.item.env }}). Fix Doppler ansible/prd ZTNET first.
+    quiet: true
+  loop: "{{ ztnet_running_secrets.results | default([]) | rejectattr('skipped', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item.where }} {{ item.item.env }}"
+  when: not (docker_unchecked | default(false))
+
+# ---- Write the stack ----
+# Secrets: root only, never in a diff or the log. Single-quoted, so compose
+# reads every character literally ($ included).
+- name: Write the stack's secrets (.env, root only)
+  ansible.builtin.copy:
+    dest: "{{ ztnet_dir }}/.env"
+    content: |
+      # Managed by Ansible (roles/ztnet). Secrets from Doppler ansible/prd ZTNET.
+      ZTNET_POSTGRES_PASSWORD='{{ ztnet_secret.postgres_password }}'
+      ZTNET_NEXTAUTH_SECRET='{{ ztnet_secret.nextauth_secret }}'
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Apply the ztnet compose stack
+
+# diff: false for good: the file this replaces on the live droplet holds the
+# secrets as literals, and --diff would print them as removed lines. The
+# rendered file's hash below says whether it changes.
+# docker-compose.yml is the file name the live droplet uses.
+- name: Write the compose file
+  ansible.builtin.template:
+    src: docker-compose.yaml.j2
+    dest: "{{ ztnet_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0640"
+  diff: false
+  register: ztnet_compose_file
+  notify: Apply the ztnet compose stack
+
+- name: Say whether the compose file changes (a hash, never a diff)
+  ansible.builtin.debug:
+    msg: >-
+      docker-compose.yml {{ 'would change (or changed)' if ztnet_compose_file is changed else 'is unchanged' }};
+      rendered sha256 {{ lookup('ansible.builtin.template', 'docker-compose.yaml.j2') | hash('sha256') }}
+      (template: roles/ztnet/templates/docker-compose.yaml.j2)
+
+# The stack must be up before the backup is installed (and the first backup
+# run by hand needs it).
+- name: Apply the compose stack now if it changed
+  ansible.builtin.meta: flush_handlers

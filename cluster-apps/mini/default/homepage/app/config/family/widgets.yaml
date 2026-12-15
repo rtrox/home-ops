@@ -1,0 +1,11 @@
+---
+# Local-only widgets: they fetch nothing.
+- greeting:
+    text_size: 4xl
+    text: Welcome home
+- datetime:
+    text_size: xl
+    format:
+      dateStyle: full
+      timeStyle: short
+      hour12: true

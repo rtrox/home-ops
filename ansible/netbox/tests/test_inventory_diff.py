@@ -183,6 +183,28 @@ class CompareTest(unittest.TestCase):
         nb["unmanaged"]["hosts"].append("printer")
         self.assertEqual(run(YAML_LIST, nb)["only_b"], ["printer"])
 
+    def test_cloud_cluster_vm_only_in_netbox_is_expected(self):
+        for cluster in ("digitalocean-sfo3", {"name": "digitalocean-sfo3"}):
+            nb = copy.deepcopy(NETBOX_LIST)
+            nb["_meta"]["hostvars"]["ztnet.rtrox.io"] = {
+                "ansible_host": "203.0.113.9", "address": "203.0.113.9", "netbox_cluster": cluster,
+            }
+            nb["ztnet"] = {"hosts": ["ztnet.rtrox.io"]}
+            nb["all"]["children"].append("ztnet")
+            d = run(YAML_LIST, nb)
+            self.assertEqual(d["only_b"], [])
+            self.assertEqual(d["expected_only_b"], ["ztnet.rtrox.io"])
+            self.assertEqual(d["groups"], [])
+            self.assertEqual(d["vars"], [])
+            out = io.StringIO()
+            self.assertFalse(idiff.report(d, "hosts.yaml", "netbox", out))
+
+    def test_other_cluster_vm_only_in_netbox_is_reported(self):
+        nb = copy.deepcopy(NETBOX_LIST)
+        nb["_meta"]["hostvars"]["vm1"] = {"netbox_cluster": "pve"}
+        nb["unmanaged"]["hosts"].append("vm1")
+        self.assertEqual(run(YAML_LIST, nb)["only_b"], ["vm1"])
+
     def test_group_difference(self):
         nb = copy.deepcopy(NETBOX_LIST)
         nb["pis"]["hosts"] = []

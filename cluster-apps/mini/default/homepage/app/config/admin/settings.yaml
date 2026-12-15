@@ -1,0 +1,28 @@
+---
+# The admin page, behind pocket-id (group: admins).
+title: Lab
+description: Cluster and home infrastructure
+theme: dark
+color: slate
+headerStyle: clean
+cardStyle: hairline
+iconStyle: theme
+useEqualHeights: true
+fullWidth: true
+maxGroupColumns: 5
+hideVersion: true
+disableUpdateCheck: true
+disableIndexing: true
+statusStyle: dot
+target: _blank
+layout:
+  Media & books:
+    style: column
+  Downloads:
+    style: column
+  Apps:
+    style: column
+  Infrastructure:
+    style: column
+  Observability:
+    style: column
