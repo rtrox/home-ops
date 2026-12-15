@@ -17,7 +17,8 @@ ztnet_network_subnet: 172.31.255.0/29
 ztnet_public_name: ztnet.rtrox.io
 
 # Images are pinned by tag and digest; Renovate bumps both together
-# (.github/renovate/ansibleImages.json5). Postgres stays on 15 (its major is
+# (.github/renovate/ansibleImages.json5), and never automerges them
+# (.github/renovate/autoMerge.json5): each bump is a PR to read. Postgres stays on 15 (its major is
 # fixed in .github/renovate/allowedVersions.json5): moving to a newer major is a
 # dump and restore, see README.md.
 # renovate: datasource=docker
