@@ -9,8 +9,8 @@ Configuration for the non-Kubernetes machines: the Raspberry Pi / Orange Pi boxe
 | `ns1.rtrox.io`   | 172.30.99.1 | `dns`   | Blocky + keepalived `MASTER`, Tailscale      |
 | `ns2.rtrox.io`   | 172.30.99.2 | `dns`   | Blocky + keepalived `BACKUP`, Tailscale      |
 | `avahi.rtrox.io` | 172.30.99.3 | `avahi` | VLAN interfaces (200, 300) + Avahi reflector |
-| `ns3.rtrox.io`   | 172.21.99.3 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + Valkey + keepalived `MASTER` (VIP 172.21.99.10), Knot secondary, Kea HA primary (serves guest) |
-| `ns4.rtrox.io`   | 172.21.99.4 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + keepalived `BACKUP`, Knot secondary, Kea HA standby (serves guest) |
+| `ns3.rtrox.io`   | 172.21.99.3 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + Valkey + keepalived `MASTER` (VIP 172.21.99.10), Knot secondary, Kea HA primary (serves guest, iot, management) |
+| `ns4.rtrox.io`   | 172.21.99.4 | `dns_apartment_pis` (in `pis`) | Apartment resolver Pi: Blocky + keepalived `BACKUP`, Knot secondary, Kea HA standby (serves guest, iot, management) |
 | `dns-a1.rtrox.io` | 172.21.99.1 | `dns_apartment` (in `vms`) | Apartment resolver (Proxmox VM): Blocky + Valkey, no keepalived |
 | `knot-primary.rtrox.io` | 172.21.99.5 | `dns_primary` (in `vms`) | Hidden Knot primary of the internal zone (Proxmox VM): `knot` role (primary mode), no public DNS record |
 | `pve.rtrox.io`   | 172.21.1.21 | `proxmox` | Proxmox VE host, run with `proxmox.yaml` (see [docs/proxmox](../docs/proxmox/README.md)) |
