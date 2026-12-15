@@ -180,9 +180,9 @@ spec:
           # revokes whatever the role had, then grants again, at every start
           # (a restored database or a new table is covered by the next start).
           # Tables and columns as of Stork 2.6.1's migrations; re-check on
-          # every Stork upgrade (a missing one fails this step, and Stork
-          # does not start). If the role isn't there yet (its Doppler key
-          # missing), it warns after about a minute and goes on.
+          # every Stork upgrade. Never fatal: a failed grant (a renamed column)
+          # or a missing role (its Doppler key missing) logs a WARNING and
+          # exits 0, so it only breaks the dashboard, never Stork.
           grant-grafana:
             dependsOn: set-admin
             image:
@@ -194,15 +194,21 @@ spec:
               - |
                 set -eu
                 i=0
-                until [ "$(psql -X -q -t -A -c "SELECT 1 FROM pg_roles WHERE rolname = 'grafana_stork'")" = 1 ]; do
+                while :; do
+                  if r=$(psql -X -q -t -A -c "SELECT 1 FROM pg_roles WHERE rolname = 'grafana_stork'"); then
+                    [ "$r" = 1 ] && break
+                    why="role grafana_stork not found after 60s"
+                  else
+                    why="psql failed (connection or authentication)"
+                  fi
                   i=$((i + 1))
                   if [ "$i" -ge 12 ]; then
-                    echo "WARNING: role grafana_stork does not exist; no grants applied" >&2
+                    echo "WARNING: $why; no grants applied" >&2
                     exit 0
                   fi
                   sleep 5
                 done
-                psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
+                if psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
                 BEGIN;
                 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM grafana_stork;
                 GRANT SELECT (id, ip_address, hostname, hw_address, cltt, valid_lifetime, state, subnet_id, daemon_id) ON public.lease TO grafana_stork;
@@ -211,7 +217,11 @@ spec:
                 GRANT SELECT (id, prefix) ON public.subnet TO grafana_stork;
                 COMMIT;
                 SQL
-                echo "grafana_stork grants in place"
+                then
+                  echo "grafana_stork grants in place"
+                else
+                  echo "WARNING: the role exists but the grants failed (transaction rolled back); the dashboard has no access" >&2
+                fi
             env:
               PGHOST: postgres17-rw.database.svc.cluster.local
               PGPORT: "5432"

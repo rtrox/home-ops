@@ -69,6 +69,9 @@ under `check-with-dhcid`), expiry and the Stork machine(s) holding it.
   journal to Loki, and the dashboard joins the two by MAC. It only covers
   clients whose packets were logged after the logging went on (7 days back).
   HA keeps both daemons' leases, so every lease shows both machines.
+- **Keep the dashboard private** (no public dashboard link): it shows MACs. If
+  the Stork data source fails right after the first deploy, restart Grafana
+  once (Reloader doesn't reload on a Secret's creation).
 - **Owner steps, before merging:** create Doppler `GRAFANA_STORK` in
   `k8s-at-home/min`; without it the `grafana-stork-postgres-role`
   ExternalSecret is part of `cloudnative-pg-cluster` (`wait: true`) and that

@@ -84,7 +84,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(*) OVER (PARTITION BY lower(c.hostname)) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases\" FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases\" FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
         }
       ],
       "options": {
@@ -121,7 +121,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(*) OVER (PARTITION BY lower(c.hostname)) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases with a conflicting name\" FROM named\nWHERE same_name > 1 AND prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases with a conflicting name\" FROM named\nWHERE same_name > 1 AND prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
         }
       ],
       "fieldConfig": {
@@ -195,7 +195,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(*) OVER (PARTITION BY lower(c.hostname)) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT host(ip_address) AS \"Address\",\n       prefix AS \"VLAN subnet\",\n       hostname AS \"Given name\",\n       same_name > 1 AS \"Conflict\",\n       same_name AS \"Holders of name\",\n       to_timestamp(expires_at) AS \"Expires\",\n       kea AS \"Kea (Stork machine)\",\n       mac AS \"MAC\"\n  FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\nORDER BY ip_address"
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT host(ip_address) AS \"Address\",\n       prefix AS \"VLAN subnet\",\n       hostname AS \"Given name\",\n       same_name > 1 AS \"Conflict\",\n       same_name AS \"Holders of name\",\n       to_timestamp(expires_at) AS \"Expires\",\n       kea AS \"Kea (Stork machine)\",\n       mac AS \"MAC\"\n  FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\nORDER BY ip_address"
         },
         {
           "refId": "B",
@@ -203,7 +203,7 @@
             "type": "loki",
             "uid": "${loki}"
           },
-          "expr": "max by (MAC, req) (count_over_time({job=\"systemd-journal\", unit=\"isc-kea-dhcp4-server.service\"} |~ \"client sent (Hostname|FQDN) option\" | regexp \"hwtype=\\\\d+ (?P<MAC>[0-9a-fA-F:]{17}).*client sent (?:Hostname option: (?P<h>.*)|FQDN option: .*domain-name='(?P<f>[^']*)'.*)$\" | label_format req=`{{ if .h }}{{ .h }}{{ else }}{{ .f }}{{ end }}` [7d]))",
+          "expr": "max by (MAC, req) (count_over_time({job=\"systemd-journal\", unit=\"isc-kea-dhcp4-server.service\"} |~ \"[Cc]lient sent (Hostname|FQDN) option\" | regexp \"hwtype=\\\\d+ (?P<MAC>[0-9a-fA-F:]{17}).*[Cc]lient sent (?:Hostname option: (?P<h>.*)|FQDN option: .*domain-name='(?P<f>[^']*)'.*)$\" | label_format req=`{{ if .h }}{{ .h }}{{ else }}{{ .f }}{{ end }}` [7d]))",
           "queryType": "instant"
         }
       ],
