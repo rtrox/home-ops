@@ -39,6 +39,8 @@
           - age/age
         extra_opts:
           - --strip-components=1
+      # In --check the download above isn't done, so there is no tarball yet.
+      when: not ansible_check_mode
 
     - name: Make age root-owned and executable
       ansible.builtin.file:
