@@ -1,18 +1,18 @@
 ---
-# The family page: links only, no widgets that fetch, no siteMonitor or ping,
-# no secrets (the guest VLAN can reach this on purpose). Look and feel is in
-# custom.css (gradient, glass cards).
+# The family page: links only, no siteMonitor, ping or service widgets, no
+# secrets (the guest VLAN can reach this on purpose). The only fetches are the
+# header's weather (public Open-Meteo data) and search suggestions. Look and
+# feel is in custom.css (gradient, glass cards).
 title: Home
 description: Our home services
 theme: dark
 color: slate
-headerStyle: boxed
+headerStyle: underlined
 cardStyle: hairline
 iconStyle: theme
 useEqualHeights: true
 fullWidth: false
 disableCollapse: true
-hideVersion: true
 disableUpdateCheck: true
 disableIndexing: true
 statusStyle: dot

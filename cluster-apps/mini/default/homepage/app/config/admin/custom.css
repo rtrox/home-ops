@@ -10,6 +10,8 @@
     .bookmark-group, .bookmark-group-name, .bookmark, .bookmark-icon
                                                                src/components/bookmarks/group.jsx:27,41,45 and item.jsx:103,119
     #services, #bookmarks, #information-widgets                src/pages/index.jsx:321,335,419
+    #footer, #version                                          src/pages/index.jsx:465,473
+    .information-widget-search                                 src/components/widgets/search/search.jsx
     #layout-groups (replaces #services when settings.yaml has a layout) src/pages/index.jsx
   Groups carry no id or data attribute, so the per-group accent follows the
   order in services.yaml (Media & books, Downloads, Apps, Infrastructure,
@@ -28,8 +30,25 @@ html.dark #__next {
   background-attachment: fixed;
 }
 
+/* Header (headerStyle: underlined), as on the family page. */
 #information-widgets {
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid rgba(205, 214, 244, 0.25);
   color: #cdd6f4;
+}
+
+#information-widgets .information-widget-search input {
+  border-radius: 0.6rem;
+  background: rgba(49, 50, 68, 0.7);
+  border-color: rgba(108, 112, 134, 0.6);
+}
+
+#footer {
+  color: #7f849c;
+}
+
+#version {
+  font-size: 0.75rem;
 }
 
 .services-group,

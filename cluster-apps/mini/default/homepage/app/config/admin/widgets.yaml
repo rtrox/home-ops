@@ -1,6 +1,27 @@
 ---
+# Same header as the family page (see ../family/widgets.yaml).
+- greeting:
+    text_size: 2xl
+    text: Lab
+- search:
+    provider: [duckduckgo, google]
+    focus: false
+    showSearchSuggestions: true
+    target: _blank
 - datetime:
-    text_size: xl
+    text_size: sm
     format:
-      timeStyle: short
+      weekday: long
+      month: short
+      day: numeric
+      hour: numeric
+      minute: 2-digit
       hour12: true
+- openmeteo:
+    latitude: "{{HOMEPAGE_VAR_LATITUDE}}"
+    longitude: "{{HOMEPAGE_VAR_LONGITUDE}}"
+    timezone: America/Los_Angeles
+    units: imperial
+    cache: 15
+    format:
+      maximumFractionDigits: 0

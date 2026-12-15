@@ -6,7 +6,8 @@
     .services-group, .service-group-icon, .service-group-name  src/components/services/group.jsx:32,45,49
     .service-card, .service-icon, .service-name, .service-description
                                                                src/components/services/item.jsx:46,56,74,76
-    #services, #information-widgets                            src/pages/index.jsx:321,419
+    #services, #information-widgets, #footer, #version        src/pages/index.jsx:321,419,465,473
+    .information-widget-search                                 src/components/widgets/search/search.jsx
     #layout-groups (replaces #services when settings.yaml has a layout) src/pages/index.jsx
   Groups carry no id or data attribute, so the per-group accent follows the
   order in services.yaml (Watch, Books, Household): keep the two in step.
@@ -26,16 +27,31 @@ html.dark #__next {
   background-size: cover;
 }
 
-/* Greeting and clock sit on a glass panel. */
+/* Header (headerStyle: underlined): greeting, a wide search box, clock and
+   weather on one line, with a thin rule underneath instead of a panel. */
 #information-widgets {
-  margin: 1.25rem 1rem 0.5rem;
-  padding: 1rem 1.5rem;
-  border-radius: 1.5rem;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  margin: 1.5rem 1.25rem 0.75rem;
+  padding: 0 0.25rem 0.75rem;
+  border-bottom: 1px solid rgba(255, 244, 236, 0.3);
   color: #fff4ec;
+}
+
+/* Frosted search box. */
+#information-widgets .information-widget-search input {
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+/* Footer: the refresh button and the version, kept quiet. */
+#footer {
+  color: rgba(255, 244, 236, 0.55);
+}
+
+#version {
+  font-size: 0.75rem;
 }
 
 :is(#services, #layout-groups) {
@@ -134,8 +150,7 @@ html.dark #__next {
 /* Phones: stay one column, keep tap targets big. */
 @media (max-width: 640px) {
   #information-widgets {
-    margin: 0.75rem 0.5rem 0.25rem;
-    padding: 0.75rem 1rem;
+    margin: 0.75rem 0.75rem 0.25rem;
   }
 
   .service-group-name {
