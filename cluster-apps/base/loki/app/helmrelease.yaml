@@ -69,8 +69,23 @@ spec:
       rules:
         searchNamespace: ALL
         folder: /rules/fake
+      # Peak about 80Mi over 7 days (Dec 2026).
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
     singleBinary:
       replicas: 1
+      # Peak about 570Mi over 7 days (Dec 2026). The limit leaves room for
+      # wide queries now that max_query_series is 10000.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          memory: 2Gi
       persistence:
         enabled: true
         storageClass: ceph-block
