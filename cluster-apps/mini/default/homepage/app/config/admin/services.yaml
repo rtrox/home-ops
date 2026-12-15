@@ -63,7 +63,7 @@
           key: "{{HOMEPAGE_VAR_SABNZBD_KEY}}"
     - qBittorrent:
         icon: qbittorrent.svg
-        href: https://qbittorrent.rtrox.io
+        href: https://qui.rtrox.io
         description: Torrent client
         # No credentials: qBittorrent's WebUI subnet whitelist covers the pod
         # CIDR, so the API answers without a login.

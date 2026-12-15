@@ -1,0 +1,60 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/cilium.io/ciliumnetworkpolicy_v2.json
+# Ingress only: egress stays unrestricted so the VPN (gluetun) keeps working.
+# qBittorrent's WebUI whitelists the pod CIDR (no login), so only the known
+# clients may reach 8080.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: qbittorrent
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: qbittorrent
+      app.kubernetes.io/controller: qbittorrent
+  ingress:
+    # Kubelet probes (explicit, in case host traffic is ever not allowed by default)
+    - fromEntities:
+        - host
+    # WebUI: the download clients only
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: sonarr
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: radarr
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: prowlarr
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: autobrr
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: qui
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: default
+            app.kubernetes.io/name: homepage
+            app.kubernetes.io/controller: admin
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    # Mousehole: the envoy-internal proxy pods
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: network
+            gateway.envoyproxy.io/owning-gateway-name: envoy-internal
+      toPorts:
+        - ports:
+            - port: "5010"
+              protocol: TCP
+    # SOCKS proxy (LoadBalancer qbittorrent-gluetun): unchanged, open to the LAN
+    - fromEntities:
+        - world
+        - cluster
+      toPorts:
+        - ports:
+            - port: "8388"
+              protocol: TCP
