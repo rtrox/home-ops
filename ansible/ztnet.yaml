@@ -80,6 +80,10 @@
       ansible.builtin.meta: end_play
       when: ansible_user == 'root'
 
+    # Before any apt work: 512 MB without swap OOM-kills ZTNet's UI mid-run.
+    - name: Swap file
+      ansible.builtin.import_tasks: roles/ztnet/tasks/swap.yaml
+
     - name: Detect Docker (read-only; see tasks/docker-present.yaml)
       ansible.builtin.import_tasks: tasks/docker-present.yaml
 
