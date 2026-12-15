@@ -87,9 +87,18 @@ locals {
   # Add the owner's network role here when one exists.
   network_device_roles = ["unmanaged", "discovered"]
 
-  # What the network stack reads back when it plans the cloud VM (the lookups
-  # and its own objects): the inventory models and tags, plus tenants.
-  network_stack_read_types = concat(local.inventory_read_types, ["tenancy.tenant"])
+  # What the network stack's provider reads for its 4 resources and 3 data
+  # sources (site, cluster, device role; the VM, its interface, IP and primary
+  # IP), no more: the cluster's type, the VM's platform (the fact play sets it)
+  # and tenant, and tags.
+  network_stack_read_types = [
+    "dcim.site", "virtualization.cluster", "virtualization.clustertype",
+    "dcim.devicerole", "dcim.platform", "virtualization.virtualmachine",
+    "virtualization.vminterface", "ipam.ipaddress", "extras.tag", "tenancy.tenant",
+  ]
+
+  # The one VM the network stack's token may write (the ZTNet droplet).
+  cloud_vm_name = "ztnet.rtrox.io"
 
   # permission key -> writer, actions and object types. The fact play gets no
   # change or add on ipam: an address is the owner's (or Terraform's) to edit.
@@ -281,12 +290,18 @@ locals {
       types       = ["dcim.cable"]
       constraints = jsonencode({ tags__slug = "discovered-cable" })
     }
-    # The network stack (terraform/stacks/network, ztnet_netbox.tf): the VM, its
-    # interface and its IP in the cloud cluster, nothing else. The primary IP is
-    # a change to the VM, so the VM change covers it. A constraint is checked on
-    # the saved object (see netbox-discovery-cluster), so a change that moves a
-    # VM out of the cluster is refused. One permission per type, since a
-    # constraint applies to the model it is written for.
+    # The network stack (terraform/stacks/network, ztnet_netbox.tf): the one VM,
+    # its interface and its IP, nothing else. The primary IP is a change to the
+    # VM, so the VM change covers it. NetBox applies a constraint to the new
+    # object on add and to the saved one on change (perform_create and
+    # perform_update call _validate_objects, netbox/api/viewsets/mixins.py,
+    # v4.7.7), so the token can't create a VM in another cluster, role or name,
+    # or move this one out. One permission per type, since a constraint applies
+    # to the model it is written for. The interface and IP constraints chain
+    # through the VM's name and cluster. `vminterface` is the related_query_name
+    # of VMInterface.ip_addresses (virtualization/models/virtualmachines.py,
+    # v4.7.7). The IP is created already assigned, in the same request, so the
+    # filter matches; an unassigned address can't be created by this token.
     network-stack-view = {
       writer  = "network-stack"
       actions = ["view"]
@@ -298,27 +313,32 @@ locals {
       types   = local.network_stack_read_types
     }
     network-stack-vm = {
-      writer      = "network-stack"
-      actions     = ["add", "change", "delete"]
-      types       = ["virtualization.virtualmachine"]
-      constraints = jsonencode({ cluster__name = local.cloud_cluster_name })
+      writer  = "network-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["virtualization.virtualmachine"]
+      constraints = jsonencode({
+        cluster__name = local.cloud_cluster_name
+        role__slug    = "ztnet"
+        name          = local.cloud_vm_name
+      })
     }
     network-stack-vminterface = {
-      writer      = "network-stack"
-      actions     = ["add", "change", "delete"]
-      types       = ["virtualization.vminterface"]
-      constraints = jsonencode({ virtual_machine__cluster__name = local.cloud_cluster_name })
+      writer  = "network-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["virtualization.vminterface"]
+      constraints = jsonencode({
+        virtual_machine__cluster__name = local.cloud_cluster_name
+        virtual_machine__name          = local.cloud_vm_name
+      })
     }
-    # IP addresses: only those assigned to an interface of a VM in the cloud
-    # cluster (`vminterface` is the related_query_name of the GenericRelation on
-    # VMInterface, as `interface` is on dcim.Interface above). Limit: the
-    # address is created already assigned, in the same request, so the filter
-    # matches; an unassigned address can't be created or kept by this token.
     network-stack-ip = {
-      writer      = "network-stack"
-      actions     = ["add", "change", "delete"]
-      types       = ["ipam.ipaddress"]
-      constraints = jsonencode({ vminterface__virtual_machine__cluster__name = local.cloud_cluster_name })
+      writer  = "network-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["ipam.ipaddress"]
+      constraints = jsonencode({
+        vminterface__virtual_machine__cluster__name = local.cloud_cluster_name
+        vminterface__virtual_machine__name          = local.cloud_vm_name
+      })
     }
     ci-read-view = {
       writer  = "ci-read"
