@@ -1,0 +1,149 @@
+---
+# Static list (no annotations on other apps' routes). Widgets only where an
+# API key already exists in Doppler; keys arrive as HOMEPAGE_VAR_* env vars
+# from the homepage-widgets-secret and widget URLs are in-cluster Services.
+- Media & books:
+    - Jellyfin:
+        icon: jellyfin.svg
+        href: https://fin.rtrox.io
+        description: Media server
+    - Grimmory:
+        icon: mdi-bookshelf
+        href: https://books.rtrox.io
+        description: Books
+    - Shelfmark:
+        icon: mdi-book-search
+        href: https://shelfmark.rtrox.io
+        description: Book downloads
+    - Seerr:
+        icon: jellyseerr.svg
+        href: https://requests.rtrox.io
+        description: Media requests
+    - Stash:
+        icon: stash.svg
+        href: https://stash.rtrox.io
+        description: Library
+    - Owncast:
+        icon: owncast.svg
+        href: https://owncast.rtrox.io
+        description: Live streaming
+
+- Downloads:
+    - Sonarr:
+        icon: sonarr.svg
+        href: https://sonarr.rtrox.io
+        description: TV
+        widget:
+          type: sonarr
+          url: http://sonarr-app.downloads.svc.cluster.local:8080
+          key: "{{HOMEPAGE_VAR_SONARR_KEY}}"
+    - Radarr:
+        icon: radarr.svg
+        href: https://radarr.rtrox.io
+        description: Movies
+        widget:
+          type: radarr
+          url: http://radarr-app.downloads.svc.cluster.local:8080
+          key: "{{HOMEPAGE_VAR_RADARR_KEY}}"
+    - Prowlarr:
+        icon: prowlarr.svg
+        href: https://prowlarr.rtrox.io
+        description: Indexers
+        widget:
+          type: prowlarr
+          url: http://prowlarr-app.downloads.svc.cluster.local:8080
+          key: "{{HOMEPAGE_VAR_PROWLARR_KEY}}"
+    - SABnzbd:
+        icon: sabnzbd.svg
+        href: https://sab.rtrox.io
+        description: Usenet downloads
+        widget:
+          type: sabnzbd
+          url: http://sabnzbd-app.downloads.svc.cluster.local:8080
+          key: "{{HOMEPAGE_VAR_SABNZBD_KEY}}"
+    - qBittorrent:
+        icon: qbittorrent.svg
+        href: https://qbittorrent.rtrox.io
+        description: Torrent client
+    - qui:
+        icon: qbittorrent.svg
+        href: https://qui.rtrox.io
+        description: qBittorrent UI
+    - Autobrr:
+        icon: autobrr.svg
+        href: https://autobrr.rtrox.io
+        description: Release automation
+    - Mousehole:
+        icon: mdi-mouse
+        href: https://mousehole.rtrox.io
+        description: Seedbox helper
+
+- Apps:
+    - Paperless:
+        icon: paperless-ngx.svg
+        href: https://paper.rtrox.io
+        description: Documents
+    - Paperless-AI:
+        icon: paperless-ngx.svg
+        href: https://paperless-ai.rtrox.io
+        description: Document tagging
+    - Sure:
+        icon: mdi-piggy-bank
+        href: https://sure.rtrox.io
+        description: Finances
+    - n8n:
+        icon: n8n.svg
+        href: https://n8n.rtrox.io
+        description: Automation
+    - The Lounge:
+        icon: thelounge.svg
+        href: https://irc.rtrox.io
+        description: IRC client
+    - NVR:
+        icon: scrypted.svg
+        href: https://nvr.rtrox.io
+        description: Cameras
+
+- Infrastructure:
+    - Proxmox:
+        icon: proxmox.svg
+        href: https://pve.rtrox.io:8006
+        description: Hypervisor
+    - NAS:
+        icon: truenas.svg
+        href: https://nas.rtrox.io
+        description: Storage
+    - NetBox:
+        icon: netbox.svg
+        href: https://netbox.rtrox.io
+        description: Network source of truth
+    - Stork:
+        icon: mdi-ip-network
+        href: https://stork.rtrox.io
+        description: DHCP and DNS monitoring
+    - pocket-id:
+        icon: pocket-id.svg
+        href: https://auth.rtrox.io
+        description: Sign-in
+    - Ceph:
+        icon: ceph.svg
+        href: https://rook.mini.rtrox.io
+        description: Rook-Ceph dashboard
+    - ZTNet:
+        icon: zerotier.svg
+        href: https://ztnet.rtrox.io
+        description: ZeroTier controller
+
+- Observability:
+    - Grafana:
+        icon: grafana.svg
+        href: https://grafana.mini.rtrox.io
+        description: Dashboards
+    - Prometheus:
+        icon: prometheus.svg
+        href: https://prometheus.mini.rtrox.io
+        description: Metrics
+    - Alertmanager:
+        icon: alertmanager.svg
+        href: https://alertmanager.mini.rtrox.io
+        description: Alerts

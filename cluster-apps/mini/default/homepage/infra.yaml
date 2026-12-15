@@ -1,0 +1,8 @@
+# pocket-id client for the admin page (lab.rtrox.io), made by the
+# clusters/mini-services stack (its README). Writes HOMEPAGE_POCKETID_CLIENT to
+# Doppler k8s-at-home/min-ci. The callback path is NextAuth's, for the provider
+# id `homepage-oidc` (docs/installation/index.md in Homepage v2.10.0).
+oidc:
+  callback: https://lab.rtrox.io/api/auth/callback/homepage-oidc
+  groups: [admins]
+  name: Homepage

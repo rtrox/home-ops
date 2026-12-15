@@ -1,0 +1,18 @@
+---
+- kubernetes:
+    cluster:
+      show: true
+      cpu: true
+      memory: true
+      showLabel: true
+      label: mini
+    nodes:
+      show: true
+      cpu: true
+      memory: true
+      showLabel: true
+- datetime:
+    text_size: xl
+    format:
+      timeStyle: short
+      hour12: true
