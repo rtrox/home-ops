@@ -24,3 +24,7 @@
         icon: paperless-ngx.svg
         href: https://paper.rtrox.io
         description: Scanned documents
+    - Cameras:
+        icon: sh-scrypted.png
+        href: https://nvr.rtrox.io
+        description: Home cameras
