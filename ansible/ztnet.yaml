@@ -1,0 +1,107 @@
+---
+- name: Pre-flight checks on the inventory
+  ansible.builtin.import_playbook: preflight.yaml
+
+# The ZTNet droplet (ztnet.rtrox.io, DigitalOcean): a cloud host, not at a home
+# site, so it has a playbook of its own like the NAS. `ztnet` is not in
+# preflight_required_groups on purpose (an offline or untagged droplet must not
+# stop the other playbooks); the price is that a missing group would make the
+# plays below match no host and exit 0, so this play fails unless the group has
+# exactly one host. Not in site.yaml.
+- name: The ztnet group has exactly one host
+  hosts: all
+  connection: local
+  gather_facts: false
+  become: false
+  run_once: true
+  tags: [always]
+  tasks:
+    - name: Exactly one active, tagged droplet
+      ansible.builtin.assert:
+        that: groups['ztnet'] | default([]) | length == 1
+        fail_msg: >-
+          Group ztnet has {{ groups['ztnet'] | default([]) | length }} hosts,
+          expected 1. In NetBox the droplet needs role ztnet, the tag
+          ansible-managed and status active (docs/NETBOX.md, "Cloud hosts").
+        quiet: true
+
+# Step 1. The first run is `-e ansible_user=root` (the droplet has only root);
+# later runs connect as the admin user and this play is a no-op check. Creates
+# the admin user (key-only, passwordless sudo) from the owner's GitHub keys.
+- name: Bootstrap the ZTNet droplet's admin user
+  hosts: ztnet:!offline
+  become: true
+
+  roles:
+    - role: admin-user
+
+  tasks:
+    # The lockout guard: prove the admin user's key and sudo are in place
+    # before anything in the next play can turn root login off.
+    - name: Check the admin user's authorized_keys holds a key
+      ansible.builtin.command: grep -c -E -v "^(#|$)" /home/{{ admin_user }}/.ssh/authorized_keys
+      register: ztnet_admin_keys
+      changed_when: false
+      failed_when: ztnet_admin_keys.rc > 1
+      check_mode: false # read-only
+      when: not ansible_check_mode
+
+    - name: Check the admin user has passwordless sudo
+      ansible.builtin.command: sudo -n -l -U {{ admin_user }}
+      register: ztnet_admin_sudo
+      changed_when: false
+      check_mode: false # read-only
+      when: not ansible_check_mode
+
+    - name: Stop unless the admin user can take over
+      ansible.builtin.assert:
+        that:
+          - ztnet_admin_keys.stdout | trim | int > 0
+          - "'NOPASSWD' in ztnet_admin_sudo.stdout"
+        fail_msg: "The admin user {{ admin_user }} has no key or no passwordless sudo; not continuing"
+        quiet: true
+      when: not ansible_check_mode
+
+# Step 2. Everything else, over the admin user's own connection. A run with
+# `-e ansible_user=root` ends after step 1, so root login is never turned off
+# from a root connection. Docker comes from Docker's own apt repo
+# (geerlingguy.docker, like the other VMs); no daemon options are set, so an
+# existing daemon.json is left alone and Docker isn't restarted for them.
+- name: Configure the ZTNet droplet
+  hosts: ztnet:!offline
+  become: true
+  # A failing role must not drop handlers already notified by an earlier one.
+  force_handlers: true
+
+  pre_tasks:
+    - name: Stop after the bootstrap run
+      ansible.builtin.meta: end_play
+      when: ansible_user == 'root'
+
+    - name: Detect Docker (read-only; see tasks/docker-present.yaml)
+      ansible.builtin.import_tasks: tasks/docker-present.yaml
+
+  roles:
+    - role: secure-ssh
+      vars:
+        ssh_get_public_keys_from_github: true
+        ssh_github_username: "rtrox"
+    - role: geerlingguy.docker
+      when: not (docker_unchecked | default(false))
+      vars:
+        docker_users:
+          - "{{ ansible_user }}"
+    # node-exporter on 9100 (the DigitalOcean firewall blocks it publicly), the
+    # same container name the droplet already runs.
+    - role: node-exporter
+    - role: ztnet
+
+  tasks:
+    - name: Install common packages
+      ansible.builtin.apt:
+        name:
+          - bind9-dnsutils # Provides dig
+          - curl
+          - htop
+          - vim
+        state: present

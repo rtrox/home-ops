@@ -6,7 +6,8 @@
 # avahi is left out on purpose: it is offline until rebuilt. A play that targets
 # a new group needs it added here. The exception is `truenas` (truenas.yaml): an
 # offline or untagged NAS must not stop the other playbooks, so that playbook
-# asserts its own group has exactly one host.
+# asserts its own group has exactly one host. `ztnet` (ztnet.yaml, the droplet)
+# is the same.
 preflight_required_groups:
   - pis
   - dns

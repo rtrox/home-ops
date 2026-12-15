@@ -1,0 +1,99 @@
+---
+- name: Install what the backup needs
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - rclone # S3 backend; trixie's 1.60 is enough for an upload and a listing
+      - tar
+    state: present
+    update_cache: true
+
+# age 1.3+ for post-quantum recipients; trixie has 1.2.1 (see defaults).
+- name: Read the installed age version
+  ansible.builtin.command: /usr/local/bin/age --version
+  register: ztnet_age_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false # read-only
+
+- name: Install the pinned age release
+  when: ztnet_age_installed.rc != 0 or ztnet_age_installed.stdout | trim != ztnet_age_version
+  block:
+    - name: Download the age release (sha256 checked)
+      ansible.builtin.get_url:
+        url: "{{ ztnet_age_url }}"
+        dest: "/var/cache/age-{{ ztnet_age_version }}-linux-amd64.tar.gz"
+        checksum: "sha256:{{ ztnet_age_sha256 }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    # Only the `age` binary (not the plugins or keygen: nothing here decrypts).
+    - name: Unpack age into /usr/local/bin
+      ansible.builtin.unarchive:
+        src: "/var/cache/age-{{ ztnet_age_version }}-linux-amd64.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - age/age
+        extra_opts:
+          - --strip-components=1
+
+    - name: Make age root-owned and executable
+      ansible.builtin.file:
+        path: /usr/local/bin/age
+        owner: root
+        group: root
+        mode: "0755"
+      # In --check the unpack above isn't done, so there is no file yet.
+      when: not ansible_check_mode
+
+- name: Create the backup config directory (root only)
+  ansible.builtin.file:
+    path: "{{ ztnet_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# One systemd EnvironmentFile: the ping URL, the B2 key (as an rclone remote
+# defined by environment) and the settings. Root only; never logged or diffed.
+- name: Write the backup environment (root only)
+  ansible.builtin.template:
+    src: ztnet-backup.env.j2
+    dest: "{{ ztnet_backup_dir }}/backup.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Install the backup script
+  ansible.builtin.copy:
+    src: ztnet-backup
+    dest: "{{ ztnet_backup_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install the backup service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - ztnet-backup.service
+    - ztnet-backup.timer
+  register: ztnet_backup_units
+
+- name: Enable the backup timer
+  ansible.builtin.systemd:
+    name: ztnet-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  # A new unit file isn't on disk in --check, so the timer can't be started.
+  when: not (ansible_check_mode and ztnet_backup_units is changed)

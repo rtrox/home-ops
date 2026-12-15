@@ -1,0 +1,16 @@
+---
+# See README.md. Order matters: the secrets are checked before anything is
+# written, the stack is up before the backup is installed, and root login is
+# turned off last, only on a connection that already proved the admin user's
+# key and sudo (see ssh.yaml and ztnet.yaml).
+- name: Check the secrets and the host
+  ansible.builtin.import_tasks: preflight.yaml
+
+- name: The compose stack
+  ansible.builtin.import_tasks: compose.yaml
+
+- name: The nightly backup
+  ansible.builtin.import_tasks: backup.yaml
+
+- name: Root login off
+  ansible.builtin.import_tasks: ssh.yaml

@@ -45,6 +45,17 @@ task ansible:truenas-check
 task ansible:truenas-apply
 ```
 
+## ZTNet droplet
+
+`ztnet.rtrox.io` (DigitalOcean, Debian 13) has its own playbook, `ztnet.yaml`, with the `ztnet` role: the compose stack (Postgres, ZeroTier, ZTNet, Caddy) and a nightly age-encrypted backup to B2, plus `admin-user`, `secure-ssh`, `geerlingguy.docker` and `node-exporter`. Root login is turned off last, only over the admin user's own connection. Not in `site.yaml`, and not in `inventory/hosts.yaml` (a cloud host with a public address; NetBox role `ztnet`, see [docs/NETBOX.md](../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet)). Needs `ZTNET`, `ZTNET_BACKUP_BACKBLAZE_BUCKET` and `ZTNET_BACKUP_PING_URL` from `ansible/prd`. Build, bootstrap, restore and rebuild: [roles/ztnet/README.md](roles/ztnet/README.md).
+
+```sh
+task ansible:ztnet-check -- -e ansible_user=root   # first run: the droplet only has root
+task ansible:ztnet-apply -- -e ansible_user=root   # creates the admin user, then stops
+task ansible:ztnet-check                            # from then on, as rtrox
+task ansible:ztnet-apply
+```
+
 ## Proxmox
 
 `pve.rtrox.io` has its own playbook, `proxmox.yaml`, with the `proxmox` role. It is kept out of
@@ -278,6 +289,7 @@ Apply one DNS server at a time. Restarting Docker (any `daemon.json` change does
 | `tailscaled`     | yes            | Tailscale daemon container (pinned by digest; Renovate updates it)                                 |
 | `vlans`          | yes            | 802.1q VLAN interfaces via NetworkManager                                                          |
 | `avahi`          | yes            | Avahi mDNS reflector container (masks the host's own avahi-daemon)                                 |
+| `ztnet`          | no (`ztnet.yaml`) | The ZTNet droplet's compose stack (Postgres, ZeroTier, ZTNet, Caddy; images pinned by digest, live volume names kept) and its nightly age-encrypted backup to B2 (`ztnet-backup.timer`, 10:00 UTC), then root login off. See roles/ztnet/README.md |
 | `github-runner`  | yes (`runners`) | Ephemeral just-in-time GitHub Actions runner for home-ops. A systemd service loops: mint a JIT config through the `rtrox-home-ops-runner` GitHub App, `docker run --rm` the pinned official runner image for exactly one job, repeat. The App key (`/etc/github-runner/app.json`) stays on the host; only the read-only Doppler CI tokens (`job.env`) enter job containers. Both files are root-only 0600. Jobs run on their own Docker network (`github-runner-jobs`), firewalled in `DOCKER-USER`: DNS (the runner's resolvers, dns-a1 and dns-a2 from the inventory, plus whatever `resolv.conf` lists; Blocky's default `ads` blocking and 30m negative cache now apply to the runner, so a CI connection to 0.0.0.0 means the host is on a blocklist), pve.rtrox.io:8006, mini's envoy-internal:443 (pocket-id; every app on that gateway), nas.rtrox.io:443 (the TrueNAS API), the NAS ingress on its app address:443 (Garage's admin API for the garage provider; also s3.nas and kopia.nas), the Knot primary on port 53 (udp and tcp; the dns stack's RFC 2136 writes and signed reads) and HTTPS to the internet only, the rest of the private ranges rejected. Each job container is capped at 3h, and the loop backs off (up to 10 min) on GitHub failures |
 
 Role variables and their defaults live in each role's `defaults/main.yaml`.
@@ -296,6 +308,8 @@ Secrets are in Doppler `hosts-at-home/prd` (set by hand) and `ansible/prd` (gene
 | `KEA_HA_PASSWORD` (`ansible/prd`) | `kea`: basic auth (user `kea-ha`) on kea-dhcp4's HTTP control socket, which the HA peers use |
 | `NETBOX_KEA_TOKEN` (`ansible/prd`, from the `netbox` stack) | `kea`, only with `kea_reservations_from_netbox: true`: view-only, sent as `Authorization: Bearer` |
 | `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ`, `CI_DOPPLER_HOSTS_READ` | `github-runner` |
+| `ZTNET` (`ansible/prd`, by hand) | `ztnet`: JSON `{postgres_password, nextauth_secret}` of the droplet's stack |
+| `ZTNET_BACKUP_BACKBLAZE_BUCKET` (`ansible/prd`, from `foundation`), `ZTNET_BACKUP_PING_URL` (`ansible/prd`, by hand) | `ztnet`: the nightly backup's B2 key (list and write under `ztnet/` only) and healthchecks ping URL |
 
 ## Linting
 

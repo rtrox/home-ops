@@ -1,0 +1,15 @@
+# Managed by Ansible (roles/ztnet). The nightly ZTNet backup: Postgres dump,
+# ZeroTier controller state and the compose files, age-encrypted (post-quantum
+# recipients only) and uploaded to B2. Pings healthchecks.io.
+[Unit]
+Description=ZTNet nightly backup (encrypted, to B2)
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile={{ ztnet_backup_dir }}/backup.env
+ExecStart={{ ztnet_backup_script }}
+TimeoutStartSec=1h
+Nice=10

@@ -116,6 +116,29 @@ netbox:facts-check` / `task netbox:facts` (the platform reads `TrueNAS
 out of `unmanaged` (a separate change). Other plays still read its address
 through `hostvars`.
 
+## Cloud hosts (the ZTNet droplet)
+
+`ztnet.rtrox.io` is a DigitalOcean droplet with a public address: it has no home
+site, VLAN or private subnet, so it is **not in `inventory/hosts.yaml`**
+(`task inventory:check` needs a site inside the private supernet and a VLAN, and
+every host there gets internal DNS records, PTRs and Kea guards). Ansible reads it
+from NetBox only: a device (or VM) with the **role `ztnet`** (the slug is the
+group the play targets), the tag `ansible-managed`, status `active`, and its public
+address as the primary IP. Its playbook is `ansible/ztnet.yaml` (like the NAS, not
+in `site.yaml`; `ztnet` is not in `preflight_required_groups`, and the playbook
+asserts its group has exactly one host). Build and restore:
+[ansible/roles/ztnet/README.md](../ansible/roles/ztnet/README.md).
+
+Things to know:
+- `task netbox:inventory-diff` reports it as present only in NetBox, since
+  hosts.yaml doesn't have it.
+- `auto_upgrade_slot` counts managed hosts by sorted name; `ztnet.rtrox.io` sorts
+  after every current one, so no slot moves.
+- The Kea guard sees its public address as a guarded address (it only refuses
+  reservations of it; nothing else).
+- The `dns` stack already owns its public `ztnet` record (`host_records.tf`); NetBox's
+  IP and that record must agree when the droplet changes address.
+
 ## New VM (Proxmox)
 
 **Today:**

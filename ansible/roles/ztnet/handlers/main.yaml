@@ -1,0 +1,16 @@
+---
+# `up -d` only: it recreates a container whose configuration changed and leaves
+# the rest. Never `down`, never `-v`, never --remove-orphans.
+- name: Apply the ztnet compose stack
+  ansible.builtin.command:
+    cmd: docker compose up -d --wait --wait-timeout 180
+    chdir: "{{ ztnet_dir }}"
+  changed_when: true
+  when: not (docker_unchecked | default(false))
+
+# Reload, not restart: Debian's unit runs `sshd -t` before reloading, so a bad
+# config leaves the running daemon (and access) in place.
+- name: Reload sshd for the ztnet root login setting
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded

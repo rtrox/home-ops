@@ -1,0 +1,57 @@
+---
+# Root login off, last, and only over a connection that already proves the
+# replacement works: this run is connected as the admin user (not root) with
+# its key, secure-ssh has checked that its authorized_keys holds a key, and
+# sudo is checked here. The first (bootstrap) run is connected as root, so the
+# play stops before this role (see ansible/ztnet.yaml).
+- name: Refuse to turn root login off from a root connection
+  ansible.builtin.assert:
+    that: ansible_user != 'root'
+    fail_msg: "Connected as root: bootstrap first (README.md), then run again as the admin user"
+    quiet: true
+
+- name: Check the admin user can become root
+  ansible.builtin.command: id -u
+  register: ztnet_become_check
+  changed_when: false
+  check_mode: false # read-only
+
+- name: Stop unless sudo works
+  ansible.builtin.assert:
+    that: ztnet_become_check.stdout | trim == '0'
+    fail_msg: "sudo does not give root for {{ ansible_user }}; not disabling root login"
+    quiet: true
+
+# 02- sorts after secure-ssh's 00-hardening.conf and 01-pq-kex.conf and before
+# cloud-init's 50-*; sshd keeps the first value it reads. Checked with sshd -t
+# before it is written.
+- name: Root login off (sshd drop-in)
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/02-no-root-login.conf
+    content: |
+      # Managed by Ansible (roles/ztnet): the admin user (key, sudo) is the only way in.
+      PermitRootLogin no
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd for the ztnet root login setting
+
+- name: Reload sshd now, so the check below sees the new config
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the effective PermitRootLogin
+  ansible.builtin.shell: set -o pipefail; /usr/sbin/sshd -T | grep -i '^permitrootlogin '
+  args:
+    executable: /bin/bash
+  register: ztnet_sshd_root
+  changed_when: false
+  check_mode: false # read-only
+  when: not ansible_check_mode
+
+- name: Check sshd refuses root
+  ansible.builtin.assert:
+    that: ztnet_sshd_root.stdout.split()[1] == 'no'
+    fail_msg: "sshd -T reports {{ ztnet_sshd_root.stdout }}, expected permitrootlogin no (another drop-in sorts first?)"
+    quiet: true
+  when: not ansible_check_mode

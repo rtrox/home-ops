@@ -1,0 +1,78 @@
+# ztnet
+
+The ZTNet controller droplet (`ztnet.rtrox.io`, DigitalOcean, Debian 13, public address; Terraform: `terraform/stacks/network/ztnet.tf`). The role makes the host rebuildable: the compose stack, and a nightly encrypted backup to B2. Issue #2555.
+
+Playbook: `ansible/ztnet.yaml` (not in `site.yaml`; `task ansible:ztnet-check`, then `task ansible:ztnet-apply`). Plays, in order: the admin user (`admin-user`, over the first connection), then `secure-ssh`, `geerlingguy.docker` (Docker's own apt repo, no daemon options), `node-exporter` (the container the droplet already runs, on 9100; the DigitalOcean firewall blocks it publicly) and this role.
+
+## What it does
+
+- **The stack** in `/opt/ztnet` (`docker-compose.yml`, root 0640, no secrets; `.env`, root 0600, the secrets), compose project `ztnet`: Postgres 15 (`postgres`), ZeroTier (`zerotier`), ZTNet (`ztnet`) and Caddy (`ztnet-caddy`, Let's Encrypt for `ztnet.rtrox.io`), on the bridge network `app-network` (172.31.255.0/29). Images are pinned by tag and digest (`defaults/main.yaml`; Renovate bumps them, Postgres stays on major 15). The three data volumes keep their live names (`ztnet_zerotier`, `ztnet_postgres-data`, `ztnet_caddy_data`) and are `external` in the compose file, so applying the role to the live droplet adopts the data, and `docker compose down -v` can't delete it. A changed compose file or `.env` runs `docker compose up -d --wait` (a handler): it recreates only the containers whose configuration changed. Never `down`, never `-v`.
+- **Secrets** come from Doppler `ansible/prd` through the environment (`task ansible:*` runs under `doppler run`): `ZTNET` (JSON `{"postgres_password": ..., "nextauth_secret": ...}`, copied from the live compose file by hand; no Terraform stack makes it, since changing either would break the live database or sessions), `ZTNET_BACKUP_BACKBLAZE_BUCKET` (JSON `{application_key_id, application_key, endpoint, bucket}`, from `foundation`) and `ZTNET_BACKUP_PING_URL` (the healthchecks.io ping URL, a plain string, by hand). The play fails before writing anything if one is missing or malformed. Values are never printed (`no_log`, `diff: false`).
+- **The nightly backup**: `ztnet-backup.timer` (10:00 UTC, `Persistent=true`, up to 5 minutes of random delay) runs `ztnet-backup.service`, which runs `/usr/local/sbin/ztnet-backup`:
+  - pings healthchecks `/start`, then the URL on success or `/fail` on any failure (through curl's config on stdin, never argv);
+  - `pg_dump -Fc` of the `ztnet` database from the `postgres` container (checked with `pg_restore --list`), a tar of the ZeroTier volume (`identity.secret`, `identity.public`, `authtoken.secret`, `controller.d`, `local.conf`, `planet`, `peers.d`; without the pid, port and metrics files), and copies of `docker-compose.yml` and `.env`;
+  - encrypts each with age to the post-quantum recipients only (`ztnet_age_recipients`, the same three as the netbox-export and doppler-export jobs, so one identity opens all of them), as `<name>.pq.age`; plaintext exists only in a root-only temp directory, removed on exit;
+  - writes `manifest.txt` (file names, sizes, sha256, the date and the Postgres version: no values);
+  - uploads all of it with rclone (S3 API) to `<bucket>/ztnet/<YYYY-MM-DD>/`. The B2 key can only list and write under `ztnet/` (no read, no delete), so the job doesn't read back (`--s3-no-check-bucket`, `--s3-no-head`): it lists the upload and compares each file's size. The bucket's Object Lock (compliance, 90 days) holds every object; a lifecycle rule hides them after a year.
+- **age** is the release binary (`ztnet_age_version`, sha256 checked), since Debian trixie's 1.2.1 has no post-quantum recipients. `rclone` is Debian's package.
+- **Root login off**, last (`tasks/ssh.yaml`): `PermitRootLogin no` in an sshd drop-in, only on a run connected as the admin user with sudo verified, and checked with `sshd -T` afterwards. `secure-ssh` keeps `mlkem768x25519-sha256` first in `KexAlgorithms` (post-quantum only).
+
+## First run (bootstrap) and normal runs
+
+The droplet starts with root and keys only. The first run connects as root and stops after creating the admin user:
+
+```sh
+task ansible:ztnet-check -- -e ansible_user=root    # dry run: only the admin user step
+task ansible:ztnet-apply -- -e ansible_user=root    # creates rtrox (key-only, passwordless sudo), checks key and sudo, ends
+task ansible:ztnet-check                             # as rtrox: the full dry run (secrets never shown)
+task ansible:ztnet-apply                             # the rest, root login off last
+```
+
+The lockout guard: step 1 (the `admin-user` role) must find the admin user's GitHub keys, then asserts the key block and `NOPASSWD` sudo are really in place; the full play runs only over the admin user's own connection (a run with `-e ansible_user=root` ends after step 1), so root login is turned off only after that connection has already worked. Keep a root session or the DigitalOcean console in reserve on the first full apply anyway.
+
+After the first apply, run the backup once by hand and check it: `sudo systemctl start ztnet-backup.service`, `journalctl -u ztnet-backup.service`, the healthchecks check, and the listing under `ztnet/<date>/` in B2.
+
+## Restore
+
+You need: an age identity for one of the recipients, and a B2 key that can read the bucket (the backup key can't; use the owner's). Download `ztnet/<date>/` from the secrets-backup bucket, verify `manifest.txt`'s sha256 values, then decrypt each file:
+
+```sh
+age -d -i <identity-file> -o ztnet-postgres.dump ztnet-postgres.dump.pq.age
+age -d -i <identity-file> -o zerotier-volume.tar.gz zerotier-volume.tar.gz.pq.age
+age -d -i <identity-file> -o docker-compose.yml docker-compose.yml.pq.age
+age -d -i <identity-file> -o ztnet.env ztnet.env.pq.age
+```
+
+The decrypted files hold secrets (identity.secret, passwords): keep them in a 0700 directory and delete them afterwards. The compose file and `.env` are for reference: the role renders both from Doppler `ZTNET`.
+
+**Rebuild from scratch** (the droplet is gone):
+
+1. Create the droplet: `terraform/stacks/network` (`ztnet.tf`, Debian 13, the firewall in `ztnet_firewall.tf`), and point the public `ztnet` record at its address (`dns` stack, `host_records.tf`). Update the droplet's primary IP in NetBox (role `ztnet`, tag `ansible-managed`, status `active`).
+2. Bootstrap and apply the role as above (`-e ansible_user=root` first). This installs Docker, writes the stack and starts it with **empty** volumes (a fresh ZeroTier identity and an empty database): stop it before restoring.
+3. On the droplet, as root:
+
+   ```sh
+   cd /opt/ztnet && docker compose stop ztnet zerotier caddy
+   # ZeroTier: replace the fresh state with the backup's. identity.secret is
+   # what keeps the network IDs (and every member's controller address).
+   zt=$(docker volume inspect --format '{{ .Mountpoint }}' ztnet_zerotier)
+   find "$zt" -mindepth 1 -delete
+   tar -xzf zerotier-volume.tar.gz -C "$zt"
+   # Postgres: the role's password applies (pg_dump -Fc of one database holds
+   # no role passwords). --clean drops what ZTNet's first start created.
+   docker exec -i postgres pg_restore -U postgres -d ztnet --clean --if-exists --no-owner < ztnet-postgres.dump
+   docker compose up -d --wait
+   ```
+
+4. Check: `docker exec zerotier zerotier-cli info` prints the same 10-digit address as `identity.public`'s first field; `https://ztnet.rtrox.io` loads and shows the networks and members (Caddy gets a new certificate by itself once the name points at the droplet); members reconnect on their own.
+5. Run `sudo systemctl start ztnet-backup.service` and check the next backup lands.
+
+To rehearse the restore without touching the droplet, load the dump into a throwaway `postgres:15` container on the laptop (`pg_restore --list` first), and compare `identity.public` in the tar with the live one.
+
+## Notes
+
+- **Postgres stays on 15.2-alpine** (what the droplet runs; the pinned digest is the tag's current one). Moving to a newer major is a separate change: back up, `pg_dump`, new volume, `pg_restore`, switch the image.
+- **The ZTNet and Caddy images were `latest` on the droplet.** The role pins the releases current on Dec 15, 2026 (`sinamics/ztnet` 0.8.8, `caddy` 2.11.9). Compare with the running images before the first apply (`docker inspect --format '{{ .Config.Image }} {{ .Image }}' ztnet ztnet-caddy`), and pin the running digests instead if you don't want an upgrade as part of the first apply: ZTNet runs its database migrations on start, which can't be undone.
+- **Logging**: each container gets the `json-file` driver with 10 MB x 3 files, so logs can't fill the disk. It is part of the container configuration, so the first apply recreates the containers (about a minute of downtime for the controller, Caddy and ZeroTier; members keep their sessions).
+- No resource limits are set in the compose file (the droplet's size isn't in the inventory).
+- The droplet isn't in `inventory/hosts.yaml`: it has no private address, site or VLAN, which `task inventory:check` requires. See [docs/NETBOX.md](../../../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet).

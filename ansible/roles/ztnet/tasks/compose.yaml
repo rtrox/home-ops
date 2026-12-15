@@ -1,0 +1,73 @@
+---
+# The compose project in /opt/ztnet. The file holds no secrets (they are
+# ${VAR:?} references), so --check --diff can show it; the secrets are in .env.
+- name: Ensure Docker service is enabled and running
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+  when: not (docker_unchecked | default(false))
+
+- name: Create the project directory
+  ansible.builtin.file:
+    path: "{{ ztnet_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+# The volumes are `external` in the compose file, so compose neither creates nor
+# removes them. An existing one (the live droplet's) is left alone; a rebuild
+# gets empty ones, which the restore (README.md) fills.
+- name: Look for the named volumes
+  ansible.builtin.command: docker volume inspect {{ item }}
+  loop:
+    - "{{ ztnet_volume_zerotier }}"
+    - "{{ ztnet_volume_postgres }}"
+    - "{{ ztnet_volume_caddy }}"
+  register: ztnet_volume_check
+  changed_when: false
+  failed_when: false
+  check_mode: false # read-only
+  when: not (docker_unchecked | default(false))
+
+- name: Create the named volumes that don't exist yet
+  ansible.builtin.command: docker volume create {{ item.item }}
+  loop: "{{ ztnet_volume_check.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - not (docker_unchecked | default(false))
+    - item.rc != 0
+  changed_when: true
+
+# Secrets: root only, never in a diff or the log. Single-quoted, so compose
+# reads every character literally ($ included).
+- name: Write the stack's secrets (.env, root only)
+  ansible.builtin.copy:
+    dest: "{{ ztnet_dir }}/.env"
+    content: |
+      # Managed by Ansible (roles/ztnet). Secrets from Doppler ansible/prd ZTNET.
+      ZTNET_POSTGRES_PASSWORD='{{ ztnet_secret.postgres_password }}'
+      ZTNET_NEXTAUTH_SECRET='{{ ztnet_secret.nextauth_secret }}'
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Apply the ztnet compose stack
+
+# docker-compose.yml is the file name the live droplet uses.
+- name: Write the compose file
+  ansible.builtin.template:
+    src: docker-compose.yaml.j2
+    dest: "{{ ztnet_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Apply the ztnet compose stack
+
+# The stack must be up before the backup is installed (and the first backup
+# run by hand needs it).
+- name: Apply the compose stack now if it changed
+  ansible.builtin.meta: flush_handlers
