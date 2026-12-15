@@ -18,7 +18,7 @@ spec:
 
     annotations:
       configmap.reloader.stakater.com/reload: grafana
-      secret.reloader.stakater.com/reload: grafana-admin-secret,grafana-curt-ae-secret
+      secret.reloader.stakater.com/reload: grafana-admin-secret,grafana-curt-ae-secret,grafana-stork-secret
 
     replicas: 1
 
@@ -308,6 +308,25 @@ spec:
             secureJsonData:
               httpHeaderValue1: Bearer $__env{CURT_AE_TOKEN}
 
+          # Stork's Postgres (the Kea leases), read-only through the
+          # grafana_stork role, which can SELECT only the columns the
+          # "DHCP leases" dashboard reads (network/stork, grant-grafana).
+          # $__env{} is Grafana's own provisioning expansion.
+          - access: proxy
+            name: Stork
+            uid: stork-pg
+            type: grafana-postgresql-datasource
+            url: postgres17-rw.database.svc.cluster.local:5432
+            user: grafana_stork
+            jsonData:
+              database: stork
+              sslmode: require
+              postgresVersion: 1700
+              maxOpenConns: 4
+              maxIdleConns: 2
+            secureJsonData:
+              password: $__env{GRAFANA_STORK_PASSWORD}
+
         deleteDatasources:
           - name: Alertmanager
             orgId: 1
@@ -375,6 +394,14 @@ spec:
         secretKeyRef:
           name: grafana-curt-ae-secret
           key: token
+          optional: true
+
+      # optional, like CURT_AE_TOKEN: the Stork data source just fails until
+      # the Secret has synced.
+      GRAFANA_STORK_PASSWORD:
+        secretKeyRef:
+          name: grafana-stork-secret
+          key: password
           optional: true
 
     imageRenderer:

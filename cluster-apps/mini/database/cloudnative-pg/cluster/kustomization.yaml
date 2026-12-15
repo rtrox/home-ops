@@ -11,3 +11,4 @@ resources:
   - ./database-n8n.yaml
   - ./database-netbox.yaml
   - ./database-stork.yaml
+  - ./externalsecret-grafana-stork.yaml

@@ -48,6 +48,43 @@ printed and nothing lands on a command line:
 
 Then `task doppler:notes` pushes its note (`.taskfiles/doppler/notes.yaml`).
 
+## DHCP leases dashboard (Grafana)
+
+Grafana's "DHCP leases (Kea)" dashboard
+(`observability/grafana/app/dashboard/dhcp-leases.json`) lists the current
+leases: address, subnet, the name the client requested, the name Kea gave it,
+a conflict flag (several leases computed the same name, so one holds it in DNS
+under `check-with-dhcid`), expiry and the Stork machine(s) holding it.
+
+- **Leases** come from this database through a read-only role,
+  `grafana_stork` (`database/cloudnative-pg/cluster`, password from Doppler
+  `GRAFANA_STORK`). The `grant-grafana` init container in this app's
+  HelmRelease (it runs as the `stork` role, which owns the tables) revokes
+  everything and grants SELECT on only the columns the query reads, at every
+  start. Not `pg_read_all_data`: the database holds Kea's secrets. A Stork
+  upgrade that renames one of those columns fails the init container: update
+  the grants and the dashboard's SQL together.
+- **Requested name** is not in the lease. The Kea role logs it with the
+  `kea-dhcp4.ddns` logger at debug (`kea_log_client_names`), Alloy ships the
+  journal to Loki, and the dashboard joins the two by MAC. It only covers
+  clients whose packets were logged after the logging went on (7 days back).
+  HA keeps both daemons' leases, so every lease shows both machines.
+- **Keep the dashboard private** (no public dashboard link): it shows MACs. If
+  the Stork data source fails right after the first deploy, restart Grafana
+  once (Reloader doesn't reload on a Secret's creation).
+- **Owner steps, before merging:** create Doppler `GRAFANA_STORK` in
+  `k8s-at-home/min`; without it the `grafana-stork-postgres-role`
+  ExternalSecret is part of `cloudnative-pg-cluster` (`wait: true`) and that
+  Kustomization stalls, as for `STORK`:
+
+  ```sh
+  openssl rand -hex 32 | jq -Rnc '{postgres_password: .}' | doppler secrets set GRAFANA_STORK --project k8s-at-home --config min > /dev/null
+  ```
+
+  Then `task doppler:notes` pushes its note. After merge, apply the `kea` role
+  to ns4 then ns3 (`task ansible:apply`, one host at a time) to turn the
+  logging on.
+
 ## Logging in
 
 - **SSO (normal):** "Pocket ID" on the login page. Only the pocket-id group

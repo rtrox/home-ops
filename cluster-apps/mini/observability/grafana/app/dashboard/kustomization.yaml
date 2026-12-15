@@ -13,6 +13,7 @@ configMapGenerator:
       # Don't edit it here: re-copy from a new curt commit and update this.
       # Refresh is 5m; faster would spend the 10k/day Analytics Engine budget.
       - curt-dashboard.json
+      - dhcp-leases.json
 generatorOptions:
   disableNameSuffixHash: true
   annotations:

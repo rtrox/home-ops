@@ -1,0 +1,314 @@
+{
+  "title": "DHCP leases (Kea)",
+  "uid": "dhcp-leases-kea",
+  "description": "Current leases of the apartment's Kea pair (ns3/ns4) from Stork's Postgres (read-only role grafana_stork), joined by MAC to the name each client requested, which Kea logs but doesn't store (Loki, kea-dhcp4.ddns debug lines). Conflict: several leases computed the same name, so only one of them holds it in DNS (check-with-dhcid).",
+  "tags": [
+    "dhcp",
+    "kea",
+    "stork",
+    "postgres",
+    "loki"
+  ],
+  "timezone": "browser",
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "editable": true,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "current": {
+          "text": "Loki",
+          "value": "Loki"
+        }
+      },
+      {
+        "name": "vlan",
+        "label": "VLAN / subnet",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "stork-pg"
+        },
+        "query": "SELECT prefix::text FROM subnet ORDER BY prefix",
+        "definition": "SELECT prefix::text FROM subnet ORDER BY prefix",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "name",
+        "label": "Name contains",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Current leases",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "stork-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "stork-pg"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases\" FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Leases with a conflicting name",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "stork-pg"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "stork-pg"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT count(*) AS \"Leases with a conflicting name\" FROM named\nWHERE same_name > 1 AND prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\n"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "text",
+      "title": "Notes",
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Given name** is what Kea computed (stored in the lease). **Requested name** is what the client sent: Kea logs it but doesn't store it, so it shows only for clients whose packets were logged in the last 7 days (since `kea_log_client_names` went on), and is empty otherwise. **Conflict**: several leases computed the same name; only one holds it in DNS (`check-with-dhcid`). **Kea** lists the Stork machines holding the lease (HA keeps both)."
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Leases",
+      "gridPos": {
+        "h": 18,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "stork-pg"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH cur AS (\n  SELECT l.ip_address,\n         min(l.hostname) AS hostname,\n         min(l.hw_address::text) AS mac,\n         max(l.cltt + l.valid_lifetime) AS expires_at,\n         min(l.subnet_id) AS subnet_id,\n         string_agg(DISTINCT m.address, ', ' ORDER BY m.address) AS kea\n    FROM lease l\n    JOIN daemon d ON d.id = l.daemon_id\n    JOIN machine m ON m.id = d.machine_id\n   WHERE l.state = 0\n     AND l.cltt + l.valid_lifetime > extract(epoch FROM now())\n   GROUP BY l.ip_address\n), named AS (\n  SELECT c.*, s.prefix::text AS prefix,\n         count(nullif(c.hostname, '')) OVER (PARTITION BY lower(nullif(c.hostname, ''))) AS same_name\n    FROM cur c\n    LEFT JOIN subnet s ON s.id = c.subnet_id\n)\nSELECT host(ip_address) AS \"Address\",\n       prefix AS \"VLAN subnet\",\n       hostname AS \"Given name\",\n       same_name > 1 AS \"Conflict\",\n       same_name AS \"Holders of name\",\n       to_timestamp(expires_at) AS \"Expires\",\n       kea AS \"Kea (Stork machine)\",\n       mac AS \"MAC\"\n  FROM named\nWHERE prefix IN ($vlan)\n  AND coalesce(hostname, '') ILIKE '%$name%'\nORDER BY ip_address"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "max by (MAC, req) (count_over_time({job=\"systemd-journal\", unit=\"isc-kea-dhcp4-server.service\"} |~ \"[Cc]lient sent (Hostname|FQDN) option\" | regexp \"hwtype=\\\\d+ (?P<MAC>[0-9a-fA-F:]{17}).*[Cc]lient sent (?:Hostname option: (?P<h>.*)|FQDN option: .*domain-name='(?P<f>[^']*)'.*)$\" | label_format req=`{{ if .h }}{{ .h }}{{ else }}{{ .f }}{{ end }}` [7d]))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "joinByField",
+          "options": {
+            "byField": "MAC",
+            "mode": "outerTabular"
+          }
+        },
+        {
+          "id": "filterByValue",
+          "options": {
+            "type": "exclude",
+            "match": "any",
+            "filters": [
+              {
+                "fieldName": "Address",
+                "config": {
+                  "id": "isNull"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "Value #B": true,
+              "Time 1": true,
+              "Time 2": true
+            },
+            "renameByName": {
+              "req": "Requested name"
+            },
+            "indexByName": {
+              "Address": 0,
+              "VLAN subnet": 1,
+              "Requested name": 2,
+              "Given name": 3,
+              "Conflict": 4,
+              "Holders of name": 5,
+              "Expires": 6,
+              "Kea (Stork machine)": 7,
+              "MAC": 8
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Conflict"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "true": {
+                        "text": "CONFLICT",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "false": {
+                        "text": "ok",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Address",
+            "desc": false
+          }
+        ]
+      }
+    }
+  ]
+}
