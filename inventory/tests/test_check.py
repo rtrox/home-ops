@@ -78,6 +78,38 @@ class DhcpPoolSlash24(unittest.TestCase):
         self.assertTrue(any("apt/lb/x" in e and "172.21.250.0/24" in e for e in errs), errs)
 
 
+class KeaReservationSubnets(unittest.TestCase):
+    def errs(self, vlan_extra=None, subnets=None, drop_dhcp=False):
+        check.errors.clear()
+        check.pool_nets.clear()
+        s = sites()
+        v = s["apt"]["vlans"]["trusted"]
+        if drop_dhcp:
+            del v["dhcp"]
+        v["subnets"].update(subnets or {})
+        check.check_sites(s, "172.16.0.0/12")
+        return list(check.errors)
+
+    def test_a_flagged_subnet_adds_its_slash24s(self):
+        self.assertEqual(self.errs(subnets={"d": {"cidr": "172.21.10.0/23", "kea_reservations": True}}), [])
+        self.assertEqual(
+            sorted(str(n) for n, label in check.pool_nets if "kea_reservations" in label),
+            ["172.21.10.0/24", "172.21.11.0/24"],
+        )
+
+    def test_a_flagged_subnet_in_a_vlan_without_dhcp_fails(self):
+        errs = self.errs(subnets={"d": {"cidr": "172.21.10.0/24", "kea_reservations": True}}, drop_dhcp=True)
+        self.assertTrue(any("needs the VLAN to declare dhcp" in e for e in errs), errs)
+
+    def test_a_flagged_subnet_larger_than_a_slash16_fails(self):
+        errs = self.errs(subnets={"d": {"cidr": "172.16.0.0/12", "kea_reservations": True}})
+        self.assertTrue(any("no larger than a /16" in e for e in errs), errs)
+
+    def test_a_flagged_subnet_sharing_a_slash24_with_the_pool_fails(self):
+        errs = self.errs(subnets={"d": {"cidr": "172.21.251.0/24", "kea_reservations": True}})
+        self.assertTrue(any("also a /24 of the DHCP pool" in e for e in errs), errs)
+
+
 KNOT = check.REVERSE_ZONE_COPIES[0][0]
 BLOCKY = check.REVERSE_ZONE_COPIES[1][0]
 

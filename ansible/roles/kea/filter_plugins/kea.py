@@ -30,6 +30,29 @@ def _ip(value: str) -> ipaddress.IPv4Address:
 LABEL_RE = "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 
 
+# The client class a reservation with a `hostname` joins (reservation
+# `client-classes`). Defined in the Dhcp4 config (templates/kea-dhcp4.conf.j2)
+# with no test, so nothing else ever joins it. The ddns-tuning expression
+# returns '' for its members, which leaves the reservation's hostname alone.
+RESERVED_CLASS = "named-reservation"
+_LABEL_FULL = re.compile(LABEL_RE + r"\Z")
+
+
+def kea_reservation_hostname(name):
+    """A NetBox device or VM name as the DNS label Kea publishes, or None.
+
+    The first label of the name (`sonos-kitchen.rtrox.io` gives
+    `sonos-kitchen`), lower-cased, only if it is a valid DNS label (letters,
+    digits and inner hyphens, at most 63 characters). Anything else (empty,
+    underscores, spaces) gives None, so the reservation carries no hostname
+    and the client's name or the generated `dhcp-<address>` applies.
+    """
+    if not isinstance(name, str):
+        return None
+    label = name.strip().split(".", 1)[0].lower()
+    return label if _LABEL_FULL.match(label) else None
+
+
 def kea_hostname_expr(prefix="dhcp"):
     """A libdhcp_ddns_tuning hostname-expr that keeps only the client's first label.
 
@@ -47,6 +70,12 @@ def kea_hostname_expr(prefix="dhcp"):
         50, INIT/SELECTING) or ciaddr (renewing). The hook's result is not
         sanitised by Kea, so nothing unchecked may reach it.
     A client's FQDN is therefore never used as is: its domain part is dropped.
+
+    The hook replaces the hostname Kea formed (the reservation's, if there is
+    one) with a non-empty result (Kea 3.0, ddns_tuning_callouts.cc, ddns4_update:
+    `!calc_hostname.empty() && calc_hostname != hostname`). So a client in the
+    RESERVED_CLASS (its reservation carries a hostname) gets '' and keeps the
+    reserved name; it is evaluated after the reservation's classes are added.
     """
     fqdn_label = "split(split(option[81].text, 0x27, 2), '.', 1)"
     host_label = "split(option[12].text, '.', 1)"
@@ -62,8 +91,9 @@ def kea_hostname_expr(prefix="dhcp"):
     # '' only when the client sent no name option at all; once it sent one, the
     # result is never empty, so Kea's own name (the client's FQDN) never wins.
     return (
+        f"ifelse(member('{RESERVED_CLASS}'), '', "
         f"ifelse(not option[81].exists and not option[12].exists, '', "
-        f"ifelse(match('{LABEL_RE}', {label}), lcase({label}), {generated}))"
+        f"ifelse(match('{LABEL_RE}', {label}), lcase({label}), {generated})))"
     )
 
 
@@ -71,10 +101,18 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
     """One subnet4 entry per VLAN named in `serve`, in VLAN-id order.
 
     The subnet id is the VLAN id, so it never changes when the list does (Kea
-    keys leases by subnet id). Pools send DDNS updates; the subnet itself
-    doesn't (the global default is off), so a reservation outside the pool gets
-    no DNS update: its PTR would fall outside what Knot lets the kea-ddns key
-    write.
+    keys leases by subnet id). Pools send DDNS updates. The subnet itself
+    doesn't (the global default is off), unless it holds a reservation outside
+    the pool: that reservation is in one of the VLAN's subnets flagged
+    `kea_reservations` in sites.yaml (kea_reservation_misplaced fails any
+    other), whose PTRs Knot lets the kea-ddns key write, so the subnet sends
+    updates too. Only the pool and those reservations are ever handed out, so
+    this widens nothing else.
+
+    A reservation carries `hostname` (the NetBox name's first label, see
+    kea_reservation_hostname) and joins RESERVED_CLASS, so the ddns-tuning
+    expression leaves that name alone. Two reservations of one VLAN may not
+    share a hostname.
 
     Names go under a per-VLAN suffix, <vlan>.<suffix>. VLANs in
     `keep_hostnames` keep the client's first label (ddns-tuning expression,
@@ -114,17 +152,66 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
             ],
         }
         mine = [r for r in reservations if _ip(r["address"]) in net]
+        bad = kea_reservation_misplaced(mine, {name: v})
+        if bad:
+            raise AnsibleFilterError(
+                "reservations outside the pool and the kea_reservations subnets: "
+                + "; ".join(f"{b['address']} ({b['host']}): {b['reason']}" for b in bad)
+            )
         if mine:
-            subnet["reservations"] = [
-                {
+            out, seen = [], {}
+            for r in sorted(mine, key=lambda r: _ip(r["address"])):
+                entry = {
                     "hw-address": r["mac"],
                     "ip-address": str(_ip(r["address"])),
                     "user-context": {"host": r["host"]},
                 }
-                for r in sorted(mine, key=lambda r: _ip(r["address"]))
-            ]
+                hostname = kea_reservation_hostname(r["host"])
+                if hostname:
+                    if hostname in seen:
+                        raise AnsibleFilterError(
+                            f"VLAN {name}: {r['address']} ({r['host']}) and {seen[hostname]} both give the DNS name {hostname}"
+                        )
+                    seen[hostname] = f"{r['address']} ({r['host']})"
+                    entry["hostname"] = hostname
+                    entry["client-classes"] = [RESERVED_CLASS]
+                out.append(entry)
+            subnet["reservations"] = out
+            if any(not start <= _ip(r["address"]) <= end for r in mine):
+                subnet["ddns-send-updates"] = True
         subnets.append(subnet)
     return subnets
+
+
+def kea_reservation_misplaced(reservations, site_vlans, serve=None):
+    """Reservations that are neither in their VLAN's pool nor in one of its
+    subnets flagged `kea_reservations` (sites.yaml).
+
+    Only reservations inside one of the served VLANs' CIDRs are looked at
+    (`serve` defaults to every VLAN in site_vlans); others aren't rendered.
+    Knot lets the kea-ddns key write PTRs only in the pools' /24s and the
+    flagged subnets' /24s, and core hosts live in the other subnets, so a
+    reservation elsewhere in a served VLAN is refused.
+    Returns [{address, host, reason}], never a MAC.
+    """
+    hits = []
+    for name in (serve if serve is not None else site_vlans):
+        v = site_vlans[name]
+        net = ipaddress.ip_network(v["cidr"])
+        start, end = ipaddress.ip_address(v["dhcp"]["start"]), ipaddress.ip_address(v["dhcp"]["end"])
+        flagged = [
+            ipaddress.ip_network(s["cidr"], strict=False)
+            for s in (v.get("subnets") or {}).values() if s.get("kea_reservations")
+        ]
+        for r in reservations:
+            ip = _ip(r["address"])
+            if ip not in net or start <= ip <= end or any(ip in f for f in flagged):
+                continue
+            hits.append({
+                "address": str(ip), "host": r.get("host", "?"),
+                "reason": f"not in the {name} pool or a kea_reservations subnet of it",
+            })
+    return hits
 
 
 def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices, vms, guard_cluster):
@@ -315,7 +402,9 @@ def kea_expr_check_config(exprs):
     parses (string mode, the parser ddns-tuning uses) under -t. Holds no
     secret and no MAC.
     """
-    return {"Dhcp4": {"client-classes": [
+    # The expressions test membership of RESERVED_CLASS, and Kea checks that a
+    # class a template-test names is defined.
+    return {"Dhcp4": {"client-classes": [{"name": RESERVED_CLASS}] + [
         {"name": f"ddns-expr-{i}", "template-test": e} for i, e in enumerate(exprs)
     ]}}
 
@@ -324,6 +413,8 @@ class FilterModule:
     def filters(self):
         return {
             "kea_subnets": kea_subnets,
+            "kea_reservation_misplaced": kea_reservation_misplaced,
+            "kea_reservation_hostname": kea_reservation_hostname,
             "kea_hostname_expr": kea_hostname_expr,
             "kea_netbox_reservations": kea_netbox_reservations,
             "kea_core_conflicts": kea_core_conflicts,

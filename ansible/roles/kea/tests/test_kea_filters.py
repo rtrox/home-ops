@@ -44,6 +44,12 @@ SITES = {
                         "subnets": {"servers": {"cidr": "172.21.1.0/24"},
                                     "network-services": {"cidr": "172.21.99.0/24"},
                                     "mini-nodes": {"cidr": "172.21.31.0/24"}}},
+            "iot": {"id": 200, "cidr": "172.22.0.0/16", "router": "172.22.254.1",
+                    "dhcp": {"start": "172.22.250.2", "end": "172.22.251.254"},
+                    "dns_servers": ["172.21.99.10"], "lease_time": 86400,
+                    "subnets": {"home-automation": {"cidr": "172.22.10.0/23", "kea_reservations": True},
+                                "streaming": {"cidr": "172.22.13.0/24", "kea_reservations": True},
+                                "other": {"cidr": "172.22.20.0/24"}}},
             "guest": {"id": 300, "cidr": "172.23.0.0/16", "router": "172.23.254.1",
                       "dhcp": {"start": "172.23.250.2", "end": "172.23.252.254"},
                       "dns_servers": ["172.23.254.1"], "lease_time": 3600},
@@ -193,14 +199,85 @@ class Subnets(unittest.TestCase):
 
     def test_expr_check_config(self):
         cfg = kea.kea_expr_check_config(["'a'", "'b'"])
-        self.assertEqual([c["template-test"] for c in cfg["Dhcp4"]["client-classes"]], ["'a'", "'b'"])
-        self.assertEqual(len({c["name"] for c in cfg["Dhcp4"]["client-classes"]}), 2)
+        classes = cfg["Dhcp4"]["client-classes"]
+        # The reservation class first (the expressions test membership of it), no test of its own.
+        self.assertEqual(classes[0], {"name": kea.RESERVED_CLASS})
+        self.assertEqual([c["template-test"] for c in classes[1:]], ["'a'", "'b'"])
+        self.assertEqual(len({c["name"] for c in classes}), 3)
 
     def test_hostname_expr_keeps_first_label_only(self):
         e = kea.kea_hostname_expr("dhcp")
         self.assertIn("split(split(option[81].text, 0x27, 2), '.', 1)", e)
         self.assertIn("match('", e)
-        self.assertTrue(e.startswith("ifelse(not option[81].exists and not option[12].exists, ''"))
+        # A client in the reservation class keeps the reserved name: the hook replaces it with any non-empty result.
+        self.assertTrue(e.startswith("ifelse(member('named-reservation'), '', ifelse(not option[81].exists"))
+        self.assertEqual(e.count("("), e.count(")"))
+
+
+class Reserved(unittest.TestCase):
+    """Named reservations in the iot device-class subnets."""
+    VLANS = SITES["apartment"]["vlans"]
+
+    def render(self, reservations, serve=("guest", "iot")):
+        subnets = kea.kea_subnets(self.VLANS, list(serve), reservations, ["guest", "iot"])
+        return {s["user-context"]["vlan"]: s for s in subnets}
+
+    def res(self, address, host, mac="02:00:00:00:00:01"):
+        return {"address": address, "mac": mac, "host": host}
+
+    def test_hostname_is_the_first_label_lower_cased(self):
+        self.assertEqual(kea.kea_reservation_hostname("Sonos-Kitchen.rtrox.io"), "sonos-kitchen")
+        self.assertEqual(kea.kea_reservation_hostname("printer1"), "printer1")
+
+    def test_invalid_names_give_no_hostname(self):
+        for bad in ["", ".x", "sonos_kitchen", "has space", "-x", "x-", "a" * 64, None, "ü"]:
+            self.assertIsNone(kea.kea_reservation_hostname(bad), bad)
+
+    def test_a_reservation_in_a_device_subnet_gets_hostname_class_and_ddns(self):
+        iot = self.render([self.res("172.22.13.5/16", "Sonos-Kitchen")])["iot"]
+        r = iot["reservations"][0]
+        self.assertEqual(r["hostname"], "sonos-kitchen")
+        self.assertEqual(r["client-classes"], [kea.RESERVED_CLASS])
+        self.assertEqual(r["ip-address"], "172.22.13.5")
+        self.assertIs(iot["ddns-send-updates"], True)
+        self.assertEqual(iot["ddns-qualifying-suffix"], "iot.apt.rtrox.io.")
+
+    def test_without_a_reservation_outside_the_pool_the_subnet_sends_nothing(self):
+        iot = self.render([])["iot"]
+        self.assertNotIn("ddns-send-updates", iot)
+        self.assertTrue(iot["pools"][0]["ddns-send-updates"])
+        # A reservation inside the pool is covered by the pool's setting.
+        iot = self.render([self.res("172.22.250.9", "tv")])["iot"]
+        self.assertNotIn("ddns-send-updates", iot)
+
+    def test_an_invalid_name_leaves_the_hostname_and_class_out(self):
+        r = self.render([self.res("172.22.13.5", "Sonos_Kitchen")])["iot"]["reservations"][0]
+        self.assertNotIn("hostname", r)
+        self.assertNotIn("client-classes", r)
+
+    def test_two_reservations_with_one_name_fail(self):
+        with self.assertRaisesRegex(kea.AnsibleFilterError, "both give the DNS name"):
+            self.render([self.res("172.22.13.5", "tv.a"), self.res("172.22.13.6", "TV.b", "02:00:00:00:00:02")])
+
+    def test_a_reservation_outside_pool_and_device_subnets_fails(self):
+        with self.assertRaisesRegex(kea.AnsibleFilterError, "172.22.20.5"):
+            self.render([self.res("172.22.20.5", "x")])
+        with self.assertRaises(kea.AnsibleFilterError):
+            self.render([self.res("172.22.1.5", "x")])
+
+    def test_misplaced_filter(self):
+        rs = [self.res("172.22.13.5", "a"), self.res("172.22.11.7", "b"), self.res("172.22.250.9", "c"),
+              self.res("172.22.20.5", "d"), self.res("172.23.250.3", "e"), self.res("172.23.1.1", "f")]
+        got = kea.kea_reservation_misplaced(rs, self.VLANS, ["iot", "guest"])
+        self.assertEqual(sorted(h["address"] for h in got), ["172.22.20.5", "172.23.1.1"])
+        # A VLAN that isn't served isn't checked.
+        self.assertEqual(kea.kea_reservation_misplaced(rs, self.VLANS, ["iot"]), [got[0]])
+        self.assertNotIn("mac", got[0])
+
+    def test_other_vlans_are_unchanged(self):
+        guest = self.render([self.res("172.22.13.5", "x")])["guest"]
+        self.assertNotIn("reservations", guest)
+        self.assertNotIn("ddns-send-updates", guest)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,71 @@
+---
+# A swap file for the 512 MB droplet. Steady state fits in memory, but apt and
+# image pulls during an Ansible run don't: without swap the kernel OOM-kills
+# ZTNet's web UI (seen Dec 15, 2026, six restarts during one check run). Low
+# swappiness keeps it for those peaks only. Cheaper than the 1 GB size (owner's
+# choice); if ZTNet itself starts swapping in normal use, resize instead.
+#
+# Imported from ztnet.yaml's pre_tasks, before geerlingguy.docker's apt work,
+# so role defaults aren't loaded yet: the defaults are inline.
+- name: Check for the swap file
+  ansible.builtin.stat:
+    path: "{{ ztnet_swap_file | default('/swapfile') }}"
+  register: ztnet_swap_stat
+
+# Built under a temporary name and moved into place only once formatted, so a
+# run that dies halfway leaves no unformatted /swapfile for the next run to trip
+# on (a stale .tmp is simply rebuilt).
+- name: Build the swap file under a temporary name
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      tmp="{{ ztnet_swap_file | default('/swapfile') }}.tmp"
+      rm -f "$tmp"
+      fallocate -l {{ ztnet_swap_size_mb | default(1024) }}M "$tmp"
+      chmod 0600 "$tmp"
+      mkswap "$tmp" >/dev/null
+      mv "$tmp" "{{ ztnet_swap_file | default('/swapfile') }}"
+    creates: "{{ ztnet_swap_file | default('/swapfile') }}"
+
+- name: Swap file is root-only
+  ansible.builtin.file:
+    path: "{{ ztnet_swap_file | default('/swapfile') }}"
+    owner: root
+    group: root
+    mode: "0600"
+  # In check mode a new file isn't really created, so only an existing one.
+  when: ztnet_swap_stat.stat.exists
+
+- name: Read active swap
+  ansible.builtin.command:
+    cmd: swapon --show=NAME --noheadings
+  register: ztnet_swap_active
+  changed_when: false
+  check_mode: false # read-only
+
+- name: Turn the swap file on
+  ansible.builtin.command:
+    cmd: "swapon {{ ztnet_swap_file | default('/swapfile') }}"
+  when: (ztnet_swap_file | default('/swapfile')) not in ztnet_swap_active.stdout_lines
+  changed_when: true
+
+- name: Swap file in fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^{{ ztnet_swap_file | default("/swapfile") }}\s'
+    line: "{{ ztnet_swap_file | default('/swapfile') }} none swap sw 0 0"
+
+- name: Low swappiness (swap only under memory pressure)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-ztnet-swappiness.conf
+    content: "vm.swappiness = {{ ztnet_swappiness | default(10) }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: ztnet_swappiness_conf
+
+- name: Apply the swappiness now
+  ansible.builtin.command:
+    cmd: sysctl -p /etc/sysctl.d/60-ztnet-swappiness.conf
+  when: ztnet_swappiness_conf is changed
+  changed_when: true

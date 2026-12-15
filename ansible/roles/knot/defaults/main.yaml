@@ -161,8 +161,8 @@ knot_reverse_transfer_addresses: >-
 # the Kea hosts (ns3, ns4), and only:
 #   - in rtrox.io: names strictly below apt.rtrox.io (A, AAAA, DHCID, TXT);
 #   - in the reverse zones: names strictly below the /24s of the apartment's
-#     DHCP pools (PTR, DHCID, TXT), never a static host's PTR (those are the
-#     dns stack's).
+#     DHCP pools and of the subnets flagged kea_reservations (PTR, DHCID, TXT),
+#     never a static host's PTR (those are the dns stack's).
 # ANY is in both type lists because Kea removes a name with an RFC 2136
 # "delete all RRsets" (class ANY, type ANY; nc_remove.cc in Kea 3.0), and Knot
 # checks update-type against every record in the update section; it can only
@@ -181,8 +181,16 @@ knot_kea_ddns_pools: >-
 # Each pool's /24 reverse names, e.g. 172.21.250.2-172.21.252.254 gives
 # 250.21.172.in-addr.arpa., 251.… and 252.…: a whole /24 even where the pool
 # starts or ends inside it (primary.yaml checks each pool stays in one /16).
-knot_kea_ddns_reverse_names: >-
+knot_kea_ddns_pool_reverse_names: >-
   {% set r = [] %}{% for p in knot_kea_ddns_pools %}{% set s = p.start.split('.') %}{% set e = p.end.split('.') %}{% for c in range(s[2] | int, (e[2] | int) + 1) %}{% set _ = r.append(c ~ '.' ~ s[1] ~ '.' ~ s[0] ~ '.in-addr.arpa.') %}{% endfor %}{% endfor %}{{ r }}
+# The /24s of the subnets flagged `kea_reservations: true` in sites.yaml (the
+# iot device-class subnets): Kea holds named reservations there, outside the
+# pool, and publishes their PTRs. Same `sub` match as the pools' /24s.
+knot_kea_ddns_site_vlans: >-
+  {{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[knot_kea_ddns_site].vlans }}
+knot_kea_ddns_reservation_reverse_names: "{{ knot_kea_ddns_site_vlans | knot_reservation_reverse_names }}"
+# What the kea-ddns-reverse ACL allows (and what static PTRs must stay out of).
+knot_kea_ddns_reverse_names: "{{ (knot_kea_ddns_pool_reverse_names + knot_kea_ddns_reservation_reverse_names) | unique | list }}"
 
 # --- Static PTRs (primary; issue #2615) ---
 # The dns Terraform stack writes the PTRs of the static hosts in the reverse
