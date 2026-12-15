@@ -15,9 +15,13 @@ data "netbox_device_role" "ztnet" {
   name = "ztnet"
 }
 
-# Tags are set by slug; both exist (netbox stack, tags.tf).
+# Tags are set by slug (`managed-by-terraform` exists: netbox stack, tags.tf).
+# Not `ansible-managed`: that tag is the owner's explicit step to put a host in
+# the Ansible inventory's role groups and plays (docs/NETBOX.md; inventory/
+# netbox.yaml puts an untagged host in `unmanaged`). The owner adds it in NetBox
+# when the host is ready, and this stack ignores tag changes below.
 locals {
-  ztnet_netbox_tags = ["managed-by-terraform", "ansible-managed"]
+  ztnet_netbox_tags = ["managed-by-terraform"]
 }
 
 resource "netbox_virtual_machine" "ztnet" {
@@ -30,13 +34,16 @@ resource "netbox_virtual_machine" "ztnet" {
 
   vcpus     = digitalocean_droplet.ztnet.vcpus
   memory_mb = digitalocean_droplet.ztnet.memory # MB in both
-  # The droplet's disk is in GB, NetBox's in MB.
-  disk_size_mb = digitalocean_droplet.ztnet.disk * 1024
+  # The droplet's disk is in GB, NetBox's in MB. The repo's NetBox sets no
+  # DISK_BASE_UNIT (cluster-apps/mini/network/netbox), so it is the default
+  # 1000: 10 GB shows as 10 GB, not 10.7.
+  disk_size_mb = digitalocean_droplet.ztnet.disk * 1000
 
   lifecycle {
     # The fact play (docs/NETBOX.md) owns the platform and the custom fields
-    # os_version, kernel and facts_updated; this stack never sets them.
-    ignore_changes = [custom_fields, platform_id]
+    # os_version, kernel and facts_updated; this stack never sets them. Tags
+    # beyond managed-by-terraform are the owner's (`ansible-managed`).
+    ignore_changes = [custom_fields, platform_id, tags]
   }
 }
 

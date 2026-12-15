@@ -102,15 +102,36 @@ router it plans. From the laptop: `task tf:plan STACK=network` (with approval).
 
 `ztnet_netbox.tf` writes the droplet into NetBox from
 `digitalocean_droplet.ztnet`: the VM `ztnet.rtrox.io` (cluster, site, role,
-status, tags, vCPUs, memory, disk), its `eth0`, the IP `<ipv4>/32` (DNS name
-`ztnet.rtrox.io`) and the VM's primary IP. The site `digitalocean`, cluster
-`digitalocean-sfo3` and role `ztnet` are looked up by name; the `netbox` stack
-(`cloud.tf`) owns them, so apply it first. Data flows one way: the `netbox`
-stack never reads this one, and this one creates no scaffolding. The fact play
-owns the VM's platform and custom fields (`ignore_changes`). The disk is the
-droplet's GB times 1024, as NetBox stores MB.
+status, vCPUs, memory, disk), its `eth0`, the IP `<ipv4>/32` (DNS name
+`ztnet.rtrox.io`) and the VM's primary IP, all tagged `managed-by-terraform`.
+The site `digitalocean`, cluster `digitalocean-sfo3` and role `ztnet` are looked
+up by name; the `netbox` stack (`cloud.tf`) owns them, so apply it first. Data
+flows one way: the `netbox` stack never reads this one, and this one creates no
+scaffolding.
+
+- **Tags and the Ansible inventory:** the stack does not set `ansible-managed`,
+  and ignores tag changes. That tag is the owner's step: `inventory/netbox.yaml`
+  puts an untagged host in `unmanaged` and only a tagged, active host in its
+  role group (`ztnet`), and the plays and `facts.yaml` (`all:!offline:!unmanaged`)
+  skip `unmanaged`. Add the tag in NetBox when the host is ready (before its
+  bootstrap).
+- **Fact play:** it owns the platform and the custom fields (`os_version`,
+  `kernel`, `facts_updated`), so they are in `ignore_changes`. `facts.yaml`
+  treats any NetBox VM (`is_virtual`) as a VM, not only cluster `pve`, so it
+  can record this host once it is tagged.
+- **Disk:** the droplet's GB times 1000, because the repo's NetBox sets no
+  `DISK_BASE_UNIT` (default 1000).
+- **inventory-diff:** `task netbox:inventory-diff` lists `ztnet.rtrox.io` as a
+  NetBox-only host until #2771's exclusion merges.
+- **If NetBox is down** (CI plans of this stack fail too), a laptop plan of
+  everything else needs:
+  `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet`
+- **Token:** `network-stack` can write only this VM name, in this cluster and
+  role, and its interfaces and IPs (netbox stack README). It can set `dns_name`
+  on its own IP, so DNS and Kea tooling that reads NetBox must filter that
+  cluster.
 
 CI reaches NetBox with no firewall change: `netbox.rtrox.io` is on mini's
 envoy-internal, and `github_runner_allowed_lan` already allows 443/tcp to that
-address (the pocket-id rule). The runner resolves the name through the
-internal Knot zone like any other host.
+address (the pocket-id rule). The runner resolves the name through the internal
+Knot zone like any other host.
