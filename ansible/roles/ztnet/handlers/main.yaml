@@ -5,19 +5,27 @@
   ansible.builtin.command:
     cmd: docker compose -f docker-compose.yml up -d --wait --wait-timeout 180
     chdir: "{{ ztnet_dir }}"
+  register: ztnet_compose_apply
   changed_when: true
   when: not (docker_unchecked | default(false))
 
-# After a successful `up` only (handlers run in file order, and a failed apply
-# stops the host): drop the images no container uses, so the old ones a
+# After a successful `up` only. Handlers run in file order, but the play sets
+# force_handlers, so this one would still run after a failed apply; the
+# condition below stops it. A failed `up` can leave an old image with no
+# container (compose removed the old one), and that image is the quickest way
+# back. Otherwise: drop the images no container uses, so the old ones a
 # Renovate bump leaves behind don't fill the 10 GB disk. Images of stopped
-# containers stay. A rollback pulls the old image again.
+# containers stay. A rollback after a good apply pulls the old image again.
 - name: Prune unused images
   ansible.builtin.command:
     cmd: docker image prune --all --force
   register: ztnet_image_prune
   changed_when: "'Total reclaimed space: 0B' not in ztnet_image_prune.stdout"
-  when: not (docker_unchecked | default(false))
+  when:
+    - not (docker_unchecked | default(false))
+    - ztnet_compose_apply is defined
+    - ztnet_compose_apply is succeeded
+    - ztnet_compose_apply is not skipped
 
 # Reload, not restart: Debian's unit runs `sshd -t` before reloading, so a bad
 # config leaves the running daemon (and access) in place.

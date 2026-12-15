@@ -156,7 +156,7 @@
         knot_mode: secondary
 
 # The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the
-# Pis where they apply; the Pi-only ones (journald, armbian, raspberry-pi,
+# Pis where they apply; the Pi-only ones (journald in its RAM mode, armbian, raspberry-pi,
 # raspi-monitor, keepalived) are left out. The `pis` common play doesn't cover
 # the VMs, so this play gives dns-a1 what it needs itself.
 - name: Configure the apartment DNS hosts

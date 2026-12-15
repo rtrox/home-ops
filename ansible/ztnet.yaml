@@ -100,14 +100,14 @@
       vars:
         docker_users:
           - "{{ ansible_user }}"
-    # node-exporter on 9100 (the DigitalOcean firewall blocks it publicly), the
-    # same container name the droplet already runs.
     # A real disk (no SD card), so the journal stays persistent, capped: it had
     # grown to 830 MB of the droplet's 10 GB, mostly UFW blocks and SSH scans.
     - role: journald
       vars:
         journald_storage: persistent
         journald_system_max_use: 200M
+    # node-exporter on 9100 (the DigitalOcean firewall blocks it publicly), the
+    # same container name the droplet already runs.
     - role: node-exporter
     - role: ztnet
 
