@@ -8,6 +8,17 @@
   changed_when: true
   when: not (docker_unchecked | default(false))
 
+# After a successful `up` only (handlers run in file order, and a failed apply
+# stops the host): drop the images no container uses, so the old ones a
+# Renovate bump leaves behind don't fill the 10 GB disk. Images of stopped
+# containers stay. A rollback pulls the old image again.
+- name: Prune unused images
+  ansible.builtin.command:
+    cmd: docker image prune --all --force
+  register: ztnet_image_prune
+  changed_when: "'Total reclaimed space: 0B' not in ztnet_image_prune.stdout"
+  when: not (docker_unchecked | default(false))
+
 # Reload, not restart: Debian's unit runs `sshd -t` before reloading, so a bad
 # config leaves the running daemon (and access) in place.
 - name: Reload sshd for the ztnet root login setting

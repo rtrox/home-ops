@@ -102,6 +102,12 @@
           - "{{ ansible_user }}"
     # node-exporter on 9100 (the DigitalOcean firewall blocks it publicly), the
     # same container name the droplet already runs.
+    # A real disk (no SD card), so the journal stays persistent, capped: it had
+    # grown to 830 MB of the droplet's 10 GB, mostly UFW blocks and SSH scans.
+    - role: journald
+      vars:
+        journald_storage: persistent
+        journald_system_max_use: 200M
     - role: node-exporter
     - role: ztnet
 
@@ -114,3 +120,10 @@
           - htop
           - vim
         state: present
+
+    # UFW (set up by hand before Ansible; only its logging is managed here)
+    # logged every blocked internet scan, about half of all journal lines.
+    # The DigitalOcean cloud firewall in front drops most of it anyway.
+    - name: Stop UFW logging blocked packets
+      community.general.ufw:
+        logging: "off"

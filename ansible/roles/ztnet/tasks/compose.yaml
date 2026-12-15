@@ -193,7 +193,9 @@
     mode: "0600"
   no_log: true
   diff: false
-  notify: Apply the ztnet compose stack
+  notify:
+    - Apply the ztnet compose stack
+    - Prune unused images
 
 # diff: false for good: the file this replaces on the live droplet holds the
 # secrets as literals, and --diff would print them as removed lines. The
@@ -208,7 +210,9 @@
     mode: "0640"
   diff: false
   register: ztnet_compose_file
-  notify: Apply the ztnet compose stack
+  notify:
+    - Apply the ztnet compose stack
+    - Prune unused images
 
 - name: Say whether the compose file changes (a hash, never a diff)
   ansible.builtin.debug:

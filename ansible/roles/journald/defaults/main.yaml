@@ -7,3 +7,6 @@ journald_storage: volatile
 # Cap for the in-RAM journal. Oldest entries rotate out first.
 journald_runtime_max_use: 128M
 journald_runtime_max_file_size: 16M
+# Cap for a persistent journal (/var/log/journal); unset (no line) by default.
+# Only for hosts not on an SD card (the ZTNet droplet).
+# journald_system_max_use: 200M
