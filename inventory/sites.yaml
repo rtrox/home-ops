@@ -143,9 +143,15 @@ sites:
         purpose: IoT devices, limited privileges
         cidr: 172.22.0.0/16
         router: 172.22.254.1
-        # From the Mikrotik's /ip pool (pool-iot), 2026-11-22.
-        dhcp: { start: 172.22.250.2, end: 172.22.252.254 }
-        dns_servers: [172.22.254.1] # the router
+        # The Mikrotik's pool-iot was 172.22.250.2-172.22.252.254 (2026-11-22).
+        # Narrowed for the Kea cutover (#2670): the router's last leases were
+        # all in 172.22.252.x (dynamic; the router's lease time cut from 1 day
+        # to 1 hour on 2026-12-14), so Kea stays below them until they have
+        # expired. Widen back to .252.254 on or after 2026-12-17, together with
+        # a knot-apply so Knot's kea-ddns-reverse ACL covers 252.22.172 again.
+        dhcp: { start: 172.22.250.2, end: 172.22.251.254 }
+        # The apartment DNS VIP first, then ns3 and ns4 (as guest).
+        dns_servers: [172.21.99.10, 172.21.99.3, 172.21.99.4]
         lease_time: 86400
         subnets:
           home-automation:
