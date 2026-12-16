@@ -50,13 +50,14 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 | every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, dns-a1, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | none: private names are not in Cloudflare (removed in the phase 5 public cleanup, #2531) |
 | `knot-primary` | A | 172.21.99.5 (looked up by inventory name: it has no `dns_name`) | none |
 | `ztnet` | A | the droplet's public address (`host_records.tf`) | same |
+| `ztnet.zt` | A | 10.121.15.2, the droplet's address on its own ZeroTier network (pinned by the Ansible `ztnet` role; Prometheus scrapes it there) | none |
 | `rtrox.io` (apex) | A | envoy-external, 172.19.32.2 (`sites.yaml`) | proxied through Cloudflare Tunnel by external-dns |
 | `rtrox.io` | MX (2), TXT (SPF, Proton verification) | as `records_rtrox_io` in `records.tf` | same |
 | `send.rtrox.io` | MX, TXT | same | same |
 | `_dmarc`, `_atproto`, `resend._domainkey` | TXT | same | same |
 | `protonmail{,2,3}._domainkey` | CNAME | same, made fully qualified | same |
 
-27 record sets: 16 host A sets, the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
+28 record sets: 17 host A sets, the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
 static hosts' PTRs below (10 today).
 
 ### Reverse zones (`internal_reverse.tf`, issue #2615)
