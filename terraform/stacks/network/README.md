@@ -139,7 +139,7 @@ scaffolding.
   NetBox-only host until #2771's exclusion merges.
 - **If NetBox is down** (CI plans of this stack fail too), a laptop plan of
   everything else needs:
-  `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet`
+  `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet -exclude=data.netbox_prefix.apartment_ula` (the last one also leaves out the apartment IPv6 ND entry, which reads the ULA from it)
 - **Token:** `network-stack` can write only this VM name, in this cluster and
   role, and its interfaces and IPs (netbox stack README). It can set `dns_name`
   on its own IP, so DNS and Kea tooling that reads NetBox must filter that
