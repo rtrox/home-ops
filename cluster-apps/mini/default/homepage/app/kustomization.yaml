@@ -24,6 +24,10 @@ configMapGenerator:
       - config/admin/services.yaml
       - config/admin/settings.yaml
       - config/admin/widgets.yaml
+  # The family page's background photo (see config/family/custom.css).
+  - name: homepage-images
+    files:
+      - images/forest.jpg
 generatorOptions:
   # The HelmRelease names these ConfigMaps; Kustomize can't rewrite names in Helm values.
   disableNameSuffixHash: true

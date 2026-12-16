@@ -173,6 +173,16 @@ spec:
           admin:
             main:
               - path: /app/config
+      # Served by Homepage at /images/forest.jpg (it serves /app/public).
+      images:
+        type: configMap
+        name: homepage-images
+        advancedMounts:
+          family:
+            main:
+              - path: /app/public/images/forest.jpg
+                subPath: forest.jpg
+                readOnly: true
       family-files:
         type: configMap
         name: homepage-family-config
