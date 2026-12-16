@@ -93,6 +93,9 @@ compose:
   app_address: config_context.app_address
   vlan_interfaces: config_context.vlan_interfaces
   proxmox_ssh_github_username: config_context.proxmox_ssh_github_username
+  # The device's out-of-band (BMC/IPMI) address, address/prefix (the NAS's
+  # BMC: the truenas role pins it static). Unset when the device has none.
+  oob_address: oob_ip.address
   # The SSH user for a host whose admin account isn't group_vars' ansible_user
   # (the NAS). Set `ssh_user` only in a device's own local context data: a
   # site- or role-wide context with `ssh_user` would change the user of every

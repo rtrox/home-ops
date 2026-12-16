@@ -481,6 +481,7 @@ lookups work for it the same way. It reads <https://netbox.rtrox.io> with
 | `site` | The site slug. |
 | `dns_name` | The primary IP's DNS name. |
 | `keepalived_state`, `vlan`, `subnet`, `app_address`, `vlan_interfaces`, `proxmox_ssh_github_username` | That key of the rendered config context (the device's or VM's local context data included), one `compose` entry each. Like hosts.yaml's host vars, they win over `group_vars`. **Only these keys**: any other context key (from a site- or role-wide context, say) stays inside `netbox_config_context` and never becomes a host var, so it can't override a group var by accident. A new key needs a `compose` entry and a line here. |
+| `oob_address` | The device's OOB IP (`oob_ip`), address/prefix; unset when it has none. |
 | `ansible_user` | The context key `ssh_user` (a key of its own: a context key literally named `ansible_user` stays nested). Set `ssh_user` only in a device's local context data, never a site- or role-wide one, which would change the user of every host in scope. A null, empty or blank value sets nothing. Set only where the admin account isn't `rtrox` (the NAS); everyone else gets `group_vars/all.yaml`'s. |
 | The plugin's own vars | Renamed `netbox_*` (`netbox_tags`, `netbox_status`, `netbox_serial`, `netbox_config_context`, ...), so none shadows a role or group var. |
 
@@ -512,6 +513,7 @@ git):
 | `keepalived_state` | keepalived | ns1-ns4 | Config context |
 | `app_address` | github-runner firewall (`nas.rtrox.io`) | nas | Config context |
 | `vlan_interfaces` | vlans role | avahi | Config context |
+| `oob_address` | truenas role (pins the BMC static) | nas | The device's OOB IP |
 | `proxmox_ssh_github_username` | proxmox role, truenas role | pve, nas | Config context |
 | `ansible_user` (from the context key `ssh_user`) | Connection | nas | Config context; every other host gets `rtrox` from `group_vars/all.yaml`. Set `ssh_user` only in a device's local context data (a site- or role-wide one would change every host in scope); a context key named `ansible_user` stays nested |
 | `dns_name` | No play; the `dns` and `proxmox` stacks read it from hosts.yaml (step 5) | Per host | The primary IP's DNS name |

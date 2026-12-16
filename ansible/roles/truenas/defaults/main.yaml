@@ -28,3 +28,11 @@ truenas_key_id_re: '^(?:.*?\s)??((?:ssh-|ecdsa-|sk-)\S+\s+\S+).*$'
 
 # Set false to skip the SSH settings and manage only the keys.
 truenas_ssh_manage_settings: true
+
+# The BMC (tasks/bmc.yaml): pinned static at the device's OOB IP in NetBox
+# (host var oob_address, inventory/netbox.yaml). The gateway is the apartment
+# management VLAN's router (inventory/sites.yaml, management); change it with
+# the site at the move to the house. Skipped when the device has no OOB IP.
+truenas_bmc_manage: true
+truenas_bmc_channel: 1
+truenas_bmc_gateway: 172.20.254.1

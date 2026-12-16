@@ -28,6 +28,13 @@ only on a difference (check mode reads, then reports "would change" lines and ca
   `ansible_ssh_pass` undefined). **`passwordauth: false` is global: it covers every TrueNAS user,
   including the built-in `truenas_admin`**, which then can't SSH by password (it stays the
   UI/break-glass account, as TrueNAS ships it).
+- **BMC** (`tasks/bmc.yaml`, tag `bmc`): the Supermicro BMC's LAN settings through `ipmi.lan.query`
+  and `ipmi.lan.update` (the middleware drives `ipmitool lan` in-band, so no BMC password). It pins
+  the BMC static at the NAS device's **OOB IP in NetBox** (host var `oob_address`), with the netmask
+  from its prefix and `truenas_bmc_gateway` (the apartment management router), and updates only on a
+  difference; `password` and VLAN tagging are left alone. Skipped when the device has no OOB IP. Why:
+  core infra never depends on DHCP, and the BMC, left on DHCP, lost its router lease at the Kea
+  cutover (2026-12-15) and came up on a pool address.
 - **Root login** is checked on the root user itself, which works on every release: `user.query` for
   `root` (`ssh_password_enabled`, `password_disabled`, `sshpubkey`). The play fails if root has
   password SSH enabled, and reports (never prints a key) whether root has keys. It doesn't change
