@@ -22,8 +22,8 @@ Everything is imported first, without changing it, then managed. Import order
 (#2555, step 3), each step its own PR with a clean plan (no diff) before the
 next:
 
-1. DHCP servers and DNS settings. **Layer 1 is in code, pending its plan** (it
-   must show only imports, no add, change or destroy), apartment router only:
+1. DHCP servers and DNS settings. **Layer 1 is imported** (#2854: 18 imports, no
+   add, change or destroy), apartment router only:
    `apartment_dhcp.tf` (5 pools, 5 DHCP servers, 4 networks, 3 relays to Kea on
    ns3/ns4) and `apartment_dns.tf` (the default IPv6 ND entry, with
    `advertise-dns=no`). Left out: leases (they carry MACs; the leftover static
@@ -107,7 +107,10 @@ stack on PRs and drift-checks it nightly. The apartment router's
 resources make every plan contact it, so the runner's firewall
 (`github_runner_allowed_lan` in
 `ansible/roles/github-runner/defaults/main.yaml`) must allow 443/tcp to each
-router it plans (not yet there for 172.20.254.1: CI plans fail until it is). From the laptop: `task tf:plan STACK=network` (with approval).
+router it plans (172.20.254.1 since #2853). From the laptop: `task tf:plan STACK=network` (with approval); it needs a direct path to
+172.20.254.1:443 from the apartment's trusted VLAN, since the router's REST API
+accepts only 172.21.0.0/16 (a ZeroTier route to 172.20.0.0/14 sends the
+laptop's ZeroTier address instead, and the router drops the TLS handshake).
 
 ## The ZTNet droplet in NetBox
 

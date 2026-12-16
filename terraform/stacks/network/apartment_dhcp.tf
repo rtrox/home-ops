@@ -7,35 +7,42 @@
 # prevent_destroy on every resource: a destroy would delete live router config.
 # Same guard as the ZTNet droplet.
 #
-# The Kea DHCP servers on ns3/ns4 (#2670) answer every VLAN through the router's
-# relays. The four per-VLAN servers below are disabled fallbacks since the Kea
-# cutover; `dhcp-local` on bridge-lan is the factory-default break-glass server
-# and stays enabled. Kea owns the VLANs' pool ranges, so `pool-trusted` is
-# narrowed to a /24 that can't overlap Kea's pool if the fallback is ever
-# switched on. Leases (static ones too) are not imported: they carry MACs, and
-# the leftover static leases are deleted later (#2555, step 2).
+# The Kea DHCP servers on ns3/ns4 (#2670) answer every VLAN: trusted directly
+# (ns3/ns4 sit on it), the others through the router's relays. The four
+# per-VLAN servers below are disabled fallbacks since the Kea cutover. Every
+# fallback pool overlaps Kea's range for that VLAN (pool-trusted was narrowed
+# during the cutover, then Kea widened over it), so enable one only with Kea
+# stopped and its leases (24 h) expired, or it hands out addresses Kea already
+# leased. `dhcp-local` on bridge-lan is a leftover factory-default server: it
+# is enabled, but bridge-lan has no 192.168.88.0/24 address and there is no
+# network entry for it, so it is not a working break-glass path (follow-up:
+# restore or remove it once a write user exists). Leases (static ones too) are
+# not imported: they carry MACs, and the leftover static leases are deleted
+# later.
+#
+# Import IDs are the objects' names (the provider looks up a non-`*` id by
+# name, or by `field=value`), not RouterOS `.id`s, which change if an object is
+# re-created.
+#
+# To stop managing one of these, use a `removed` block with
+# `lifecycle { destroy = false }`; deleting its key would plan a destroy of
+# live router config (blocked by prevent_destroy, but don't rely on that).
 
 locals {
-  # Router `.id` values (the import IDs) sit next to each object.
   apartment_pools = {
     pool-mgmt = {
-      id     = "*1"
       ranges = ["172.20.250.2-172.20.252.254"]
     }
     pool-trusted = {
-      id     = "*2"
       ranges = ["172.21.252.2-172.21.252.254"]
     }
     pool-iot = {
-      id     = "*3"
       ranges = ["172.22.250.2-172.22.252.254"]
     }
     pool-guest = {
-      id     = "*4"
       ranges = ["172.23.250.2-172.23.252.254"]
     }
     pool-root = {
-      id      = "*5"
       ranges  = ["192.168.88.100-192.168.88.200"]
       comment = "pool-root"
     }
@@ -43,35 +50,30 @@ locals {
 
   apartment_dhcp_servers = {
     dhcp-mgmt = {
-      id         = "*1"
       interface  = "vlan-10-mgmt"
       pool       = "pool-mgmt"
       disabled   = true
       lease_time = "1h"
     }
     dhcp-trusted = {
-      id         = "*2"
       interface  = "vlan-100-trusted"
       pool       = "pool-trusted"
       disabled   = true
       lease_time = "1h"
     }
     dhcp-iot = {
-      id         = "*3"
       interface  = "vlan-200-iot"
       pool       = "pool-iot"
       disabled   = true
       lease_time = "1h"
     }
     dhcp-guest = {
-      id         = "*4"
       interface  = "vlan-300-guest"
       pool       = "pool-guest"
       disabled   = true
       lease_time = "1h"
     }
     dhcp-local = {
-      id         = "*5"
       interface  = "bridge-lan"
       pool       = "pool-root"
       disabled   = false
@@ -85,13 +87,11 @@ locals {
   # which #2847 retires: imported as they are.
   apartment_dhcp_networks = {
     "172.20.0.0/16" = {
-      id      = "*1"
       comment = "Mgmt Network"
       dns     = ["172.20.254.1"]
       gateway = "172.20.254.1"
     }
     "172.21.0.0/16" = {
-      id      = "*2"
       comment = "Trusted Network"
       # TODO(#2847): a follow-up PR points this at the apartment VIP and
       # ns3/ns4 (dns-a1 and dns-a2 are retired). Unchanged here, so the import
@@ -100,34 +100,29 @@ locals {
       gateway = "172.21.254.1"
     }
     "172.22.0.0/16" = {
-      id      = "*3"
       comment = "IoT Network"
       dns     = ["172.22.254.1"]
       gateway = "172.22.254.1"
     }
     "172.23.0.0/16" = {
-      id      = "*4"
       comment = "Guest Network"
       dns     = ["172.23.254.1"]
       gateway = "172.23.254.1"
     }
   }
 
-  # Relays to Kea on ns3 and ns4 (inventory/hosts.yaml), one per served VLAN;
-  # `local` is the VLAN's router address.
+  # Relays to Kea on ns3 and ns4 (inventory/hosts.yaml), one per relayed VLAN
+  # (trusted has none: ns3/ns4 are on it); `local` is the VLAN's router address.
   apartment_dhcp_relays = {
     relay-mgmt = {
-      id        = "*3"
       interface = "vlan-10-mgmt"
       local     = "172.20.254.1"
     }
     relay-iot = {
-      id        = "*2"
       interface = "vlan-200-iot"
       local     = "172.22.254.1"
     }
     relay-guest = {
-      id        = "*1"
       interface = "vlan-300-guest"
       local     = "172.23.254.1"
     }
@@ -137,7 +132,7 @@ locals {
 import {
   for_each = local.apartment_pools
   to       = routeros_ip_pool.apartment[each.key]
-  id       = each.value.id
+  id       = each.key
 }
 
 resource "routeros_ip_pool" "apartment" {
@@ -156,7 +151,7 @@ resource "routeros_ip_pool" "apartment" {
 import {
   for_each = local.apartment_dhcp_servers
   to       = routeros_ip_dhcp_server.apartment[each.key]
-  id       = each.value.id
+  id       = each.key
 }
 
 resource "routeros_ip_dhcp_server" "apartment" {
@@ -179,7 +174,7 @@ resource "routeros_ip_dhcp_server" "apartment" {
 import {
   for_each = local.apartment_dhcp_networks
   to       = routeros_ip_dhcp_server_network.apartment[each.key]
-  id       = each.value.id
+  id       = "address=${each.key}"
 }
 
 resource "routeros_ip_dhcp_server_network" "apartment" {
@@ -199,7 +194,7 @@ resource "routeros_ip_dhcp_server_network" "apartment" {
 import {
   for_each = local.apartment_dhcp_relays
   to       = routeros_ip_dhcp_relay.apartment[each.key]
-  id       = each.value.id
+  id       = each.key
 }
 
 resource "routeros_ip_dhcp_relay" "apartment" {

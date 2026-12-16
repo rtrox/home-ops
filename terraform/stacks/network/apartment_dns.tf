@@ -18,6 +18,7 @@ resource "routeros_ipv6_neighbor_discovery" "apartment_default" {
   provider = routeros.apartment
 
   interface     = "all"
+  disabled      = false
   advertise_dns = false
   dns           = "fdc7:1fa7:4b49:64::1"
 
