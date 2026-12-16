@@ -1,0 +1,213 @@
+---
+# The controller joins its own network at a pinned address, so Prometheus can
+# scrape node-exporter over ZeroTier (README.md, "Metrics"). Needs the stack up
+# (compose.yaml flushed its handlers). Everything that reads is check_mode:
+# false, so --check reads the live state; every write is skipped in --check, and
+# a debug says which ones would run.
+#
+# The controller API token never reaches Ansible: it is read inside the shell
+# that calls curl and handed to curl on stdin (-K -), so it is in no argument
+# list, variable, log or diff.
+
+# The container is absent on a rebuilt host in --check (the stack is not
+# created yet); a real run has just started it, so a missing one is an error.
+- name: Is the zerotier container there?
+  ansible.builtin.command: docker inspect --format '{% raw %}{{.State.Running}}{% endraw %}' {{ ztnet_zerotier_container }}
+  register: ztnet_self_container
+  changed_when: false
+  failed_when: false
+  check_mode: false # read-only
+  when: not (docker_unchecked | default(false))
+
+- name: Check the zerotier container is running
+  ansible.builtin.assert:
+    that: ztnet_self_container.rc == 0 and ztnet_self_container.stdout | trim == 'true'
+    fail_msg: The {{ ztnet_zerotier_container }} container is not running after the compose apply.
+    quiet: true
+  when:
+    - not (docker_unchecked | default(false))
+    - not ansible_check_mode
+
+- name: Work out whether the join can be checked
+  ansible.builtin.set_fact:
+    ztnet_self_up: "{{ not (docker_unchecked | default(false)) and ztnet_self_container.rc == 0 and ztnet_self_container.stdout | trim == 'true' }}"
+
+# UFW is default-deny incoming. The forwarder runs in the zerotier container's
+# namespace, so it reaches node-exporter from the bridge subnet. The
+# DigitalOcean cloud firewall never sees ZeroTier traffic (it is encapsulated
+# in 9993/udp), so this is the only host rule involved.
+- name: Allow the forwarder to reach node-exporter on the host
+  community.general.ufw:
+    rule: allow
+    proto: tcp
+    from_ip: "{{ ztnet_network_subnet }}"
+    to_ip: "{{ ztnet_network_gateway }}"
+    to_port: "9100"
+    comment: ztnet metrics forwarder to node-exporter
+  when: not (docker_unchecked | default(false))
+
+- name: Check exactly one scrape source is configured
+  ansible.builtin.assert:
+    that: ztnet_metrics_allowed_sources | length == 1
+    fail_msg: >-
+      ztnet_metrics_allowed_sources has {{ ztnet_metrics_allowed_sources | length }} entries; the
+      forwarder's socat `range=` takes one network. Widen the one entry, or change the forwarder.
+    quiet: true
+
+- name: The controller's node id
+  ansible.builtin.command: docker exec {{ ztnet_zerotier_container }} zerotier-cli info
+  register: ztnet_self_info
+  changed_when: false
+  check_mode: false # read-only
+  retries: 12
+  delay: 5
+  until: ztnet_self_info.rc == 0
+  when: ztnet_self_up
+
+# GET /controller/network lists the ids of the networks this controller hosts
+# (a JSON array of strings). 172.31.255.1 (the host) is allowed to manage by
+# ZT_ALLOW_MANAGEMENT_FROM; the API is on the container's bridge address.
+- name: The networks the controller hosts
+  ansible.builtin.shell: |
+    set -o pipefail
+    ip=$(docker inspect --format '{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{% endraw %}' "$CTR")
+    tok=$(docker exec "$CTR" cat /var/lib/zerotier-one/authtoken.secret)
+    printf 'header = "X-ZT1-Auth: %s"\n' "$tok" | curl -sS --fail --max-time 10 -K - "http://$ip:9993/controller/network"
+  args:
+    executable: /bin/bash
+  environment:
+    CTR: "{{ ztnet_zerotier_container }}"
+  register: ztnet_self_networks
+  changed_when: false
+  check_mode: false # read-only
+  when: ztnet_self_up
+
+# A rebuilt controller hosts no network until the restore (README.md): that is
+# not an error, the next run joins.
+- name: Is there a network to join?
+  ansible.builtin.set_fact:
+    ztnet_self_up: "{{ ztnet_self_up and (ztnet_self_network_id | length > 0 or (ztnet_self_networks.stdout | from_json | length) > 0) }}"
+  when: ztnet_self_up
+
+- name: Say that the metrics join is skipped
+  ansible.builtin.debug:
+    msg: >-
+      Skipping the metrics join: the zerotier container is not up (--check on a rebuilt
+      host) or the controller hosts no network yet (a rebuilt host before the restore).
+      Run the role again once the restore is done.
+  when: not ztnet_self_up
+
+- name: Pick the network to join
+  ansible.builtin.set_fact:
+    ztnet_self_nwid: "{{ ztnet_self_network_id if ztnet_self_network_id | length > 0 else (ztnet_self_networks.stdout | from_json | first) }}"
+    ztnet_self_node: "{{ ztnet_self_info.stdout.split()[2] }}"
+  when: ztnet_self_up
+
+- name: Check the controller hosts the network to join
+  ansible.builtin.assert:
+    that:
+      - ztnet_self_nwid is match('^[0-9a-f]{16}$')
+      - ztnet_self_node is match('^[0-9a-f]{10}$')
+      - ztnet_self_network_id | length > 0 or (ztnet_self_networks.stdout | from_json | length) == 1
+      - ztnet_self_nwid in (ztnet_self_networks.stdout | from_json)
+    fail_msg: >-
+      The controller hosts {{ ztnet_self_networks.stdout | from_json | length }} network(s); this
+      task joins exactly one. Set ztnet_self_network_id to choose.
+    quiet: true
+  when: ztnet_self_up
+
+- name: Which networks the controller node has joined
+  ansible.builtin.command: docker exec {{ ztnet_zerotier_container }} zerotier-cli listnetworks
+  register: ztnet_self_joined
+  changed_when: false
+  check_mode: false # read-only
+  when: ztnet_self_up
+
+- name: Join the network
+  ansible.builtin.command: docker exec {{ ztnet_zerotier_container }} zerotier-cli join {{ ztnet_self_nwid }}
+  register: ztnet_self_join
+  changed_when: "'200 join OK' in ztnet_self_join.stdout"
+  when:
+    - ztnet_self_up
+    - ztnet_self_nwid not in ztnet_self_joined.stdout
+
+# The member record. 404 means the controller has not heard of the node yet
+# (its first contact creates the record, unauthorised); the POST creates it too.
+- name: The controller's record of this node
+  ansible.builtin.shell: |
+    set -o pipefail
+    ip=$(docker inspect --format '{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{% endraw %}' "$CTR")
+    tok=$(docker exec "$CTR" cat /var/lib/zerotier-one/authtoken.secret)
+    printf 'header = "X-ZT1-Auth: %s"\n' "$tok" | curl -sS --max-time 10 -K - -o - -w '\n%{http_code}' "http://$ip:9993/controller/network/$NWID/member/$NODE"
+  args:
+    executable: /bin/bash
+  environment:
+    CTR: "{{ ztnet_zerotier_container }}"
+    NWID: "{{ ztnet_self_nwid | default('') }}"
+    NODE: "{{ ztnet_self_node | default('') }}"
+  register: ztnet_self_member
+  changed_when: false
+  check_mode: false # read-only
+  when: ztnet_self_up
+
+- name: Work out whether the record is right
+  ansible.builtin.set_fact:
+    ztnet_self_member_ok: >-
+      {{ ztnet_self_member.stdout_lines[-1] == '200'
+         and (ztnet_self_member.stdout_lines[:-1] | join('\n') | from_json).authorized | default(false)
+         and (ztnet_self_member.stdout_lines[:-1] | join('\n') | from_json).ipAssignments | default([]) == [ztnet_self_zt_address] }}
+  when: ztnet_self_up
+
+- name: Say what --check would join
+  ansible.builtin.debug:
+    msg: would join {{ ztnet_self_nwid }}
+  when:
+    - ztnet_self_up
+    - ansible_check_mode
+    - ztnet_self_nwid not in ztnet_self_joined.stdout
+
+# Authorise and pin the address; only when it differs, so a second run changes
+# nothing. Skipped in --check by the module's own rule (shell is not run).
+- name: Authorise the controller's own member and pin its address
+  ansible.builtin.shell: |
+    set -o pipefail
+    ip=$(docker inspect --format '{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{% endraw %}' "$CTR")
+    tok=$(docker exec "$CTR" cat /var/lib/zerotier-one/authtoken.secret)
+    printf 'header = "X-ZT1-Auth: %s"\n' "$tok" | curl -sS --fail --max-time 10 -K - -o /dev/null \
+      -H 'Content-Type: application/json' \
+      -d "{\"authorized\": true, \"ipAssignments\": [\"$ADDR\"]}" \
+      "http://$ip:9993/controller/network/$NWID/member/$NODE"
+  args:
+    executable: /bin/bash
+  environment:
+    CTR: "{{ ztnet_zerotier_container }}"
+    NWID: "{{ ztnet_self_nwid }}"
+    NODE: "{{ ztnet_self_node }}"
+    ADDR: "{{ ztnet_self_zt_address }}"
+  changed_when: true
+  when:
+    - ztnet_self_up
+    - not ztnet_self_member_ok | bool
+
+- name: Say what --check would authorise
+  ansible.builtin.debug:
+    msg: would authorise and pin {{ ztnet_self_zt_address }}
+  when:
+    - ztnet_self_up
+    - ansible_check_mode
+    - not ztnet_self_member_ok | bool
+
+# Skipped in --check: nothing was joined or authorised there.
+- name: Wait for the network to be OK with the pinned address
+  ansible.builtin.command: docker exec {{ ztnet_zerotier_container }} zerotier-cli listnetworks
+  register: ztnet_self_wait
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: >-
+    ztnet_self_wait.stdout_lines
+    | select('search', ztnet_self_nwid ~ ' .* OK .*' ~ (ztnet_self_zt_address | regex_escape) ~ '/')
+    | list | length > 0
+  when:
+    - ztnet_self_up
+    - not ansible_check_mode

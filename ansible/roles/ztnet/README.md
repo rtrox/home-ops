@@ -77,7 +77,8 @@ The decrypted files hold secrets (identity.secret, passwords): keep them in a 07
    ```
 
 4. Check: `docker exec zerotier zerotier-cli info` prints the same 10-digit address as `identity.public`'s first field; `https://ztnet.rtrox.io` loads and shows the networks and members (Caddy gets a new certificate by itself once the name points at the droplet); members reconnect on their own.
-5. Run `sudo systemctl start ztnet-backup.service` and check the next backup lands.
+5. Run the role again (`task ansible:ztnet-apply`): on the empty first apply the controller hosted no network, so the metrics step (`self-member.yaml`) was skipped; now that the restore brought the network back, it joins and pins the address.
+6. Run `sudo systemctl start ztnet-backup.service` and check the next backup lands.
 
 To rehearse the restore without touching the droplet, load the dump into a throwaway `postgres:15` container on the laptop (`pg_restore --list` first), and compare `identity.public` in the tar with the live one.
 
@@ -89,6 +90,17 @@ To rehearse the restore without touching the droplet, load the dump into a throw
 - **Logging**: each container gets the `json-file` driver with 10 MB x 3 files, so logs can't fill the disk. It is part of the container configuration, so the first apply recreates the containers (about a minute of downtime for the controller, Caddy and ZeroTier; members keep their sessions).
 - No resource limits are set in the compose file (the droplet's size isn't in the inventory).
 - The droplet isn't in `inventory/hosts.yaml`: it has no private address, site or VLAN, which `task inventory:check` requires. It is a NetBox VM written by the `network` Terraform stack (cluster `digitalocean-sfo3`). See [docs/NETBOX.md](../../../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet).
+
+## Metrics
+
+`tasks/self-member.yaml` makes the controller join its own network so the
+cluster's Prometheus can scrape the droplet's node-exporter (9100, host network).
+
+- **What joins:** the `zerotier` container's node. The network is discovered from the controller API (it must host exactly one; `ztnet_self_network_id` overrides), joined with `zerotier-cli join` if not listed, then authorised and pinned to `ztnet_self_zt_address` (10.121.15.2) through the API from the host. A second run changes nothing; `--check` only reads.
+- **Name:** `ztnet.zt.rtrox.io`, written by the `dns` stack (its `ztnet_zerotier_address` must match `ztnet_self_zt_address`).
+- **Forwarder:** the compose service `metrics-forward` (socat, in the zerotier container's network namespace) listens on 9100 on every address of that namespace, and accepts only `ztnet_metrics_allowed_sources` (one network: socat's `range=`; mini's nodes, since Prometheus traffic is SNATed to them), then passes to node-exporter on the bridge gateway. It doesn't bind the ZeroTier address, so it starts before the join (the compose apply waits for it). It keeps the namespace it started in: if `zerotier` is restarted outside compose (a crash, `docker restart`), restart `metrics-forward` too; the `ZTNetDropletUnreachable` alert (#2807) catches a forwarder left behind.
+- **UFW:** tcp 9100 from the bridge subnet only. The DigitalOcean cloud firewall never sees ZeroTier traffic (it is encapsulated in 9993/udp).
+- **Restore:** the backup's `controller.d` carries the member record, so a restored controller keeps the address.
 
 ## Swap
 

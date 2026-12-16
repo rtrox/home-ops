@@ -1,7 +1,7 @@
 ---
 # See README.md. Order matters: the secrets are checked before anything is
 # written, the stack is up before the backup is installed, and root login is
-# turned off last, only on a connection that already proved the admin user's
+# turned off after it, only on a connection that already proved the admin user's
 # key and sudo (see ssh.yaml and ztnet.yaml).
 - name: Check the secrets and the host
   ansible.builtin.import_tasks: preflight.yaml
@@ -14,3 +14,7 @@
 
 - name: Root login off
   ansible.builtin.import_tasks: ssh.yaml
+
+# Last, so a metrics failure never blocks the backup or turning root login off.
+- name: The droplet joins its own network (metrics)
+  ansible.builtin.import_tasks: self-member.yaml
