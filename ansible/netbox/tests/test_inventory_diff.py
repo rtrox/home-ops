@@ -110,6 +110,16 @@ class CompareTest(unittest.TestCase):
         # ansible_host (unmanaged) are each on one side only.
         self.assertEqual(run(YAML_LIST, NETBOX_LIST)["vars"], [])
 
+    def test_bmc_address_is_compared_with_the_oob_ip(self):
+        a, b = copy.deepcopy(YAML_LIST), copy.deepcopy(NETBOX_LIST)
+        a["_meta"]["hostvars"]["runner.rtrox.io"]["bmc_address"] = "172.20.1.12"
+        b["_meta"]["hostvars"]["runner.rtrox.io"]["oob_address"] = "172.20.1.12/16"
+        self.assertEqual(run(a, b)["vars"], [])
+        b["_meta"]["hostvars"]["runner.rtrox.io"]["oob_address"] = "172.20.1.13/16"
+        self.assertEqual([v["kind"] for v in run(a, b)["vars"]], ["differ"])
+        del b["_meta"]["hostvars"]["runner.rtrox.io"]["oob_address"]
+        self.assertEqual([v["kind"] for v in run(a, b)["vars"]], ["only_a"])
+
     def test_group_vars_missing_on_one_side_are_reported(self):
         # E.g. NetBox's listing loaded no inventory/group_vars.
         y = copy.deepcopy(YAML_LIST)

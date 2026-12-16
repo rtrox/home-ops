@@ -7,8 +7,8 @@
 #
 # Scheme: each site is a /14, each VLAN a /16 inside it (the house guest VLAN is a /24), and the
 # third octet means the same thing at every site (Trusted .1 servers, .x1 cluster
-# nodes, .x2 cluster LoadBalancer pool, .99 network services; Management .x1
-# cluster KVMs/DRACs, .99 network gear; IoT .10-.15 device classes).
+# nodes, .x2 cluster LoadBalancer pool, .99 network services; Management .1
+# NAS BMC, .x1 cluster KVMs/DRACs, .99 network gear; IoT .10-.15 device classes).
 # The private supernet every site block lies inside (check.py enforces it).
 # Talos `validSubnets` (clusters/mini/talos/control-plane/01-node.yaml) and
 # Tailscale's TS_ROUTES use this range; update them if it ever changes.

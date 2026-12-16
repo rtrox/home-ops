@@ -102,6 +102,18 @@ locals {
   internal_ns_targets = ["ns1.rtrox.io", "ns2.rtrox.io", "dns-a1.rtrox.io"]
 }
 
+# A BMC name equal to another host's would silently re-point that host's record
+# (the merge above lets the BMC win). inventory/check.py refuses it too.
+check "internal_bmc_names_distinct" {
+  assert {
+    condition = length(setintersection(
+      toset(keys(local.internal_bmc_hosts)),
+      toset(keys(merge(local.internal_inventory_hosts, local.internal_extra_hosts))),
+    )) == 0
+    error_message = "A <label>-bmc name (from a bmc_address in inventory/hosts.yaml) is also another host's name."
+  }
+}
+
 check "internal_ns_glue" {
   assert {
     condition     = alltrue([for n in local.internal_ns_targets : contains(keys(local.internal_hosts), n)])

@@ -133,6 +133,9 @@
             "address": {
               "$ref": "#/$defs/ipv4"
             },
+            "bmc_address": {
+              "$ref": "#/$defs/ipv4"
+            },
             "app_address": {
               "$ref": "#/$defs/ipv4"
             }

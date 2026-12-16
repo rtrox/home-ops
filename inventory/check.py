@@ -220,9 +220,14 @@ def flatten_hosts(doc: dict) -> dict:
     return hosts
 
 
+# The dns stack's hand-added names (internal_extra_hosts and knot-primary).
+DNS_HAND_ADDED_NAMES = {"knot-primary.rtrox.io", "ztnet.rtrox.io", "ztnet.zt.rtrox.io"}
+
+
 def check_hosts(hosts: dict, parsed: dict) -> None:
     seen_addr: dict[ip.IPv4Address, str] = {}
     seen_dns: dict[str, str] = {}
+    seen_bmc: dict[str, str] = {}  # <label>-bmc.rtrox.io -> the host that owns it
     moves: list[tuple[ip.IPv4Address, str]] = []
 
     def where_is(site, vlan, label):
@@ -291,8 +296,11 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
             a = addr(h["bmc_address"], bl)
             if not dns or not dns.endswith(".rtrox.io"):
                 err(f"{bl}: needs an rtrox.io dns_name to name the BMC after")
-            elif f"{dns.split('.')[0]}-bmc.rtrox.io" in seen_dns:
-                err(f"{bl}: {dns.split('.')[0]}-bmc.rtrox.io is already a dns_name")
+            else:
+                bname = f"{dns.split('.')[0]}-bmc.rtrox.io"
+                if bname in seen_bmc:
+                    err(f"{bl}: {bname} is also the BMC name of {seen_bmc[bname]} (the dns stack keys records by it)")
+                seen_bmc[bname] = hname
             if a and h.get("site") in parsed:
                 if not any(a in sn for _, subs in parsed[h["site"]].values() for sn in subs.values()):
                     err(f"{bl}: {a} is in no declared subnet of site {h['site']}")
@@ -314,6 +322,17 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
                 err(f"{ml}: {a} is outside VLAN {m['vlan']} ({x[0]})")
             if a:
                 moves.append((a, hname))
+            # So does the BMC's address: the house needs its own.
+            if ("bmc_address" in h) != ("bmc_address" in m):
+                err(f"{ml}: bmc_address must be set on both the host and its moves_to, or neither")
+            if "bmc_address" in m:
+                a = addr(m["bmc_address"], f"{ml}.bmc_address")
+                # The BMC sits on another VLAN than the host (management), so
+                # it need only lie in some VLAN of the destination site.
+                if a and m["site"] in parsed and not any(a in v[0] for v in parsed[m["site"]].values()):
+                    err(f"{ml}.bmc_address: {a} is outside every VLAN of site {m['site']}")
+                if a:
+                    moves.append((a, f"{hname} (bmc_address)"))
             # The alias moves with the host, or the move silently drops it.
             if ("app_address" in h) != ("app_address" in m):
                 err(f"{ml}: app_address must be set on both the host and its moves_to, or neither")
@@ -323,6 +342,15 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
                     err(f"{ml}.app_address: {a} is outside VLAN {m['vlan']} ({x[0]})")
                 if a:
                     moves.append((a, f"{hname} (app_address)"))
+
+    # A BMC name may not be another host's dns_name (compared after the loop, so
+    # host order doesn't matter) or one of the dns stack's hand-added names
+    # (internal_extra_hosts in terraform/stacks/dns/internal_zone.tf).
+    for bname, owner in sorted(seen_bmc.items()):
+        if bname in seen_dns:
+            err(f"{owner}.bmc_address: {bname} is already the dns_name of {seen_dns[bname]}")
+        if bname in DNS_HAND_ADDED_NAMES:
+            err(f"{owner}.bmc_address: {bname} is a name the dns stack adds by hand")
 
     # Reserved LoadBalancer addresses share the address space with the hosts.
     for ra, owner, rm in reserved_claims:

@@ -48,6 +48,56 @@ def host(address, **extra):
     return {"site": "apt", "vlan": "trusted", "address": address, **extra}
 
 
+def named(address, dns_name, **extra):
+    return host(address, dns_name=dns_name, subnet="servers", **extra)
+
+
+class BmcNames(unittest.TestCase):
+    def test_a_bmc_in_a_declared_subnet_passes(self):
+        h = named("172.21.1.12", "nas.rtrox.io", bmc_address="172.21.1.50")
+        self.assertEqual(run({"nas": h}), [])
+
+    def test_a_later_host_named_like_the_bmc_fails(self):
+        # "zz" sorts after "nas": the clash is found whatever the host order.
+        errs = run({
+            "nas": named("172.21.1.12", "nas.rtrox.io", bmc_address="172.21.1.50"),
+            "zz": named("172.21.1.13", "nas-bmc.rtrox.io"),
+        })
+        self.assertTrue(any("nas-bmc.rtrox.io is already the dns_name of zz" in e for e in errs), errs)
+
+    def test_an_earlier_host_named_like_the_bmc_fails(self):
+        errs = run({
+            "aa": named("172.21.1.13", "nas-bmc.rtrox.io"),
+            "nas": named("172.21.1.12", "nas.rtrox.io", bmc_address="172.21.1.50"),
+        })
+        self.assertTrue(any("already the dns_name" in e for e in errs), errs)
+
+    def test_two_hosts_with_the_same_first_label_fail(self):
+        errs = run({
+            "a": named("172.21.1.12", "nas.rtrox.io", bmc_address="172.21.1.50"),
+            "b": named("172.21.1.13", "nas.zt.rtrox.io", bmc_address="172.21.1.51"),
+        })
+        self.assertTrue(any("also the BMC name of" in e for e in errs), errs)
+
+    def test_a_hand_added_dns_stack_name_fails(self):
+        errs = run({"ztnet": named("172.21.1.12", "ztnet.rtrox.io", bmc_address="172.21.1.50")})
+        self.assertEqual(errs, [])  # ztnet-bmc is not a hand-added name
+        self.assertIn("knot-primary.rtrox.io", check.DNS_HAND_ADDED_NAMES)
+
+    def test_bmc_outside_every_subnet_fails(self):
+        errs = run({"nas": named("172.21.1.12", "nas.rtrox.io", bmc_address="172.21.9.9")})
+        self.assertTrue(any("no declared subnet" in e for e in errs), errs)
+
+    def test_moves_to_must_carry_the_bmc_address(self):
+        moves = {"site": "apt", "vlan": "trusted", "address": "172.21.1.99"}
+        errs = run({"nas": named("172.21.1.12", "nas.rtrox.io", bmc_address="172.21.1.50", moves_to=moves)})
+        self.assertTrue(any("bmc_address must be set on both" in e for e in errs), errs)
+        moves = {**moves, "bmc_address": "172.21.1.98"}
+        self.assertEqual(
+            run({"nas": named("172.21.1.12", "nas.rtrox.io", bmc_address="172.21.1.50", moves_to=moves)}), []
+        )
+
+
 class DhcpPoolSlash24(unittest.TestCase):
     def test_static_host_outside_the_pools_passes(self):
         self.assertEqual(run({"a": host("172.21.1.10", subnet="servers")}), [])

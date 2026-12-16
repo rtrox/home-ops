@@ -190,6 +190,9 @@ all:
             vlan: trusted
             address: 172.30.1.12
             app_address: 172.30.1.13
+            # The house management VLAN (172.28.0.0/16), same host number;
+            # sites.yaml declares no subnet for it yet.
+            bmc_address: 172.28.1.12
         node01.mini.rtrox.io:
           site: apartment
           vlan: trusted

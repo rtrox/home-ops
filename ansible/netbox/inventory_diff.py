@@ -34,6 +34,9 @@ IGNORED_PREFIXES = ("netbox_",)
 IGNORED = {
     # The BMC address from NetBox (the OOB IP); Terraform never reads it.
     "oob_address",
+    # hosts.yaml's BMC address (the dns stack names it); compared with NetBox's
+    # oob_address in compare() below, not as a same-named var.
+    "bmc_address",
     "purpose",
     "moves_to",
     "extra_addresses",
@@ -231,6 +234,22 @@ def compare(
                 vars_.append({"kind": "only_a", "var": name, "host": h, "a": va})
             elif va != vb:
                 vars_.append({"kind": "differ", "var": name, "host": h, "a": va, "b": vb})
+
+    # hosts.yaml's bmc_address against NetBox's OOB IP (oob_address, with its
+    # prefix length stripped): the dns stack and the truenas role each read one.
+    for h in common:
+        va, vb = a.var(h, "bmc_address", MISSING), b.var(h, "oob_address", MISSING)
+        if vb is not MISSING and isinstance(vb, str):
+            vb = vb.split("/")[0]
+        if va == vb:
+            continue
+        name = "bmc_address (a) vs oob_address (b)"
+        if va is MISSING:
+            vars_.append({"kind": "only_b", "var": name, "host": h, "b": vb})
+        elif vb is MISSING:
+            vars_.append({"kind": "only_a", "var": name, "host": h, "a": va})
+        else:
+            vars_.append({"kind": "differ", "var": name, "host": h, "a": va, "b": vb})
 
     return {
         "only_a": only_a,
