@@ -10,8 +10,8 @@ zones and who writes them, then the power-up order after a full power loss.
 
 | Zone | Primary | Secondaries | Blocky forwards it on |
 | --- | --- | --- | --- |
-| `rtrox.io` | knot-primary | dns-a1, ns1, ns2, ns3, ns4, mini's `knot-secondary` | dns-a1, dns-a2, ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
-| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | dns-a1, ns3, ns4, mini's `knot-secondary` (the apartment's only) | dns-a1, dns-a2, ns3, ns4 (each to the secondaries at its own site; never ns1/ns2) |
+| `rtrox.io` | knot-primary | dns-a1, ns1, ns2, ns3, ns4, mini's `knot-secondary` | dns-a1, ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
+| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | dns-a1, ns3, ns4, mini's `knot-secondary` (the apartment's only) | dns-a1, ns3, ns4 (each to the secondaries at its own site; never ns1/ns2) |
 
 The reverse zones are one per apartment VLAN /16 in `inventory/sites.yaml`
 (`dns_apartment_reverse_zones` in `inventory/group_vars/all.yaml`). They're set
@@ -115,7 +115,7 @@ git grep -nE '172\.(21\.99\.(1|3|4|5|10)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -
 
 The runner's resolvers are derived, not literal: `vm_dns_internal` in
 `terraform/stacks/proxmox/vms.tf` and `github_runner_dns_servers` in
-`ansible/roles/github-runner/defaults/main.yaml` name dns-a1 and look dns-a2
+`ansible/roles/github-runner/defaults/main.yaml` name dns-a1 and look dns-a2 (retired 2026-12-16, #2847; the reservation stays until the runner's resolvers change)
 up in the runner's own site's `loadbalancer_pools`. At the move, rename or
 re-point dns-a1 in both files.
 
@@ -145,11 +145,11 @@ discovery.talos.dev, has members; nothing on the nodes needs them by name). The 
 also uses `mini.rtrox.io`: with mini and the Proxmox host both down, use a
 node address (talosctl already does).
 
-The CI runner VM uses dns-a1 and dns-a2 only (`vm_dns_internal` in the proxmox
+The CI runner VM uses dns-a1 and dns-a2 (retired, #2847; its resolver change is step 3) only (`vm_dns_internal` in the proxmox
 stack, `github_runner_dns_servers` in the `github-runner` role), with no public
 fallback, since a public answer for an internal name is NXDOMAIN. CI plans of
 `clusters/mini-services`, `truenas`, `clusters/mini` and `proxmox` need one of
-them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
+them to resolve `auth`, `nas`, `pve` and
 `garage-admin.nas`.
 
 ### What depends on what
@@ -188,8 +188,7 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
 - mini's CoreDNS forwards `rtrox.io` to knot-secondary (172.19.32.203), then
   dns-a1 (172.21.99.1:8053), in that order. It fails over on SERVFAIL or
   REFUSED. So pods get internal names once either one has the zone.
-- dns-a2 (Blocky in mini) forwards `rtrox.io` to knot-secondary and dns-a1's
-  Knot, and keeps its blocking state in dns-a1's Valkey.
+- dns-a2 (Blocky in mini) was retired 2026-12-16 (#2847).
 - The Talos nodes use dns-a1, then 1.1.1.1, with static entries for
   `nas.rtrox.io` and `mini.rtrox.io`.
 - `external-dns-internal` and CI plans and applies of `dns`, `truenas` and
@@ -204,10 +203,10 @@ them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
    journal copy, then transfers any newer serial.
 4. The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
    DNS: the nodes find it and the cluster endpoint through static host
-   entries, but pods need internal names from step 5 or dns-a1.
+   entries, but pods need internal names from step 5 or ns3/ns4's Knot.
 5. In mini, knot-secondary starts and transfers the zone from the primary
    (seconds if the primary is up; longer if it isn't yet, see above). Until it
-   does, CoreDNS and dns-a2 fall back to dns-a1.
+   does, CoreDNS falls back to ns3/ns4's Knot secondaries (`:8053`).
 6. `external-dns-internal` and the apps that need internal names catch up on
    their own. Restart a pod only if it cached a failed lookup.
 

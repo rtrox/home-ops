@@ -20,9 +20,8 @@ spec:
         # which sends it to one backend: with two pods the other would only catch
         # up at the SOA refresh (1h). A restart (node drain, upgrade) means a
         # short gap and a fresh transfer (readiness waits for the zone's SOA,
-        # so the pod joins the LoadBalancer only once it answers). CoreDNS and
-        # dns-a2's Blocky fall back to dns-a1's Knot meanwhile, on network
-        # errors and SERVFAIL.
+        # so the pod joins the LoadBalancer only once it answers). CoreDNS falls
+        # back to ns3/ns4's Knot meanwhile, on network errors and SERVFAIL.
         replicas: 1
         annotations:
           # A TSIG key rotation (the Secret) restarts Knot.
@@ -146,20 +145,19 @@ spec:
         # Cluster, like every other LoadBalancer here: Cilium runs in DSR mode,
         # so the pod sees the real client address (the primary's, for the notify
         # ACL in knot.conf). The ClusterIP (knot-secondary.network.svc.cluster.local:53)
-        # also works in-cluster, but dns-a2's Blocky uses the LB IP (below).
+        # also works in-cluster; CoreDNS uses the LB IP (below).
         externalTrafficPolicy: Cluster
         # Cilium's LB-IPAM needs no NodePorts.
         allocateLoadBalancerNodePorts: false
         annotations:
           # Reserved in inventory/sites.yaml (loadbalancer_pools.mini.reserved.knot-secondary).
           # A hard-coded copy: change it there and here together (phase 8 move checklist).
-          # Another copy: cluster-apps/mini/network/blocky/app/externalsecret.yaml
-          # (dns-a2's Blocky), inventory/group_vars/dns_apartment.yaml (dns-a1's Blocky)
+          # Another copy: inventory/group_vars/dns_apartment.yaml (dns-a1's Blocky)
           # and cluster-apps/mini/kube-system/coredns/app/values.yaml (CoreDNS).
           lbipam.cilium.io/ips: 172.19.32.203
         # Only the primary (NOTIFY), mini itself and the apartment's Blocky resolvers
-        # may reach the LB IP. mini's pods (10.244.0.0/16) are load-bearing: dns-a2's
-        # Blocky and the blackbox SOA probe reach the LB IP from a pod. dns-a1 uses it
+        # may reach the LB IP. mini's pods (10.244.0.0/16) are load-bearing: CoreDNS
+        # and the blackbox SOA probe reach the LB IP from a pod. dns-a1 uses it
         # as Blocky's second upstream.
         loadBalancerSourceRanges:
           - 172.21.99.5/32 # knot-primary

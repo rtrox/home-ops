@@ -70,7 +70,6 @@ jobs:
               - "ansible/netbox/**"
               - "ansible/roles/truenas/**"
               - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"
-              - "cluster-apps/mini/network/blocky/app/externalsecret.yaml"
               - ".github/workflows/simple-checks.yaml"
 
       - uses: astral-sh/setup-uv@v10.4.2

@@ -161,13 +161,11 @@ class KeaReservationSubnets(unittest.TestCase):
 
 
 KNOT = check.REVERSE_ZONE_COPIES[0][0]
-BLOCKY = check.REVERSE_ZONE_COPIES[1][0]
 
 
-def zone_texts(zones, blocky_zones=None):
+def zone_texts(zones):
     knot = "".join(f"            - domain: {z}\n              master: primary\n" for z in zones)
-    blocky = "".join(f"              {z}: 172.19.32.203,172.21.99.1:8053\n" for z in (blocky_zones or zones))
-    return {KNOT: "zones:\n" + knot, BLOCKY: "mapping:\n  rtrox.io: 172.19.32.203\n" + blocky}
+    return {KNOT: "zones:\n" + knot}
 
 
 def apartment(*cidrs):
@@ -188,23 +186,23 @@ class ReverseZoneCopies(unittest.TestCase):
         zones = ["20.172.in-addr.arpa", "21.172.in-addr.arpa"]
         self.assertEqual(self.run_check(apartment("172.20.0.0/16", "172.21.0.0/16"), zone_texts(zones)), [])
 
-    def test_a_new_vlan_missing_from_both_copies_fails_twice(self):
+    def test_a_new_vlan_missing_from_the_copy_fails(self):
         zones = ["20.172.in-addr.arpa", "21.172.in-addr.arpa"]
         errs = self.run_check(apartment("172.20.0.0/16", "172.21.0.0/16", "172.24.0.0/16"), zone_texts(zones))
-        self.assertEqual(len(errs), 2)
+        self.assertEqual(len(errs), 1)
         self.assertTrue(all("24.172.in-addr.arpa" in e for e in errs), errs)
 
-    def test_a_stale_extra_zone_fails_only_that_copy(self):
+    def test_a_stale_extra_zone_fails(self):
         errs = self.run_check(
             apartment("172.20.0.0/16"),
-            zone_texts(["20.172.in-addr.arpa"], blocky_zones=["20.172.in-addr.arpa", "99.172.in-addr.arpa"]),
+            zone_texts(["20.172.in-addr.arpa", "99.172.in-addr.arpa"]),
         )
         self.assertEqual(len(errs), 1)
         self.assertIn("extra ['99.172.in-addr.arpa']", errs[0])
 
     def test_a_missing_file_is_an_error(self):
         errs = self.run_check(apartment("172.20.0.0/16"), {})
-        self.assertEqual(len(errs), 2)
+        self.assertEqual(len(errs), 1)
 
 
 if __name__ == "__main__":

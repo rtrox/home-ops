@@ -377,11 +377,6 @@ REVERSE_ZONE_COPIES = [
         r"^\s*- domain: (\d+\.\d+\.in-addr\.arpa)\s*$",
         "mini's knot-secondary",
     ),
-    (
-        "cluster-apps/mini/network/blocky/app/externalsecret.yaml",
-        r"^\s*(\d+\.\d+\.in-addr\.arpa):",
-        "dns-a2's Blocky conditional mapping",
-    ),
 ]
 
 
