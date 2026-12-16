@@ -4,15 +4,36 @@
 # interface, so no BMC password is needed). The address is the device's OOB IP
 # in NetBox (host var oob_address); core infra never depends on DHCP, and the
 # BMC lost its router lease once (the Kea cutover, 2026-12-15).
+#
+# The raw ipmi.lan.query result holds MAC addresses (the BMC's and its
+# gateways'), which must never reach a log: every task that holds it is
+# no_log, and only the fields named in truenas_bmc_cur are kept and printed.
+
+# inventory_dir is the repo's inventory/ directory for both inventory/netbox.yaml
+# and the offline snapshot (group_vars/all.yaml reads sites.yaml the same way).
+- name: Find the site's management VLAN
+  ansible.builtin.set_fact:
+    truenas_bmc_vlan: "{{ ((lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[site].vlans.management) }}"
+
 - name: Fail if the BMC address or gateway is unusable
   ansible.builtin.assert:
     that:
       - oob_address is match('^\d+\.\d+\.\d+\.\d+/\d+$')
+      # The same network and prefix length as the management VLAN.
+      - oob_address | cidr_network == truenas_bmc_vlan.cidr | cidr_network
+      - (oob_address | cidr_address) != truenas_bmc_vlan.router
+      - (oob_address | cidr_address) != (oob_address | cidr_network | cidr_address)
+      - (oob_address | cidr_address) != (oob_address | cidr_broadcast)
+      - >-
+        truenas_bmc_vlan.dhcp is not defined or not
+        ((oob_address | cidr_address) | ip_in_range(truenas_bmc_vlan.dhcp.start, truenas_bmc_vlan.dhcp.end))
       - truenas_bmc_gateway | length > 0
       - truenas_bmc_gateway | in_cidr_network(oob_address)
     fail_msg: >-
-      The BMC needs the NAS device's OOB IP in NetBox (address/prefix) and
-      truenas_bmc_gateway inside that network.
+      The BMC needs the NAS device's OOB IP in NetBox (address/prefix) inside
+      the {{ site }} site's management VLAN ({{ truenas_bmc_vlan.cidr }}, same
+      prefix length), not the router, the network or broadcast address or in
+      the DHCP range, with truenas_bmc_gateway in that network.
     quiet: true
 
 - name: Read the BMC's LAN settings from the middleware
@@ -21,17 +42,29 @@
   register: truenas_bmc_raw
   changed_when: false
   check_mode: false # read-only
+  no_log: true # MAC addresses
 
 - name: Pick the channel and work out what it should be
   ansible.builtin.set_fact:
     truenas_bmc_cur: >-
-      {{ truenas_bmc_raw.stdout | from_json
-         | selectattr('channel', 'equalto', truenas_bmc_channel) | first | default({}) }}
+      {{ (truenas_bmc_raw.stdout | from_json
+          | selectattr('channel', 'equalto', truenas_bmc_channel) | first | default({}))
+         | dict2items | selectattr('key', 'in', truenas_bmc_fields) | items2dict }}
     truenas_bmc_want:
       ip_address_source: static
       ip_address: "{{ oob_address | cidr_address }}"
       subnet_mask: "{{ oob_address | cidr_netmask }}"
       default_gateway_ip_address: "{{ truenas_bmc_gateway }}"
+  vars:
+    truenas_bmc_fields:
+      - channel
+      - ip_address_source
+      - ip_address
+      - subnet_mask
+      - default_gateway_ip_address
+      - vlan_id
+      - vlan_id_enable
+  no_log: true
 
 - name: Fail if the channel is missing
   ansible.builtin.assert:
@@ -44,24 +77,75 @@
     msg: >-
       BMC channel {{ truenas_bmc_channel }}: {{ truenas_bmc_cur.ip_address_source }}
       {{ truenas_bmc_cur.ip_address }}/{{ truenas_bmc_cur.subnet_mask }} via
-      {{ truenas_bmc_cur.default_gateway_ip_address }}; wanted static
+      {{ truenas_bmc_cur.default_gateway_ip_address }}
+      (VLAN {{ truenas_bmc_cur.vlan_id if truenas_bmc_cur.vlan_id_enable else 'untagged' }});
+      wanted static
       {{ truenas_bmc_want.ip_address }}/{{ truenas_bmc_want.subnet_mask }} via
       {{ truenas_bmc_want.default_gateway_ip_address }}
 
-# Only on a difference. Leaving `password` and `vlan` out keeps them as they are.
-# The BMC's address changes under a running web or console session, so expect
-# to reconnect to it.
+- name: Work out whether the BMC differs
+  ansible.builtin.set_fact:
+    truenas_bmc_differs: >-
+      {{ truenas_bmc_cur | dict2items | selectattr('key', 'in', truenas_bmc_want.keys() | list)
+         | items2dict != truenas_bmc_want }}
+
+- name: Report the BMC change
+  ansible.builtin.debug:
+    msg: >-
+      would change BMC channel {{ truenas_bmc_channel }} to static
+      {{ truenas_bmc_want.ip_address }}/{{ truenas_bmc_want.subnet_mask }} via
+      {{ truenas_bmc_want.default_gateway_ip_address }}
+  when: truenas_bmc_differs | bool and ansible_check_mode
+  changed_when: true
+
+# Only on a difference. The update leaves `password` untouched (None) and is
+# given the current VLAN tag (the middleware turns tagging off when `vlan` is
+# None), so both stay as they are. It also always sets `lan set access on`,
+# MD2/MD5 authentication for every privilege level, ARP respond and generate,
+# and re-enables user 2 (Supermicro ADMIN). The BMC's address changes under a
+# running web or console session, so expect to reconnect to it. The middleware
+# returns the ipmitool return codes in its result and midclt exits 0 either
+# way, so the result is checked by reading the channel back.
 - name: Set the BMC static from NetBox
   ansible.builtin.command:
     argv:
       - midclt
       - call
       - ipmi.lan.update
-      - "{{ truenas_bmc_channel }}"
+      - "{{ truenas_bmc_channel | string }}"
       - >-
         {{ {'dhcp': false,
             'ipaddress': truenas_bmc_want.ip_address,
             'netmask': truenas_bmc_want.subnet_mask,
-            'gateway': truenas_bmc_want.default_gateway_ip_address} | to_json }}
-  when: truenas_bmc_cur | dict2items | selectattr('key', 'in', truenas_bmc_want.keys() | list) | items2dict != truenas_bmc_want
+            'gateway': truenas_bmc_want.default_gateway_ip_address,
+            'vlan': truenas_bmc_cur.vlan_id if truenas_bmc_cur.vlan_id_enable else None} | to_json }}
+  when: truenas_bmc_differs | bool and not ansible_check_mode
   changed_when: true
+  no_log: true
+
+- name: Read the BMC's LAN settings back
+  ansible.builtin.command:
+    argv: [midclt, call, ipmi.lan.query]
+  register: truenas_bmc_after_raw
+  changed_when: false
+  when: truenas_bmc_differs | bool and not ansible_check_mode
+  no_log: true # MAC addresses
+
+- name: Keep only the read-back fields
+  ansible.builtin.set_fact:
+    truenas_bmc_after: >-
+      {{ (truenas_bmc_after_raw.stdout | from_json
+          | selectattr('channel', 'equalto', truenas_bmc_channel) | first | default({}))
+         | dict2items | selectattr('key', 'in', truenas_bmc_want.keys() | list) | items2dict }}
+  when: truenas_bmc_differs | bool and not ansible_check_mode
+  no_log: true
+
+- name: Fail if the BMC did not take the settings
+  ansible.builtin.assert:
+    that: truenas_bmc_after == truenas_bmc_want
+    fail_msg: >-
+      ipmi.lan.update ran but channel {{ truenas_bmc_channel }} does not read
+      back as static {{ truenas_bmc_want.ip_address }}/{{ truenas_bmc_want.subnet_mask }}
+      via {{ truenas_bmc_want.default_gateway_ip_address }}; look at the BMC.
+    quiet: true
+  when: truenas_bmc_differs | bool and not ansible_check_mode

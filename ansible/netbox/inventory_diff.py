@@ -32,6 +32,8 @@ IMPLICIT_GROUPS = {"all", "ungrouped"}
 # records current addresses only; extra IPs), and Ansible's magic vars.
 IGNORED_PREFIXES = ("netbox_",)
 IGNORED = {
+    # The BMC address from NetBox (the OOB IP); Terraform never reads it.
+    "oob_address",
     "purpose",
     "moves_to",
     "extra_addresses",
