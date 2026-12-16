@@ -13,9 +13,9 @@
   order in services.yaml (Watch, Books, Household): keep the two in step.
 */
 
-/* Misty Pacific Northwest forest, served from the pod (images/forest.jpg in
-   the app directory): "Photo by Jacob Padilla on Unsplash" (Unsplash License),
-   cropped to 16:9. A dark overlay keeps the text readable. */
+/* Misty conifer forest (2000x1333), served from the pod: ConfigMap
+   homepage-images in ../../configmap-images.yaml, mounted at
+   /app/public/images/forest.jpg. A dark overlay keeps the text readable. */
 html.dark,
 html.dark body,
 html.dark #__next {
