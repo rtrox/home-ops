@@ -1,0 +1,41 @@
+---
+# Kea's HA state as a node-exporter textfile metric (neither the Stork agent
+# nor the Stork server exports it). A timer runs a short script that sends
+# status-get to the local unix control socket and writes kea_ha.prom into the
+# textfile directory (tmpfs under /run: no SD card writes; roles/node-exporter
+# mounts it at /textfile). Nothing here restarts Kea.
+- name: Install the Kea HA metric script
+  ansible.builtin.copy:
+    src: kea-ha-metrics
+    dest: /usr/local/bin/kea-ha-metrics
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the Kea HA metric service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - kea-ha-metrics.service
+    - kea-ha-metrics.timer
+  register: kea_ha_metrics_units
+
+# daemon_reload here, not a handler: a flush would restart Kea early.
+- name: Enable and start the Kea HA metric timer
+  ansible.builtin.systemd:
+    name: kea-ha-metrics.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  # In --check the units may not exist yet.
+  when: not ansible_check_mode
+
+- name: Pick up a changed timer or service
+  ansible.builtin.systemd:
+    name: kea-ha-metrics.timer
+    state: restarted
+  when: kea_ha_metrics_units is changed and not ansible_check_mode

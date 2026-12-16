@@ -45,6 +45,10 @@
     - name: Configure Kea
       ansible.builtin.import_tasks: configure.yaml
 
+    - name: Export Kea's HA state for node-exporter
+      ansible.builtin.import_tasks: metrics.yaml
+      when: kea_ha_metrics | bool
+
 # Restart now, on this host only (the play is serial: 1), then check that Kea
 # came back before the play moves on to the other HA peer.
 - name: Restart Kea if its config changed
