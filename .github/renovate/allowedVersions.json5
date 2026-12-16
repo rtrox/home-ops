@@ -21,11 +21,11 @@
       allowedVersions: "/^\\d{1,3}\\.\\d+\\.\\d+$/",
     },
     {
-      description: "The ZTNet droplet's Postgres holds a major-15 data directory: bump within 15 only. A newer major is a dump and restore (ansible/roles/ztnet/README.md).",
+      description: "The ZTNet droplet's Postgres holds a major-17 data directory: bump within 17 only. A newer major is a dump and restore (ansible/roles/ztnet/README.md).",
       matchDatasources: ["docker"],
       matchPackageNames: ["postgres"],
       matchFileNames: ["ansible/roles/ztnet/**"],
-      allowedVersions: "/^15\\.\\d+(\\.\\d+)?-alpine$/",
+      allowedVersions: "/^17\\.\\d+(\\.\\d+)?-alpine$/",
     },
     {
       description: "flate 0.8.1 and 0.8.2 fail `flate diff` on both sides for a kube-prometheus-stack values change (HelmRelease rook-ceph/rook-ceph not found; flate#1736's fix in 0.8.2 doesn't cover it; #2407), so both are skipped. CI pins 0.8.0 with the action's version input in .github/workflows/flate-mini.yaml, which Renovate doesn't track: when a later release is proposed here, check its diff on such a change, then bump that input too and drop this rule. Never automerged (autoMerge.json5).",

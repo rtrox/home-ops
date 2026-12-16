@@ -11,18 +11,21 @@
 ztnet_dir: /opt/ztnet
 ztnet_project: ztnet
 ztnet_volume_zerotier: ztnet_zerotier
-ztnet_volume_postgres: ztnet_postgres-data
+# Postgres 17's data directory (Dec 2026). The old major-15 volume,
+# ztnet_postgres-data, is left on the droplet as the rollback until it's removed
+# by hand (README.md, "Postgres major upgrade").
+ztnet_volume_postgres: ztnet_postgres17-data
 ztnet_volume_caddy: ztnet_caddy_data
 ztnet_network_subnet: 172.31.255.0/29
 ztnet_public_name: ztnet.rtrox.io
 
 # Images are pinned by tag and digest; Renovate bumps both together
 # (.github/renovate/ansibleImages.json5), and never automerges them
-# (.github/renovate/autoMerge.json5): each bump is a PR to read. Postgres stays on 15 (its major is
+# (.github/renovate/autoMerge.json5): each bump is a PR to read. Postgres stays on 17 (its major is
 # fixed in .github/renovate/allowedVersions.json5): moving to a newer major is a
-# dump and restore, see README.md.
+# dump and restore into a new volume, see README.md.
 # renovate: datasource=docker
-ztnet_postgres_image: "postgres:15.20-alpine@sha256:d8b7ec839863b06e7767043b78fe457abac4a467d515669f33db72fa6a232f0d"
+ztnet_postgres_image: "postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67"
 # renovate: datasource=docker
 ztnet_zerotier_image: "zyclonite/zerotier:1.16.2@sha256:aefe695d48e7819ed61eb383e5976dd1d4898bf9a735dede79d27fe0b370d052"
 # renovate: datasource=docker

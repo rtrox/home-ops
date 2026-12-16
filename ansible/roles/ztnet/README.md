@@ -6,7 +6,7 @@ Playbook: `ansible/ztnet.yaml` (not in `site.yaml`; `task ansible:ztnet-check`, 
 
 ## What it does
 
-- **The stack** in `/opt/ztnet` (`docker-compose.yml`, root 0640, no secrets; `.env`, root 0600, the secrets), compose project `ztnet`: Postgres 15 (`postgres`), ZeroTier (`zerotier`), ZTNet (`ztnet`) and Caddy (`ztnet-caddy`, Let's Encrypt for `ztnet.rtrox.io`), on the bridge network `app-network` (172.31.255.0/29). Images are pinned by tag and digest (`defaults/main.yaml`; Renovate bumps them, Postgres stays on major 15). The three data volumes keep their live names (`ztnet_zerotier`, `ztnet_postgres-data`, `ztnet_caddy_data`) and are `external` in the compose file, so applying the role to the live droplet adopts the data, and `docker compose down -v` can't delete it. A changed compose file or `.env` runs `docker compose up -d --wait` (a handler): it recreates only the containers whose configuration changed. Never `down`, never `-v`.
+- **The stack** in `/opt/ztnet` (`docker-compose.yml`, root 0640, no secrets; `.env`, root 0600, the secrets), compose project `ztnet`: Postgres 17 (`postgres`), ZeroTier (`zerotier`), ZTNet (`ztnet`) and Caddy (`ztnet-caddy`, Let's Encrypt for `ztnet.rtrox.io`), on the bridge network `app-network` (172.31.255.0/29). Images are pinned by tag and digest (`defaults/main.yaml`; Renovate bumps them, Postgres stays on major 17). The three data volumes keep their live names (`ztnet_zerotier`, `ztnet_postgres17-data`, `ztnet_caddy_data`) and are `external` in the compose file, so applying the role to the live droplet adopts the data, and `docker compose down -v` can't delete it. A changed compose file or `.env` runs `docker compose up -d --wait` (a handler): it recreates only the containers whose configuration changed. Never `down`, never `-v`.
 - **Secrets** come from Doppler `ansible/prd` through the environment (`task ansible:*` runs under `doppler run`): `ZTNET` (JSON `{"postgres_password": ..., "nextauth_secret": ...}`, copied from the live compose file by hand; no Terraform stack makes it, since changing either would break the live database or sessions), `ZTNET_BACKUP_BACKBLAZE_BUCKET` (JSON `{application_key_id, application_key, endpoint, bucket}`, from `foundation`) and `ZTNET_BACKUP_PING_URL` (the healthchecks.io ping URL, a plain string; the `ztnet-backup` check and this key are made by the `observability` stack). The play fails before writing anything if one is missing or malformed. Values are never printed (`no_log`, `diff: false`).
 - **The nightly backup**: `ztnet-backup.timer` (10:00 UTC, `Persistent=true`, up to 5 minutes of random delay) runs `ztnet-backup.service` (`PrivateTmp=yes`), which runs `/usr/local/sbin/ztnet-backup`:
   - pings healthchecks `/start`, then the URL on success or `/fail` on any failure (through curl's config on stdin, never argv);
@@ -80,16 +80,30 @@ The decrypted files hold secrets (identity.secret, passwords): keep them in a 07
 5. Run the role again (`task ansible:ztnet-apply`): on the empty first apply the controller hosted no network, so the metrics step (`self-member.yaml`) was skipped; now that the restore brought the network back, it joins and pins the address.
 6. Run `sudo systemctl start ztnet-backup.service` and check the next backup lands.
 
-To rehearse the restore without touching the droplet, load the dump into a throwaway `postgres:15` container on the laptop (`pg_restore --list` first), and compare `identity.public` in the tar with the live one.
+To rehearse the restore without touching the droplet, load the dump into a throwaway `postgres:17` container on the laptop (`pg_restore --list` first), and compare `identity.public` in the tar with the live one.
 
 ## Notes
 
-- **Postgres stays on 15.2-alpine** (what the droplet runs; the pinned digest is the tag's current one). Moving to a newer major is a separate change: back up, `pg_dump`, new volume, `pg_restore`, switch the image.
+- **Postgres stays on major 17** (`ztnet_postgres_image`; Renovate bumps it within 17 only). A newer major is the dump and restore in "Postgres major upgrade" below.
 - **The ZTNet and Caddy images were `latest` on the droplet.** The role pins the releases current on Dec 15, 2026 (`sinamics/ztnet` 0.8.8, `caddy` 2.11.9). Compare with the running images before the first apply (`docker inspect --format '{{ .Config.Image }} {{ .Image }}' ztnet ztnet-caddy`), and pin the running digests instead if you don't want an upgrade as part of the first apply: ZTNet runs its database migrations on start, which can't be undone.
 - **Disk** (10 GB): the play caps the persistent journal at 200 MB (the `journald` role), turns off UFW's logging of blocked packets, and prunes images no container uses after each stack change (the `Prune unused images` handler), so old images from Renovate bumps don't pile up. Before this, old images and an uncapped journal had filled 86% of it.
 - **Logging**: each container gets the `json-file` driver with 10 MB x 3 files, so logs can't fill the disk. It is part of the container configuration, so the first apply recreates the containers (about a minute of downtime for the controller, Caddy and ZeroTier; members keep their sessions).
 - No resource limits are set in the compose file (the droplet's size isn't in the inventory).
 - The droplet isn't in `inventory/hosts.yaml`: it has no private address, site or VLAN, which `task inventory:check` requires. It is a NetBox VM written by the `network` Terraform stack (cluster `digitalocean-sfo3`). See [docs/NETBOX.md](../../../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet).
+
+## Postgres major upgrade
+
+Done once, 15 to 17, on 2026-12-15. A new major can't read the old data directory, so it's a dump and restore into a new volume, and the old volume stays as the rollback. Only the ZTNet UI is down (the ZeroTier controller doesn't use Postgres, so networks keep working). On the droplet, as root, in `/opt/ztnet`:
+
+1. Run the backup (`systemctl start ztnet-backup.service`) for an off-site copy from minutes before.
+2. Stop the UI: `docker compose stop ztnet`.
+3. Dump: `docker exec postgres pg_dump -U postgres -Fc ztnet > /root/ztnet-pgNN.dump` (mode 0600), and note each table's row count.
+4. Remove the old container (`docker compose stop postgres && docker compose rm -f postgres`); its volume stays. The role refuses to run while `postgres` mounts a volume other than `ztnet_volume_postgres`, which is why the container goes first.
+5. `docker volume create ztnet_postgresNN-data`, start a throwaway container of the new image on it with `POSTGRES_PASSWORD` from `.env` and `POSTGRES_DB=ztnet`, `pg_restore -U postgres -d ztnet` the dump into it, compare the row counts, and remove the throwaway container.
+6. Change `ztnet_postgres_image` and `ztnet_volume_postgres` here and the Renovate major in `.github/renovate/allowedVersions.json5`, merge, and `task ansible:ztnet-apply`: it starts Postgres on the restored volume and the UI (ZTNet's migrations find nothing to do).
+7. Check the row counts and the UI; after a quiet week, `docker volume rm` the old volume and delete the dump.
+
+Rollback before step 7: revert the change, `docker compose rm -sf postgres`, and apply: the old container comes back on the untouched old volume.
 
 ## Metrics
 
