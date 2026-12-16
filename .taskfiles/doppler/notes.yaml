@@ -151,6 +151,10 @@ k8s-at-home:
     what: "Grimmory's MariaDB passwords"
     written_by: "by hand"
     read_by: "default/grimmory"
+  HOMEPAGE:
+    what: "Coordinates for the Homepage header's weather, as {latitude, longitude} strings rounded to two decimals (~1 km); kept out of git, though Homepage sends them to visitors' browsers"
+    written_by: "by hand"
+    read_by: "default/homepage (both pages)"
   HEALTHCHECKS:
     what: "healthchecks.io ping URLs, one field per check (watchdog_ping_url, cnpg_offsite_ping_url, doppler_export_ping_url, kopia_offsite_ping_url, tofu_state_copy_ping_url, netbox_export_ping_url, netbox_discovery_ping_url)"
     written_by: "observability"

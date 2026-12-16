@@ -1,11 +1,30 @@
 ---
-# Local-only widgets: they fetch nothing.
+# The header: greeting on the left, then search, clock and weather (Homepage
+# puts search, datetime and openmeteo in its right-hand group). Weather is
+# Open-Meteo (no API key), fetched by Homepage's server; the coordinates come
+# from Doppler (HOMEPAGE, see ../../externalsecret.yaml), never from git.
 - greeting:
-    text_size: 4xl
+    text_size: 2xl
     text: Welcome home
+- search:
+    provider: [duckduckgo, google]
+    focus: false
+    showSearchSuggestions: true
+    target: _blank
 - datetime:
-    text_size: xl
+    text_size: sm
     format:
-      dateStyle: full
-      timeStyle: short
+      weekday: long
+      month: short
+      day: numeric
+      hour: numeric
+      minute: 2-digit
       hour12: true
+- openmeteo:
+    latitude: "{{HOMEPAGE_VAR_LATITUDE}}"
+    longitude: "{{HOMEPAGE_VAR_LONGITUDE}}"
+    timezone: America/Los_Angeles
+    units: imperial
+    cache: 15
+    format:
+      maximumFractionDigits: 0

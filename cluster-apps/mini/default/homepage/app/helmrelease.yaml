@@ -47,6 +47,10 @@ spec:
               LOG_TARGETS: stdout
               NEXT_TELEMETRY_DISABLED: "1"
               TZ: America/Los_Angeles
+            envFrom:
+              # HOMEPAGE_VAR_LATITUDE / HOMEPAGE_VAR_LONGITUDE, for the weather
+              - secretRef:
+                  name: homepage-location-secret
             probes:
               liveness: &probe
                 enabled: true
@@ -104,6 +108,9 @@ spec:
               # HOMEPAGE_VAR_*_KEY, read by the widgets in services.yaml
               - secretRef:
                   name: homepage-widgets-secret
+              # HOMEPAGE_VAR_LATITUDE / HOMEPAGE_VAR_LONGITUDE, for the weather
+              - secretRef:
+                  name: homepage-location-secret
             probes:
               liveness: *probe
               readiness: *probe
