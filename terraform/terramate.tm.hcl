@@ -271,7 +271,7 @@ globals {
 
   # Each router's REST API (RouterOS 7, HTTPS), at its management VLAN's router
   # address in the inventory (the house's confirmed Dec 14, 2026). The `house`
-  # provider alias comes with the first import (see the routeros provider below).
+  # provider alias comes with the first house import (see the routeros provider below).
   routeros_apartment_host = tm_yamldecode(tm_file("${terramate.root.path.fs.absolute}/inventory/sites.yaml")).sites.apartment.vlans.management.router
   routeros_house_host     = tm_yamldecode(tm_file("${terramate.root.path.fs.absolute}/inventory/sites.yaml")).sites.house.vlans.management.router
 
@@ -452,9 +452,9 @@ generate_hcl "_providers.tf" {
     # IP in the SANs); that CA (public) is committed as routeros-ca/<site>.pem in
     # the stack and is the only trusted root. `insecure` stays false.
     #
-    # Unaliased for now: tflint flags an unused alias, and the skeleton has no
-    # resources. The PR that adds the first import (with the house router)
-    # turns these into `apartment` and `house` aliases.
+    # This is the `apartment` alias (every router resource sets `provider =
+    # routeros.apartment`). The `house` alias comes with the first house import:
+    # tflint flags an unused alias, so it isn't declared before a resource uses it.
     tm_dynamic "variable" {
       for_each = tm_contains(global.providers, "routeros") ? [1] : []
       labels   = ["routeros_tf_plan"]
@@ -468,6 +468,7 @@ generate_hcl "_providers.tf" {
       for_each = tm_contains(global.providers, "routeros") ? [1] : []
       labels   = ["routeros"]
       attributes = {
+        alias          = "apartment"
         hosturl        = "https://${global.routeros_apartment_host}"
         username       = "tf-plan"
         password       = tm_hcl_expression("jsondecode(var.routeros_tf_plan)[\"apartment\"]")
