@@ -196,7 +196,7 @@ After the writes the role flushes the handlers (restarting only what changed) an
 - every host tagged `ansible-managed` (whatever its status, so an offline Pi keeps its address), every host whose NetBox role is in `kea_guard_roles`, and the hosts in `kea_guard_hosts` (`nas.rtrox.io`): their `address`, `ansible_host` and `app_address` (the NAS's app address);
 - every Proxmox guest (the `vms` group: `is_virtual` in NetBox cluster `pve`), tagged or not: their `address`, `ansible_host` and `app_address`; and a reservation whose parent VM is in cluster `pve` fails the play too;
 - every host's keepalived VIPs (group_vars);
-- whole infrastructure subnets from sites.yaml, every site (`kea_guard_subnets`): `network-services` (DNS, DHCP and the VIPs), `servers` (NAS, Proxmox, VMs), `mini-nodes`, `network-gear`, `mini-kvms`, `nas-kvms`. The IoT client ranges (`home-automation`, `printers-scanners`, `streaming`, `printers-3d`, `cameras`) are not guarded: those devices are what reservations are for, and a reservation must sit in the pool or a `kea_reservations` subnet;
+- whole infrastructure subnets from sites.yaml, every site (`kea_guard_subnets`): `network-services` (DNS, DHCP and the VIPs), `servers` (NAS, Proxmox, VMs), `mini-nodes`, `network-gear`, `mini-kvms`, `nas-kvms`, `nas-bmc`. The IoT client ranges (`home-automation`, `printers-scanners`, `streaming`, `printers-3d`, `cameras`) are not guarded: those devices are what reservations are for, and a reservation must sit in the pool or a `kea_reservations` subnet;
 - every LoadBalancer pool (live and `moves_to`);
 - every VLAN's `router`, and each served VLAN's `dns_servers`.
 
