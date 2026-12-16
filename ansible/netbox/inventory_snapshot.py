@@ -45,6 +45,7 @@ ALLOW = frozenset(
         "keepalived_state",
         "proxmox_ssh_github_username",
         "ansible_user",
+        "oob_address",
         "netbox_ansible_managed",
         "netbox_active",
         "netbox_discovered",

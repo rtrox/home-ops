@@ -23,6 +23,13 @@
   ansible.builtin.import_tasks: root.yaml
   tags: [always]
 
+- name: BMC LAN settings from NetBox
+  ansible.builtin.import_tasks: bmc.yaml
+  when:
+    - truenas_bmc_manage | bool
+    - oob_address is defined
+  tags: [bmc]
+
 - name: SSH service settings
   ansible.builtin.import_tasks: ssh.yaml
   when: truenas_ssh_manage_settings | bool

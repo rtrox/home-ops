@@ -28,6 +28,21 @@ only on a difference (check mode reads, then reports "would change" lines and ca
   `ansible_ssh_pass` undefined). **`passwordauth: false` is global: it covers every TrueNAS user,
   including the built-in `truenas_admin`**, which then can't SSH by password (it stays the
   UI/break-glass account, as TrueNAS ships it).
+- **BMC** (`tasks/bmc.yaml`, tag `bmc`): the Supermicro BMC's LAN settings through `ipmi.lan.query`
+  and `ipmi.lan.update` (the middleware drives `ipmitool lan` in-band, so no BMC password). It pins
+  the BMC static at the NAS device's **OOB IP in NetBox** (host var `oob_address`), with the netmask
+  from its prefix and the gateway from the **management VLAN's router** in `inventory/sites.yaml`
+  (the host's `site`; `truenas_bmc_gateway` can override it). The play fails unless the OOB IP is in
+  that VLAN's network with the same prefix length and is not the router, the network or broadcast
+  address or inside the VLAN's DHCP range. It updates only on a difference (check mode prints
+  "would change BMC channel ..."), keeps the current VLAN tag and leaves the password untouched,
+  and reads the channel back afterwards, failing if it isn't the wanted static. The update always
+  also sets `lan set access on`, MD2/MD5 authentication for the user, operator, admin and callback
+  levels, ARP respond and generate, and re-enables user 2 (Supermicro ADMIN). The raw
+  `ipmi.lan.query` holds MAC addresses, so those tasks are `no_log` and only the address fields are
+  kept. Skipped when the device has no OOB IP. Why:
+  core infra never depends on DHCP, and the BMC, left on DHCP, lost its router lease at the Kea
+  cutover (2026-12-15) and came up on a pool address.
 - **Root login** is checked on the root user itself, which works on every release: `user.query` for
   `root` (`ssh_password_enabled`, `password_disabled`, `sshpubkey`). The play fails if root has
   password SSH enabled, and reports (never prints a key) whether root has keys. It doesn't change

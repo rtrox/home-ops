@@ -56,7 +56,7 @@ MANAGED = [{"id": 1, "name": "ansible-managed", "slug": "ansible-managed"}]
 OTHER_TAG = [{"id": 2, "name": "inventory-sync", "slug": "inventory-sync"}]
 
 
-def device(i, name, role, site, ip, status="active", tags=MANAGED, ctx=None, virtual=False, cluster=None):
+def device(i, name, role, site, ip, status="active", tags=MANAGED, ctx=None, virtual=False, cluster=None, oob=None):
     d = {
         "id": i,
         "name": name,
@@ -67,7 +67,7 @@ def device(i, name, role, site, ip, status="active", tags=MANAGED, ctx=None, vir
         "primary_ip": {"id": i, "address": f"{ip}/16", "family": {"value": 4}},
         "primary_ip4": {"id": i, "address": f"{ip}/16", "family": {"value": 4}},
         "primary_ip6": None,
-        "oob_ip": None,
+        "oob_ip": {"id": i + 500, "address": oob} if oob else None,
         "platform": None,
         "tenant": None,
         "config_context": ctx or {},
@@ -105,7 +105,7 @@ DEVICES = [
     device(3, "ns3.rtrox.io", "dns_apartment_pis", 1, "172.21.99.3", ctx={"keepalived_state": "MASTER", "vlan": "trusted"}),
     device(4, "pve.rtrox.io", "proxmox", 1, "172.21.1.21", ctx={"proxmox_ssh_github_username": "rtrox"}),
     device(5, "node01.mini.rtrox.io", "unmanaged", 1, "172.21.31.1", tags=[], ctx={"subnet": "mini-nodes"}),
-    device(6, "nas.rtrox.io", "unmanaged", 1, "172.21.1.12", tags=[], ctx={"app_address": "172.21.1.13", "ssh_user": "nasadmin"}),
+    device(6, "nas.rtrox.io", "unmanaged", 1, "172.21.1.12", tags=[], ctx={"app_address": "172.21.1.13", "ssh_user": "nasadmin"}, oob="172.20.1.12/16"),  # BMC -> oob_address
     # An empty or null ssh_user must set nothing (group_vars' user applies).
     device(11, "emptyuser.rtrox.io", "unmanaged", 1, "172.21.1.40", tags=[], ctx={"ssh_user": ""}),
     device(12, "nulluser.rtrox.io", "unmanaged", 1, "172.21.1.41", tags=[], ctx={"ssh_user": None}),
@@ -300,6 +300,11 @@ class NetboxInventoryConfigTest(unittest.TestCase):
         self.assertEqual(self.members("pis"), ["ns1.rtrox.io", "ns3.rtrox.io"])
         self.assertEqual(self.members("offline"), ["avahi.rtrox.io", "norole.rtrox.io", "planned-pi.rtrox.io"])
         self.assertEqual(self.members("vms"), ["dns-a1.rtrox.io", "knot-primary.rtrox.io", "runner.rtrox.io"])
+
+    def test_oob_address(self):
+        self.assertEqual(self.hv("nas.rtrox.io")["oob_address"], "172.20.1.12/16")
+        self.assertNotIn("oob_address", self.hv("ns3.rtrox.io"))
+        self.assertNotIn("oob_address", self.hv("runner.rtrox.io"))
 
     def test_composed_vars(self):
         v = self.hv("ns3.rtrox.io")

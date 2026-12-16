@@ -22,6 +22,7 @@
 #     role (the same three groups that are `pis` children in hosts.yaml);
 #   - `ansible_host` and `address` from the primary IPv4 (no prefix length),
 #     `site` from the site slug, `dns_name` from the primary IP's DNS name;
+#   - `oob_address` from the device's OOB IP (address/prefix), when it has one;
 #   - an allowlist of host vars from the rendered config context (local
 #     context data included), under compose below. Any other context key
 #     stays inside `netbox_config_context` and never becomes a host var, so a
@@ -93,6 +94,10 @@ compose:
   app_address: config_context.app_address
   vlan_interfaces: config_context.vlan_interfaces
   proxmox_ssh_github_username: config_context.proxmox_ssh_github_username
+  # The device's out-of-band (BMC/IPMI) address, address/prefix (the NAS's
+  # BMC: the truenas role pins it static). Unset when the device has none.
+  # Also in the offline snapshot's allowlist (ansible/netbox/inventory_snapshot.py).
+  oob_address: oob_ip.address
   # The SSH user for a host whose admin account isn't group_vars' ansible_user
   # (the NAS). Set `ssh_user` only in a device's own local context data: a
   # site- or role-wide context with `ssh_user` would change the user of every
