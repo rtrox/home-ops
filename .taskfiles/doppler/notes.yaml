@@ -517,6 +517,10 @@ hosts-at-home:
     what: "The backup TrueNAS's ACME Cloudflare token"
     written_by: "foundation"
     read_by: "pasted into the backup TrueNAS"
+  TRUENAS_BMC_PASSWORD:
+    what: "Password of the NAS BMC's ADMIN user (IPMI user 2), 16 characters; the owner keeps a Bitwarden copy for the BMC web UI"
+    written_by: "truenas"
+    read_by: "the truenas Ansible role (bmc tasks)"
   TRUENAS_CLOUDFLARE_TOKEN:
     what: "The main TrueNAS's ACME Cloudflare token"
     written_by: "foundation"
