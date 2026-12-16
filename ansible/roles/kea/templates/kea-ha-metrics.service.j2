@@ -1,0 +1,22 @@
+# Managed by Ansible (roles/kea).
+[Unit]
+Description=Write Kea's HA state as a node-exporter textfile metric
+After={{ kea_dhcp4_service }}.service
+
+[Service]
+Type=oneshot
+# Root: the control socket is 0770 _kea:_kea in a 0750 directory, and the
+# textfile directory (tmpfs) is root's. The script reads only the config's
+# control-sockets and writes an allowlist of HA fields.
+ExecStart=/usr/local/bin/kea-ha-metrics {{ kea_ha_metrics_textfile_dir }}
+TimeoutStartSec=20
+LogLevelMax=warning
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+# Root keeps only what reads the _kea 0640 config and connects to the 0770 socket.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths={{ kea_ha_metrics_textfile_dir }}

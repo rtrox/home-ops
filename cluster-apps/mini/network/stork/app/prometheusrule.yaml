@@ -40,9 +40,11 @@ spec:
           labels:
             severity: warning
     # Kea itself, from the Stork agents on ns3/ns4 (ScrapeConfig stork-agent,
-    # port 9547). All warning: Discord only, never the phone. There is no HA
-    # state metric (neither the agent nor the Stork server exports one), so
-    # there is no KeaHAUnhealthy alert yet.
+    # port 9547). All warning: Discord only, never the phone. The HA state
+    # (neither the agent nor the Stork server exports one) comes from the
+    # kea-ha-metrics timer (ansible roles/kea) through node-exporter's
+    # textfile collector: job scrapeConfig/observability/node-exporter,
+    # instance ns3.rtrox.io:9100 / ns4.rtrox.io:9100.
     - name: kea.rules
       rules:
         - alert: KeaPoolNearlyFull
@@ -88,5 +90,42 @@ spec:
               or storkagent_promkeaexporter_monitored_dhcp4_daemons_total{job="scrapeConfig/observability/stork-agent"} < 1
               or absent(up{job="scrapeConfig/observability/stork-agent"})
           for: 10m
+          labels:
+            severity: warning
+        - alert: KeaHAUnhealthy
+          annotations:
+            summary: Kea HA on {{ $labels.instance }} is not in a normal state.
+            description: >-
+              Kea on {{ $labels.instance }} has not been in the hot-standby
+              state for 10 minutes (or its status-get fails). Check `sudo
+              journalctl -u isc-kea-dhcp4-server` on the host, the partner's
+              state (kea_ha_partner_state; `partner-down` on one host means
+              the other stopped answering), the firewall table `inet kea` and
+              that both peers use the same KEA_HA_PASSWORD. With the peers out
+              of touch both may serve the same pool.
+          expr: |-
+            kea_ha_state{job="scrapeConfig/observability/node-exporter", state!="hot-standby"}
+              or (kea_ha_status_ok{job="scrapeConfig/observability/node-exporter"} == 0)
+          for: 10m
+          labels:
+            severity: warning
+        # A host whose node-exporter is up but writes no HA metric, or whose
+        # file is stale (node-exporter keeps serving the last one): the
+        # kea-ha-metrics timer is stopped, failing, or the textfile is missing.
+        - alert: KeaHAMetricMissing
+          annotations:
+            summary: The Kea HA metric from {{ $labels.instance }} is missing.
+            description: >-
+              node-exporter on {{ $labels.instance }} is up but exports no
+              kea_ha_status_ok for 15 minutes, or its kea_ha.prom has not been
+              rewritten for over 5 minutes. Check `systemctl status
+              kea-ha-metrics.timer kea-ha-metrics.service` and
+              `ls /run/node-exporter-textfile` on the host (the directory is
+              tmpfs; the timer rewrites it 1 minute after boot).
+          expr: |-
+            up{job="scrapeConfig/observability/node-exporter", instance=~"ns[34]\\.rtrox\\.io:9100"} == 1
+              unless on(instance) kea_ha_status_ok{job="scrapeConfig/observability/node-exporter"}
+              or (time() - kea_ha_last_run_timestamp_seconds{job="scrapeConfig/observability/node-exporter"} > 300)
+          for: 15m
           labels:
             severity: warning

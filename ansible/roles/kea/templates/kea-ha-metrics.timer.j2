@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/kea).
+[Unit]
+Description=Kea HA state metric
+
+[Timer]
+# The textfile directory is on tmpfs, so write it soon after boot too.
+OnBootSec=1min
+OnUnitActiveSec={{ kea_ha_metrics_interval }}
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

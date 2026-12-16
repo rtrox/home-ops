@@ -1,0 +1,188 @@
+#!/usr/bin/python3
+# Managed by Ansible (roles/kea).
+#
+# Writes Kea's HA state as a node-exporter textfile metric. It sends
+# `status-get` to kea-dhcp4's local unix control socket (the one in the live
+# config's control-sockets) and writes only an allowlist of HA fields: the
+# local and partner role and state, and the number of local scopes. Nothing
+# else from the config or the reply (the HA password, the HTTP socket, leases)
+# is read into a metric.
+#
+# Usage: kea-ha-metrics <textfile directory> [--conf FILE]
+#        kea-ha-metrics --stdout [--conf FILE]   (prints, writes nothing)
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import time
+
+DEFAULT_SOCKET = "/var/run/kea/kea4-ctrl-socket"
+SOCKET_DIR = "/var/run/kea"
+SAFE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def strip_comments(text):
+    """Kea's config allows //, # and /* */ comments; drop them outside strings."""
+    out = []
+    i, n = 0, len(text)
+    in_str = False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+            out.append(c)
+        elif text.startswith("//", i) or c == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 1
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def socket_path(conf_file):
+    """The unix control socket of the live config, else the package default."""
+    try:
+        with open(conf_file, encoding="utf-8") as f:
+            dhcp4 = json.loads(strip_comments(f.read()))["Dhcp4"]
+        socks = dhcp4.get("control-sockets") or [dhcp4.get("control-socket") or {}]
+        for s in socks:
+            if s.get("socket-type") == "unix" and s.get("socket-name"):
+                name = s["socket-name"]
+                return name if name.startswith("/") else os.path.join(SOCKET_DIR, name)
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    return DEFAULT_SOCKET
+
+
+def status_get(path):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(5)
+    try:
+        s.connect(path)
+        s.sendall(b'{"command":"status-get"}')
+        data = b""
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+            try:
+                return json.loads(data)
+            except ValueError:
+                continue
+        return json.loads(data)
+    finally:
+        s.close()
+
+
+def label(value):
+    """Allowlisted label value: letters, digits, - and _ only."""
+    value = str(value or "")
+    return value if SAFE.match(value) else "unknown"
+
+
+def render_ha(reply):
+    ok = 0
+    ha = None
+    if isinstance(reply, list) and reply:
+        reply = reply[0]
+    if isinstance(reply, dict) and reply.get("result") == 0:
+        ok = 1
+        servers = (reply.get("arguments") or {}).get("high-availability") or []
+        if servers:
+            ha = servers[0].get("ha-servers") or {}
+    lines = [
+        "# HELP kea_ha_status_ok 1 if kea-dhcp4's status-get answered with result 0.",
+        "# TYPE kea_ha_status_ok gauge",
+        "kea_ha_status_ok %d" % ok,
+    ]
+    if ha is not None:
+        local = ha.get("local") or {}
+        remote = ha.get("remote") or {}
+        lines += [
+            "# HELP kea_ha_state This server's HA state (value 1 on the current state).",
+            "# TYPE kea_ha_state gauge",
+            'kea_ha_state{local_role="%s",state="%s"} 1'
+            % (label(local.get("role")), label(local.get("state"))),
+            "# HELP kea_ha_partner_state The partner's last known HA state (value 1 on the current state).",
+            "# TYPE kea_ha_partner_state gauge",
+            'kea_ha_partner_state{partner_role="%s",state="%s"} 1'
+            % (label(remote.get("role")), label(remote.get("last-state"))),
+            "# HELP kea_ha_scopes_served Number of HA scopes this server serves now.",
+            "# TYPE kea_ha_scopes_served gauge",
+            "kea_ha_scopes_served %d" % len(local.get("scopes") or []),
+        ]
+    return lines
+
+
+def render(reply):
+    """The metric text. A reply of any shape gives status_ok 0, never an exception."""
+    try:
+        lines = render_ha(reply)
+    except Exception:
+        lines = [
+            "# HELP kea_ha_status_ok 1 if kea-dhcp4's status-get answered with result 0.",
+            "# TYPE kea_ha_status_ok gauge",
+            "kea_ha_status_ok 0",
+        ]
+    # node-exporter keeps serving the last file if the timer stops, so the
+    # file says when it was written.
+    lines += [
+        "# HELP kea_ha_last_run_timestamp_seconds Unix time this file was written.",
+        "# TYPE kea_ha_last_run_timestamp_seconds gauge",
+        "kea_ha_last_run_timestamp_seconds %d" % int(time.time()),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv):
+    args = argv[1:]
+    to_stdout = "--stdout" in args
+    conf = "/etc/kea/kea-dhcp4.conf"
+    if "--conf" in args:
+        conf = args[args.index("--conf") + 1]
+    positional = [
+        a for i, a in enumerate(args)
+        if not a.startswith("--") and (i == 0 or args[i - 1] != "--conf")
+    ]
+    if not to_stdout and not positional:
+        sys.exit("usage: kea-ha-metrics <textfile directory> [--conf FILE] | --stdout")
+    try:
+        reply = status_get(socket_path(conf))
+    except (OSError, ValueError):
+        reply = None
+    text = render(reply)
+    if to_stdout:
+        sys.stdout.write(text)
+        return
+    directory = positional[0]
+    os.makedirs(directory, exist_ok=True)
+    # Same directory and a name the collector ignores (it reads *.prom), then
+    # an atomic rename: node-exporter never sees a half-written file.
+    fd, tmp = tempfile.mkstemp(prefix=".kea_ha.", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(directory, "kea_ha.prom"))
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+main(sys.argv)

@@ -209,3 +209,14 @@ kea_log_client_fingerprint_request_format: >-
   '')
 kea_log_client_fingerprint_response_format: >-
   ifelse(pkt4.msgtype == 5, ' ip=' + addrtotext(pkt4.yiaddr), '')
+
+# --- HA state metric (node-exporter textfile collector) ---
+# A systemd timer queries kea-dhcp4's local unix control socket (status-get)
+# and writes kea_ha_state, kea_ha_partner_state, kea_ha_scopes_served and
+# kea_ha_status_ok to kea_ha.prom (tasks/metrics.yaml). The directory is
+# node-exporter's textfile directory, on tmpfs (no SD card writes). Runs as
+# root: the socket is 0770 _kea:_kea in a 0750 directory and the textfile
+# directory is root's.
+kea_ha_metrics: true
+kea_ha_metrics_interval: 30s
+kea_ha_metrics_textfile_dir: "{{ node_exporter_textfile_dir | default('/run/node-exporter-textfile') }}"

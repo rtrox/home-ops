@@ -53,3 +53,8 @@
 - name: Check that Kea is running and answering
   ansible.builtin.import_tasks: verify.yaml
   when: not kea_unchecked and not ansible_check_mode
+
+# After Kea's restart and check, so a metrics failure can never come before them.
+- name: Export Kea's HA state for node-exporter
+  ansible.builtin.import_tasks: metrics.yaml
+  when: kea_ha_metrics | bool and not kea_unchecked
