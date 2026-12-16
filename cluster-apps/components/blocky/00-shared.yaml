@@ -85,7 +85,11 @@ blocking:
   clientGroupsBlock:
     default:
       - ads
-  blockType: zeroIp
+  # NXDOMAIN, not zeroIp: with 0.0.0.0/:: a client connects to nowhere and can
+  # hang until its own timeout; YouTube's player waits on its blocked ad calls
+  # (googleads.g.doubleclick.net, pagead2.googlesyndication.com) and stutters.
+  # NXDOMAIN makes the request fail at once (owner, 2026-12-15).
+  blockType: nxDomain
 
 caching:
   minTime: 5m
