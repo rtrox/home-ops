@@ -449,12 +449,20 @@ tf-at-home:
     written_by: "foundation"
     read_by: "task tf:*, CI applies"
   TOFU_STATE_PASSPHRASE:
-    what: "Encrypts every stack's state except laptop-only ones; changing it makes them unreadable"
+    what: "Encrypts every stack's state except laptop-only ones; rotate only with docs/STATE_PASSPHRASE.md, or the state becomes unreadable"
     written_by: "by hand"
+    read_by: "task tf:*, CI"
+  TOFU_STATE_PASSPHRASE_PREVIOUS:
+    what: "During a passphrase rotation only: the old passphrase, a read-only fallback (docs/STATE_PASSPHRASE.md); delete it afterwards"
+    written_by: "by hand (piped)"
     read_by: "task tf:*, CI"
   TOFU_STATE_PASSPHRASE_LAPTOP:
     what: "Encrypts laptop-only stacks' state (copy in Bitwarden); never put it in a CI config"
     written_by: "by hand"
+    read_by: "task tf:*"
+  TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS:
+    what: "During a passphrase rotation only: the old laptop-only passphrase, a read-only fallback (docs/STATE_PASSPHRASE.md); delete it afterwards"
+    written_by: "by hand (piped)"
     read_by: "task tf:*"
   TRUENAS_API_KEY:
     what: "TrueNAS API key for the truenas stack: user terraform (Local Administrator) in prd; terraform-ro (Read-Only Administrator) in ci, for CI plans; ci-apply references prd"

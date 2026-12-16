@@ -41,20 +41,39 @@ generate_hcl "_backend.tf" {
 
       # Every stack's state and plans are encrypted. The passphrase comes from
       # Doppler (TOFU_STATE_PASSPHRASE) as TF_VAR_state_passphrase.
+      #
+      # Rotation: TF_VAR_state_passphrase_previous (Doppler
+      # TOFU_STATE_PASSPHRASE_PREVIOUS, or _LAPTOP_PREVIOUS for laptop-only
+      # stacks) is a read-only fallback, so state written with the old
+      # passphrase still decrypts; every write uses the new one. Unset (the
+      # default ""), the fallback is the current passphrase and changes nothing.
+      # Runbook: docs/STATE_PASSPHRASE.md.
       encryption {
         key_provider "pbkdf2" "main" {
           passphrase = var.state_passphrase
         }
+        key_provider "pbkdf2" "previous" {
+          passphrase = var.state_passphrase_previous != "" ? var.state_passphrase_previous : var.state_passphrase
+        }
         method "aes_gcm" "main" {
           keys = key_provider.pbkdf2.main
+        }
+        method "aes_gcm" "previous" {
+          keys = key_provider.pbkdf2.previous
         }
         state {
           method   = method.aes_gcm.main
           enforced = true
+          fallback {
+            method = method.aes_gcm.previous
+          }
         }
         plan {
           method   = method.aes_gcm.main
           enforced = true
+          fallback {
+            method = method.aes_gcm.previous
+          }
         }
       }
     }
@@ -62,6 +81,12 @@ generate_hcl "_backend.tf" {
     variable "state_passphrase" {
       type      = string
       sensitive = true
+    }
+
+    variable "state_passphrase_previous" {
+      type      = string
+      sensitive = true
+      default   = ""
     }
   }
 }
