@@ -311,6 +311,9 @@ def expected_names():
         n = h.get("dns_name")
         if n and n.endswith("." + ZONE) and h.get("address"):
             want.setdefault(n, set()).add(h["address"])
+        # A host's BMC: <first label of dns_name>-bmc, at its bmc_address.
+        if n and n.endswith("." + ZONE) and n != ZONE and h.get("bmc_address"):
+            want.setdefault(f"{n.split('.')[0]}-bmc.{ZONE}", set()).add(h["bmc_address"])
     want.setdefault(f"knot-primary.{ZONE}", set()).add(hosts[f"knot-primary.{ZONE}"]["address"])
     # dns stack: the apex A record at envoy-external.
     pools = sites_doc["sites"]["apartment"]["loadbalancer_pools"]

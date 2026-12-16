@@ -174,7 +174,15 @@ kea_guard_vm_cluster: pve
 # printers-scanners, streaming, printers-3d, cameras) are left out: those are
 # exactly what reservations are for. Each name must exist in some site.
 kea_guard_subnets:
-  [network-services, servers, mini-nodes, network-gear, mini-kvms, nas-kvms]
+  [
+    network-services,
+    servers,
+    mini-nodes,
+    network-gear,
+    mini-kvms,
+    nas-kvms,
+    nas-bmc,
+  ]
 
 # --- Logging ---
 # stdout, which systemd hands to journald (in RAM on the Pis); no log files.
