@@ -23,12 +23,17 @@ locals {
   # Key: the app. name: pocket-id's display name. groups: the groups allowed
   # to use the client.
   clients = {
-    # A public client: PKCE, no secret.
+    # A public client: PKCE, no secret. Grimmory (formerly Booklore) answers
+    # on both hostnames (its HTTPRoute), and the redirect follows the one in
+    # the browser, so both callbacks are allowed.
     booklore = {
-      name          = "Booklore"
-      callback_urls = ["https://booklore.rtrox.io/oauth2-callback"]
-      is_public     = true
-      groups        = ["family"]
+      name = "Booklore"
+      callback_urls = [
+        "https://books.rtrox.io/oauth2-callback",
+        "https://booklore.rtrox.io/oauth2-callback",
+      ]
+      is_public = true
+      groups    = ["family"]
     }
     # A public client: the browser does the code exchange (PKCE, no secret).
     # curt runs on Cloudflare Workers, not in mini, and gives admins its admin
