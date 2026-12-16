@@ -1,5 +1,6 @@
 ---
-# The family page's background photo (config/family/custom.css), as binaryData:
+# The family page's background photo (config/family/custom.css): "Photo by
+# Dejan Zakic on Unsplash" (Unsplash License). It's binaryData here because
 # flate does not read binary files, so a configMapGenerator would fail CI.
 # Regenerate after changing the image with:
 #   kubectl create configmap homepage-images --from-file=forest.jpg=<image> \
