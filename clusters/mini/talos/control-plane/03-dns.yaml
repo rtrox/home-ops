@@ -7,8 +7,8 @@ kind: ResolverConfig
 # wait out two timeouts instead of one (owner, 2026-12-16, #2848). Keep this
 # list at three entries or fewer: Talos writes only the first three into the
 # resolv.conf pods with dnsPolicy Default (CoreDNS) inherit. The Pis are
-# standalone hardware, so there's no circularity; never dns-a2, which runs on
-# these nodes. dns-a1 is being retired (#2847). Addresses from
+# standalone hardware, so there's no circularity; never an in-cluster resolver
+# (dns-a2, retired 2026-12-16, #2847, ran on these nodes). dns-a1 is being retired (#2847). Addresses from
 # inventory/hosts.yaml -- on the phase 8 move checklist.
 nameservers:
   - address: 172.21.99.10

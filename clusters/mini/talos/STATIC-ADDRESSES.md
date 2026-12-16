@@ -33,8 +33,7 @@ what DHCP gave them: the same address, prefix, gateway and metric. Steps 1 to 2
     `externalTrafficPolicy: Cluster`.
   - So while this node's pod routes are missing, LB flows the router sends to
     this node are dropped unless the backend runs on this node.
-  - Affected: envoy-internal (172.19.32.1), envoy-external (.2), dns-a2's
-    Blocky (172.19.32.53, apartment DNS; clients fall back to dns-a1) and
+  - Affected: envoy-internal (172.19.32.1), envoy-external (.2) and
     knot-secondary (.203).
   - Cordoning doesn't help. It doesn't steer LB flows, and it doesn't evict
     running pods such as cloudflared.

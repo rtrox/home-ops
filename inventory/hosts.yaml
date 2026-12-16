@@ -105,7 +105,7 @@ all:
           purpose: CI runner (Proxmox VM, never manages its own VM)
 
     # The apartment's resolvers (the `dns_apartment` play in site.yaml): Blocky
-    # and Valkey, no keepalived. dns-a2 is Blocky in mini, not a host here.
+    # and Valkey, no keepalived. dns-a2 (Blocky in mini) was never a host here; retired 2026-12-16, #2847.
     # Kept apart from `dns` (the house Pis), whose plays never touch these.
     dns_apartment:
       hosts:

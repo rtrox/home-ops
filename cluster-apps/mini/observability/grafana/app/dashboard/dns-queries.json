@@ -1,7 +1,7 @@
 {
   "title": "DNS Queries (Blocky)",
   "uid": "dns-queries-blocky",
-  "description": "Per-query Blocky logs from the Ansible DNS hosts and dns-a2 (the in-cluster Blocky), shipped by Alloy to Loki (stream=\"dns-query\"). Metrics-based view: the Blocky dashboard.",
+  "description": "Per-query Blocky logs from the Ansible DNS hosts (dns-a2, the in-cluster Blocky, was retired 2026-12-16, #2847), shipped by Alloy to Loki (stream=\"dns-query\"). Metrics-based view: the Blocky dashboard.",
   "tags": [
     "dns",
     "blocky",
