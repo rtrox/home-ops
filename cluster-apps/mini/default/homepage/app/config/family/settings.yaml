@@ -3,7 +3,7 @@
 # credentials (the guest VLAN can reach this on purpose; its one Secret holds
 # only the rounded weather coordinates). The only fetches are the
 # header's weather (public Open-Meteo data) and search suggestions. Look and
-# feel is in custom.css (gradient, glass cards).
+# feel is in custom.css (forest photo, glass cards).
 title: Home
 description: Our home services
 theme: dark

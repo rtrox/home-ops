@@ -13,16 +13,18 @@
   order in services.yaml (Watch, Books, Household): keep the two in step.
 */
 
-/* Soft dusk gradient behind everything, no image to fetch. */
+/* Misty conifer forest (2000x1333), served from the pod: ConfigMap
+   homepage-images in ../../configmap-images.yaml, mounted at
+   /app/public/images/forest.jpg. A dark overlay keeps the text readable. */
 html.dark,
 html.dark body,
 html.dark #__next {
-  background-color: #2b2140;
+  background-color: #1f2427;
   background-image:
-    radial-gradient(circle at 15% 10%, rgba(255, 170, 120, 0.28), transparent 45%),
-    radial-gradient(circle at 85% 85%, rgba(120, 140, 255, 0.25), transparent 50%),
-    linear-gradient(145deg, #2b2140 0%, #4a2c4f 45%, #7a3e4d 80%, #a65d4a 100%);
+    linear-gradient(180deg, rgba(18, 22, 26, 0.55) 0%, rgba(18, 22, 26, 0.72) 100%),
+    url("/images/forest.jpg");
   background-attachment: fixed;
+  background-position: center;
   background-repeat: no-repeat;
   background-size: cover;
 }
