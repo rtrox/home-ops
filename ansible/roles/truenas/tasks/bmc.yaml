@@ -128,6 +128,9 @@
     argv: [midclt, call, ipmi.lan.query]
   register: truenas_bmc_after_raw
   changed_when: false
+  retries: 3
+  delay: 3
+  until: truenas_bmc_after_raw is succeeded
   when: truenas_bmc_differs | bool and not ansible_check_mode
   no_log: true # MAC addresses
 
@@ -149,3 +152,93 @@
       via {{ truenas_bmc_want.default_gateway_ip_address }}; look at the BMC.
     quiet: true
   when: truenas_bmc_differs | bool and not ansible_check_mode
+
+# The password. `ipmitool user test` is read-only and exits 0 only when the BMC
+# accepts the password, so its rc is the idempotence check. ipmitool can't take
+# the password on stdin, so it sits in argv briefly on the NAS; it is not
+# logged (under become, the sudo log shows only Ansible's python wrapper).
+- name: Fail if the BMC password is missing or unusable
+  ansible.builtin.assert:
+    that:
+      - truenas_bmc_password | length >= 8
+      - truenas_bmc_password | length <= 16
+    fail_msg: >-
+      TRUENAS_BMC_PASSWORD is empty or not 8 to 16 characters: apply the
+      truenas stack and check Doppler hosts-at-home/prd.
+    quiet: true
+  when: truenas_bmc_manage_password | bool
+  no_log: true
+
+- name: Test the BMC password
+  ansible.builtin.command:
+    argv:
+      [
+        ipmitool,
+        user,
+        test,
+        "{{ truenas_bmc_user_id | string }}",
+        "16",
+        "{{ truenas_bmc_password }}",
+      ]
+  register: truenas_bmc_pw_test
+  changed_when: false
+  failed_when: false
+  check_mode: false # read-only
+  no_log: true
+  when: truenas_bmc_manage_password | bool
+
+- name: Report the BMC password state
+  ansible.builtin.debug:
+    msg: "BMC password {{ 'matches' if truenas_bmc_pw_test.rc == 0 else 'would be set' }}"
+  when: truenas_bmc_manage_password | bool
+
+# The same payload as the network update (the VLAN passthrough keeps tagging
+# on) plus the password. The middleware returns ipmitool's return codes and
+# midclt exits 0 either way, so the result is checked by testing the password.
+- name: Set the BMC password
+  ansible.builtin.command:
+    argv:
+      - midclt
+      - call
+      - ipmi.lan.update
+      - "{{ truenas_bmc_channel | string }}"
+      - >-
+        {{ {'dhcp': false,
+            'ipaddress': truenas_bmc_want.ip_address,
+            'netmask': truenas_bmc_want.subnet_mask,
+            'gateway': truenas_bmc_want.default_gateway_ip_address,
+            'vlan': truenas_bmc_cur.vlan_id if truenas_bmc_cur.vlan_id_enable else None,
+            'password': truenas_bmc_password} | to_json }}
+  when: truenas_bmc_manage_password | bool and truenas_bmc_pw_test.rc != 0 and not ansible_check_mode
+  changed_when: true
+  no_log: true
+
+- name: Test the BMC password again
+  ansible.builtin.command:
+    argv:
+      [
+        ipmitool,
+        user,
+        test,
+        "{{ truenas_bmc_user_id | string }}",
+        "16",
+        "{{ truenas_bmc_password }}",
+      ]
+  register: truenas_bmc_pw_after
+  changed_when: false
+  failed_when: false
+  no_log: true
+  retries: 3
+  delay: 3
+  until: truenas_bmc_pw_after.rc == 0
+  when: truenas_bmc_manage_password | bool and truenas_bmc_pw_test.rc != 0 and not ansible_check_mode
+
+- name: Fail if the BMC did not take the password
+  ansible.builtin.assert:
+    that: truenas_bmc_pw_after.rc == 0
+    fail_msg: >-
+      ipmi.lan.update ran but the BMC does not accept the generated password
+      for user {{ truenas_bmc_user_id }}; look at the BMC.
+    quiet: true
+  when: truenas_bmc_manage_password | bool and truenas_bmc_pw_test.rc != 0 and not ansible_check_mode
+  no_log: true

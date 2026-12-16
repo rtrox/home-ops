@@ -464,6 +464,10 @@ tf-at-home:
     what: "B2 key (application_key_id, application_key) for TrueNAS Cloud Sync: list, read, write, no delete; ci has the real key ID and a placeholder key"
     written_by: "foundation"
     read_by: "truenas, as TF_VAR_truenas_backup_b2_key, written to TrueNAS"
+  TRUENAS_BMC_PASSWORD:
+    what: "Password of the NAS BMC's ADMIN user (IPMI user 2), 16 characters; the owner keeps a Bitwarden copy for the BMC web UI"
+    written_by: "truenas"
+    read_by: "the truenas Ansible role (bmc tasks)"
   TRUENAS_USERNAME:
     what: "Owner of TRUENAS_API_KEY in the same config (terraform in prd, terraform-ro in ci; ci-apply references prd); provider 3.x logs in with both"
     written_by: "by hand"

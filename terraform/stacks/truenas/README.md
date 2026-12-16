@@ -529,6 +529,21 @@ labelled by ID (`--smartctl.scan-device-type=by-id`), so a reboot that swaps
 `curl -s http://metrics.nas.rtrox.io:9100/metrics | grep node_zfs_zpool_state`
 (three pools, one series per state, 1 on the current one).
 
+## BMC password
+
+`bmc_password.tf` generates the NAS's Supermicro BMC `ADMIN` password (IPMI
+user 2): `random_password.bmc_admin` (16 characters, at least two of each class,
+specials limited to `!#%+-=_` for TrueNAS's 8 to 16 limit and the BMC's
+charset) and `doppler_secret.truenas_bmc_password`
+(`TRUENAS_BMC_PASSWORD` in `hosts-at-home/prd`). The Ansible `truenas` role
+sets it on the BMC (tag `bmc`; see the role's README). The owner keeps a
+Bitwarden copy for the BMC's web UI.
+
+Rotate: plan with `-replace=random_password.bmc_admin` and `-out=<absolute
+scratchpad path>` (a replace, so CI gates it on the owner's approval), apply
+that plan, delete the file, then re-run the role so the BMC takes the new
+value, and update the Bitwarden copy.
+
 ## Rotating a credential
 
 The Cloud Sync B2 key is written to TrueNAS by this stack (`cloud_sync.tf`),
