@@ -16,6 +16,7 @@ import re
 import socket
 import sys
 import tempfile
+import time
 
 DEFAULT_SOCKET = "/var/run/kea/kea4-ctrl-socket"
 SOCKET_DIR = "/var/run/kea"
@@ -94,7 +95,7 @@ def label(value):
     return value if SAFE.match(value) else "unknown"
 
 
-def render(reply):
+def render_ha(reply):
     ok = 0
     ha = None
     if isinstance(reply, list) and reply:
@@ -125,6 +126,26 @@ def render(reply):
             "# TYPE kea_ha_scopes_served gauge",
             "kea_ha_scopes_served %d" % len(local.get("scopes") or []),
         ]
+    return lines
+
+
+def render(reply):
+    """The metric text. A reply of any shape gives status_ok 0, never an exception."""
+    try:
+        lines = render_ha(reply)
+    except Exception:
+        lines = [
+            "# HELP kea_ha_status_ok 1 if kea-dhcp4's status-get answered with result 0.",
+            "# TYPE kea_ha_status_ok gauge",
+            "kea_ha_status_ok 0",
+        ]
+    # node-exporter keeps serving the last file if the timer stops, so the
+    # file says when it was written.
+    lines += [
+        "# HELP kea_ha_last_run_timestamp_seconds Unix time this file was written.",
+        "# TYPE kea_ha_last_run_timestamp_seconds gauge",
+        "kea_ha_last_run_timestamp_seconds %d" % int(time.time()),
+    ]
     return "\n".join(lines) + "\n"
 
 
