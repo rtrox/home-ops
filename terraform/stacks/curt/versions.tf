@@ -9,7 +9,7 @@ terraform {
     # Unused, but the generated _providers.tf configures it in every stack.
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.24.0"
+      version = "1.25.0"
     }
   }
 }
