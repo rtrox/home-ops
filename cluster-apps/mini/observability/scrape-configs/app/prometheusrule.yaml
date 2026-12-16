@@ -256,3 +256,39 @@ spec:
           annotations:
             summary: |-
               The eMMC wear metric on {{ $labels.instance }} hasn't been refreshed for over 2 days; check emmc-wear-metrics.service (journalctl -u emmc-wear-metrics)
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ztnet
+spec:
+  groups:
+    - name: ztnet
+      rules:
+        # Warning, not critical: the controller being unreachable doesn't stop
+        # existing ZeroTier traffic, and healthchecks.io covers the backup.
+        - alert: ZTNetDropletUnreachable
+          expr: |-
+            up{job="scrapeConfig/observability/ztnet-node"} == 0
+            or absent(up{job="scrapeConfig/observability/ztnet-node"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The ZTNet droplet's node-exporter isn't answering over ZeroTier (ztnet.zt.rtrox.io:9100)
+        # The droplet's disk is 10 GB; it reached 86% before the role pruned
+        # images and capped the journal.
+        - alert: ZTNetDropletDiskFilling
+          expr: |-
+            1 - (
+              node_filesystem_avail_bytes{job="scrapeConfig/observability/ztnet-node", mountpoint="/"}
+              / node_filesystem_size_bytes{job="scrapeConfig/observability/ztnet-node", mountpoint="/"}
+            ) > 0.80
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The ZTNet droplet's root disk is {{ $value | humanizePercentage }} full

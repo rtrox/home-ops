@@ -13,6 +13,20 @@ spec:
         - ns3.rtrox.io:9100
         - ns4.rtrox.io:9100
 ---
+# The ZTNet droplet (DigitalOcean) over ZeroTier: the controller is a member of
+# its own network at 10.121.15.2 (ansible/roles/ztnet, "Metrics"), where a
+# forwarder passes 9100 to the host's node-exporter. Port 9100 is closed
+# publicly. Mini reaches the ZeroTier subnet through the apartment router.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: ztnet-node
+spec:
+  scheme: HTTP
+  staticConfigs:
+    - targets:
+        - ztnet.zt.rtrox.io:9100
+---
 # Blocky's own metrics (queries, blocks, cache, per-client counts) on the
 # Ansible-managed DNS hosts. Served on Blocky's HTTP port.
 apiVersion: monitoring.coreos.com/v1alpha1
