@@ -37,7 +37,9 @@ github_runner_subnet: 10.254.254.0/24
 # udp and tcp): the dns stack writes the internal zone over RFC 2136 and its
 # plans read it, both TSIG-signed. The hashicorp/dns provider queries over udp
 # and retries over tcp on a truncated answer, so both are open. An entry's
-# `protocol` is tcp unless set. Knot sees the runner's own address: the job
+# `protocol` is tcp unless set. The apartment router (management address:443):
+# the network stack's REST API reads, as the read-only `tf-plan` user (its
+# group has no `web` policy, so WebFig on the same port refuses it). Knot sees the runner's own address: the job
 # network masquerades to the host.
 github_runner_allowed_lan:
   - name: pve.rtrox.io API
@@ -63,7 +65,8 @@ github_runner_allowed_lan:
   - name: Apartment router REST API (network stack, read-only tf-plan user, #2555)
     # The management router address, the one the network stack's provider uses
     # (routeros_apartment_host in terraform/terramate.tm.hcl). The house
-    # router comes with its own import (#2555 step 5).
+    # router comes with its own import (#2555 step 5); at the move, this entry
+    # goes with the apartment.
     address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.vlans.management.router }}"
     port: 443
 
