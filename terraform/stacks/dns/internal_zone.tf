@@ -61,7 +61,19 @@ locals {
   # Keep in step with ztnet_self_zt_address in ansible/roles/ztnet/defaults.
   ztnet_zerotier_address = "10.121.15.2"
 
-  internal_hosts = merge(local.internal_inventory_hosts, local.internal_extra_hosts)
+  # A host's BMC (IPMI): `bmc_address` in hosts.yaml, named `<first label of
+  # dns_name>-bmc.rtrox.io` (nas -> nas-bmc.rtrox.io). Forward record only: it
+  # is deliberately not in internal_inventory_hosts, so it gets no PTR (that
+  # needs the Knot role's tf-apply-reverse ACL to list it first, see
+  # ansible/roles/knot/filter_plugins/knot.py). inventory/check.py refuses a
+  # clash with another dns_name.
+  internal_bmc_hosts = {
+    for _, h in local.inventory_all_hosts :
+    "${split(".", h.dns_name)[0]}-bmc.rtrox.io" => h.bmc_address
+    if try(endswith(h.dns_name, ".rtrox.io") && h.dns_name != "rtrox.io", false) && try(h.bmc_address != null, false)
+  }
+
+  internal_hosts = merge(local.internal_inventory_hosts, local.internal_extra_hosts, local.internal_bmc_hosts)
 
   # The apex can't be a CNAME in Knot, and Bluesky's PDS answers at rtrox.io
   # (cluster-apps/mini/default/bluesky-pds), so the apex is an A record at

@@ -125,6 +125,7 @@ sites:
           mini-kvms:
             { cidr: 172.20.31.0/24, purpose: Management IPs for JetKVMs }
           nas-kvms: { cidr: 172.20.11.0/24, purpose: NAS KVMs }
+          nas-bmc: { cidr: 172.20.1.0/24, purpose: NAS BMC (IPMI) }
       trusted:
         id: 100
         purpose: Trusted network, only controlled devices

@@ -86,6 +86,9 @@
         "app_address": {
           "$ref": "#/$defs/ipv4"
         },
+        "bmc_address": {
+          "$ref": "#/$defs/ipv4"
+        },
         "dns_name": {
           "type": "string",
           "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"

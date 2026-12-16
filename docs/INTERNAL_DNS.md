@@ -60,7 +60,7 @@ ACLs are in `ansible/roles/knot`):
   their names are disjoint by convention (README of the `dns` stack).
 
 - **Forward names in `rtrox.io`:**
-  - static names (inventory hosts, the apex, mail and verification records;
+  - static names (inventory hosts and their BMCs, `<host>-bmc` from `bmc_address`, the apex, mail and verification records;
     later NetBox): the `dns` Terraform stack (key `tf-apply`), plus `truenas`
     (`*.nas`) and `clusters/mini` (`mini.rtrox.io`);
   - route hostnames, `min-int`/`min-ext` and the `k8s.*` registry TXTs:

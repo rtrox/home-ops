@@ -284,6 +284,19 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
                     err(f"{al}: {a} is outside subnet {h['subnet']} ({subnets[h['subnet']]})")
             if a:
                 claim(a, f"{hname} (app_address)")
+        # The BMC's address (the dns stack writes <label>-bmc.rtrox.io from it):
+        # on the host's own site, inside a declared subnet of some VLAN there.
+        if "bmc_address" in h:
+            bl = f"{label}.bmc_address"
+            a = addr(h["bmc_address"], bl)
+            if not dns or not dns.endswith(".rtrox.io"):
+                err(f"{bl}: needs an rtrox.io dns_name to name the BMC after")
+            elif f"{dns.split('.')[0]}-bmc.rtrox.io" in seen_dns:
+                err(f"{bl}: {dns.split('.')[0]}-bmc.rtrox.io is already a dns_name")
+            if a and h.get("site") in parsed:
+                if not any(a in sn for _, subs in parsed[h["site"]].values() for sn in subs.values()):
+                    err(f"{bl}: {a} is in no declared subnet of site {h['site']}")
+                claim(a, f"{hname} (bmc_address)")
         for i, extra in enumerate(h.get("extra_addresses", [])):
             xl = f"{label}.extra_addresses[{i}]"
             x = where_is(h["site"], extra["vlan"], xl)

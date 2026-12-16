@@ -177,6 +177,11 @@ all:
           # Traefik, terraform/stacks/truenas/nas_ingress.tf).
           app_address: 172.21.1.13
           dns_name: nas.rtrox.io
+          # The BMC (IPMI), on the management VLAN's nas-bmc subnet. The dns
+          # stack writes `nas-bmc.rtrox.io` from it (`<dns_name label>-bmc`).
+          # NetBox's OOB IP is the Ansible truenas role's source; keep the two
+          # in step.
+          bmc_address: 172.20.1.12
           purpose: Primary NAS (HL15)
           # At the move the NAS goes back to the house: 172.30.1.12 (Trusted,
           # servers). The sheet's TrueNAS 1 row has that address.
