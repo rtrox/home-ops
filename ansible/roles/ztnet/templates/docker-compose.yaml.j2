@@ -49,10 +49,15 @@ services:
     networks:
       - app-network
 
-  # Scrape path for the cluster's Prometheus: listens on the controller's own
-  # ZeroTier address (in the zerotier container's network namespace) and passes
-  # to node-exporter on the host. Until the controller has joined its network
-  # that address does not exist, socat exits and `restart` retries.
+  # Scrape path for the cluster's Prometheus: listens in the zerotier
+  # container's network namespace and passes to node-exporter on the host. It
+  # binds every address, not the ZeroTier one: the compose apply (--wait) runs
+  # before the controller joins its network, and a bind to an address that does
+  # not exist yet would exit and keep the apply waiting. `range=` is what limits
+  # the peers (TCP4 so it matches IPv4 sources); the namespace publishes only
+  # 9993/udp, so bridge peers other than the host fail the range too.
+  # It keeps the namespace it started in: after a zerotier restart outside
+  # compose, restart it too.
   metrics-forward:
     image: {{ ztnet_metrics_forward_image }}
     restart: unless-stopped
@@ -65,7 +70,7 @@ services:
     cap_drop:
       - ALL
     command:
-      - "TCP-LISTEN:9100,fork,reuseaddr,bind={{ ztnet_self_zt_address }},range={{ ztnet_metrics_allowed_sources | first }}"
+      - "TCP4-LISTEN:9100,fork,reuseaddr,bind=0.0.0.0,range={{ ztnet_metrics_allowed_sources | first }}"
       - "TCP:{{ ztnet_network_gateway }}:9100"
 
   ztnet:

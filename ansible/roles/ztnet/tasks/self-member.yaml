@@ -2,7 +2,8 @@
 # The controller joins its own network at a pinned address, so Prometheus can
 # scrape node-exporter over ZeroTier (README.md, "Metrics"). Needs the stack up
 # (compose.yaml flushed its handlers). Everything that reads is check_mode:
-# false, so --check shows what would change; every write is skipped in --check.
+# false, so --check reads the live state; every write is skipped in --check, and
+# a debug says which ones would run.
 #
 # The controller API token never reaches Ansible: it is read inside the shell
 # that calls curl and handed to curl on stdin (-K -), so it is in no argument
@@ -40,6 +41,7 @@
     rule: allow
     proto: tcp
     from_ip: "{{ ztnet_network_subnet }}"
+    to_ip: "{{ ztnet_network_gateway }}"
     to_port: "9100"
     comment: ztnet metrics forwarder to node-exporter
   when: not (docker_unchecked | default(false))
@@ -80,9 +82,24 @@
   check_mode: false # read-only
   when: ztnet_self_up
 
+# A rebuilt controller hosts no network until the restore (README.md): that is
+# not an error, the next run joins.
+- name: Is there a network to join?
+  ansible.builtin.set_fact:
+    ztnet_self_up: "{{ ztnet_self_up and (ztnet_self_network_id | length > 0 or (ztnet_self_networks.stdout | from_json | length) > 0) }}"
+  when: ztnet_self_up
+
+- name: Say that the metrics join is skipped
+  ansible.builtin.debug:
+    msg: >-
+      Skipping the metrics join: the zerotier container is not up (--check on a rebuilt
+      host) or the controller hosts no network yet (a rebuilt host before the restore).
+      Run the role again once the restore is done.
+  when: not ztnet_self_up
+
 - name: Pick the network to join
   ansible.builtin.set_fact:
-    ztnet_self_nwid: "{{ ztnet_self_network_id if ztnet_self_network_id | length > 0 else (ztnet_self_networks.stdout | from_json | first | default('')) }}"
+    ztnet_self_nwid: "{{ ztnet_self_network_id if ztnet_self_network_id | length > 0 else (ztnet_self_networks.stdout | from_json | first) }}"
     ztnet_self_node: "{{ ztnet_self_info.stdout.split()[2] }}"
   when: ztnet_self_up
 
@@ -90,6 +107,7 @@
   ansible.builtin.assert:
     that:
       - ztnet_self_nwid is match('^[0-9a-f]{16}$')
+      - ztnet_self_node is match('^[0-9a-f]{10}$')
       - ztnet_self_network_id | length > 0 or (ztnet_self_networks.stdout | from_json | length) == 1
       - ztnet_self_nwid in (ztnet_self_networks.stdout | from_json)
     fail_msg: >-
@@ -140,6 +158,14 @@
          and (ztnet_self_member.stdout_lines[:-1] | join('\n') | from_json).ipAssignments | default([]) == [ztnet_self_zt_address] }}
   when: ztnet_self_up
 
+- name: Say what --check would join
+  ansible.builtin.debug:
+    msg: would join {{ ztnet_self_nwid }}
+  when:
+    - ztnet_self_up
+    - ansible_check_mode
+    - ztnet_self_nwid not in ztnet_self_joined.stdout
+
 # Authorise and pin the address; only when it differs, so a second run changes
 # nothing. Skipped in --check by the module's own rule (shell is not run).
 - name: Authorise the controller's own member and pin its address
@@ -161,6 +187,14 @@
   changed_when: true
   when:
     - ztnet_self_up
+    - not ztnet_self_member_ok | bool
+
+- name: Say what --check would authorise
+  ansible.builtin.debug:
+    msg: would authorise and pin {{ ztnet_self_zt_address }}
+  when:
+    - ztnet_self_up
+    - ansible_check_mode
     - not ztnet_self_member_ok | bool
 
 # Skipped in --check: nothing was joined or authorised there.
