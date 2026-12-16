@@ -54,8 +54,8 @@ locals {
     "ztnet.rtrox.io" = cloudflare_dns_record.ztnet.content
     # The droplet's address on its own ZeroTier network, pinned by the
     # Ansible ztnet role (ztnet_self_zt_address): Prometheus scrapes its
-    # node-exporter there. Internal only, `do` for the DigitalOcean side.
-    "ztnet.do.rtrox.io" = local.ztnet_zerotier_address
+    # node-exporter there. Internal only, under `zt` for ZeroTier addresses.
+    "ztnet.zt.rtrox.io" = local.ztnet_zerotier_address
   })
 
   # Keep in step with ztnet_self_zt_address in ansible/roles/ztnet/defaults.
