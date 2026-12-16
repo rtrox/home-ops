@@ -86,6 +86,7 @@ spec:
           expr: |-
             up{job="scrapeConfig/observability/stork-agent"} == 0
               or storkagent_promkeaexporter_monitored_dhcp4_daemons_total{job="scrapeConfig/observability/stork-agent"} < 1
+              or absent(up{job="scrapeConfig/observability/stork-agent"})
           for: 10m
           labels:
             severity: warning
