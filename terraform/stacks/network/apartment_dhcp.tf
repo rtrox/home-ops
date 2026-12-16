@@ -76,6 +76,8 @@ locals {
       pool       = "pool-root"
       disabled   = false
       lease_time = "30m"
+      # RouterOS `server-address` (the provider's src_address).
+      src_address = "192.168.88.1"
     }
   }
 
@@ -167,6 +169,7 @@ resource "routeros_ip_dhcp_server" "apartment" {
   disabled                  = each.value.disabled
   lease_time                = each.value.lease_time
   dynamic_lease_identifiers = "client-mac,client-id"
+  src_address               = try(each.value.src_address, null)
 
   lifecycle {
     prevent_destroy = true
