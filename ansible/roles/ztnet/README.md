@@ -22,7 +22,7 @@ Playbook: `ansible/ztnet.yaml` (not in `site.yaml`; `task ansible:ztnet-check`, 
 Before it writes anything into `/opt/ztnet`, the role looks at the host's containers (read-only, also in `--check`):
 
 - If a stack container (`postgres`, `zerotier`, `ztnet`, `ztnet-caddy`, or one labelled with the compose project `ztnet`) exists, all three named volumes must exist and each container must mount the one this role expects; otherwise the run fails. Volumes are created only on a host with no stack container at all (a rebuild).
-- If the `ztnet` or `postgres` container runs, the role compares sha256 of its `POSTGRES_PASSWORD` and `NEXTAUTH_SECRET` with Doppler `ZTNET` (inside the command; nothing but `same`/`differ` comes back) and fails naming only the field that differs. Skipped when no container exists.
+- If the `ztnet` or `postgres` container exists (running or stopped), the role compares sha256 of its `POSTGRES_PASSWORD` and `NEXTAUTH_SECRET` with Doppler `ZTNET` (inside the command; nothing but `same`/`differ` comes back) and fails naming only the field that differs. Skipped when no container exists.
 - **No task that writes into `/opt/ztnet` shows a diff.** The live compose file holds the secrets as literals and `--diff` would print them. `--check` instead prints whether `docker-compose.yml` would change and the rendered file's sha256; read the template in the repo for what it contains.
 
 ## First run (bootstrap) and normal runs
@@ -93,17 +93,17 @@ To rehearse the restore without touching the droplet, load the dump into a throw
 
 ## Postgres major upgrade
 
-Done once, 15 to 17, on 2026-12-15. A new major can't read the old data directory, so it's a dump and restore into a new volume, and the old volume stays as the rollback. Only the ZTNet UI is down (the ZeroTier controller doesn't use Postgres, so networks keep working). On the droplet, as root, in `/opt/ztnet`:
+Done once, 15 to 17, on 2026-12-15. A new major can't read the old data directory, so it's a dump and restore into a new volume, and the old volume stays as the rollback. Only the ZTNet UI is down (the ZeroTier controller doesn't use Postgres, so networks keep working). Do the hand steps only once the role change is reviewed, and go straight on to merge and apply: an apply of the old role in between would bring the old container back, and the 10:00 UTC backup fails while `postgres` is absent. On the droplet, as root, in `/opt/ztnet`, after `umask 077` (no command prints a secret):
 
 1. Run the backup (`systemctl start ztnet-backup.service`) for an off-site copy from minutes before.
-2. Stop the UI: `docker compose stop ztnet`.
-3. Dump: `docker exec postgres pg_dump -U postgres -Fc ztnet > /root/ztnet-pgNN.dump` (mode 0600), and note each table's row count.
+2. Stop the UI: `docker compose stop ztnet`. Leave the container (don't `rm` it): the role checks Doppler's password against its environment.
+3. Dump and count: `docker exec postgres pg_dump -U postgres -Fc ztnet > /root/ztnet-pgOLD.dump`, check it with `pg_restore --list`, and save an exact `count(*)` per table (not `pg_stat` estimates) to a file.
 4. Remove the old container (`docker compose stop postgres && docker compose rm -f postgres`); its volume stays. The role refuses to run while `postgres` mounts a volume other than `ztnet_volume_postgres`, which is why the container goes first.
-5. `docker volume create ztnet_postgresNN-data`, start a throwaway container of the new image on it with `POSTGRES_PASSWORD` from `.env` and `POSTGRES_DB=ztnet`, `pg_restore -U postgres -d ztnet` the dump into it, compare the row counts, and remove the throwaway container.
+5. `docker volume create ztnet_postgresNEW-data`. Start a throwaway container of the new image on it with plain `docker run --name pgNEW-restore` (never `docker compose run`: its labels would make the role take it for `postgres`), `-e POSTGRES_DB=ztnet` and `-e POSTGRES_PASSWORD` with no value, from a subshell that sources `.env` and exports `POSTGRES_PASSWORD="$ZTNET_POSTGRES_PASSWORD"` (`--env-file .env` would keep the quotes, and a typed value lands in argv). pg_dump carries no role passwords, so this is the password the new cluster gets. Wait for `pg_isready -h 127.0.0.1` (the image's init server listens on the socket only), then `pg_restore -U postgres -d ztnet --exit-on-error --single-transaction`, compare the counts with step 3, run `ANALYZE`, `docker stop -t 60` and `docker rm` it, and check `docker ps -a --filter volume=ztnet_postgresNEW-data` lists nothing: two servers on one data directory corrupt it.
 6. Change `ztnet_postgres_image` and `ztnet_volume_postgres` here and the Renovate major in `.github/renovate/allowedVersions.json5`, merge, and `task ansible:ztnet-apply`: it starts Postgres on the restored volume and the UI (ZTNet's migrations find nothing to do).
-7. Check the row counts and the UI; after a quiet week, `docker volume rm` the old volume and delete the dump.
+7. Check `docker logs ztnet` (no pending migrations, no auth errors), the UI login and the counts. If ZTNet can't log in to the database, set the password interactively: `docker exec -it postgres psql -U postgres -c '\password postgres'`. After a quiet week, `docker volume rm` the old volume and delete the dump and count files.
 
-Rollback before step 7: revert the change, `docker compose rm -sf postgres`, and apply: the old container comes back on the untouched old volume.
+Rollback before step 7's cleanup: revert the change, `docker compose rm -sf postgres`, and apply: the old container comes back on the untouched old volume. It loses every ZTNet change made since the dump (a newer major's dump doesn't restore into an older one), and it pulls the old image again (the prune handler removed it).
 
 ## Metrics
 
