@@ -13,9 +13,10 @@
   order in services.yaml (Watch, Books, Household): keep the two in step.
 */
 
-/* Misty conifer forest (2000x1333), served from the pod: ConfigMap
-   homepage-images in ../../configmap-images.yaml, mounted at
-   /app/public/images/forest.jpg. A dark overlay keeps the text readable. */
+/* Misty conifer forest (2000x1333): "Photo by Dejan Zakic on Unsplash"
+   (Unsplash License), https://unsplash.com/photos/rr2EF3J5F2Y. Served from the
+   pod: ConfigMap homepage-images in ../../configmap-images.yaml, mounted
+   at /app/public/images/forest.jpg. A dark overlay keeps the text readable. */
 html.dark,
 html.dark body,
 html.dark #__next {
