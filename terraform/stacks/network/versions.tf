@@ -5,7 +5,7 @@ terraform {
     # The generated _providers.tf always declares it (no writes here).
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.24.0"
+      version = "1.25.0"
     }
     # The ZTNet droplet and its firewall (token scopes: stack README).
     digitalocean = {

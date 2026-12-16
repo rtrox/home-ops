@@ -4,7 +4,7 @@ terraform {
   required_providers {
     doppler = {
       source  = "DopplerHQ/doppler"
-      version = "1.24.0"
+      version = "1.25.0"
     }
     healthchecksio = {
       source  = "kristofferahl/healthchecksio"
