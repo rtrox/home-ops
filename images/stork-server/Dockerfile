@@ -23,7 +23,7 @@ FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91
 # The full Debian version: upstream version plus ISC's build stamp. The image
 # tag is its first three fields (the workflow derives it).
 # renovate: datasource=deb depName=isc-stork-server registryUrl=https://dl.cloudsmith.io/public/isc/stork/deb/debian?suite=trixie&components=main&binaryArch=amd64
-ARG STORK_VERSION=2.6.1.261127154300
+ARG STORK_VERSION=2.6.2.261214153647
 # A fixed UID/GID, so the pod's securityContext can name them. Created before
 # the install, so the package's preinst keeps this user instead of adding one.
 ARG STORK_UID=1000
