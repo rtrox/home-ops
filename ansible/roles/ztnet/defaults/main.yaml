@@ -29,6 +29,8 @@ ztnet_zerotier_image: "zyclonite/zerotier:1.16.2@sha256:aefe695d48e7819ed61eb383
 ztnet_app_image: "sinamics/ztnet:0.8.8@sha256:72bb13b6b57b0c8c6211e9658bd4a9aea3c43b6917e53d8f99a052605024d8c0"
 # renovate: datasource=docker
 ztnet_caddy_image: "caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7"
+# renovate: datasource=docker
+ztnet_metrics_forward_image: "alpine/socat:1.8.1.1@sha256:7f9a06753033f2b7de18edc2353f2c15153413d95a039163c6db270fc7a6c3b0"
 
 # The Postgres container's name and database (the backup docker-execs into it).
 ztnet_postgres_container: postgres
@@ -37,6 +39,25 @@ ztnet_app_container: ztnet
 ztnet_caddy_container: ztnet-caddy
 ztnet_postgres_user: postgres
 ztnet_postgres_db: ztnet
+
+# --- Metrics over ZeroTier (tasks/self-member.yaml, README.md "Metrics") ---
+# The controller joins its own network, pinned to this address, so the cluster's
+# Prometheus can scrape node-exporter (9100, host network) through it.
+# Keep in step with `ztnet_zerotier_address` in the dns stack (terraform/stacks/dns),
+# which publishes it as ztnet.zt.rtrox.io.
+ztnet_self_zt_address: 10.121.15.2
+# Empty: the controller must host exactly one network, and that one is joined
+# (the id is never kept in git). Set it to pick one if it ever hosts several.
+ztnet_self_network_id: ""
+# Who may scrape: the forwarder's socat `range=` takes ONE network (mini's nodes;
+# Prometheus traffic is SNATed to their addresses).
+ztnet_metrics_allowed_sources:
+  - 172.21.31.0/24
+# The docker host on the app-network bridge: its first address (the subnet is a
+# /29, so the base address plus one). The forwarder reaches node-exporter there.
+ztnet_network_gateway: >-
+  {{ (ztnet_network_subnet | split('/') | first | split('.'))[:3] | join('.') }}.{{
+  (ztnet_network_subnet | split('/') | first | split('.'))[3] | int + 1 }}
 
 # --- The nightly backup ---
 ztnet_backup_dir: /etc/ztnet-backup

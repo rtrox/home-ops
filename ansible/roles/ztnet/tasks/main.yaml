@@ -1,6 +1,7 @@
 ---
 # See README.md. Order matters: the secrets are checked before anything is
-# written, the stack is up before the backup is installed, and root login is
+# written, the stack is up before the controller joins its own network and before the
+# backup is installed, and root login is
 # turned off last, only on a connection that already proved the admin user's
 # key and sudo (see ssh.yaml and ztnet.yaml).
 - name: Check the secrets and the host
@@ -8,6 +9,9 @@
 
 - name: The compose stack
   ansible.builtin.import_tasks: compose.yaml
+
+- name: The droplet joins its own network (metrics)
+  ansible.builtin.import_tasks: self-member.yaml
 
 - name: The nightly backup
   ansible.builtin.import_tasks: backup.yaml

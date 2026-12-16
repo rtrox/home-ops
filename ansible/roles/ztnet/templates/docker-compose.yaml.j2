@@ -49,6 +49,25 @@ services:
     networks:
       - app-network
 
+  # Scrape path for the cluster's Prometheus: listens on the controller's own
+  # ZeroTier address (in the zerotier container's network namespace) and passes
+  # to node-exporter on the host. Until the controller has joined its network
+  # that address does not exist, socat exits and `restart` retries.
+  metrics-forward:
+    image: {{ ztnet_metrics_forward_image }}
+    restart: unless-stopped
+    logging: *logging
+    network_mode: "service:zerotier"
+    depends_on:
+      - zerotier
+    mem_limit: 32m
+    read_only: true
+    cap_drop:
+      - ALL
+    command:
+      - "TCP-LISTEN:9100,fork,reuseaddr,bind={{ ztnet_self_zt_address }},range={{ ztnet_metrics_allowed_sources | first }}"
+      - "TCP:{{ ztnet_network_gateway }}:9100"
+
   ztnet:
     image: {{ ztnet_app_image }}
     container_name: {{ ztnet_app_container }}

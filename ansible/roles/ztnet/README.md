@@ -90,6 +90,17 @@ To rehearse the restore without touching the droplet, load the dump into a throw
 - No resource limits are set in the compose file (the droplet's size isn't in the inventory).
 - The droplet isn't in `inventory/hosts.yaml`: it has no private address, site or VLAN, which `task inventory:check` requires. It is a NetBox VM written by the `network` Terraform stack (cluster `digitalocean-sfo3`). See [docs/NETBOX.md](../../../docs/NETBOX.md#cloud-hosts-the-ztnet-droplet).
 
+## Metrics
+
+`tasks/self-member.yaml` makes the controller join its own network so the
+cluster's Prometheus can scrape the droplet's node-exporter (9100, host network).
+
+- **What joins:** the `zerotier` container's node. The network is discovered from the controller API (it must host exactly one; `ztnet_self_network_id` overrides), joined with `zerotier-cli join` if not listed, then authorised and pinned to `ztnet_self_zt_address` (10.121.15.2) through the API from the host. A second run changes nothing; `--check` only reads.
+- **Name:** `ztnet.zt.rtrox.io`, written by the `dns` stack (its `ztnet_zerotier_address` must match `ztnet_self_zt_address`).
+- **Forwarder:** the compose service `metrics-forward` (socat, in the zerotier container's network namespace) listens on the ZeroTier address, 9100, only for `ztnet_metrics_allowed_sources` (one network: socat's `range=`; mini's nodes, since Prometheus traffic is SNATed to them), and passes to node-exporter on the bridge gateway. Before the join the address doesn't exist, socat exits and `restart: unless-stopped` retries.
+- **UFW:** tcp 9100 from the bridge subnet only. The DigitalOcean cloud firewall never sees ZeroTier traffic (it is encapsulated in 9993/udp).
+- **Restore:** the backup's `controller.d` carries the member record, so a restored controller keeps the address.
+
 ## Swap
 
 The droplet has 512 MB and no swap of its own. Steady state fits, but apt and
