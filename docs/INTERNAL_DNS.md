@@ -115,9 +115,8 @@ git grep -nE '172\.(21\.99\.(1|3|4|5|10)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -
 
 The runner's resolvers are derived, not literal: `vm_dns_internal` in
 `terraform/stacks/proxmox/vms.tf` and `github_runner_dns_servers` in
-`ansible/roles/github-runner/defaults/main.yaml` name dns-a1 and look dns-a2
-up in the runner's own site's `loadbalancer_pools`. At the move, rename or
-re-point dns-a1 in both files.
+`ansible/roles/github-runner/defaults/main.yaml` name dns-vip-apartment, ns3
+and ns4 from the inventory. At the move, re-point them in both files.
 
 The Talos static host entries
 (`clusters/mini/talos/control-plane/16-static-hosts.yaml`) hard-code the NAS's
@@ -145,12 +144,12 @@ discovery.talos.dev, has members; nothing on the nodes needs them by name). The 
 also uses `mini.rtrox.io`: with mini and the Proxmox host both down, use a
 node address (talosctl already does).
 
-The CI runner VM uses dns-a1 and dns-a2 only (`vm_dns_internal` in the proxmox
-stack, `github_runner_dns_servers` in the `github-runner` role), with no public
-fallback, since a public answer for an internal name is NXDOMAIN. CI plans of
-`clusters/mini-services`, `truenas`, `clusters/mini` and `proxmox` need one of
-them (and dns-a2 needs mini) to resolve `auth`, `nas`, `pve` and
-`garage-admin.nas`.
+The CI runner VM uses the apartment DNS VIP, ns3 and ns4 only
+(`vm_dns_internal` in the proxmox stack, `github_runner_dns_servers` in the
+`github-runner` role), with no public fallback, since a public answer for an
+internal name is NXDOMAIN. CI plans of `clusters/mini-services`, `truenas`,
+`clusters/mini` and `proxmox` need one of them to resolve `auth`, `nas`, `pve`
+and `garage-admin.nas`; the Pis don't depend on mini or pve.
 
 ### What depends on what
 

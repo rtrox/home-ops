@@ -26,18 +26,19 @@ locals {
   pve_node  = "pve"
   vm_bridge = "vmbr0"
   # Public resolver for the VMs that resolve nothing internal (dns-a1 is itself
-  # a resolver; the Knot primary only serves the zone).
+  # a resolver, going away in #2847; the Knot primary only serves the zone).
   vm_dns_public = ["1.1.1.1"]
-  # The runner resolves through the apartment's internal resolvers: dns-a1
-  # (a VM in this stack, from the inventory) and dns-a2 (Blocky in mini, its
-  # LoadBalancer address in inventory/sites.yaml). No public fallback on
-  # purpose: a public resolver answers NXDOMAIN for internal-only names, and
-  # Blocky's rtrox.io forward has none either. dns-a2's pool is looked up at the
-  # runner's own site; dns-a1 is named (the only one), so a move to the house
-  # needs it renamed or re-pointed here and in the github-runner role's defaults.
+  # The runner resolves through the apartment's resolver Pis: the DNS VIP
+  # (dns-vip-apartment, keepalived on ns3/ns4), then ns3 and ns4 on their own
+  # addresses, all from the inventory. No public fallback on purpose: its jobs
+  # resolve internal-only names (pve, nas, the Knot primary), and a public
+  # resolver answers NXDOMAIN for them (the public zone holds no private names).
+  # The hosts are named, so a move to the house needs them re-pointed here and
+  # in the github-runner role's defaults.
   vm_dns_internal = [
-    local.inventory_vm_hosts["dns-a1.rtrox.io"].address,
-    local.inventory_sites.sites[local.inventory_vm_hosts["runner.rtrox.io"].site].loadbalancer_pools.mini.reserved["dns-a2"].address,
+    local.inventory_groups.unmanaged.hosts["dns-vip-apartment"].address,
+    local.inventory_groups.dns_apartment_pis.hosts["ns3.rtrox.io"].address,
+    local.inventory_groups.dns_apartment_pis.hosts["ns4.rtrox.io"].address,
   ]
 
   template_vmid = 9000
