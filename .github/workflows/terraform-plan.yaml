@@ -57,7 +57,8 @@ jobs:
       # clients, claim mappings, APIs, configuration and audit log. It can read
       # users' names and emails but can't write or mint keys.) Each
       # is scoped to the `ci` config of one project: CI_DOPPLER_TF_READ ->
-      # tf-at-home/ci (R2_STATE_READONLY, TOFU_STATE_PASSPHRASE, a read-only
+      # tf-at-home/ci (R2_STATE_READONLY, TOFU_STATE_PASSPHRASE and, during a
+      # rotation, TOFU_STATE_PASSPHRASE_PREVIOUS, a read-only
       # Cloudflare token), CI_DOPPLER_HOSTS_READ -> hosts-at-home/ci (a
       # PVEAuditor token). Neither can see `prd`. tf_read_credentials masks
       # every value as soon as it is assigned and passes it to later steps

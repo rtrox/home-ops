@@ -37,6 +37,8 @@ tf_doppler_secrets() {
 #                           endpoint}: R2_STATE_READONLY (ci) or
 #                           R2_STATE_READWRITE (ci-apply)
 #   TOFU_STATE_PASSPHRASE   the state/plan encryption passphrase
+#   TOFU_STATE_PASSPHRASE_PREVIOUS  optional, only during a rotation: the old
+#                           one, a read-only fallback (terramate.tm.hcl)
 # Provider credentials are NOT read here: they differ per stack, so each stack
 # loop calls tf_export_provider_env. For that, DOPPLER_TOKEN (TF_TOKEN) and
 # TF_CI_HOSTS_TOKEN are exported. The third argument is the hosts-at-home
@@ -45,7 +47,7 @@ tf_doppler_secrets() {
 # Environment has only the one secret).
 tf_read_credentials() {
   local tf_token=$1 r2_key=$2 hosts=${3:-}
-  local secrets r2 passphrase access_key secret_key endpoint
+  local secrets r2 passphrase previous access_key secret_key endpoint
   echo "::add-mask::$tf_token"
   if [ -n "$hosts" ] && [ "${hosts#-}" = "$hosts" ]; then
     echo "::add-mask::$hosts"
@@ -55,6 +57,8 @@ tf_read_credentials() {
   r2=$(tf_get ".$r2_key" <<<"$secrets") || tf_fail
   passphrase=$(tf_get '.TOFU_STATE_PASSPHRASE' <<<"$secrets") || tf_fail
   echo "::add-mask::$passphrase"
+  previous=$(tf_get '.TOFU_STATE_PASSPHRASE_PREVIOUS // empty' <<<"$secrets" || true)
+  if [ -n "$previous" ]; then echo "::add-mask::$previous"; fi
   access_key=$(tf_get '.access_key_id' <<<"$r2") || tf_fail
   echo "::add-mask::$access_key"
   secret_key=$(tf_get '.secret_access_key' <<<"$r2") || tf_fail
@@ -70,6 +74,7 @@ tf_read_credentials() {
   tf_set_secret_env AWS_SECRET_ACCESS_KEY "$secret_key"
   tf_set_secret_env AWS_ENDPOINT_URL_S3 "$endpoint"
   tf_set_secret_env TF_VAR_state_passphrase "$passphrase"
+  if [ -n "$previous" ]; then tf_set_secret_env TF_VAR_state_passphrase_previous "$previous"; fi
   tf_set_secret_env DOPPLER_TOKEN "$tf_token"
   if [ -n "$hosts" ]; then tf_set_secret_env TF_CI_HOSTS_TOKEN "$hosts"; fi
   # Terramate's update check phones home; not from this runner.

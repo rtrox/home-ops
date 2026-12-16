@@ -81,6 +81,8 @@ name: terraform-apply
 #   R2_STATE_READWRITE        JSON {access_key_id, secret_access_key, endpoint}
 #                             (ci has R2_STATE_READONLY with the same shape)
 #   TOFU_STATE_PASSPHRASE     same name as in tf-at-home/ci
+#   TOFU_STATE_PASSPHRASE_PREVIOUS  optional, only during a passphrase
+#                             rotation (docs/STATE_PASSPHRASE.md)
 #   DOPPLER_HOSTS_TOKEN       optional: token for hosts-at-home/ci-apply, for
 #                             stacks using the proxmox provider (its API token
 #                             PVE_TERRAFORM_API_TOKEN, role TerraformCIApply,
