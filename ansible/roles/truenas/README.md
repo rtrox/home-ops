@@ -50,7 +50,10 @@ only on a difference (check mode reads, then reports "would change" lines and ca
   idempotence), otherwise it calls `ipmi.lan.update` with the static settings plus `password` and
   tests again, retrying three times. Check mode prints "BMC password matches" or "would be set"
   and changes nothing. ipmitool can't take the password on stdin, so it is briefly in the argv on
-  the NAS; the tasks are `no_log` and the value is never printed.
+  the NAS (ours, `midclt`'s JSON payload and the middleware's own `ipmitool user set password`)
+  and in Ansible's temporary module arguments under become; the tasks are `no_log` and the value
+  is never printed. The BMC tasks run only when the NAS has an OOB IP in NetBox, so without one
+  the password is not managed either.
 - **Root login** is checked on the root user itself, which works on every release: `user.query` for
   `root` (`ssh_password_enabled`, `password_disabled`, `sshpubkey`). The play fails if root has
   password SSH enabled, and reports (never prints a key) whether root has keys. It doesn't change

@@ -5,14 +5,16 @@
 #
 # TrueNAS accepts 8 to 16 characters with three of four classes (upper, lower,
 # digit, special), and Supermicro BMCs are picky about symbols, so the set is
-# small and safe in a JSON string and in a shell argument.
+# small and safe in a JSON string and in a shell argument. No `-`: ipmitool
+# (ours and the middleware's `user set password`) parses with getopt, which
+# would read a password starting with `-` as options.
 resource "random_password" "bmc_admin" {
   length           = 16
   min_upper        = 2
   min_lower        = 2
   min_numeric      = 2
   min_special      = 2
-  override_special = "!#%+-=_"
+  override_special = "!#%+=_"
 }
 
 resource "doppler_secret" "truenas_bmc_password" {

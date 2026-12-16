@@ -533,16 +533,21 @@ labelled by ID (`--smartctl.scan-device-type=by-id`), so a reboot that swaps
 
 `bmc_password.tf` generates the NAS's Supermicro BMC `ADMIN` password (IPMI
 user 2): `random_password.bmc_admin` (16 characters, at least two of each class,
-specials limited to `!#%+-=_` for TrueNAS's 8 to 16 limit and the BMC's
-charset) and `doppler_secret.truenas_bmc_password`
+specials limited to `!#%+=_` for TrueNAS's 8 to 16 limit and the BMC's
+charset; never `-`, which ipmitool's getopt would read as an option at the
+start of the password) and `doppler_secret.truenas_bmc_password`
 (`TRUENAS_BMC_PASSWORD` in `hosts-at-home/prd`). The Ansible `truenas` role
 sets it on the BMC (tag `bmc`; see the role's README). The owner keeps a
 Bitwarden copy for the BMC's web UI.
 
-Rotate: plan with `-replace=random_password.bmc_admin` and `-out=<absolute
-scratchpad path>` (a replace, so CI gates it on the owner's approval), apply
-that plan, delete the file, then re-run the role so the BMC takes the new
-value, and update the Bitwarden copy.
+Rotate from the laptop (a `-replace` never reaches CI; the laptop apply, run
+with the owner's approval, is the gate):
+
+1. `task tf:plan STACK=truenas -- -exclude=dns_a_record_set.internal_nas -replace=random_password.bmc_admin -out=<absolute scratchpad path>`
+   (the `-exclude` is required on every untargeted laptop command, above).
+2. `task tf:apply STACK=truenas -- <that path>`, then delete the file.
+3. `task ansible:truenas-apply -- --tags bmc`, so the BMC takes the new value.
+4. Update the Bitwarden copy.
 
 ## Rotating a credential
 

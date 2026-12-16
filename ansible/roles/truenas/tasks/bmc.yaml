@@ -157,6 +157,8 @@
 # accepts the password, so its rc is the idempotence check. ipmitool can't take
 # the password on stdin, so it sits in argv briefly on the NAS; it is not
 # logged (under become, the sudo log shows only Ansible's python wrapper).
+# The asserts are not no_log: their messages and expressions hold no value, and
+# the first one is what a run before the truenas stack's apply hits.
 - name: Fail if the BMC password is missing or unusable
   ansible.builtin.assert:
     that:
@@ -167,7 +169,6 @@
       truenas stack and check Doppler hosts-at-home/prd.
     quiet: true
   when: truenas_bmc_manage_password | bool
-  no_log: true
 
 - name: Test the BMC password
   ansible.builtin.command:
@@ -189,7 +190,9 @@
 
 - name: Report the BMC password state
   ansible.builtin.debug:
-    msg: "BMC password {{ 'matches' if truenas_bmc_pw_test.rc == 0 else 'would be set' }}"
+    msg: >-
+      BMC password {{ 'matches' if truenas_bmc_pw_test.rc == 0
+      else ('would be set' if ansible_check_mode else 'is being set') }}
   when: truenas_bmc_manage_password | bool
 
 # The same payload as the network update (the VLAN passthrough keeps tagging
@@ -227,6 +230,9 @@
   register: truenas_bmc_pw_after
   changed_when: false
   failed_when: false
+  # Retries that run out mark the task failed despite failed_when; carry on so
+  # the assert below says what happened.
+  ignore_errors: true
   no_log: true
   retries: 3
   delay: 3
@@ -241,4 +247,3 @@
       for user {{ truenas_bmc_user_id }}; look at the BMC.
     quiet: true
   when: truenas_bmc_manage_password | bool and truenas_bmc_pw_test.rc != 0 and not ansible_check_mode
-  no_log: true
