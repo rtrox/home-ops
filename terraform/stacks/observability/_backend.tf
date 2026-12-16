@@ -16,10 +16,12 @@ terraform {
   }
   encryption {
     key_provider "pbkdf2" "main" {
-      passphrase = var.state_passphrase
+      encrypted_metadata_alias = "state-key-2"
+      passphrase               = var.state_passphrase
     }
     key_provider "pbkdf2" "previous" {
-      passphrase = var.state_passphrase_previous != "" ? var.state_passphrase_previous : var.state_passphrase
+      encrypted_metadata_alias = "key_provider.pbkdf2.main"
+      passphrase               = var.state_passphrase_previous != "" ? var.state_passphrase_previous : var.state_passphrase
     }
     method "aes_gcm" "main" {
       keys = key_provider.pbkdf2.main
@@ -44,11 +46,13 @@ terraform {
   }
 }
 variable "state_passphrase" {
+  ephemeral = true
   sensitive = true
   type      = string
 }
 variable "state_passphrase_previous" {
   default   = ""
+  ephemeral = true
   sensitive = true
   type      = string
 }

@@ -69,10 +69,12 @@ tasks:
           fi
           printf '%s' "$p"
       # Rotation only (docs/STATE_PASSPHRASE.md):
-      # the old passphrase, a read-only fallback. Empty when the key is absent.
+      # the old passphrase, a read-only fallback. Empty when the key is absent,
+      # or with NO_PREVIOUS=true (the check that every state is re-encrypted).
       TF_VAR_state_passphrase_previous:
         sh: |
           set -eu
+          if [ "{{.NO_PREVIOUS}}" = true ]; then exit 0; fi
           laptop=$(cd "{{.TERRAFORM_DIR}}" && mise exec -- terramate list --tags laptop-only) || {
             echo "task tf: terramate list --tags laptop-only failed; not choosing a previous state passphrase" >&2; exit 1; }
           if printf '%s\n' "$laptop" | grep -qxF "stacks/{{.STACK}}"; then

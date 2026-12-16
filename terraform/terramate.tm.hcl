@@ -42,18 +42,24 @@ generate_hcl "_backend.tf" {
       # Every stack's state and plans are encrypted. The passphrase comes from
       # Doppler (TOFU_STATE_PASSPHRASE) as TF_VAR_state_passphrase.
       #
-      # Rotation: TF_VAR_state_passphrase_previous (Doppler
-      # TOFU_STATE_PASSPHRASE_PREVIOUS, or _LAPTOP_PREVIOUS for laptop-only
-      # stacks) is a read-only fallback, so state written with the old
-      # passphrase still decrypts; every write uses the new one. Unset (the
-      # default ""), the fallback is the current passphrase and changes nothing.
-      # Runbook: docs/STATE_PASSPHRASE.md.
+      # Rotation (runbook: docs/STATE_PASSPHRASE.md): OpenTofu keeps each key
+      # provider's salt in the state under its alias, and only the primary
+      # writes one. So `main` writes under the current generation's alias, and
+      # `previous`, a read-only fallback with TF_VAR_state_passphrase_previous
+      # (Doppler TOFU_STATE_PASSPHRASE_PREVIOUS, or _LAPTOP_PREVIOUS for
+      # laptop-only stacks), reads the generation before it. Aliases are
+      # literal strings, so each rotation bumps both in a PR merged mid-runbook:
+      #   generation 1: key_provider.pbkdf2.main (OpenTofu's default, no alias)
+      #   generation 2: state-key-2 (current)
+      # Unset, the previous passphrase is the current one.
       encryption {
         key_provider "pbkdf2" "main" {
-          passphrase = var.state_passphrase
+          passphrase               = var.state_passphrase
+          encrypted_metadata_alias = "state-key-2"
         }
         key_provider "pbkdf2" "previous" {
-          passphrase = var.state_passphrase_previous != "" ? var.state_passphrase_previous : var.state_passphrase
+          passphrase               = var.state_passphrase_previous != "" ? var.state_passphrase_previous : var.state_passphrase
+          encrypted_metadata_alias = "key_provider.pbkdf2.main"
         }
         method "aes_gcm" "main" {
           keys = key_provider.pbkdf2.main
@@ -78,14 +84,17 @@ generate_hcl "_backend.tf" {
       }
     }
 
+    # Ephemeral: kept out of saved plans and `tofu show -json` output.
     variable "state_passphrase" {
       type      = string
       sensitive = true
+      ephemeral = true
     }
 
     variable "state_passphrase_previous" {
       type      = string
       sensitive = true
+      ephemeral = true
       default   = ""
     }
   }
