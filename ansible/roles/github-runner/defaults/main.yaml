@@ -60,6 +60,12 @@ github_runner_allowed_lan:
   - name: Knot primary, DNS over tcp (dns stack, RFC 2136 + TSIG)
     address: "{{ hostvars['knot-primary.rtrox.io'].address }}"
     port: 53
+  - name: Apartment router REST API (network stack, read-only tf-plan user, #2555)
+    # The management router address, the one the network stack's provider uses
+    # (routeros_apartment_host in terraform/terramate.tm.hcl). The house
+    # router comes with its own import (#2555 step 5).
+    address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.vlans.management.router }}"
+    port: 443
 
 # The resolvers the VM's cloud-init hands it (vm_dns_internal in
 # terraform/stacks/proxmox/vms.tf): dns-a1 and dns-a2, no public fallback. The
