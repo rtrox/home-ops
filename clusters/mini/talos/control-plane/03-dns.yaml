@@ -1,11 +1,14 @@
 apiVersion: v1alpha1
 kind: ResolverConfig
-# The nodes' own resolvers, pinned rather than taken from DHCP: dns-a1 (the
-# apartment's Proxmox VM resolver), then a public fallback. Never dns-a2: it runs
-# on these nodes, so they can't depend on it (architecture doc, DNS). Addresses
-# from inventory/hosts.yaml (dns-a1) -- on the phase 8 move checklist.
+# The nodes' own resolvers, pinned rather than taken from DHCP: the apartment's
+# ns3/ns4 VIP, then ns3 directly (in case the VIP is down), then a public
+# fallback. Three is the most glibc uses (MAXNS), so ns4 doesn't fit; the VIP
+# fails over to it. dns-a1 is retired. The Pis are standalone hardware, so
+# there's no circularity (never dns-a2: it runs on these nodes). Addresses from
+# inventory/hosts.yaml -- on the phase 8 move checklist.
 nameservers:
-  - address: 172.21.99.1
+  - address: 172.21.99.10
+  - address: 172.21.99.3
   - address: 1.1.1.1
 searchDomains:
   disableDefault: true # was machine.network.disableSearchDomain
