@@ -39,3 +39,53 @@ spec:
           for: 10m
           labels:
             severity: warning
+    # Kea itself, from the Stork agents on ns3/ns4 (ScrapeConfig stork-agent,
+    # port 9547). All warning: Discord only, never the phone. There is no HA
+    # state metric (neither the agent nor the Stork server exports one), so
+    # there is no KeaHAUnhealthy alert yet.
+    - name: kea.rules
+      rules:
+        - alert: KeaPoolNearlyFull
+          annotations:
+            summary: Kea subnet {{ $labels.subnet }} is {{ $value | humanizePercentage }} full on {{ $labels.instance }}.
+            description: >-
+              Subnet {{ $labels.subnet }} (id {{ $labels.subnet_id }}) on
+              {{ $labels.instance }} has had more than 80% of its addresses
+              assigned for 15 minutes ({{ $value | humanizePercentage }}).
+              Check the leases in the Stork UI (Services > Kea) and widen the
+              pool or shorten the lease time before clients are refused.
+          expr: |-
+            kea_dhcp4_addresses_assigned_total
+              / (kea_dhcp4_addresses_total > 0) > 0.8
+          for: 15m
+          labels:
+            severity: warning
+        # The standby never allocates, so both instances can be matched: after
+        # a failover the new primary is covered too.
+        - alert: KeaAllocationFailing
+          annotations:
+            summary: Kea on {{ $labels.instance }} is failing to allocate addresses.
+            description: >-
+              kea-dhcp4 on {{ $labels.instance }} has failed address
+              allocations ({{ $value | humanize }} in the last 15 minutes).
+              Check `journalctl -u isc-kea-dhcp4-server` on the host for the
+              subnet and the reason, and the pools in the Stork UI.
+          expr: |-
+            increase(kea_dhcp4_global4_allocation_fail_total{job="scrapeConfig/observability/stork-agent"}[15m]) > 0
+          labels:
+            severity: warning
+        - alert: KeaExporterDown
+          annotations:
+            summary: Kea metrics from {{ $labels.instance }} are missing.
+            description: >-
+              Prometheus can't scrape the Stork agent on {{ $labels.instance }},
+              or the agent sees no kea-dhcp4 daemon, for 10 minutes. Check
+              `systemctl status isc-kea-dhcp4-server isc-stork-agent` on the
+              host and Services > Machines in the Stork UI. DHCP may be down on
+              that host.
+          expr: |-
+            up{job="scrapeConfig/observability/stork-agent"} == 0
+              or storkagent_promkeaexporter_monitored_dhcp4_daemons_total{job="scrapeConfig/observability/stork-agent"} < 1
+          for: 10m
+          labels:
+            severity: warning
