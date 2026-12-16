@@ -203,10 +203,10 @@ them to resolve `auth`, `nas`, `pve` and
    journal copy, then transfers any newer serial.
 4. The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
    DNS: the nodes find it and the cluster endpoint through static host
-   entries, but pods need internal names from step 5 or dns-a1.
+   entries, but pods need internal names from step 5 or ns3/ns4's Knot.
 5. In mini, knot-secondary starts and transfers the zone from the primary
    (seconds if the primary is up; longer if it isn't yet, see above). Until it
-   does, CoreDNS falls back to dns-a1.
+   does, CoreDNS falls back to ns3/ns4's Knot secondaries (`:8053`).
 6. `external-dns-internal` and the apps that need internal names catch up on
    their own. Restart a pod only if it cached a failed lookup.
 
