@@ -1,11 +1,17 @@
 apiVersion: v1alpha1
 kind: ResolverConfig
-# The nodes' own resolvers, pinned rather than taken from DHCP: dns-a1 (the
-# apartment's Proxmox VM resolver), then a public fallback. Never dns-a2: it runs
-# on these nodes, so they can't depend on it (architecture doc, DNS). Addresses
-# from inventory/hosts.yaml (dns-a1) -- on the phase 8 move checklist.
+# The nodes' own resolvers, pinned rather than taken from DHCP: the apartment's
+# ns3/ns4 DNS VIP (keepalived moves it to ns4 when ns3's DNS stops answering),
+# then a public fallback. Not ns3 directly as well: Talos's host DNS tries
+# upstreams strictly in order, so with both Pis down each uncached lookup would
+# wait out two timeouts instead of one (owner, 2026-12-16, #2848). Keep this
+# list at three entries or fewer: Talos writes only the first three into the
+# resolv.conf pods with dnsPolicy Default (CoreDNS) inherit. The Pis are
+# standalone hardware, so there's no circularity; never dns-a2, which runs on
+# these nodes. dns-a1 is being retired (#2847). Addresses from
+# inventory/hosts.yaml -- on the phase 8 move checklist.
 nameservers:
-  - address: 172.21.99.1
+  - address: 172.21.99.10
   - address: 1.1.1.1
 searchDomains:
   disableDefault: true # was machine.network.disableSearchDomain

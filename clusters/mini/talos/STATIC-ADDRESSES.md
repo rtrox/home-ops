@@ -336,7 +336,7 @@ The order is the owner's choice; this one is a suggestion.
        before. Its prefsrc and protocol change (protocol `boot` becomes
        `static`), which is harmless.
      - `get operatorspecs` has no dhcp4 entries left.
-     - `get resolvers` still shows 172.21.99.1 then 1.1.1.1.
+     - `get resolvers` still shows 172.21.99.10, then 1.1.1.1.
    - **Step 3:**
      - eth2 carries the alias (prints `lan0`, and nothing about the MAC):
        `talosctl -n 172.21.31.3 get linkstatuses -o json | jq -r 'select(.metadata.id == "eth2") | .spec.alias'`.
@@ -348,7 +348,7 @@ The order is the owner's choice; this one is a suggestion.
        1024.
      - `get operatorspecs` is still empty, and `get linkspecs` has no spec for
        eth0, eth1 or eth3.
-     - `get resolvers` still shows 172.21.99.1 then 1.1.1.1.
+     - `get resolvers` still shows 172.21.99.10, then 1.1.1.1.
 
 8. **Wait before the next node** until all of these hold:
    - The node is Ready and uncordoned: `kubectl get nodes`.
