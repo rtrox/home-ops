@@ -35,8 +35,33 @@ current at that point, it would encrypt state under the new alias, which the
 new passphrase can't read later.
 
 Never print a passphrase. Every step pipes values between configs. Run each
-block in a shell with `set -o pipefail`, so a failed read can never set an
-empty value.
+block exactly as written: the blocks run under `bash` with `pipefail`, so a
+failed read can never set an empty value. They behave the same from zsh.
+
+`check` below compares two Doppler keys without printing either one. It prints
+`same`, `DIFFERENT` or `ERROR` (when a read fails or a value is empty). Steps 1
+and 2 use it:
+
+```sh
+bash <<'EOF'
+set -uo pipefail
+g() { doppler secrets get "$2" -p tf-at-home -c "$1" --plain; }
+check() {
+  local a b
+  if a=$(g "$1" "$2") && b=$(g "$3" "$4") && [ -n "$a" ] && [ -n "$b" ]; then
+    if [ "$a" = "$b" ]; then echo "same: $1/$2 = $3/$4"; else echo "DIFFERENT: $1/$2 vs $3/$4"; fi
+  else
+    echo "ERROR: could not read $1/$2 or $3/$4"
+  fi
+}
+check prd TOFU_STATE_PASSPHRASE prd TOFU_STATE_PASSPHRASE_PREVIOUS
+check prd TOFU_STATE_PASSPHRASE_LAPTOP prd TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS
+check ci TOFU_STATE_PASSPHRASE ci TOFU_STATE_PASSPHRASE_PREVIOUS
+check prd TOFU_STATE_PASSPHRASE_PREVIOUS ci-apply TOFU_STATE_PASSPHRASE_PREVIOUS
+check prd TOFU_STATE_PASSPHRASE ci TOFU_STATE_PASSPHRASE
+check prd TOFU_STATE_PASSPHRASE ci-apply TOFU_STATE_PASSPHRASE
+EOF
+```
 
 ## 0. Freeze
 
@@ -47,44 +72,38 @@ From step 2 until step 5, nothing else may plan or apply. Merge nothing under
 ## 1. Keep the old passphrases as `_PREVIOUS`
 
 ```sh
-set -o pipefail
-doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --plain | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c prd --no-interactive --silent >/dev/null
-doppler secrets get TOFU_STATE_PASSPHRASE_LAPTOP -p tf-at-home -c prd --plain | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p tf-at-home -c prd --no-interactive --silent >/dev/null
-doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c ci --plain | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci --no-interactive --silent >/dev/null
+bash <<'EOF'
+set -euo pipefail
+d() { doppler secrets get "$2" -p tf-at-home -c "$1" --plain; }
+d prd TOFU_STATE_PASSPHRASE | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c prd --no-interactive --silent >/dev/null
+d prd TOFU_STATE_PASSPHRASE_LAPTOP | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p tf-at-home -c prd --no-interactive --silent >/dev/null
+d ci TOFU_STATE_PASSPHRASE | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci --no-interactive --silent >/dev/null
 doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci-apply --no-interactive --silent '${prd.TOFU_STATE_PASSPHRASE_PREVIOUS}' >/dev/null
+EOF
 ```
 
-Before going on, check that each copy matches its source. These commands print
-only `same` or `DIFFERENT`:
-
-```sh
-g() { doppler secrets get "$3" -p tf-at-home -c "$1" --plain; }
-for pair in "prd TOFU_STATE_PASSPHRASE prd TOFU_STATE_PASSPHRASE_PREVIOUS" \
-            "prd TOFU_STATE_PASSPHRASE_LAPTOP prd TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS" \
-            "ci TOFU_STATE_PASSPHRASE ci TOFU_STATE_PASSPHRASE_PREVIOUS" \
-            "prd TOFU_STATE_PASSPHRASE ci-apply TOFU_STATE_PASSPHRASE_PREVIOUS"; do
-  set -- $pair
-  cmp -s <(g "$1" x "$2") <(g "$3" x "$4") && echo "same: $1/$2 = $3/$4" || echo "DIFFERENT: $1/$2 vs $3/$4"
-done
-```
+Then run `check`. **All six lines must print `same`** before you go on.
+Anything else (`DIFFERENT` or `ERROR`) means stop: nothing has changed yet.
 
 ## 2. Set the new passphrases
 
 `ci-apply` follows prd through its reference. `ci` needs its own copy.
 
 ```sh
-set -o pipefail
+bash <<'EOF'
+set -euo pipefail
 openssl rand -base64 48 | tr -d '\n' | doppler secrets set TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --no-interactive --silent >/dev/null
 openssl rand -base64 48 | tr -d '\n' | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP -p tf-at-home -c prd --no-interactive --silent >/dev/null
 doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --plain | doppler secrets set TOFU_STATE_PASSPHRASE -p tf-at-home -c ci --no-interactive --silent >/dev/null
+EOF
 ```
 
-Check them with the loop above. All four pairs must now print `DIFFERENT`. Also
-check that `ci` matches prd (`same`):
-
-```sh
-cmp -s <(doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --plain) <(doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c ci --plain) && echo same || echo DIFFERENT
-```
+Then run `check` again. Lines 1 to 3 must print `DIFFERENT`, since the current
+passphrases are now new. Lines 4 to 6 must print `same`: `_PREVIOUS` in
+`ci-apply` still follows prd, and `ci` and `ci-apply` both have the new
+passphrase. If `ci-apply` prints `DIFFERENT`, it holds a literal copy and not a
+reference. Fix that before step 3, or the merge apply could write state
+encrypted with the old passphrase.
 
 Copy the new laptop passphrase into Bitwarden as a **new** entry. Keep the old
 entry until step 5 has passed.
@@ -100,11 +119,13 @@ fallback, and should report no changes.
 
 ## 4. Re-encrypt every stack
 
-A state file is re-encrypted when it is written. Applying a saved plan always
-writes state, even when the plan has no changes, and a state read through the
-fallback is always written back. For each stack in `task tf:list`, run a
-refresh-only plan, read it (it records any drift into state), then apply
-exactly that plan:
+Pull main first (`git pull`), so `task` and the generated backends include the
+fallback.
+
+A state file is re-encrypted only when it is written. Applying a saved plan
+writes the state back whenever it was read through the fallback, even when the
+plan has no changes. For each stack in `task tf:list`, run a refresh-only plan,
+read it (it records any drift into state), then apply exactly that plan:
 
 ```sh
 task tf:plan STACK=<stack> -- -refresh-only -out=<absolute scratchpad path> <excludes>
@@ -133,10 +154,13 @@ step 4 for it. Once every stack plans, delete the old keys, `ci-apply`'s
 reference first:
 
 ```sh
-doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci-apply --yes
-doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci --yes
-doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p tf-at-home -c prd --yes
+doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci-apply --yes --silent >/dev/null
+doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci --yes --silent >/dev/null
+doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p tf-at-home -c prd --yes --silent >/dev/null
 ```
+
+`--silent >/dev/null` matters here: after a delete, the CLI prints the config's
+remaining secrets.
 
 Then start a drift run in CI. Once it passes, delete the old Bitwarden entry.
 Doppler's version history and the weekly Doppler export still hold the old
