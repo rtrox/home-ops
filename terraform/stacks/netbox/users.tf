@@ -95,6 +95,9 @@ locals {
     "dcim.site", "virtualization.cluster", "virtualization.clustertype",
     "dcim.devicerole", "dcim.platform", "virtualization.virtualmachine",
     "virtualization.vminterface", "ipam.ipaddress", "extras.tag", "tenancy.tenant",
+    # The apartment's IPv6 ULA prefix (NetBox only, not in the public repo): the
+    # network stack derives the router's ULA addresses from it (#2555).
+    "ipam.prefix",
     # Definitions only, never values: the provider lists them to type the VM's
     # custom fields on every update once the fact play has written any.
     "extras.customfield",
