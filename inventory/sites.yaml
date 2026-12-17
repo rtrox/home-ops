@@ -227,8 +227,6 @@ sites:
             { address: 172.19.32.2, moves_to: 172.30.32.2 }
           loki-lan: # cluster-apps/base/loki/app/service-lan.yaml; read by ansible/roles/alloy
             { address: 172.19.32.200, moves_to: 172.30.32.200 }
-          dns-a2: # RETIRED 2026-12-16 (#2847): the Blocky app is gone, nothing listens here. Kept only because the CI runner's second resolver: terraform/stacks/proxmox/vms.tf (vm_dns_internal) and ansible/roles/github-runner/defaults/main.yaml (github_runner_dns_servers) still look it up; delete this entry in step 3 (#2847), when they stop
-            { address: 172.19.32.53, moves_to: 172.30.32.53 }
           knot-secondary: # cluster-apps/mini/network/knot-secondary/app/helmrelease.yaml; the primary's NOTIFY target (ansible/roles/knot, knot_mini_secondary_address); also Blocky's rtrox.io upstream: inventory/group_vars/dns_apartment.yaml (dns-a1); CoreDNS's rtrox.io upstream: cluster-apps/mini/kube-system/coredns/app/values.yaml
             { address: 172.19.32.203, moves_to: 172.30.32.203 }
 

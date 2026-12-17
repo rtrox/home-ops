@@ -71,10 +71,12 @@ github_runner_allowed_lan:
     port: 443
 
 # The resolvers the VM's cloud-init hands it (vm_dns_internal in
-# terraform/stacks/proxmox/vms.tf): dns-a1 and dns-a2, no public fallback. The
-# firewall allows them explicitly as well as whatever resolv.conf lists, so job
-# DNS doesn't depend on when the script last ran. dns-a2's pool is looked up at
-# this host's own site; dns-a1 is named, so rename it at the move to the house.
+# terraform/stacks/proxmox/vms.tf): the apartment's DNS VIP, then ns3 and ns4,
+# no public fallback (jobs resolve internal-only names). The firewall allows
+# them explicitly as well as whatever resolv.conf lists, so job DNS doesn't
+# depend on when the script last ran. Same pattern as proxmox_dns_servers; the
+# hosts are named, so re-point them at the move to the house.
 github_runner_dns_servers:
-  - "{{ hostvars['dns-a1.rtrox.io'].address }}"
-  - "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[hostvars[inventory_hostname].site].loadbalancer_pools.mini.reserved['dns-a2'].address }}"
+  - "{{ hostvars['ns3.rtrox.io'].keepalived_vip_address }}"
+  - "{{ hostvars['ns3.rtrox.io'].address }}"
+  - "{{ hostvars['ns4.rtrox.io'].address }}"
