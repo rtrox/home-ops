@@ -1,4 +1,4 @@
 ---
 # Pinned by digest; Renovate bumps tag and digest together (.github/renovate/ansibleImages.json5).
 # renovate: datasource=docker
-avahi_image: "ghcr.io/rtrox/avahi:0.8-r19@sha256:10e21528bd93949a362945f4893c092616552a36d4aa39d905d56850d45d75e7"
+avahi_image: "ghcr.io/rtrox/avahi:0.8-r19@sha256:ddebafb6adde763f86def2e50d80c8052d2c3fe2b26baa037d0fc3e38819c804"
