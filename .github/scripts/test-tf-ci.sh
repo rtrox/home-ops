@@ -144,15 +144,27 @@ mkdir "$tmp/apply"
 rc=$?
 if [ $rc -eq 0 ]; then check "apply env: exported only when asked, unset with the rest" ok; else check "apply env (rc=$rc)" no; fi
 
-# tf_routeros_guard needs-guard: 0 (guard) for a router change or anything
-# unreadable, 1 only for a plan with no router change.
-printf '{"format_version":"1.2","resource_changes":[{"type":"routeros_ip_address","provider_name":"registry.opentofu.org/terraform-routeros/routeros","change":{"actions":["update"]}}]}' >"$tmp/rg1.json"
+# tf_routeros_guard needs-guard: 10 only for a plan with no router change, 2
+# for a router change on an alias the guard file doesn't list, 0 (guard) for a
+# router change and for anything unreadable or broken.
+printf '{"format_version":"1.2","resource_changes":[{"address":"routeros_ip_address.x","type":"routeros_ip_address","provider_name":"registry.opentofu.org/terraform-routeros/routeros","change":{"actions":["update"]}}],"configuration":{"root_module":{"resources":[{"address":"routeros_ip_address.x","provider_config_key":"routeros.apartment"}]}}}' >"$tmp/rg1.json"
 printf '{"format_version":"1.2","resource_changes":[{"type":"netbox_ip_address","provider_name":"registry.opentofu.org/e-breuninger/netbox","change":{"actions":["update"]}}]}' >"$tmp/rg2.json"
 : >"$tmp/rg3.json"
-if tf_routeros_guard needs-guard "$tmp/rg1.json" >/dev/null; then check "router guard: router change is guarded" ok; else check "router guard: router change is guarded" no; fi
-if ! tf_routeros_guard needs-guard "$tmp/rg2.json" >/dev/null; then check "router guard: netbox-only is not" ok; else check "router guard: netbox-only is not" no; fi
-if tf_routeros_guard needs-guard "$tmp/rg3.json" >/dev/null; then check "router guard: empty plan JSON is guarded" ok; else check "router guard: empty plan JSON is guarded" no; fi
-if (python3() { return 127; }; python() { return 127; }; command() { return 1; }; tf_routeros_guard needs-guard "$tmp/rg2.json" >/dev/null); then check "router guard: no python is guarded" ok; else check "router guard: no python is guarded" no; fi
+sed 's/routeros\.apartment/routeros.house/' "$tmp/rg1.json" >"$tmp/rg4.json"
+printf '\xff\xfe' >"$tmp/rg5.json"
+printf '{"sites":{"apartment":{}}}' >"$tmp/rgg.json"
+rgcode() { local rc=0; "$@" >/dev/null || rc=$?; echo "$rc"; }
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg1.json" "$tmp/rgg.json")" = 0 ] && check "router guard: router change is guarded" ok || check "router guard: router change is guarded" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/rgg.json")" = 10 ] && check "router guard: netbox-only is 10" ok || check "router guard: netbox-only is 10" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg3.json" "$tmp/rgg.json")" = 0 ] && check "router guard: empty plan JSON is guarded" ok || check "router guard: empty plan JSON is guarded" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg4.json" "$tmp/rgg.json")" = 2 ] && check "router guard: unlisted alias is refused" ok || check "router guard: unlisted alias is refused" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg5.json" "$tmp/rgg.json")" = 0 ] && check "router guard: non-UTF-8 plan is guarded" ok || check "router guard: non-UTF-8 plan is guarded" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/missing.json")" = 0 ] && check "router guard: unreadable guard file is guarded" ok || check "router guard: unreadable guard file is guarded" no
+if [ "$( (command() { return 1; }; rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/rgg.json") )" = 0 ]; then check "router guard: no python is guarded" ok; else check "router guard: no python is guarded" no; fi
+
+# tf_routeros_deadline_ok: at least 7 minutes left.
+echo $(( $(date +%s) + 600 )) >"$tmp/dl1"; echo $(( $(date +%s) + 300 )) >"$tmp/dl2"; echo junk >"$tmp/dl3"
+if tf_routeros_deadline_ok "$tmp/dl1" && ! tf_routeros_deadline_ok "$tmp/dl2" && ! tf_routeros_deadline_ok "$tmp/dl3" && ! tf_routeros_deadline_ok "$tmp/none"; then check "router guard: deadline check" ok; else check "router guard: deadline check" no; fi
 
 # tf_mask_value: JSON leaves (fake values) are masked in every form; short
 # non-secret leaves, numbers, booleans and braces are not.

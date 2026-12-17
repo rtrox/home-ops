@@ -99,8 +99,10 @@ auto-revert, `.github/scripts/routeros-guard.py` (#2555, phase 6 step 4):
    applied.
 3. **Apply** the saved plan, as `tf-apply`.
 4. **Disarm** (`routeros-guard.py disarm`), only if the apply exited 0: remove
-   the entry and check it is gone. If it can't (the apply cut the management
-   path, the router is down), the revert fires: that is the safe default.
+   the entry and check it is gone, and that the router's uptime did not drop
+   while doing so (if it did, the revert already fired: `THE REVERT FIRED`, a
+   failure). If it can't (the apply cut the management path, the router is
+   down), the revert fires: that is the safe default.
 
 A failed apply, a failed disarm or a job that dies (cancelled, runner lost)
 leaves the guard armed: within 10 minutes the router restores the pre-apply
@@ -112,7 +114,34 @@ Where it runs: the `terraform-apply` apply job, for any stack with a
 `_routeros_guard.json` (this one), and `task tf:apply STACK=network`, which
 for this stack accepts only a saved plan
 (`task tf:apply STACK=network -- <plan file>`). An apply that takes longer
-than 10 minutes would be reverted mid-way; keep router changes small.
+than 10 minutes would be reverted mid-way; keep router changes small. Arm
+records the deadline (local clock) and both apply paths refuse to start
+`tofu apply` with fewer than 7 minutes left (the entry stays armed then:
+remove it by hand if the router is fine).
+
+Fail-closed rules: `needs-guard` exits 10 only for "no router change"; any
+other code, a crash included, arms. A router change whose provider alias isn't
+a site in `_routeros_guard.json` (a `house` resource before its site is added)
+is refused (exit 2), and so is an apply of a stack that has `_apply_env.json`
+but no `_routeros_guard.json`. If arming fails after the backup was saved, the
+script removes `tf-guard-revert` and checks it is gone; if it can't, it prints
+`THE REVERT WILL FIRE at <time>` for that site (and exits non-zero).
+
+The scheduler entry's start date and time are the router's local clock plus
+10 minutes. A daylight-saving change inside the window would shift the revert
+by an hour (the script does not compute that); don't apply router changes
+within 10 minutes of a time change.
+
+**Fire drill (mandatory before the first real apply).** Prove the revert works
+once, on purpose: from the laptop with the `tf-apply` credentials, run `arm`
+(`ROUTEROS_TF_APPLY` exported as `TF_VAR_routeros_tf_apply`;
+`python3 -I .github/scripts/routeros-guard.py arm terraform/stacks/network`),
+do not disarm, and about 10 minutes later confirm the router restored the
+backup, rebooted (uptime reset) and `tf-guard-revert` is gone. Then arm and
+disarm once and confirm the entry is gone. If `/system/backup/load` from the
+scheduler needs the `policy` or `ftp` policy on the entry, granting it to
+`tf-apply` weakens the split between the read-only and write users: that is
+the owner's decision, not the script's, so stop and ask.
 
 **Cancel by hand** (the apply was right and the router is reachable, but the
 disarm failed): as a user with write rights,
@@ -127,6 +156,13 @@ within the 10 minutes; the next apply refuses to arm while the entry exists.
   the apply. Plan again (`task tf:plan STACK=network` or the next CI plan):
   the diff is the change that was undone. Fix the cause before applying it
   again. The fired entry is gone (the backup predates it).
+- *A failed apply for a reason unrelated to the router* still leaves the
+  guard armed: the router restores the backup and reboots anyway. Remove
+  `tf-guard-revert` by hand within the 10 minutes if the router is fine and the
+  apply only failed elsewhere (a NetBox or DigitalOcean error).
+- *After a revert, the next push to main* re-plans `network`, which queues the
+  same change again in `tofu-apply-gated`. The owner rejects that approval until
+  the cause is fixed (or approves it deliberately).
 - *Arming refuses: `tf-guard-revert` already exists*: a previous guard is
   still armed, or its load failed (wrong password, missing file: the router's
   log, topic `script`, says which). Check the router's log, uptime and

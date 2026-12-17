@@ -11,11 +11,22 @@ the router goes back to the backup. See terraform/stacks/network/README.md,
 
 Subcommands (exit 0 on success):
 
-  needs-guard PLAN_JSON   PLAN_JSON is `tofu show -json` of the saved plan, or
-                          "-" for stdin. Exit 0 when the apply must be guarded
-                          (a routeros_* resource changes, or the plan can't be
-                          read: fail closed), 1 when it provably needn't be.
-  arm STACK_DIR           Arm every site in STACK_DIR/_routeros_guard.json.
+  needs-guard PLAN_JSON [GUARD_FILE]
+                          PLAN_JSON is `tofu show -json` of the saved plan, or
+                          "-" for stdin. Exit 10 ONLY when it provably needn't
+                          be guarded (no routeros_* resource changes). Exit 2
+                          (refuse) when a router change uses a provider alias
+                          that GUARD_FILE (_routeros_guard.json) doesn't list
+                          as a site. Anything else, 0 included, means guard:
+                          an unreadable plan, a crash, a failed import, even
+                          Python's own exit 1 for an uncaught exception. Callers
+                          run this with `python3 -I` and treat only 10 as skip,
+                          2 as stop, the rest as arm.
+  arm STACK_DIR [DEADLINE_FILE]
+                          Arm every site in STACK_DIR/_routeros_guard.json.
+                          DEADLINE_FILE gets the local epoch second by which the
+                          earliest revert fires (minus a margin): callers
+                          refuse to start `tofu apply` too close to it.
   disarm STACK_DIR        Disarm every site; non-zero when any entry may still
                           fire (the safe default: the router restores).
 
@@ -36,10 +47,11 @@ import base64
 import datetime as dt
 import json
 import os
+import re
 import secrets
-import ssl
 import string
 import sys
+import http.client
 import time
 import urllib.error
 import urllib.parse
@@ -54,6 +66,10 @@ DELAY = dt.timedelta(minutes=10)
 # and tf-apply's group has exactly these (plus api and rest-api, which are
 # login policies, not script ones).
 POLICY = "read,write,reboot,sensitive"
+# Exit codes of needs-guard (see the docstring).
+EXIT_GUARD = 0
+EXIT_REFUSE = 2
+EXIT_NO_GUARD = 10
 TIMEOUT = 45  # seconds; the router ends a request at 60
 DISARM_ATTEMPTS = 4
 DISARM_PAUSE = 5  # seconds between disarm attempts
@@ -92,9 +108,10 @@ def is_router_change(rc: dict) -> bool:
     return not set(actions) <= NOOP_ACTIONS
 
 
-def router_changes(plan: object) -> int:
-    """How many router resources the plan changes. Raises GuardError when the
-    plan isn't a readable `tofu show -json` document."""
+def router_changes(plan: object) -> list:
+    """The router resource changes of the plan, plus one None per deferred
+    change. Raises GuardError when the plan isn't a readable `tofu show -json`
+    document."""
     if not isinstance(plan, dict) or not isinstance(plan.get("format_version"), str):
         raise GuardError("not a plan document")
     changes = plan.get("resource_changes", [])
@@ -107,20 +124,77 @@ def router_changes(plan: object) -> int:
     deferred = plan.get("deferred_changes") or []
     if not isinstance(deferred, list):
         raise GuardError("deferred_changes is not a list")
-    return sum(1 for rc in changes if is_router_change(rc)) + len(deferred)
+    return [rc for rc in changes if is_router_change(rc)] + [None] * len(deferred)
 
 
-def needs_guard(text: str) -> tuple[bool, str]:
-    """(guard?, reason). Fails closed: anything unreadable needs the guard."""
+def _config_providers(module: object, prefix: str, out: dict) -> None:
+    """address -> provider_config_key for every resource in the plan's
+    configuration, child modules included."""
+    if not isinstance(module, dict):
+        return
+    for res in module.get("resources") or []:
+        if isinstance(res, dict) and isinstance(res.get("address"), str):
+            out[prefix + res["address"]] = res.get("provider_config_key")
+    for name, call in (module.get("module_calls") or {}).items():
+        if isinstance(call, dict):
+            _config_providers(call.get("module"), f"{prefix}module.{name}.", out)
+
+
+def _alias(key: object) -> str | None:
+    """The provider alias of a provider_config_key ("routeros.apartment" ->
+    "apartment", "routeros" -> "", "mod:routeros.x" -> "x"); None if unknown."""
+    if not isinstance(key, str):
+        return None
+    return key.rsplit(":", 1)[-1].partition(".")[2]
+
+
+def unlisted_aliases(plan: dict, changed: list, sites: set) -> list[str]:
+    """Addresses of changed router resources whose provider alias isn't a site
+    of the guard file (or can't be determined). Names the address only.
+
+    This is a deny-list on purpose (what is a router resource is decided by
+    the type prefix or provider). An allow-list (refuse any resource of an
+    unknown provider) would also catch a new router-like provider, but today's
+    stacks have a handful of known providers; revisit if that changes."""
+    cfg: dict = {}
+    _config_providers((plan.get("configuration") or {}).get("root_module"), "", cfg)
+    bad = []
+    for rc in changed:
+        if rc is None:
+            continue
+        addr = rc.get("address") if isinstance(rc.get("address"), str) else "?"
+        base = re.sub(r"\[[^\]]*\]", "", addr)
+        alias = _alias(cfg.get(base))
+        if alias is None or alias not in sites:
+            bad.append(addr)
+    return bad
+
+
+def classify(text: str, sites: set | None = None) -> tuple[int, str]:
+    """(exit code, reason). Fails closed: anything unreadable is a guard."""
     try:
         plan = json.loads(text)
-        n = router_changes(plan)
+        changed = router_changes(plan)
     except (ValueError, GuardError) as e:
         reason = str(e) if isinstance(e, GuardError) else "the plan JSON could not be parsed"
-        return True, f"could not read the plan ({reason}); guarding"
-    if n:
-        return True, f"{n} router resource change(s)"
-    return False, "no router resource changes"
+        return EXIT_GUARD, f"could not read the plan ({reason}); guarding"
+    if not changed:
+        return EXIT_NO_GUARD, "no router resource changes"
+    if sites is not None:
+        bad = unlisted_aliases(plan, changed, sites)
+        if bad:
+            return EXIT_REFUSE, (
+                f"REFUSING: {len(bad)} router resource change(s) use a provider alias that is not a site in "
+                f"_routeros_guard.json ({', '.join(sorted(sites))}): {', '.join(bad[:5])}. Add the site to the "
+                "guard (terramate.tm.hcl) before applying"
+            )
+    return EXIT_GUARD, f"{len(changed)} router resource change(s)"
+
+
+def needs_guard(text: str, sites: set | None = None) -> tuple[bool, str]:
+    """(guard?, reason); True for everything but a provably router-free plan."""
+    code, reason = classify(text, sites)
+    return code != EXIT_NO_GUARD, reason
 
 
 # --- the REST client -----------------------------------------------------
@@ -130,6 +204,8 @@ class Router:
     def __init__(self, site: str, url: str, ca: str, user: str, password: str):
         self.site = site
         self.base = url.rstrip("/") + "/rest"
+        import ssl  # lazy: needs-guard must work without it
+
         self.ctx = ssl.create_default_context(cafile=ca)
         self.ctx.check_hostname = True
         self.ctx.verify_mode = ssl.CERT_REQUIRED
@@ -156,7 +232,10 @@ class Router:
         what = f"{method} {path}"
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.ctx) as resp:
+                status = resp.status
                 raw = resp.read()
+            if not 200 <= status < 300:
+                raise GuardError(f"{self.site}: {what} failed: HTTP {status}")
         except urllib.error.HTTPError as e:
             detail = ""
             try:
@@ -166,7 +245,7 @@ class Router:
             except ValueError:
                 pass
             raise GuardError(f"{self.site}: {what} failed: HTTP {e.code} {self._clean(detail)}".rstrip()) from None
-        except (urllib.error.URLError, OSError, ssl.SSLError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             reason = getattr(e, "reason", e)
             raise GuardError(f"{self.site}: {what} failed: {self._clean(str(reason))}") from None
         if not raw:
@@ -203,6 +282,24 @@ class Router:
         if not isinstance(got, dict):
             raise GuardError(f"{self.site}: the clock has an unexpected shape")
         return parse_clock(got.get("date"), got.get("time"))
+
+    def uptime(self) -> int:
+        """Seconds since the router booted (a drop means it rebooted)."""
+        got = self.call("GET", "/system/resource", query={".proplist": "uptime"})
+        if not isinstance(got, dict):
+            raise GuardError(f"{self.site}: the system resource has an unexpected shape")
+        return parse_uptime(got.get("uptime"))
+
+
+def parse_uptime(value: object) -> int:
+    """RouterOS durations: 1w2d3h4m5s, or 3d04:05:06 style, in seconds."""
+    if not isinstance(value, str) or not value:
+        raise GuardError("the router's uptime is missing")
+    units = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
+    m = re.fullmatch(r"(?:(\d+)w)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", value)
+    if not m or not any(m.groups()):
+        raise GuardError("could not parse the router's uptime")
+    return sum(int(g) * u for g, u in zip(m.groups(), units.values()) if g)
 
 
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -275,7 +372,19 @@ def load_sites(stack_dir: str) -> list[Router]:
     return routers
 
 
-def arm_one(r: Router) -> None:
+def remove_entry(r: Router) -> None:
+    """Delete tf-guard-revert (by name) and confirm it's gone; GuardError if not."""
+    for e in r.entries():
+        rid = e.get(".id")
+        if e.get("name") == ENTRY and isinstance(rid, str) and rid.startswith("*"):
+            r.call("DELETE", f"/system/scheduler/{rid}")
+    if r.entries():
+        raise GuardError(f"{r.site}: {ENTRY} is still there after removing it")
+
+
+def arm_one(r: Router) -> float:
+    """Arm one router; returns the local epoch second by which its revert fires
+    at the earliest (taken before the clock read, so it errs early)."""
     existing = r.entries()
     if existing:
         raise GuardError(
@@ -295,38 +404,71 @@ def arm_one(r: Router) -> None:
     if before is not None and any(k in before for k in stamp):
         if all(before.get(k) == after.get(k) for k in stamp):
             raise GuardError(f"{r.site}: the backup file {BACKUP}.backup did not change when it was saved")
+    local_start = time.time()
     date, start = fire_at(r.clock())
-    # PUT /rest/system/scheduler: a one-shot entry (interval 0s) at the
-    # router's now + 10 minutes.
-    r.call(
-        "PUT",
-        "/system/scheduler",
-        body={
-            "name": ENTRY,
-            "start-date": date,
-            "start-time": start,
-            "interval": "0s",
-            "policy": POLICY,
-            "on-event": revert_script(password),
-            "comment": "network stack apply guard: restores tf-guard.backup and reboots unless the apply removes it",
-        },
-    )
-    got = r.entries()
-    if len(got) != 1:
-        raise GuardError(f"{r.site}: expected one {ENTRY} entry after adding it, found {len(got)}")
-    e = got[0]
-    if str(e.get("disabled", "false")).lower() in ("true", "yes"):
-        raise GuardError(f"{r.site}: the {ENTRY} entry was added disabled")
-    if not e.get("next-run"):
-        raise GuardError(f"{r.site}: the {ENTRY} entry has no next run")
-    policy = set(str(e.get("policy", "")).split(","))
-    if not set(POLICY.split(",")) <= policy:
-        raise GuardError(f"{r.site}: the {ENTRY} entry did not get the policies {POLICY}")
+    deadline = local_start + DELAY.total_seconds()
+    # From here an entry may exist on the router even if a call fails (a PUT
+    # that timed out may still have landed), so a failure removes it by name,
+    # and if that fails too, says loudly that the revert will fire.
+    try:
+        # PUT /rest/system/scheduler: a one-shot entry (interval 0s) at the
+        # router's now + 10 minutes.
+        r.call(
+            "PUT",
+            "/system/scheduler",
+            body={
+                "name": ENTRY,
+                "start-date": date,
+                "start-time": start,
+                "interval": "0s",
+                "policy": POLICY,
+                "on-event": revert_script(password),
+                "comment": "network stack apply guard: restores tf-guard.backup and reboots unless the apply removes it",
+            },
+        )
+        got = r.entries()
+        if len(got) != 1:
+            raise GuardError(f"{r.site}: expected one {ENTRY} entry after adding it, found {len(got)}")
+        e = got[0]
+        if str(e.get("disabled", "false")).lower() in ("true", "yes"):
+            raise GuardError(f"{r.site}: the {ENTRY} entry was added disabled")
+        if not e.get("next-run"):
+            raise GuardError(f"{r.site}: the {ENTRY} entry has no next run")
+        policy = set(str(e.get("policy", "")).split(","))
+        if not set(POLICY.split(",")) <= policy:
+            raise GuardError(f"{r.site}: the {ENTRY} entry did not get the policies {POLICY}")
+    except GuardError as first:
+        try:
+            remove_entry(r)
+        except GuardError as second:
+            raise GuardError(
+                f"{first}; and removing {ENTRY} failed ({second}). THE REVERT WILL FIRE at {date} {start} "
+                f"(router time) on {r.site}: the router restores the backup and reboots; remove {ENTRY} there "
+                "by hand now (/system/scheduler/remove)"
+            ) from None
+        raise
     print(f"{r.site}: armed: {ENTRY} restores {BACKUP}.backup and reboots at {e.get('next-run')} (router time)")
+    return deadline
+
+
+REVERT_FIRED = "THE REVERT FIRED"
+
+
+def check_not_rebooted(r: Router, before: int) -> None:
+    """Fail if the router's uptime went down since disarm started: the revert
+    fired (backup restored, rebooted), so removing the entry afterwards proves
+    nothing about the apply."""
+    now = r.uptime()
+    if now < before:
+        raise GuardError(
+            f"{r.site}: {REVERT_FIRED}: the apply was rolled back, state no longer matches the router "
+            "(it rebooted during the disarm). Plan again once it is back."
+        )
 
 
 def disarm_one(r: Router) -> None:
     last: GuardError | None = None
+    uptime = r.uptime()  # a drop below this later means the router rebooted
     deleted = False  # a DELETE was sent (its reply may have been lost)
     for attempt in range(DISARM_ATTEMPTS):
         if attempt:
@@ -334,6 +476,7 @@ def disarm_one(r: Router) -> None:
         try:
             got = r.entries()
             if not got and deleted:
+                check_not_rebooted(r, uptime)
                 print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
                 return
             if not got:
@@ -349,6 +492,8 @@ def disarm_one(r: Router) -> None:
                     "undoing the apply. Plan again once it is back (the state may not match the router)."
                 )
             for e in got:
+                if e.get("name") != ENTRY:
+                    continue
                 rid = e.get(".id")
                 if not isinstance(rid, str) or not rid.startswith("*"):
                     raise GuardError(f"{r.site}: the {ENTRY} entry has no usable .id")
@@ -357,12 +502,13 @@ def disarm_one(r: Router) -> None:
                 r.call("DELETE", f"/system/scheduler/{rid}")
             if r.entries():
                 raise GuardError(f"{r.site}: {ENTRY} is still there after removing it")
+            check_not_rebooted(r, uptime)
             print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
             return
         except GuardError as e:
             last = e
             # Gone or already fired: retrying changes nothing.
-            if "is not on the router" in str(e) or "has already run" in str(e):
+            if any(m in str(e) for m in ("is not on the router", "has already run", REVERT_FIRED)):
                 break
     assert last is not None
     raise last
@@ -376,35 +522,55 @@ LOUD = (
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3 or argv[1] not in ("needs-guard", "arm", "disarm"):
+    cmds = {"needs-guard": (3, 4), "arm": (3, 4), "disarm": (3, 3)}
+    if len(argv) < 2 or argv[1] not in cmds or not cmds[argv[1]][0] <= len(argv) <= cmds[argv[1]][1]:
         print(__doc__, file=sys.stderr)
         return 64
     cmd, arg = argv[1], argv[2]
     if cmd == "needs-guard":
+        # Any failure here must mean "guard" (exit 0), never "no guard".
         try:
-            if arg == "-":
-                text = sys.stdin.read()
-            else:
-                with open(arg, encoding="utf-8") as f:
-                    text = f.read()
-        except OSError:
-            text = ""
-        guard, reason = needs_guard(text)
-        print(f"routeros-guard: {'guard' if guard else 'no guard'}: {reason}")
-        return 0 if guard else 1
+            sites = None
+            if len(argv) == 4:
+                with open(argv[3], encoding="utf-8") as f:
+                    sites = set(json.load(f)["sites"])
+            try:
+                if arg == "-":
+                    text = sys.stdin.buffer.read().decode("utf-8")
+                else:
+                    with open(arg, encoding="utf-8") as f:
+                        text = f.read()
+            except (OSError, UnicodeDecodeError):
+                text = ""
+            code, reason = classify(text, sites)
+            label = {EXIT_GUARD: "guard", EXIT_NO_GUARD: "no guard", EXIT_REFUSE: "refuse"}[code]
+            print(f"routeros-guard: {label}: {reason}")
+            return code
+        except BaseException as e:  # noqa: BLE001 - deliberately everything
+            print(f"routeros-guard: guard: needs-guard failed ({type(e).__name__}); guarding")
+            return EXIT_GUARD
     try:
         routers = load_sites(arg)
     except GuardError as e:
         print(f"routeros-guard: {e}", file=sys.stderr)
         return 2
     if cmd == "arm":
+        deadlines = []
         for r in routers:
             try:
-                arm_one(r)
+                deadlines.append(arm_one(r))
             except GuardError as e:
                 print(f"routeros-guard: NOT ARMED: {e}", file=sys.stderr)
                 print("routeros-guard: do not apply. If an earlier site was armed, its revert will fire;"
                       f" remove {ENTRY} there by hand if nothing was applied.", file=sys.stderr)
+                return 1
+        if len(argv) == 4:
+            try:
+                with open(argv[3], "w", encoding="utf-8") as f:
+                    f.write(f"{int(min(deadlines))}\n")
+            except OSError:
+                print("routeros-guard: could not write the deadline file; do not apply."
+                      f" The revert is armed: remove {ENTRY} by hand if nothing was applied.", file=sys.stderr)
                 return 1
         return 0
     failed = []

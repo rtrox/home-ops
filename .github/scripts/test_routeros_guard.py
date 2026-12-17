@@ -118,8 +118,90 @@ class NeedsGuard(unittest.TestCase):
                 self.assertEqual(guard.main(["x", "needs-guard", p]), 0)
             Path(p).write_text(plan(rc("netbox_ip_address", ["update"])))
             with redirect_stdout(io.StringIO()):
-                self.assertEqual(guard.main(["x", "needs-guard", p]), 1)
+                self.assertEqual(guard.main(["x", "needs-guard", p]), 10)
                 self.assertEqual(guard.main(["x", "needs-guard", os.path.join(d, "missing.json")]), 0)
+
+    def test_non_utf8_input_is_guarded(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "plan.json")
+            Path(p).write_bytes(b'{"format_version": "1.2", "x": "\xff\xfe"}')
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(guard.main(["x", "needs-guard", p]), 0)
+
+    def test_exception_in_is_router_change_is_guarded(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "plan.json")
+            Path(p).write_text(plan(rc("netbox_ip_address", ["update"])))
+            orig = guard.is_router_change
+            guard.is_router_change = lambda rc: 1 / 0
+            try:
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(guard.main(["x", "needs-guard", p]), 0)
+            finally:
+                guard.is_router_change = orig
+
+    def test_import_failure_is_guarded(self):
+        # needs-guard in a fresh interpreter whose `ssl` can't be imported (and
+        # with python's isolated mode, as the callers run it): still guard or
+        # no guard on the plan, never a bare exit 1.
+        import subprocess, sys
+        script = str(Path(__file__).with_name("routeros-guard.py"))
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "ssl.py").write_text("raise ImportError('broken')\n")
+            p = os.path.join(d, "plan.json")
+            Path(p).write_text(plan(rc("netbox_ip_address", ["update"])))
+            env = {**os.environ, "PYTHONPATH": d}
+            r = subprocess.run([sys.executable, script, "needs-guard", p], env=env, capture_output=True)
+            self.assertEqual(r.returncode, 10, r.stderr)
+            # a broken stdlib module the script needs at import time: rc != 10
+            Path(d, "secrets.py").write_text("raise ImportError('broken')\n")
+            r = subprocess.run([sys.executable, script, "needs-guard", p], env=env, capture_output=True)
+            self.assertNotEqual(r.returncode, 10)
+            self.assertNotEqual(r.returncode, 2)
+
+
+def with_config(change, key):
+    """A plan whose configuration maps the change's address to provider key."""
+    return json.loads(
+        plan(
+            change,
+            configuration={"root_module": {"resources": [{"address": change["address"].split("[")[0], "provider_config_key": key}]}},
+        )
+    )
+
+
+class Aliases(unittest.TestCase):
+    def code(self, doc, sites=("apartment",)):
+        return guard.classify(json.dumps(doc), set(sites))[0]
+
+    def test_listed_alias_is_guarded(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["update"]), "routeros.apartment")), 0)
+
+    def test_unlisted_alias_is_refused(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["update"]), "routeros.house")), 2)
+
+    def test_default_provider_is_refused(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["update"]), "routeros")), 2)
+
+    def test_unresolvable_provider_is_refused(self):
+        self.assertEqual(self.code(json.loads(plan(rc("routeros_ip_address", ["update"])))), 2)
+
+    def test_indexed_address_resolves(self):
+        c = rc("routeros_ip_address", ["update"])
+        c["address"] = "routeros_ip_address.x[0]"
+        self.assertEqual(self.code(with_config(c, "routeros.apartment")), 0)
+
+    def test_noop_with_unlisted_alias_is_fine(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["no-op"]), "routeros.house")), 10)
+
+    def test_cli_refuse_exit_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            p, g = os.path.join(d, "plan.json"), os.path.join(d, "g.json")
+            Path(p).write_text(json.dumps(with_config(rc("routeros_ip_address", ["update"]), "routeros.house")))
+            Path(g).write_text(json.dumps({"sites": {"apartment": {}}}))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(guard.main(["x", "needs-guard", p, g]), 2)
+                self.assertEqual(guard.main(["x", "needs-guard", p, os.path.join(d, "missing")]), 0)
 
 
 class Clock(unittest.TestCase):
@@ -170,6 +252,9 @@ class FakeRouter(guard.Router):
             return [{k: v for k, v in e.items() if k != "on-event"} for e in self.sched]
         if method == "GET" and path == "/file":
             return [self.file] if self.file else []
+        if method == "GET" and path == "/system/resource":
+            self.up = getattr(self, "up", [1000])
+            return {"uptime": f"{self.up.pop(0) if len(self.up) > 1 else self.up[0]}s"}
         if method == "GET" and path == "/system/clock":
             return {"date": "2026-12-17", "time": "23:55:00"}
         if method == "POST" and path == "/system/backup/save":
@@ -257,6 +342,92 @@ class ArmDisarm(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             guard.disarm_one(r)
         self.assertEqual(r.sched, [])
+
+    def test_disarm_fails_loudly_when_the_router_rebooted(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        r.up = [5000, 20]  # uptime at start, then after the revert's reboot
+        with self.assertRaisesRegex(guard.GuardError, "THE REVERT FIRED"):
+            guard.disarm_one(r)
+
+    def test_disarm_only_deletes_the_entry_by_name(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "other", "run-count": "0"}, {".id": "*2", "name": "tf-guard-revert", "run-count": "0"}])
+        orig = r.call
+
+        def listing(method, path, body=None, query=None):
+            if method == "GET" and path == "/system/scheduler":
+                return [{k: v for k, v in e.items() if k != "on-event"} for e in r.sched]
+            return orig(method, path, body, query)
+
+        r.call = listing
+        with redirect_stdout(io.StringIO()):
+            try:
+                guard.disarm_one(r)
+            except guard.GuardError:
+                pass
+        self.assertEqual([m for m in r.calls if m[0] == "DELETE"], [("DELETE", "/system/scheduler/*2")])
+
+    def test_arm_failure_after_put_removes_the_entry(self):
+        r = FakeRouter()
+        orig = r.call
+        state = {"n": 0}
+
+        def flaky(method, path, body=None, query=None):
+            if method == "GET" and path == "/system/scheduler":
+                state["n"] += 1
+                if state["n"] == 2:  # the post-PUT verification
+                    raise guard.GuardError("apartment: GET failed: timed out")
+            return orig(method, path, body, query)
+
+        r.call = flaky
+        with self.assertRaisesRegex(guard.GuardError, "timed out") as cm:
+            guard.arm_one(r)
+        self.assertNotIn("WILL FIRE", str(cm.exception))
+        self.assertEqual(r.sched, [])
+
+    def test_arm_failure_with_failed_cleanup_is_loud(self):
+        r = FakeRouter()
+        orig = r.call
+
+        def broken(method, path, body=None, query=None):
+            if method == "PUT":
+                orig(method, path, body, query)
+                raise guard.GuardError("apartment: PUT failed: timed out")
+            if method == "DELETE":
+                raise guard.GuardError("apartment: DELETE failed: timed out")
+            return orig(method, path, body, query)
+
+        r.call = broken
+        with self.assertRaisesRegex(guard.GuardError, "THE REVERT WILL FIRE at 2026-12-18 00:05:00"):
+            guard.arm_one(r)
+
+    def test_arm_returns_a_deadline(self):
+        r = FakeRouter()
+        with redirect_stdout(io.StringIO()):
+            d = guard.arm_one(r)
+        self.assertGreater(d, __import__("time").time() + 590)
+
+    def test_delete_non_2xx_is_an_error(self):
+        class Resp:
+            status = 302
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b""
+
+        r = guard.Router.__new__(guard.Router)
+        r.site, r.base, r.auth, r.redact, r.ctx = "apartment", "https://x/rest", "Basic x", [], None
+        orig = guard.urllib.request.urlopen
+        guard.urllib.request.urlopen = lambda *a, **k: Resp()
+        try:
+            with self.assertRaisesRegex(guard.GuardError, "HTTP 302"):
+                r.call("DELETE", "/system/scheduler/*1")
+        finally:
+            guard.urllib.request.urlopen = orig
 
     def test_disarm_gives_up_when_the_entry_stays(self):
         r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])

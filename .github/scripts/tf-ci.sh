@@ -190,26 +190,35 @@ _tf_export_env_file() {
   return 0
 }
 
-# tf_routeros_guard needs-guard JSON | arm DIR | disarm DIR: runs
-# routeros-guard.py (next to this file) with python3. For needs-guard, returns
-# 0 when the apply must be guarded and 1 when it provably needn't be; any other
-# outcome (no python, a crash) is 0, so a doubt arms. For arm and disarm, the
-# script's own exit code (0 done; no python is 127).
+# tf_routeros_guard needs-guard JSON GUARD_FILE | arm DIR [DEADLINE_FILE] |
+# disarm DIR: runs routeros-guard.py (next to this file) with `python3 -I`.
+# Returns the script's exit code. For needs-guard that is 10 ONLY for a plan
+# with provably no router change ("skip"), 2 for a refusal (a router change on
+# an alias the guard file doesn't list: stop), and anything else is "guard":
+# 0 normally, and a crash, an import failure or no python3 at all also count
+# (Python's own exit code for an uncaught exception is 1, so only a dedicated
+# code can mean "no guard"). No python3 for arm or disarm is 127.
 tf_routeros_guard() {
-  local py rc=0 script
+  local rc=0 script
   script="$(dirname "${BASH_SOURCE[0]}")/routeros-guard.py"
-  py=$(command -v python3 || command -v python) || py=""
-  if [ -z "$py" ]; then
+  if ! command -v python3 >/dev/null 2>&1; then
     echo "::error::no python3 for routeros-guard.py"
     if [ "$1" = needs-guard ]; then return 0; fi
     return 127
   fi
-  "$py" "$script" "$@" || rc=$?
-  if [ "$1" = needs-guard ]; then
-    [ "$rc" -ne 1 ]
-    return
-  fi
+  python3 -I "$script" "$@" || rc=$?
   return "$rc"
+}
+
+# tf_routeros_deadline_ok FILE: true when the epoch second in FILE (written by
+# `routeros-guard.py arm`: when the earliest revert fires) is at least 7
+# minutes away, so the apply has time to finish and disarm. A missing or
+# unreadable file is false.
+tf_routeros_deadline_ok() {
+  local deadline
+  deadline=$(cat "$1" 2>/dev/null) || return 1
+  [[ $deadline =~ ^[0-9]+$ ]] || return 1
+  [ $((deadline - $(date +%s))) -ge 420 ]
 }
 
 # tf_excludes: fill the EXCLUDES array from ci-plan-exclude.txt in the current
