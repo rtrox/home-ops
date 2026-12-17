@@ -8,10 +8,15 @@
 # Same guard as layer 1.
 #
 # Import IDs are the objects' names or one `field=value` (the provider looks up
-# a non-`*` id by that single filter), not RouterOS `.id`s, which change if an
-# object is re-created. Ports are found by interface, bridge VLANs by VLAN id,
-# addresses by interface, routes and the ULA address by comment, so none of them
-# needs the address itself in an id (the ULA must stay out of this repo).
+# a non-`*` id by that single filter) where possible: ports by interface, bridge
+# VLANs by VLAN id, IPv4 addresses by interface, routes by comment. The
+# exception is trusted's ULA address, imported by RouterOS `.id`: its comment
+# has a comma, which the importer splits, and the address itself would put the
+# ULA in this repo. Ids only matter until the first apply.
+#
+# Renaming the bridge, a VLAN or a list: rename it on the router first, then in
+# code (no diff). The other way round plans a replace (name is ForceNew),
+# which prevent_destroy blocks.
 #
 # Not here:
 # - Dynamic entries: the WAN and ZeroTier addresses, the link-local and `lo`

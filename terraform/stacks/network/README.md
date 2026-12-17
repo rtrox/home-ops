@@ -8,7 +8,9 @@ ignored since the API doesn't return them reliably and a change replaces the
 droplet), and its DigitalOcean firewall (`ztnet_firewall.tf`, owner decisions
 Dec 14, 2026: SSH (keys only), HTTP/HTTPS and ZeroTier's UDP 9993 open to
 anywhere, ICMP in, everything out). Router resources so far: the apartment
-router's DHCP and IPv6 ND settings (layer 1 of step 3, below).
+router's DHCP and IPv6 ND settings (layer 1 of step 3, below) and its VLANs,
+bridge, interface lists, addresses, static routes and WAN DHCP clients
+(layer 2).
 
 Firewall rollback: revert and apply (a destroy, so it goes through the gated
 approval and needs the token's firewall delete), or in an emergency detach it
@@ -34,8 +36,8 @@ next:
    (`TODO(#2847)`). The house router comes in a later layer. All resources
    carry `prevent_destroy`.
 2. Static leases.
-3. VLANs and addresses. **Layer 2 is in code, pending its first plan** (a pure
-   import: only imports, 0 to add, change or destroy), apartment router only:
+3. VLANs and addresses. **Layer 2 is imported** (#2859: 46 imports, no add,
+   change or destroy), apartment router only:
    `apartment_network.tf` (the 4 VLAN interfaces, `bridge-lan`, its 4 bridge
    VLAN entries and 7 ports, the 4 static IPv4 addresses, trusted's two IPv6
    addresses and the 3 static routes to mini's LoadBalancer pool),
@@ -155,6 +157,13 @@ scaffolding.
   `DISK_BASE_UNIT` (default 1000).
 - **inventory-diff:** `task netbox:inventory-diff` lists `ztnet.rtrox.io` as a
   NetBox-only host until #2771's exclusion merges.
+- **NetBox sits behind this stack's own routes:** `netbox.rtrox.io` is on
+  mini's envoy-internal (172.19.32.1), which the runner reaches through the
+  router's static routes to 172.19.32.0/24 (`routeros_ip_route.apartment`). If
+  those routes or mini break, NetBox is unreachable, so every CI plan of this
+  stack fails, including the one that would fix the routes. Use the laptop
+  recipe below. Before a write user exists, consider moving the ULA prefix to a
+  Doppler `secret_vars` key so router plans don't need NetBox.
 - **If NetBox is down** (CI plans of this stack fail too), a laptop plan of
   everything else needs:
   `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet -exclude=data.netbox_prefix.apartment_ula -exclude=routeros_ipv6_neighbor_discovery.apartment_default -exclude=routeros_ipv6_address.apartment_trusted_ula` (the last three leave out the ULA lookup and what reads it: the apartment IPv6 ND entry and trusted's ULA address)

@@ -8,6 +8,15 @@
 data "netbox_prefix" "apartment_ula" {
   family      = 6
   description = "Apartment IPv6 ULA"
+
+  # The /64 math below assumes a /48. A re-scoped prefix would plan wrong
+  # in-place address changes, so stop the plan instead.
+  lifecycle {
+    postcondition {
+      condition     = endswith(self.prefix, "/48")
+      error_message = "The NetBox prefix \"Apartment IPv6 ULA\" must be a /48."
+    }
+  }
 }
 
 locals {

@@ -7,8 +7,10 @@
 # Lists are imported by name. A member has no single field that is unique (the
 # same interface sits in several lists), so members are imported by their
 # RouterOS `.id`: the provider accepts a `*`-prefixed id as it is. The ids are
-# only an import handle (the state keeps the provider's own id), so a changed id
-# fails the import loudly instead of changing the router.
+# only an import handle (the state keeps the provider's own id) and matter only
+# until the first apply. A deleted id fails the import; an id that pointed at
+# another member would import it and plan an in-place update, which the
+# read-only user and the gated apply can't carry out.
 #
 # The ZeroTier interface is in no list; it comes with step 6.
 
