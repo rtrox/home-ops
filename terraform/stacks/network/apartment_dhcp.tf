@@ -83,8 +83,8 @@ locals {
     }
   }
 
-  # By network address. The trusted network's DNS servers are dns-a2 and dns-a1,
-  # which #2847 retires: imported as they are.
+  # By network address. The trusted network's DNS servers are the apartment
+  # resolvers (the VIP, then ns3 and ns4; inventory/sites.yaml vlans.trusted).
   apartment_dhcp_networks = {
     "172.20.0.0/16" = {
       comment = "Mgmt Network"
@@ -93,10 +93,7 @@ locals {
     }
     "172.21.0.0/16" = {
       comment = "Trusted Network"
-      # TODO(#2847): a follow-up PR points this at the apartment VIP and
-      # ns3/ns4 (dns-a1 and dns-a2 are retired). Unchanged here, so the import
-      # plan is clean.
-      dns     = ["172.19.32.53", "172.21.99.1"]
+      dns     = ["172.21.99.10", "172.21.99.3", "172.21.99.4"] # VIP, ns3, ns4
       gateway = "172.21.254.1"
     }
     "172.22.0.0/16" = {
