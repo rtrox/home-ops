@@ -400,6 +400,10 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-discovery user: view on the dcim, ipam and virtualization models and tags; add on devices, interfaces, IP addresses and MAC addresses, each only for a draft (role `discovered`); change on devices and on draft interfaces; no delete, nothing on VMs. In tf-at-home/prd, laptop only: it creates draft devices"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-discovery"])'
     read_by: "ansible/netbox/discovery.py (`task netbox:discover`)"
+  NETBOX_RESERVE_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-reserve user: view on devices, interfaces, MACs, tags, IP addresses, prefixes and VMs; add and change IP addresses only inside the kea_reservations subnets of sites.yaml; delete IP addresses only there (tagged dhcp-reservation) or with status dhcp; change active devices (to set the primary IPv4). In tf-at-home/prd, laptop only"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-reserve"])'
+    read_by: "ansible/netbox/reserve.py (`task netbox:reserve`)"
   ROUTEROS_NETBOX_RO:
     what: "Password of the read-only RouterOS user `netbox-ro` (REST: DHCP leases and ARP) that NetBox discovery reads. In tf-at-home/prd for the laptop tasks; the same value is in k8s-at-home/min for the nightly CronJob"
     written_by: "the owner, by hand (RouterOS user and Doppler)"

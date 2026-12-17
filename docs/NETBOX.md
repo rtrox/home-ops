@@ -54,6 +54,7 @@ lets a token alter what the inventory and Kea read.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
 - **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`tf-at-home/prd`). No VM changes, no delete.
 - **Discovery in the cluster** (`netbox-discovery-cluster`, the nightly CronJob `network/netbox-discovery`; its token is the one in `k8s-at-home/min`): the same permissions, except that the device change is constrained to role `discovered` and status `planned`. NetBox re-checks the constraints after the save, so a change that moves a draft out of them (status `active`, another role) is refused with a 403 and rolled back (NetBox 4.7.7: `perform_update` calls `_validate_objects` on the saved instance, `netbox/api/viewsets/__init__.py` and `mixins.py`). This token can't touch a promoted host, so last-seen on promoted devices is written only by laptop runs of `task netbox:discover`.
+- **Reservations** (`netbox-reserve`): adds and changes IP addresses only in the `kea_reservations` subnets, deletes only there (tagged `dhcp-reservation`) or `dhcp`-status ones, changes active devices (primary IPv4); see [Reservations](#reservations).
 - **Network collector** (`netbox-network`): views dcim, ipam, virtualization, tags, cables and custom fields; changes devices only when they carry the tag `network-collector` and a role `unmanaged` or `discovered`; adds platforms, manufacturers and device types; adds and changes interfaces only on those same devices (never a host's); adds, changes and deletes only cables tagged `discovered-cable`. Laptop-only. See "Network collector".
 - **Importers:** add only.
 - **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
@@ -190,6 +191,32 @@ Things to know:
 **Later** (Kea on ns3/ns4 serves DHCP, #2556 section D): create the device in
 NetBox with its IP and MAC. Kea's reservations come from NetBox, so the router
 no longer needs a lease. The house router's leases move the same way.
+
+## Reservations
+
+`task netbox:reserve DEVICE=<name> CLASS=<device-class>` does the manual steps
+for one device with a primary MAC: adds an IP on its interface in the class
+subnet (status `active`, tag `dhcp-reservation`, the VLAN's prefix length, e.g.
+`172.22.13.11/16`), sets it as the primary IPv4, and deletes the device's stale
+`dhcp`-status IPs (old router leases). `CLASS` is a subnet flagged
+`kea_reservations: true` in `inventory/sites.yaml` (`home-automation`,
+`printers-scanners`, `streaming`, `printers-3d`, `cameras`). Without `APPLY=true`
+it previews and writes nothing; output never has a MAC.
+
+Options: `IP=<addr>` instead of the lowest free address from `.11` up (`.1`-`.10`
+stay free), `INTERFACE=<name>` when more than one interface has a primary MAC,
+`REPLACE=true` to retire the device's existing reservation (it is refused
+otherwise). It uses `NETBOX_RESERVE_TOKEN` (`tf-at-home/prd`, laptop only; the
+`netbox-reserve` writer).
+
+It refuses before writing: a missing, non-`active` (planned draft) or VM device;
+a device tagged `ansible-managed`, with a role in `kea_guard_roles` or named in
+`kea_guard_hosts` (read from the Kea role's defaults); an interface with no
+valid primary MAC; an unknown class or an `IP` outside its subnet (or the network
+or broadcast address); an address already in NetBox at any prefix length. The
+Kea apply re-runs the full guard from the inventory.
+
+Then apply Kea: `task ansible:apply HOST=ns4.rtrox.io`, then ns3.
 
 ## Changing a MAC (hardware swap, new NIC)
 

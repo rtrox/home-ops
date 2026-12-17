@@ -26,6 +26,8 @@ vars:
   # TLS pins and the SwOS SNMP community, all in tf-at-home/prd (laptop only).
   # One comma-separated list: a repeated --only-secrets keeps only the last (#2695).
   NETBOX_NETWORK_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_NETWORK_TOKEN,ROUTEROS_NETBOX_RO,ROUTEROS_TLS_FINGERPRINTS,SWOS_SNMP_COMMUNITY --
+  # task netbox:reserve: its own token (tf-at-home/prd, laptop only).
+  NETBOX_RESERVE_DOPPLER_RUN: doppler run -p tf-at-home -c prd --only-secrets NETBOX_RESERVE_TOKEN --
   NETBOX_UV_RUN: uv run --no-project --with-requirements {{.NETBOX_DIR}}/requirements.txt
   NETBOX_COLLECTIONS: "{{.NETBOX_DIR}}/.collections"
   # What the netbox:* tasks run from ansible/netbox/ (which has no ansible.cfg)
@@ -187,3 +189,17 @@ tasks:
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
     cmd: "{{.NETBOX_NETWORK_DOPPLER_RUN}} python3 -I network_collector.py {{.CLI_ARGS}}"
+
+  reserve:
+    desc: "Reserve a DHCP address for a device [DEVICE, CLASS required; IP=<addr>, INTERFACE=<name>, REPLACE=true, APPLY=true writes, otherwise a preview]. Prints no MACs"
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    requires:
+      vars: [DEVICE, CLASS]
+    cmd: >-
+      {{.NETBOX_RESERVE_DOPPLER_RUN}} uv run --no-project --with pyyaml==6.0.4 python -I reserve.py
+      {{.DEVICE | q}} {{.CLASS | q}}
+      {{if .IP}}--ip {{.IP | q}}{{end}}
+      {{if .INTERFACE}}--interface {{.INTERFACE | q}}{{end}}
+      {{if eq .REPLACE "true"}}--replace{{end}}
+      {{if eq .APPLY "true"}}--apply{{end}}

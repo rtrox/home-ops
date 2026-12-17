@@ -27,6 +27,10 @@ locals {
       description   = "network/netbox-discovery: the nightly CronJob; like netbox-discovery, but it can change only draft devices (role discovered, status planned), so it can't touch a promoted host"
       write_enabled = true
     }
+    netbox-reserve = {
+      description   = "task netbox:reserve: adds a Kea reservation IP in a device-class subnet, sets it as the device's primary IPv4 and deletes the device's stale dhcp-status IPs"
+      write_enabled = true
+    }
     netbox-network = {
       description   = "task netbox:network: the network collector records the MikroTik switches' and RouterOS devices' facts, ports, cables and where hosts sit (deletes only its own tagged cables)"
       write_enabled = true
@@ -76,6 +80,20 @@ locals {
     "virtualization.virtualmachine", "virtualization.vminterface",
     "extras.tag",
   ]
+
+  # The subnets flagged `kea_reservations: true` in sites.yaml (every site): the
+  # only addresses task netbox:reserve may create, change or retire.
+  reserve_subnets = flatten([
+    for site in values(yamldecode(file("${path.module}/../../../inventory/sites.yaml")).sites) : [
+      for v in values(try(site.vlans, {})) : [
+        for s in values(try(v.subnets, {})) : s.cidr if try(s.kea_reservations, false)
+      ]
+    ]
+  ])
+  # A constraint given as a list is an OR of its dicts. `net_host_contained`
+  # matches the address's host part, whatever its prefix length (the same
+  # lookup as the ip-addresses `parent` filter).
+  reserve_ip_constraint = jsonencode([for c in local.reserve_subnets : { address__net_host_contained = c }])
 
   # What the network collector reads: the inventory models, plus cables and the
   # custom-field definitions (to skip a field that doesn't exist).
@@ -255,6 +273,54 @@ locals {
       writer  = "netbox-network"
       actions = ["view"]
       types   = local.network_read_types
+    }
+    # task netbox:reserve (ansible/netbox/reserve.py). View: the device's
+    # interfaces and primary MAC, tags and prefixes. IP addresses: add and
+    # change only inside the reservation subnets (NetBox checks the new object
+    # on add and the saved one on change), and delete only there (with the
+    # tag) or a `dhcp` status IP (an old router lease, anywhere; no core host's
+    # IP has that status), so the token can't touch a static host's address.
+    # Retiring an old reservation (REPLACE=true) is the delete in the subnets.
+    netbox-reserve-view = {
+      writer  = "netbox-reserve"
+      actions = ["view"]
+      types = [
+        "dcim.device", "dcim.interface", "dcim.macaddress", "extras.tag", "ipam.ipaddress", "ipam.prefix",
+        "virtualization.virtualmachine",
+      ]
+    }
+    netbox-reserve-ip = {
+      writer      = "netbox-reserve"
+      actions     = ["add", "change"]
+      types       = ["ipam.ipaddress"]
+      constraints = local.reserve_ip_constraint
+    }
+    netbox-reserve-delete-reservation = {
+      writer  = "netbox-reserve"
+      actions = ["delete"]
+      types   = ["ipam.ipaddress"]
+      constraints = jsonencode([for c in local.reserve_subnets : {
+        address__net_host_contained = c
+        tags__slug                  = "dhcp-reservation"
+      }])
+    }
+    netbox-reserve-delete-dhcp = {
+      writer      = "netbox-reserve"
+      actions     = ["delete"]
+      types       = ["ipam.ipaddress"]
+      constraints = jsonencode({ status = "dhcp" })
+    }
+    # The primary IPv4 is a change to the device. NetBox object permissions
+    # can't restrict which fields change, so this token can change any field of
+    # an active device (role, tags, status). The constraint keeps it to active
+    # devices (the saved object is re-checked, so it can't move one out of
+    # active); the script itself refuses planned, ansible-managed and guarded
+    # hosts.
+    netbox-reserve-change-device = {
+      writer      = "netbox-reserve"
+      actions     = ["change"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ status = "active" })
     }
     netbox-network-change-device = {
       writer      = "netbox-network"
@@ -492,6 +558,15 @@ resource "doppler_secret" "network_token" {
   config  = "prd"
   name    = "NETBOX_NETWORK_TOKEN"
   value   = local.token_value["netbox-network"]
+}
+
+# In tf-at-home/prd for the laptop task `task netbox:reserve`, like the
+# discovery token (it writes IPs and a device's primary IP).
+resource "doppler_secret" "reserve_token" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_RESERVE_TOKEN"
+  value   = local.token_value["netbox-reserve"]
 }
 
 resource "doppler_secret" "kea_token" {
