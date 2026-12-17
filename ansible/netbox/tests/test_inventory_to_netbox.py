@@ -166,7 +166,7 @@ class RealInventory(unittest.TestCase):
         self.assertEqual(len(d["sites"]), 4)
         self.assertEqual(
             {v["name"] for v in d["virtual_machines"]},
-            {"runner.rtrox.io", "dns-a1.rtrox.io", "knot-primary.rtrox.io"},
+            {"runner.rtrox.io", "knot-primary.rtrox.io"},
         )
         for kind, key in (
             ("prefixes", "prefix"),

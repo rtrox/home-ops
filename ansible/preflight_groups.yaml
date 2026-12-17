@@ -12,7 +12,6 @@ preflight_required_groups:
   - pis
   - dns
   - dns_apartment_pis
-  - dns_apartment
   - dns_primary
   - runners
   - proxmox

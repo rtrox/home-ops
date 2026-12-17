@@ -55,7 +55,7 @@
 
 # The package starts Knot on install, but its default knot.conf has `listen`
 # commented out and Knot 3.6.2 has no built-in listen address, so that start
-# binds nothing (port 53 stays Blocky's on dns-a1/ns1/ns2). Our config, with its
+# binds nothing (port 53 stays Blocky's on ns1/ns2). Our config, with its
 # own listen addresses, is written next and restarts Knot.
 - name: Install Knot and kdig
   ansible.builtin.apt:

@@ -672,7 +672,7 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
 | Knot key name | Rights (Knot ACL, the Ansible Knot role) | Written to | Read by |
 | --- | --- | --- | --- |
 | `external-dns` | update + transfer | `k8s-at-home/min-ci`: `EXTERNAL_DNS_TSIG`; `ansible/prd`: in `KNOT_TSIG` | Knot (the role on the primary); external-dns (RFC2136, `--rfc2136-axfr`) |
-| `transfer` | transfer only | `ansible/prd`: in `KNOT_TSIG` and `KNOT_TRANSFER_TSIG`; `k8s-at-home/min-ci`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini from min-ci; Ansible on dns-a1, ns1, ns2) |
+| `transfer` | transfer only | `ansible/prd`: in `KNOT_TSIG` and `KNOT_TRANSFER_TSIG`; `k8s-at-home/min-ci`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini from min-ci; Ansible on ns1, ns2, ns3, ns4; dns-a1 retired #2847) |
 | `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's CI applies (the laptop only if added to Knot's ACL) |
 | `tf-plan` | query only: a signed query is allowed by ANY ACL entry whose key and address match (Knot skips the action check for queries) and gets NOTAUTH when none does; the provider signs its reads (not AXFR), so `tf-plan` needs its own entry `key: tf-plan, action: query` (from the runner) | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
 | `kea-ddns` | update only: A/AAAA/DHCID/TXT (and ANY deletes) under `apt.rtrox.io`, PTR/DHCID/TXT (and ANY deletes) under the reverse /24s of the apartment's DHCP pools (`update-owner`, `update-type`), from ns3/ns4 | `ansible/prd`: in `KNOT_TSIG` and `KEA_DDNS_TSIG` | Knot (the role on the primary); Kea DHCP-DDNS on ns3/ns4 (a later role, issue #2556) |
@@ -688,7 +688,7 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
   `tf-apply` and `external-dns` secrets. `min-ci` holds only `EXTERNAL_DNS_TSIG`
   and the transfer key, and any namespace's ExternalSecret can read it (the
   `doppler-ci` store has no namespace conditions). `KNOT_TRANSFER_TSIG` stays in
-  `ansible/prd` for the Ansible secondaries (ns1, ns2, dns-a1), which must not get
+  `ansible/prd` for the Ansible secondaries (ns1, ns2, ns3, ns4), which must not get
   the other keys; the Knot role on the primary reads `KNOT_TSIG`. Knot's ACLs (the
   Ansible role) limit what a key can do, not who can read it. The role should:
   limit the `external-dns` key to mini's node addresses (pod traffic leaving the

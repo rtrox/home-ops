@@ -421,7 +421,7 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
 - **Pre-flight** (`ansible/preflight.yaml`, first in `site.yaml`, `upgrade.yaml`
   and `proxmox.yaml`) stops the run unless: the inventory source is `netbox.yaml`
   or the snapshot (never hosts.yaml); `pis`, `dns`, `dns_apartment_pis`,
-  `dns_apartment`, `dns_primary`, `runners`, `proxmox` and `vms` are not empty
+  `dns_primary`, `runners`, `proxmox` and `vms` are not empty
   (`avahi` may be, it is offline); no host is in `offline` and a role group; every
   host in a role group has `ansible_host`; and, under `--limit`, every host the
   limit names is in a role group and not `offline` or `unmanaged` (so a `HOST=`
@@ -499,13 +499,13 @@ git):
 
 | Item | Read by | Today | NetBox |
 | --- | --- | --- | --- |
-| Groups `dns`, `avahi`, `dns_apartment_pis`, `dns_apartment`, `dns_primary`, `runners`, `proxmox` | Play targets; `groups[...]` in knot, blocky group_vars, github-runner, `site.yaml` | hosts.yaml groups | Role slug, tagged and active |
+| Groups `dns`, `avahi`, `dns_apartment_pis`, `dns_primary`, `runners`, `proxmox` | Play targets; `groups[...]` in knot, blocky group_vars, github-runner, `site.yaml` | hosts.yaml groups | Role slug, tagged and active |
 | `pis` | Common play, `upgrade.yaml` | Parent of `dns`, `avahi`, `dns_apartment_pis` | Composed from role, tag and status |
 | `offline` | Every play but `dns` and `proxmox` excludes it | Child `avahi` | Tagged, status not `active` |
 | `vms` | facts play (`groups['vms']`); proxmox stack (reads hosts.yaml itself) | Parent of the VM groups | Cluster `pve` |
 | `unmanaged` | `auto_upgrade_slot` (all minus unmanaged, sorted), knot `knot_mini_nodes`, facts play | hosts.yaml group | No `ansible-managed` tag |
 | `group_names` | `dns_pair_groups` checks in auto-upgrade and `upgrade.yaml` | | Follows the groups |
-| `ansible_host` | Connection; DNS peers in auto-upgrade and `upgrade.yaml`; `dns_apartment` Blocky's Valkey | Per host | Primary IPv4 |
+| `ansible_host` | Connection; DNS peers in auto-upgrade and `upgrade.yaml`; `dns_apartment_pis` Blocky's Valkey | Per host | Primary IPv4 |
 | `address` | knot (listen, ACLs, NOTIFY list, primary), static-network, blocky group_vars, github-runner, proxmox `/etc/hosts`; read through `hostvars` for **unmanaged** hosts too (`nas.rtrox.io`, the mini nodes) | Per host | Primary IPv4 |
 | `site` | blocky group_vars (same-site peers), static-network, github-runner | Per host | Site slug |
 | `vlan` | static-network (ns3, ns4) | Per host | Config context (ns3, ns4) |
@@ -560,7 +560,7 @@ confirms them.
 1. **Tag `ansible-managed`** on the hosts plays run on:
    - devices: `ns1.rtrox.io`, `ns2.rtrox.io`, `avahi.rtrox.io`,
      `ns3.rtrox.io`, `ns4.rtrox.io`, `pve.rtrox.io`;
-   - VMs: `runner.rtrox.io`, `dns-a1.rtrox.io`, `knot-primary.rtrox.io`.
+   - VMs: `runner.rtrox.io`, `knot-primary.rtrox.io`.
 
    Never on the unmanaged hosts.
 2. **Local config context data** (the device or VM page, "Local Config Context

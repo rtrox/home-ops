@@ -40,7 +40,7 @@ SITES = {
                                        "nas-kvms": {"cidr": "172.20.11.0/24"}}},
             "trusted": {"id": 100, "cidr": "172.21.0.0/16", "router": "172.21.254.1",
                         "dhcp": {"start": "172.21.250.2", "end": "172.21.252.254"},
-                        "dns_servers": ["172.19.32.53", "172.21.99.1"], "lease_time": 86400,
+                        "dns_servers": ["172.21.99.10", "172.21.99.3"], "lease_time": 86400,
                         "subnets": {"servers": {"cidr": "172.21.1.0/24"},
                                     "network-services": {"cidr": "172.21.99.0/24"},
                                     "mini-nodes": {"cidr": "172.21.31.0/24"}}},

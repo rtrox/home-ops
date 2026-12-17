@@ -14,10 +14,10 @@
           - proxmox_dns_servers | intersect(proxmox_dns_forbidden) | length == 0
         fail_msg: >-
           proxmox_dns_servers must be three distinct IPv4 addresses, none of
-          them dns-a1 (a VM on this host) or 1.1.1.1.
+          them a VM on this host (the `vms` group) or 1.1.1.1.
       vars:
         proxmox_dns_ipv4_regex: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
-        proxmox_dns_forbidden: "{{ [hostvars['dns-a1.rtrox.io'].address, '1.1.1.1'] }}"
+        proxmox_dns_forbidden: "{{ (groups.get('vms', []) | map('extract', hostvars, 'address') | list) + ['1.1.1.1'] }}"
 
     - name: Read the node name
       command: hostname -s

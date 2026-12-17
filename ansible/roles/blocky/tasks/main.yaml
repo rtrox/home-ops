@@ -45,7 +45,7 @@
     backup: true
   when: blocky_set_system_resolvers
 
-# Skipped where dhclient isn't in use (dns-a1 has static netplan addressing).
+# Skipped where dhclient isn't in use (a host with static netplan addressing).
 - name: System Resolvers - Prevent DHCP from overwriting /etc/resolv.conf
   ansible.builtin.lineinfile:
     path: /etc/dhcp/dhclient.conf

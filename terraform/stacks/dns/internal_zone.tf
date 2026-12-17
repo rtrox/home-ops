@@ -99,7 +99,7 @@ locals {
 
   # Names the NS records of the zone point at (ansible/roles/knot
   # knot_zone_ns): their A records are the glue Knot warns is missing.
-  internal_ns_targets = ["ns1.rtrox.io", "ns2.rtrox.io", "dns-a1.rtrox.io"]
+  internal_ns_targets = ["ns1.rtrox.io", "ns2.rtrox.io", "ns3.rtrox.io", "ns4.rtrox.io"]
 }
 
 # A BMC name equal to another host's would silently re-point that host's record
@@ -117,7 +117,7 @@ check "internal_bmc_names_distinct" {
 check "internal_ns_glue" {
   assert {
     condition     = alltrue([for n in local.internal_ns_targets : contains(keys(local.internal_hosts), n)])
-    error_message = "A name server of the internal zone (ns1, ns2, dns-a1) has no A record here: it's missing from the inventory, or has no dns_name or address."
+    error_message = "A name server of the internal zone (ns1, ns2, ns3, ns4) has no A record here: it's missing from the inventory, or has no dns_name or address."
   }
 }
 
