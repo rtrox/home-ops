@@ -189,7 +189,7 @@ resource "doppler_secret" "infra_client" {
         try(length(pocketid_client.infra[each.key].id) > 0, false) &&
         try(length(pocketid_client.infra[each.key].client_secret) > 0, false)
       )
-      error_message = "pocket-id has no client secret for ${each.key} Not writing it to Doppler; rotate it (see README.md, "Rotating a client secret")."
+      error_message = "pocket-id has no client secret for ${each.key}. Not writing it to Doppler; rotate it (README.md, Rotating a client secret)."
     }
   }
 }
