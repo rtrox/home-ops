@@ -128,7 +128,7 @@ spec:
         # are probed for rtrox.io, whose failures page already, and a reverse
         # zone lagging or missing on a secondary warns through
         # KnotSecondaryReverseSerialLag. One outage should not page twice, and
-        # dns-a1 covers a loss of mini's secondary for the apartment. Nor the
+        # ns3 and ns4 cover a loss of mini's secondary for the apartment. Nor the
         # NAS UI probe (nas-ui): the NAS itself is probed by ICMP (hosts), and
         # this probe's own failures warn through NASUIProbeFailed.
         - alert: BlackboxProbeFailed

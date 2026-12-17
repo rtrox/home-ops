@@ -2,7 +2,7 @@
 # gateway come from inventory/ (hosts.yaml, sites.yaml); nothing about the network
 # is written here, so renumbering a site is an inventory edit.
 #
-# The runner never manages its own VM: prevent_destroy on all three, CI never
+# The runner never manages its own VM: prevent_destroy on the VMs, CI never
 # applies a change to the runner's own VM (the apply job refuses it, since it
 # would reboot the VM running the apply; apply it from the laptop), and every
 # other apply of this stack waits for the owner's approval in tofu-apply-gated
@@ -14,7 +14,7 @@ locals {
   inventory_sites = yamldecode(file("${path.module}/../../../inventory/sites.yaml"))
 
   # The VMs are the vms group's own hosts plus those of every group listed
-  # under vms.children (e.g. dns_apartment, runners), which Ansible defines as
+  # under vms.children (e.g. runners), which Ansible defines as
   # top-level groups. One level of children is enough today.
   inventory_groups = local.inventory_hosts.all.children
   inventory_vm_hosts = merge(
@@ -25,8 +25,8 @@ locals {
 
   pve_node  = "pve"
   vm_bridge = "vmbr0"
-  # Public resolver for the VMs that resolve nothing internal (dns-a1 is itself
-  # a resolver, going away in #2847; the Knot primary only serves the zone).
+  # Public resolver for the VMs that resolve nothing internal (the Knot primary
+  # only serves the zone).
   vm_dns_public = ["1.1.1.1"]
   # The runner resolves through the apartment's resolver Pis: the DNS VIP
   # (dns-vip-apartment, keepalived on ns3/ns4), then ns3 and ns4 on their own
@@ -52,14 +52,6 @@ locals {
       memory    = 8192
       disk_size = 64
       dns       = local.vm_dns_internal
-    }
-    dns-a1 = {
-      fqdn      = "dns-a1.rtrox.io"
-      vmid      = 120
-      cores     = 2
-      memory    = 2048
-      disk_size = 16
-      dns       = local.vm_dns_public
     }
     # The hidden Knot primary of the internal zone: small, since it only holds
     # the zone and answers the secondaries' transfers.
@@ -292,4 +284,11 @@ resource "proxmox_virtual_environment_vm" "vm" {
       error_message = "ansible_user in inventory/group_vars/all.yaml is empty."
     }
   }
+}
+
+# Destroys only dns-a1 (#2847): an address with no configuration is planned
+# for destroy, and prevent_destroy stays on for every instance of vm.
+moved {
+  from = proxmox_virtual_environment_vm.vm["dns-a1"]
+  to   = proxmox_virtual_environment_vm.dns_a1_retired
 }

@@ -2,7 +2,7 @@
 # outside the role so mini's ConfigMap can render from the same file.
 blocky_shared_config: "{{ playbook_dir }}/../cluster-apps/components/blocky/00-shared.yaml"
 # The site's shared Valkey (roles/valkey), as host:port. Set per group in
-# inventory/group_vars (dns.yaml, dns_apartment.yaml, dns_apartment_pis.yaml).
+# inventory/group_vars (dns.yaml, dns_apartment_pis.yaml).
 blocky_redis_address: ""
 blocky_redis_password: "{{ valkey_password }}"
 blocky_redis_database: 0
@@ -24,8 +24,7 @@ blocky_legacy_upstreams: false
 # Zone -> list of upstreams (host:port, the same site only), rendered comma-joined
 # as Blocky's conditional.mapping in 10-host.yaml. Empty renders nothing. The
 # hosts that run the Knot secondary map every zone their Knot carries to it in
-# inventory/group_vars (dns.yaml: rtrox.io; dns_apartment.yaml and
-# dns_apartment_pis.yaml: rtrox.io and the apartment's reverse zones,
+# inventory/group_vars (dns.yaml: rtrox.io; dns_apartment_pis.yaml: rtrox.io and the apartment's reverse zones,
 # 20-23.172.in-addr.arpa). A mapped zone overrides Blocky's built-in NXDOMAIN
 # for private reverse zones (the special-use-domain resolver comes after the
 # conditional one).

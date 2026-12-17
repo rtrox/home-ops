@@ -1,6 +1,6 @@
 ---
 # primary: the zone's hidden primary (knot-primary). secondary: transfers the
-# zone from it (dns-a1, ns1, ns2, ns3, ns4).
+# zone from it (ns1, ns2, ns3, ns4).
 knot_mode: primary
 
 # Knot comes from CZ.NIC's apt repo, not Debian: Debian 13 ships 3.4.6, which
@@ -45,13 +45,14 @@ knot_zone_retry: 600
 knot_zone_expire: 2419200 # 4 weeks: secondaries keep answering while the primary is down
 knot_zone_minimum: 300 # the negative-caching TTL
 knot_zone_ttl: 300
-# The visible name servers: the future secondaries (ns1 and ns2 at the house,
-# dns-a1 in the apartment; A records for them come from the dns stack, over
+# The visible name servers: the secondaries (ns1 and ns2 at the house, ns3
+# and ns4 in the apartment; A records for them come from the dns stack, over
 # RFC 2136). Knot doesn't need them to resolve.
 knot_zone_ns:
   - ns1.rtrox.io.
   - ns2.rtrox.io.
-  - dns-a1.rtrox.io.
+  - ns3.rtrox.io.
+  - ns4.rtrox.io.
 
 # --- Persistence ---
 # The journal on disk is the zone's source of truth (RFC 2136 writes land
@@ -108,18 +109,17 @@ knot_tf_apply_addresses: "{{ knot_runner_addresses }}"
 knot_tf_plan_addresses: "{{ knot_runner_addresses }}"
 # external-dns in mini (RFC 2136 updates and its AXFR listing).
 knot_external_dns_addresses: "{{ knot_mini_nodes }}"
-# Secondaries of rtrox.io: dns-a1, ns1, ns2, ns3, ns4 and mini's nodes (the in-cluster
+# Secondaries of rtrox.io: ns1, ns2, ns3, ns4 and mini's nodes (the in-cluster
 # secondary). groups.get, so a missing group adds nothing instead of failing.
 knot_transfer_addresses: >-
-  {{ [hostvars['dns-a1.rtrox.io'].address]
-  + (groups.get('dns', []) | map('extract', hostvars, 'address') | list)
+  {{ (groups.get('dns', []) | map('extract', hostvars, 'address') | list)
   + (groups.get('dns_apartment_pis', []) | map('extract', hostvars, 'address') | list)
   + knot_mini_nodes }}
 
-# The Ansible secondaries (dns-a1, ns1, ns2, ns3, ns4), in NOTIFY order.
-knot_secondary_hosts: "{{ groups.get('dns_apartment', []) + groups.get('dns', []) + groups.get('dns_apartment_pis', []) }}"
+# The Ansible secondaries (ns1, ns2, ns3, ns4), in NOTIFY order.
+knot_secondary_hosts: "{{ groups.get('dns', []) + groups.get('dns_apartment_pis', []) }}"
 
-# Secondaries to NOTIFY after each change, as {id, address, port, zones}: dns-a1,
+# Secondaries to NOTIFY after each change, as {id, address, port, zones}:
 # ns1, ns2, ns3 and ns4 from the inventory (port knot_secondary_port: Blocky owns
 # 53 there), and the in-cluster secondary behind its LoadBalancer IP (port 53).
 # `zones` is what each carries (its `knot_secondary_zones`; rtrox.io alone when
@@ -146,10 +146,9 @@ knot_mini_secondary_zones: "{{ [knot_zone] + knot_reverse_zones }}"
 knot_reverse_zones: "{{ dns_apartment_reverse_zones | default([]) }}"
 # Their visible name servers: the Ansible secondaries that carry them.
 knot_reverse_zone_ns:
-  - dns-a1.rtrox.io.
   - ns3.rtrox.io.
   - ns4.rtrox.io.
-# Who may transfer them: the secondaries whose zone list has them (dns-a1, ns3,
+# Who may transfer them: the secondaries whose zone list has them (ns3,
 # ns4), plus mini's nodes when the in-cluster secondary carries them. Never
 # ns1/ns2 (the house). Every carrier takes all the reverse zones or none
 # (primary.yaml checks).
@@ -209,7 +208,7 @@ knot_tf_apply_reverse_names: >-
   {{ (lookup('file', inventory_dir + '/hosts.yaml') | from_yaml)
   | knot_static_ptr_names(knot_reverse_zones, knot_kea_ddns_reverse_names, knot_static_ptr_extra_hosts, knot_zone) }}
 
-# --- Secondary mode (dns-a1, ns1, ns2, ns3, ns4) ---
+# --- Secondary mode (ns1, ns2, ns3, ns4) ---
 # Port 53 is Blocky's on all of them, so Knot listens on 8053 (the host's own
 # address and loopback; Blocky forwards rtrox.io to 127.0.0.1:8053, see
 # roles/blocky blocky_conditional_mapping). 8053, not 5353: that is mDNS,
@@ -221,8 +220,7 @@ knot_secondary_listen:
   - "127.0.0.1@{{ knot_secondary_port }}"
   - "{{ address }}@{{ knot_secondary_port }}"
 # The zones this secondary transfers. rtrox.io everywhere; the apartment's
-# secondaries add the reverse zones in their group_vars (dns_apartment.yaml,
-# dns_apartment_pis.yaml), and the primary reads the same variable to decide
+# secondaries add the reverse zones in their group_vars (dns_apartment_pis.yaml), and the primary reads the same variable to decide
 # whom to NOTIFY and allow to transfer. Every zone here must exist on the
 # primary, or the transfer is refused (rtrox.io keeps working).
 knot_secondary_zones:

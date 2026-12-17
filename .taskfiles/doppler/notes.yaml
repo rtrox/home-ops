@@ -25,7 +25,7 @@ ansible:
   KNOT_TRANSFER_TSIG:
     what: "TSIG key (HMAC-SHA256, {name, algorithm, secret}) the Ansible Knot secondaries use for zone transfers (AXFR) of the internal zone; the same key as `transfer` in KNOT_TSIG"
     written_by: "foundation"
-    read_by: "the Knot role's secondary mode (dns-a1, ns1, ns2, ns3, ns4)"
+    read_by: "the Knot role's secondary mode (ns1, ns2, ns3, ns4)"
   KNOT_TSIG:
     what: "All five TSIG keys of the internal zone (HMAC-SHA256), as {<knot key name>: {name, algorithm, secret}}: external-dns, transfer, tf-apply, tf-plan, kea-ddns. Holds update keys; readable by CI plan jobs"
     written_by: "foundation"
@@ -38,10 +38,6 @@ ansible:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the kea user: view only, on sites, devices, interfaces, MACs, VLANs, prefixes, ranges and IP addresses, plus VMs, VM interfaces and tags, Kea's reservations are rendered from. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["kea"])'
     read_by: "the Kea role on ns3/ns4 (#2556 section D)"
-  VALKEY_APARTMENT_PASSWORD:
-    what: "Valkey password on dns-a1; BLOCKY_APARTMENT in k8s-at-home/min-ci is the same value"
-    written_by: "dns"
-    read_by: "the valkey and blocky roles"
   VALKEY_APARTMENT_PIS_PASSWORD:
     what: "Valkey password on ns3 and ns4"
     written_by: "dns"
@@ -76,9 +72,9 @@ k8s-at-home:
     written_by: "by hand (any random string)"
     read_by: "downloads/autobrr"
   BLOCKY_APARTMENT:
-    what: "Apartment Valkey password, the same one dns-a1 uses (min-ci)"
+    what: "Old apartment Valkey password (min-ci), dns-a2's copy; unread since dns-a2 and dns-a1 were retired (#2847)"
     written_by: "dns"
-    read_by: "nothing since dns-a2 was retired (#2847); the dns stack still writes it"
+    read_by: "nothing; the dns stack still writes it until a follow-up removes it"
   BLUESKY:
     what: "PDS secrets: JWT secret, admin password, SMTP URL and the PLC rotation key (don't change it)"
     written_by: "by hand"

@@ -178,8 +178,7 @@ kea_netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_KEA_TOKEN') }}"
 # subnet or a LoadBalancer pool. Guarded hosts don't depend on NetBox status
 # (the inventory's role groups hold only active hosts): every host tagged
 # ansible-managed, plus these NetBox roles and host names.
-kea_guard_roles:
-  [dns, dns_apartment, dns_apartment_pis, dns_primary, proxmox, runners, avahi]
+kea_guard_roles: [dns, dns_apartment_pis, dns_primary, proxmox, runners, avahi]
 # Core hosts the guard names explicitly: the NAS (its address and app_address),
 # whether NetBox lists it as `unmanaged` or, once tagged, in the `truenas` role.
 kea_guard_hosts: [nas.rtrox.io]

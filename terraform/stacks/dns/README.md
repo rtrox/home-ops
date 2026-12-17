@@ -47,7 +47,7 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 
 | What | Type | Value | Public record |
 | --- | --- | --- | --- |
-| every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, dns-a1, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | none: private names are not in Cloudflare (removed in the phase 5 public cleanup, #2531) |
+| every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | none: private names are not in Cloudflare (removed in the phase 5 public cleanup, #2531) |
 | `<label>-bmc` for each inventory host with a `bmc_address` (today `nas-bmc`, 172.20.1.12) | A | the host's `bmc_address` (hosts.yaml; the NetBox OOB IP is the Ansible role's copy, keep them in step). Forward record only: no PTR (a PTR needs the Knot role's `tf-apply-reverse` ACL to list the name first) | none |
 | `knot-primary` | A | 172.21.99.5 (looked up by inventory name: it has no `dns_name`) | none |
 | `ztnet` | A | the droplet's public address (`host_records.tf`) | same |
@@ -58,8 +58,8 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 | `_dmarc`, `_atproto`, `resend._domainkey` | TXT | same | same |
 | `protonmail{,2,3}._domainkey` | CNAME | same, made fully qualified | same |
 
-29 record sets: 18 host A sets (including `nas-bmc`), the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
-static hosts' PTRs below (10 today).
+28 record sets: 17 host A sets (including `nas-bmc`), the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
+static hosts' PTRs below (9 today).
 
 ### Reverse zones (`internal_reverse.tf`, issue #2615)
 
@@ -75,7 +75,7 @@ address), TTL 300, pointing at the host's name, for the inventory hosts with an
   flagged `kea_reservations` covers (`172.22.10-15`, the iot device-class
   subnets): Kea DHCP-DDNS owns those names (`task inventory:check` refuses a static address there anyway).
 
-Today that is pve, runner, nas, node01-03.mini, dns-a1, ns3, ns4 and
+Today that is pve, runner, nas, node01-03.mini, ns3, ns4 and
 knot-primary, all in `21.172.in-addr.arpa`. Not covered: addresses without an
 `rtrox.io` `dns_name` (the NAS's apps address, the keepalived VIPs, the
 LoadBalancer IPs).
@@ -102,7 +102,7 @@ stays in Knot until the allowlist holds the name again). A new host is the other
 way round: `knot-apply` first. At the move to the house, these PTRs go (their zones
 retire) unless house reverse zones are added first.
 
-- `ns1`, `ns2` and `dns-a1` are the zone's NS targets (`knot_zone_ns` in the
+- `ns1`, `ns2`, `ns3` and `ns4` are the zone's NS targets (`knot_zone_ns` in the
   Ansible role); their A sets are the glue Knot warned was missing. A `check`
   warns in the plan if one disappears.
 - The apex is an A record, not a CNAME: Knot can't hold a CNAME at the apex, and

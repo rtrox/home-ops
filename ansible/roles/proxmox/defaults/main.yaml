@@ -14,7 +14,7 @@ proxmox_static_hosts:
 
 # The host's resolvers (tasks/dns.yaml): exactly three IPv4 addresses, or []
 # to leave the host's DNS alone. Set in inventory/group_vars/proxmox.yaml.
-# Never dns-a1 (a VM on this host) or 1.1.1.1; the task refuses both.
+# Never a VM on this host (the `vms` group) or 1.1.1.1; the task refuses both.
 proxmox_dns_servers: []
 proxmox_dns_search: rtrox.io
 # Zone each resolver must answer an SOA for before the switch (bind9-dnsutils
