@@ -83,8 +83,10 @@ locals {
     }
   }
 
-  # By network address. The trusted network's DNS servers are the apartment
-  # resolvers (the VIP, then ns3 and ns4; inventory/sites.yaml vlans.trusted).
+  # By network address. These are the router's own (disabled) fallback DHCP
+  # servers; Kea on ns3/ns4 serves every VLAN. Each hands out the router itself
+  # as DNS (it forwards to 1.1.1.1): the fallback is for when the Pis are down,
+  # and then the apartment resolvers are down too (owner, 2026-12-17).
   apartment_dhcp_networks = {
     "172.20.0.0/16" = {
       comment = "Mgmt Network"
@@ -93,7 +95,7 @@ locals {
     }
     "172.21.0.0/16" = {
       comment = "Trusted Network"
-      dns     = ["172.21.99.10", "172.21.99.3", "172.21.99.4"] # VIP, ns3, ns4
+      dns     = ["172.21.254.1"]
       gateway = "172.21.254.1"
     }
     "172.22.0.0/16" = {
