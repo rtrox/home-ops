@@ -129,11 +129,9 @@ resource "terraform_data" "infra_checks" {
   }
 }
 
-# Flipping public <-> confidential replaces the client: pocket-id makes a
-# secret only when it creates the client (or on a rotation), and an in-place
-# update to confidential would leave client_secret null. A replace is a
-# destroy, so CI holds it for approval; the app gets a new client id and
-# secret in Doppler.
+# Flipping public <-> confidential replaces the client, so the app starts
+# clean with a new client id (and, when confidential, a new secret in
+# Doppler). A replace is a destroy, so CI holds it for approval.
 resource "terraform_data" "infra_mode" {
   for_each = local.infra_oidc_clients
 
@@ -184,16 +182,14 @@ resource "doppler_secret" "infra_client" {
     client_secret = pocketid_client.infra[each.key].client_secret
   })
 
-  # pocket-id returns a secret only when it creates the client: an imported
-  # client, or one that became confidential in place, has none. Never write
-  # that over a live Doppler value.
+  # A guard: never write an empty id or secret over a live Doppler value.
   lifecycle {
     precondition {
       condition = (
         try(length(pocketid_client.infra[each.key].id) > 0, false) &&
         try(length(pocketid_client.infra[each.key].client_secret) > 0, false)
       )
-      error_message = "pocket-id has no client secret for ${each.key} (it only returns one when it creates the client). Not writing it to Doppler; replace the client (see README.md)."
+      error_message = "pocket-id has no client secret for ${each.key} Not writing it to Doppler; rotate it (see README.md, "Rotating a client secret")."
     }
   }
 }

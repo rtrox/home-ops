@@ -55,14 +55,13 @@ is fine: it retries).
   apply waits for the owner's approval in `tofu-apply-gated`.
 - Deleting a hand-written client's entry in `pocketid.tf` works the same way
   (it is public, so there is no Doppler secret to delete).
-- Flipping `public` replaces the client (a destroy, so also gated): pocket-id
-  makes a secret only when it creates the client, so an in-place change to
-  confidential would have none. The app gets a new client id and secret.
+- Flipping `public` replaces the client (a destroy, so also gated). The app
+  gets a new client id and, when confidential, a new secret.
   If that apply fails after the marker updates but before the client is
   replaced, the next plan shows nothing to replace: `tofu taint` the client.
-- Terraform refuses to write a Doppler secret when pocket-id has no client secret
-  (an imported client, say). Replace the client (taint it, or change `public`
-  and back) so pocket-id makes one.
+- Terraform refuses to write an empty Doppler secret. Each confidential
+  client's secret comes from `random_password.infra_client`, so this should
+  not happen; if it does, rotate it (below).
 - Changing a callback, group or name updates the client in place.
 
 ## Rotating a client secret
@@ -79,8 +78,10 @@ task tf:apply STACK=clusters/mini-services -- <same path>
 
 The app's logins fail until its ExternalSecret refreshes (force it with
 `kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s)
---overwrite`) and the app restarts. Check in pocket-id that the client has
-only one secret left.
+--overwrite`) and the app restarts. Then check in pocket-id that the client
+has exactly one secret, created at the rotation: the provider treats an
+already-deleted old secret as success, so a stale tracked id would leave the
+old secret live without an error.
 
 ## Recovery: a client deleted in pocket-id's UI
 
