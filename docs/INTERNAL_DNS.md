@@ -155,9 +155,9 @@ and `garage-admin.nas`; the Pis don't depend on mini or pve.
 
 ### What depends on what
 
-- The Proxmox host resolves through 1.1.1.1 and finds the NAS (its
-  `truenas-nfs` backup storage) through a static `/etc/hosts` entry, so it needs
-  no internal DNS.
+- The Proxmox host resolves through the apartment Pis (172.21.99.10, .3 and .4)
+  and finds the NAS (its `truenas-nfs` backup storage) through a static
+  `/etc/hosts` entry, so the NAS needs no DNS.
 - knot-primary is a Proxmox VM (`on_boot`), so it comes back with
   the Proxmox host. The host has no UPS and doesn't power on by itself after a
   power cut: press its power button.
@@ -198,8 +198,9 @@ and `garage-admin.nas`; the Pis don't depend on mini or pve.
 
 ### Power-up order
 
-1. The resolver Pis, ns3 and ns4 (and ns1 and ns2 at their own site). They depend
-   on nothing else: they serve their journal copy of the zone as soon as Knot
+1. The resolver Pis, ns3 and ns4 (and ns1 and ns2 at their own site). They need
+   nothing but the network (the switches, keepalived's VRRP over L2, the router
+   for Blocky's public upstreams): no VM, no NAS, no cluster. They serve their journal copy of the zone as soon as Knot
    starts, and keepalived brings up the apartment VIP.
 2. Network gear and the router (the switches). Anything that needs DHCP waits
    for Kea on ns3/ns4, which doesn't need the router's own server.

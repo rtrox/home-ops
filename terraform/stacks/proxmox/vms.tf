@@ -2,8 +2,7 @@
 # gateway come from inventory/ (hosts.yaml, sites.yaml); nothing about the network
 # is written here, so renumbering a site is an inventory edit.
 #
-# The runner never manages its own VM: prevent_destroy on the VMs (off for the
-# one apply that destroys dns-a1, #2847; see the lifecycle block), CI never
+# The runner never manages its own VM: prevent_destroy on the VMs, CI never
 # applies a change to the runner's own VM (the apply job refuses it, since it
 # would reboot the VM running the apply; apply it from the laptop), and every
 # other apply of this stack waits for the owner's approval in tofu-apply-gated
@@ -265,13 +264,7 @@ resource "proxmox_virtual_environment_vm" "vm" {
   }
 
   lifecycle {
-    # TEMPORARILY false for #2847: removing dns-a1 from local.vms plans its
-    # destroy, which prevent_destroy refuses (it applies to every instance of
-    # this resource, including one dropped from for_each). Restore `true` in a
-    # follow-up PR as soon as the gated apply has destroyed dns-a1 (a no-op
-    # apply). The runner's own VM is still never destroyed by CI: the apply job
-    # refuses any plan touching it, and this stack is always gated.
-    prevent_destroy = false
+    prevent_destroy = true
     # cloud-init's user and keys apply at first boot only. Changing them later
     # (e.g. a new key on GitHub) would reboot the VM and, because Proxmox
     # derives the cloud-init instance-id from the user-data, re-run cloud-init
@@ -291,4 +284,11 @@ resource "proxmox_virtual_environment_vm" "vm" {
       error_message = "ansible_user in inventory/group_vars/all.yaml is empty."
     }
   }
+}
+
+# Destroys only dns-a1 (#2847): an address with no configuration is planned
+# for destroy, and prevent_destroy stays on for every instance of vm.
+moved {
+  from = proxmox_virtual_environment_vm.vm["dns-a1"]
+  to   = proxmox_virtual_environment_vm.dns_a1_retired
 }
