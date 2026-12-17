@@ -12,6 +12,7 @@ variable "routeros_tf_plan" {
   type      = string
 }
 provider "routeros" {
+  alias          = "apartment"
   ca_certificate = "${path.module}/routeros-ca/apartment.pem"
   hosturl        = "https://172.20.254.1"
   insecure       = false

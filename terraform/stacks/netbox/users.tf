@@ -87,14 +87,17 @@ locals {
   # Add the owner's network role here when one exists.
   network_device_roles = ["unmanaged", "discovered"]
 
-  # What the network stack's provider reads for its 4 resources and 3 data
-  # sources (site, cluster, device role; the VM, its interface, IP and primary
-  # IP), no more: the cluster's type, the VM's platform (the fact play sets it)
-  # and tenant, and tags.
+  # What the network stack's provider reads for its 4 resources and 4 data
+  # sources (site, cluster, device role, the apartment's ULA prefix; the VM, its
+  # interface, IP and primary IP), no more: the cluster's type, the VM's
+  # platform (the fact play sets it) and tenant, and tags.
   network_stack_read_types = [
     "dcim.site", "virtualization.cluster", "virtualization.clustertype",
     "dcim.devicerole", "dcim.platform", "virtualization.virtualmachine",
     "virtualization.vminterface", "ipam.ipaddress", "extras.tag", "tenancy.tenant",
+    # The apartment's IPv6 ULA prefix (NetBox only, not in the public repo): the
+    # network stack derives the router's ULA addresses from it (#2555).
+    "ipam.prefix",
     # Definitions only, never values: the provider lists them to type the VM's
     # custom fields on every update once the fact play has written any.
     "extras.customfield",

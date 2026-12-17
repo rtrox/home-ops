@@ -78,7 +78,7 @@ k8s-at-home:
   BLOCKY_APARTMENT:
     what: "Apartment Valkey password, the same one dns-a1 uses (min-ci)"
     written_by: "dns"
-    read_by: "network/blocky"
+    read_by: "nothing since dns-a2 was retired (#2847); the dns stack still writes it"
   BLUESKY:
     what: "PDS secrets: JWT secret, admin password, SMTP URL and the PLC rotation key (don't change it)"
     written_by: "by hand"

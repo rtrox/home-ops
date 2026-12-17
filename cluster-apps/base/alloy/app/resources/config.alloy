@@ -107,20 +107,6 @@ loki.process "pod_logs" {
       }
   }
 
-  // dns-a2's per-query lines get the same stream and host labels the Ansible
-  // Alloy adds, so the "DNS Queries (Blocky)" dashboard sees them. Only
-  // matching lines get the labels; every other stream is unchanged.
-  stage.match {
-    selector = "{namespace=\"network\", app=\"blocky\"} |= \"queryLog\""
-
-    stage.static_labels {
-      values = {
-        stream = "dns-query",
-        host   = "dns-a2",
-      }
-    }
-  }
-
     forward_to = [loki.write.default.receiver]
 }
 

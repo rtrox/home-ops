@@ -7,7 +7,8 @@ with no change, `prevent_destroy`, and `image`, `ssh_keys` and `user_data`
 ignored since the API doesn't return them reliably and a change replaces the
 droplet), and its DigitalOcean firewall (`ztnet_firewall.tf`, owner decisions
 Dec 14, 2026: SSH (keys only), HTTP/HTTPS and ZeroTier's UDP 9993 open to
-anywhere, ICMP in, everything out). No router resources yet.
+anywhere, ICMP in, everything out). Router resources so far: the apartment
+router's DHCP and IPv6 ND settings (layer 1 of step 3, below).
 
 Firewall rollback: revert and apply (a destroy, so it goes through the gated
 approval and needs the token's firewall delete), or in an emergency detach it
@@ -21,7 +22,17 @@ Everything is imported first, without changing it, then managed. Import order
 (#2555, step 3), each step its own PR with a clean plan (no diff) before the
 next:
 
-1. DHCP servers and DNS settings.
+1. DHCP servers and DNS settings. **Layer 1 is imported** (#2854: 18 imports, no
+   add, change or destroy), apartment router only:
+   `apartment_dhcp.tf` (5 pools, 5 DHCP servers, 4 networks, 3 relays to Kea on
+   ns3/ns4) and `apartment_dns.tf` (the default IPv6 ND entry, with
+   `advertise-dns=no`). Left out: leases (they carry MACs; the leftover static
+   ones are deleted later), `/ip/dns/static` (empty) and `/ip/dns` itself,
+   since the provider's `routeros_ip_dns` can't be imported (its first apply
+   overwrites the router's settings), so it waits for the write credential and
+   the guard. The trusted network's DNS servers still name dns-a2 and dns-a1
+   (`TODO(#2847)`). The house router comes in a later layer. All resources
+   carry `prevent_destroy`.
 2. Static leases.
 3. VLANs and addresses.
 4. Firewall rules, last (a wrong rule can cut off the management path).
@@ -41,11 +52,11 @@ read-only, so a plan or apply can't change a router.
 
 - `terraform-routeros/routeros`: the apartment router at the management
   router address in `inventory/sites.yaml` (`routeros_apartment_host` in
-  `terraform/terramate.tm.hcl`), user `tf-plan`. The house router (CCR2116,
-  172.28.0.254, `routeros_house_host`; confirmed Dec 14, 2026) has its CA
-  committed and `tf-plan` user ready; its provider comes as a `house` alias in
-  the first import PR, with the apartment one becoming `apartment` (an unused
-  alias fails tflint, so neither is added before a resource uses it).
+  `terraform/terramate.tm.hcl`), user `tf-plan`, as the `apartment` alias
+  (`provider = routeros.apartment` on every router resource). The house router
+  (CCR2116, 172.28.0.254, `routeros_house_host`; confirmed Dec 14, 2026) has its
+  CA committed and `tf-plan` user ready; its `house` alias comes with its first
+  import (an unused alias fails tflint).
 - `digitalocean/digitalocean`: reads `DIGITALOCEAN_TOKEN` itself.
 - `e-breuninger/netbox` 6.0.1: reads `NETBOX_API_TOKEN` itself; the stack's
   `provider_keys` points it at `NETBOX_NETWORK_STACK_TOKEN` (below).
@@ -92,11 +103,14 @@ passphrase, so no key) and committing it. Never `insecure = true`.
 Tagged `ci-apply` and `ci-apply-gated` (every change waits for the owner's
 approval in `tofu-apply-gated`). `ci-skip` is dropped: `ROUTEROS_TF_PLAN` and
 `DIGITALOCEAN_TOKEN` exist in `tf-at-home` `ci` and `ci-apply`, so CI plans the
-stack on PRs and drift-checks it nightly. The routeros provider has no
-resources yet, so it never contacts the routers; before the first router
-import, the runner's firewall (`github_runner_allowed_lan` in
+stack on PRs and drift-checks it nightly. The apartment router's
+resources make every plan contact it, so the runner's firewall
+(`github_runner_allowed_lan` in
 `ansible/roles/github-runner/defaults/main.yaml`) must allow 443/tcp to each
-router it plans. From the laptop: `task tf:plan STACK=network` (with approval).
+router it plans (172.20.254.1 since #2853). From the laptop: `task tf:plan STACK=network` (with approval); it needs a direct path to
+172.20.254.1:443 from the apartment's trusted VLAN, since the router's REST API
+accepts only 172.21.0.0/16 (a ZeroTier route to 172.20.0.0/14 sends the
+laptop's ZeroTier address instead, and the router drops the TLS handshake).
 
 ## The ZTNet droplet in NetBox
 
@@ -125,7 +139,7 @@ scaffolding.
   NetBox-only host until #2771's exclusion merges.
 - **If NetBox is down** (CI plans of this stack fail too), a laptop plan of
   everything else needs:
-  `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet`
+  `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet -exclude=data.netbox_prefix.apartment_ula` (the last one also leaves out the apartment IPv6 ND entry, which reads the ULA from it)
 - **Token:** `network-stack` can write only this VM name, in this cluster and
   role, and its interfaces and IPs (netbox stack README). It can set `dns_name`
   on its own IP, so DNS and Kea tooling that reads NetBox must filter that
