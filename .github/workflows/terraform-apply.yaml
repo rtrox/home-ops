@@ -459,8 +459,12 @@ jobs:
               guarded=true
               printf '\nRouter auto-revert armed (`tf-guard-revert`, 10 minutes).\n' >> "$summary"
               if ! tf_routeros_deadline_ok "$out/guard-deadline"; then
-                printf '\n> [!CAUTION]\n> **The router auto-revert is armed and fires in under 7 minutes.** Nothing was applied. Remove `tf-guard-revert` by hand if the router is fine. See the network stack README, "The guard".\n' >> "$summary"
-                stop "less than 7 minutes left before the router revert fires; nothing applied (tf-guard-revert is still armed: remove it by hand)"
+                # Don't reboot the router for nothing: take the guard off again.
+                if tf_routeros_guard disarm .; then
+                  stop "less than 7 minutes left before the router revert fires; nothing applied (the guard was disarmed again)"
+                fi
+                revert_warning
+                stop "less than 7 minutes left before the router revert fires; nothing applied, and the guard could not be disarmed"
               fi
             fi
           fi

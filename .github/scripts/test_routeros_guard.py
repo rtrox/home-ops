@@ -191,6 +191,30 @@ class Aliases(unittest.TestCase):
         c["address"] = "routeros_ip_address.x[0]"
         self.assertEqual(self.code(with_config(c, "routeros.apartment")), 0)
 
+    def orphan(self, actions, reason=None, listed="apartment"):
+        c = rc("routeros_ip_address", actions)
+        if reason:
+            c["action_reason"] = reason
+        return {
+            **json.loads(plan(c)),
+            "configuration": {
+                "provider_config": {f"routeros.{listed}": {"name": "routeros", "alias": listed, "full_name": ROS}},
+                "root_module": {"resources": []},
+            },
+        }
+
+    def test_orphan_delete_and_forget_on_a_listed_provider_are_guarded(self):
+        self.assertEqual(self.code(self.orphan(["delete"], "delete_because_no_resource_config")), 0)
+        self.assertEqual(self.code(self.orphan(["forget"])), 0)
+
+    def test_orphan_with_an_unlisted_provider_is_refused(self):
+        self.assertEqual(self.code(self.orphan(["delete"], "delete_because_no_resource_config", listed="house")), 2)
+
+    def test_orphan_with_no_provider_config_is_refused(self):
+        d = self.orphan(["delete"])
+        d["configuration"]["provider_config"] = {}
+        self.assertEqual(self.code(d), 2)
+
     def test_noop_with_unlisted_alias_is_fine(self):
         self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["no-op"]), "routeros.house")), 10)
 
@@ -288,6 +312,10 @@ class FakeRouter(guard.Router):
 class ArmDisarm(unittest.TestCase):
     def setUp(self):
         guard.DISARM_PAUSE = 0
+        self.slept = []
+        orig = guard.time.sleep
+        guard.time.sleep = self.slept.append
+        self.addCleanup(setattr, guard.time, "sleep", orig)
 
     def test_arm_then_disarm(self):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
@@ -348,6 +376,42 @@ class ArmDisarm(unittest.TestCase):
         r.up = [5000, 20]  # uptime at start, then after the revert's reboot
         with self.assertRaisesRegex(guard.GuardError, "THE REVERT FIRED"):
             guard.disarm_one(r)
+
+    def test_disarm_near_the_fire_time_waits_and_rechecks(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-17 23:55:30"}])
+        r.up = [5000, 20]
+        with self.assertRaisesRegex(guard.GuardError, "THE REVERT FIRED"):
+            guard.disarm_one(r)
+        self.assertTrue(self.slept and self.slept[-1] >= 90)
+
+    def test_disarm_far_from_the_fire_time_does_not_wait(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-18 00:05:00"}])
+        with redirect_stdout(io.StringIO()):
+            guard.disarm_one(r)
+        self.assertEqual(self.slept, [])
+
+    def test_disarm_near_fire_time_unreachable_says_may_have_fired(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-17 23:55:10"}])
+        orig = r.call
+        state = {"up": 0}
+
+        def down(method, path, body=None, query=None):
+            if path == "/system/resource":
+                state["up"] += 1
+                if state["up"] > 1:
+                    raise guard.GuardError("apartment: GET failed: timed out")
+            return orig(method, path, body, query)
+
+        r.call = down
+        with self.assertRaisesRegex(guard.GuardError, "may have fired"):
+            guard.disarm_one(r)
+
+    def test_uptime_forms(self):
+        self.assertEqual(guard.parse_uptime("1w2d3h4m5s"), 604800 + 2 * 86400 + 3 * 3600 + 245)
+        self.assertEqual(guard.parse_uptime("45s"), 45)
+        for bad in ("", "03:04:05", "5ms", None):
+            with self.assertRaises(guard.GuardError):
+                guard.parse_uptime(bad)
 
     def test_disarm_only_deletes_the_entry_by_name(self):
         r = FakeRouter(entries=[{".id": "*1", "name": "other", "run-count": "0"}, {".id": "*2", "name": "tf-guard-revert", "run-count": "0"}])

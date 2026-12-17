@@ -158,12 +158,25 @@ def unlisted_aliases(plan: dict, changed: list, sites: set) -> list[str]:
     stacks have a handful of known providers; revisit if that changes."""
     cfg: dict = {}
     _config_providers((plan.get("configuration") or {}).get("root_module"), "", cfg)
+    # An orphaned resource (removed from the configuration: a delete with
+    # action_reason delete_because_no_resource_config, or a forget) has no
+    # entry above. Fall back to the configured routeros providers: if every
+    # one of them is a guarded site, the resource can only be on one of those.
+    pcfg = (plan.get("configuration") or {}).get("provider_config")
+    routeros = [
+        v
+        for v in (pcfg.values() if isinstance(pcfg, dict) else [])
+        if isinstance(v, dict) and (str(v.get("full_name", "")).rstrip("/").endswith("/routeros") or v.get("name") == "routeros")
+    ]
+    all_listed = bool(routeros) and all(v.get("alias", "") in sites for v in routeros)
     bad = []
     for rc in changed:
         if rc is None:
             continue
         addr = rc.get("address") if isinstance(rc.get("address"), str) else "?"
         base = re.sub(r"\[[^\]]*\]", "", addr)
+        if base not in cfg and all_listed:
+            continue
         alias = _alias(cfg.get(base))
         if alias is None or alias not in sites:
             bad.append(addr)
@@ -242,7 +255,7 @@ class Router:
                 err = json.loads(e.read() or b"{}")
                 if isinstance(err, dict):
                     detail = " ".join(str(err.get(k, "")) for k in ("message", "detail")).strip()
-            except ValueError:
+            except (ValueError, OSError, http.client.HTTPException):
                 pass
             raise GuardError(f"{self.site}: {what} failed: HTTP {e.code} {self._clean(detail)}".rstrip()) from None
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
@@ -292,7 +305,8 @@ class Router:
 
 
 def parse_uptime(value: object) -> int:
-    """RouterOS durations: 1w2d3h4m5s, or 3d04:05:06 style, in seconds."""
+    """RouterOS durations in the 1w2d3h4m5s form (any units may be missing), in
+    seconds. Other forms (HH:MM:SS, ms) are an error, which fails the disarm."""
     if not isinstance(value, str) or not value:
         raise GuardError("the router's uptime is missing")
     units = {"w": 604800, "d": 86400, "h": 3600, "m": 60, "s": 1}
@@ -452,6 +466,39 @@ def arm_one(r: Router) -> float:
 
 
 REVERT_FIRED = "THE REVERT FIRED"
+NEAR = 60  # a delete this close to (or after) the fire time may not stop it
+AFTER = 90  # how long past the fire time to wait before trusting the uptime
+
+
+def seconds_to_fire(r: Router, e: dict) -> float | None:
+    """Seconds from the router's now to the entry's next-run (negative when
+    past); None when either can't be read (callers then assume it's near)."""
+    try:
+        parts = str(e.get("next-run", "")).split()
+        if len(parts) != 2:
+            return None
+        return (parse_clock(*parts) - r.clock()).total_seconds()
+    except GuardError:
+        return None
+
+
+def settle(r: Router, before: int, left: float | None) -> None:
+    """After the entry is gone: if the delete was near the fire time (or the
+    time is unknown), a revert script that had started keeps running, so wait
+    until fire time + AFTER and check the router didn't reboot."""
+    if left is None or left < NEAR:
+        time.sleep(max(0.0, left or 0.0) + AFTER)
+        try:
+            check_not_rebooted(r, before)
+        except GuardError as e:
+            if REVERT_FIRED in str(e):
+                raise
+            raise GuardError(
+                f"{r.site}: the revert may have fired: the router could not be read after the delete near its "
+                f"fire time ({e}). Check the router's uptime and log, and plan again."
+            ) from None
+        return
+    check_not_rebooted(r, before)
 
 
 def check_not_rebooted(r: Router, before: int) -> None:
@@ -468,15 +515,20 @@ def check_not_rebooted(r: Router, before: int) -> None:
 
 def disarm_one(r: Router) -> None:
     last: GuardError | None = None
-    uptime = r.uptime()  # a drop below this later means the router rebooted
-    deleted = False  # a DELETE was sent (its reply may have been lost)
+    uptime: int | None = None  # a drop below this later means the router rebooted
+    # A DELETE was sent (its reply may have been lost). The uptime check, not
+    # this flag, is what proves the revert didn't fire.
+    deleted = False
+    left: float | None = None  # seconds to the revert at the last delete
     for attempt in range(DISARM_ATTEMPTS):
         if attempt:
             time.sleep(DISARM_PAUSE)
         try:
+            if uptime is None:
+                uptime = r.uptime()
             got = r.entries()
             if not got and deleted:
-                check_not_rebooted(r, uptime)
+                settle(r, uptime, left)
                 print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
                 return
             if not got:
@@ -497,18 +549,21 @@ def disarm_one(r: Router) -> None:
                 rid = e.get(".id")
                 if not isinstance(rid, str) or not rid.startswith("*"):
                     raise GuardError(f"{r.site}: the {ENTRY} entry has no usable .id")
+                left = seconds_to_fire(r, e)
+                t0 = time.monotonic()
+                deleted = True  # before the call: a lost reply may still have deleted it
                 # DELETE /rest/system/scheduler/<id>
-                deleted = True
                 r.call("DELETE", f"/system/scheduler/{rid}")
+                left = None if left is None else left - (time.monotonic() - t0)
             if r.entries():
                 raise GuardError(f"{r.site}: {ENTRY} is still there after removing it")
-            check_not_rebooted(r, uptime)
+            settle(r, uptime, left)
             print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
             return
         except GuardError as e:
             last = e
             # Gone or already fired: retrying changes nothing.
-            if any(m in str(e) for m in ("is not on the router", "has already run", REVERT_FIRED)):
+            if any(m in str(e) for m in ("is not on the router", "has already run", REVERT_FIRED, "may have fired")):
                 break
     assert last is not None
     raise last
