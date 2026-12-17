@@ -245,7 +245,8 @@ is (see Monitoring). The NAS ingress app (below) serves it as
 `https://kopia.nas.rtrox.io`. Until #2404 that Traefik was a second container
 in this app.
 
-- **Repository:** Garage bucket `kopia`, with one key that can read and write
+- **Repository:** Garage bucket `kopia-v2` (since Dec 2026, see "The v2
+  repository"), with one key that can read and write
   that bucket only (`garage-store`). The key is in
   `hosts-at-home/prd` as `KOPIA_LOCAL_BUCKET`. Kopia's S3 flags:
   `KOPIA_LOCAL_BUCKET`'s endpoint is `https://s3.nas.rtrox.io` (the ingress
@@ -268,19 +269,18 @@ in this app.
   bind mount. The backups themselves are in Garage. (`zippy/kopia-traefik`
   is the ingress app's now.)
 - **Secrets:** `hosts-at-home/prd` `KOPIA` = `{repository_password,
-  server_username, server_password, server_control_password}`, generated
-  here and passed to the container as environment.
+  repository_password_v1, server_username, server_password,
+  server_control_password}`, generated here and passed to the container as
+  environment (`repository_password_v1` opens the retired v1 repository, until
+  #2899).
   **Losing `repository_password` loses every backup.** The owner keeps a
   Bitwarden copy (first-time setup, step 5).
-  `random_password.kopia_repository` is `prevent_destroy`, so a `-replace`
-  is refused (a new value would not open the existing repository).
-  **Changing the repository password isn't supported.** `kopia repository
-  change-password` would leave the server's `KOPIA_PASSWORD` on the old
-  value. Importing a chosen value back into the `random_password` comes in
-  with the provider's import defaults (`special = true`), which differ from
-  this config and force a replace that `prevent_destroy` refuses. If it ever
-  must change, plan it as its own task (a new repository, or reworking this
-  resource).
+  The repository passwords are `prevent_destroy`, so a `-replace` is refused
+  (a new value would not open the existing repository). **Changing the
+  repository password means a new repository:** `kopia repository
+  change-password` keeps the master key, so it doesn't help after an exposure,
+  and it would leave the server's `KOPIA_PASSWORD` on the old value. See "The
+  v2 repository" for how the last one was done.
 - **The Garage key is on disk in plaintext:** Kopia's `connect` stores the
   S3 access key and secret in `repository.config` on `zippy/kopia`, unlike
   the repository password, which it doesn't persist
@@ -343,7 +343,7 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
      export AWS_SECRET_ACCESS_KEY="$(printf %s "$KOPIA_LOCAL_BUCKET" | jq -r .application_key)"
      dir="$(mktemp -d)"
      kopia --config-file="$dir/repository.config" \
-       repository create s3 --no-persist-credentials --bucket=kopia \
+       repository create s3 --no-persist-credentials --bucket=kopia-v2 \
        --endpoint=s3.nas.rtrox.io --region=garage \
        --override-username=kopia --override-hostname=nas
      rm -rf "$dir"
@@ -372,6 +372,28 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
    The server reloads its user list on its periodic refresh. If a new user
    can't log in, restart the app. Default ACLs only: each user sees and writes
    its own snapshots.
+
+### The v2 repository (Dec 2026)
+
+The first repository's password was in state copies encrypted with an
+exposed passphrase (HCSEC-2026-64). A new password can't protect it, because
+Kopia keeps the master key, so the server moved to a new repository in a new
+bucket, `kopia-v2`, with a new password, starting fresh (no snapshots
+migrated). The start script reconnects when the config on the dataset names
+another bucket. Steps:
+
+1. Merge the change (CI applies it). The container restarts in a loop until
+   step 2, since the new bucket has no repository yet.
+2. Create the repository (first-time setup, step 6, which names `kopia-v2`),
+   restart the app, then set compression and validate the provider (same
+   step).
+3. Copy the new `repository_password` to Bitwarden.
+4. Add each user again (step 7), then reconnect each client ("Connecting a
+   client") and set its policies again: schedules and VSS are stored in the
+   repository, so they didn't carry over.
+
+The v1 bucket, its password (`repository_password_v1`) and its off-site copy
+stay until #2899 removes them.
 
 ### Connecting a client
 
@@ -430,7 +452,7 @@ the ingress.
 
 `kopia_offsite.tf` and the cluster job `terraform/kopia-offsite`
 (`cluster-apps/mini/terraform/kopia-offsite`) copy the repository's raw objects
-(Garage bucket `kopia`) to the B2 bucket `nas-rtrox-io-kopia-offsite` nightly at
+(Garage bucket `kopia-v2`) to `v2/` in the B2 bucket `nas-rtrox-io-kopia-offsite` nightly at
 11:00 UTC (3 AM PST, 4 AM PDT), with
 `rclone sync`, so no repository password is involved. The first run is the full
 seed. The job reads Garage with its own read-only key (`kopia-offsite`; the
@@ -464,8 +486,8 @@ the missed success ping alerts.
 
 **Restore:** the read-only key is `KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET`
 (`hosts-at-home/prd`, written by `foundation`). Use `rclone copy` with rclone's native b2 backend (the
-key ID as `account`, the key as `key`) from the B2 bucket back into the Garage
-`kopia` bucket (or a new bucket), then point Kopia at Garage as usual
+key ID as `account`, the key as `key`) from the B2 bucket's `v2/` back into the
+Garage `kopia-v2` bucket (or a new bucket), then point Kopia at Garage as usual
 (`repository connect s3`, step 5 above).
 
 To recover from a bad sync, copy the state from before it, which the read-only

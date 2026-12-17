@@ -1,4 +1,4 @@
-# Off-site copy of the Kopia repository (Garage bucket `kopia`) to B2, written
+# Off-site copy of the Kopia repository (Garage bucket `kopia-v2`) to B2, written
 # nightly by the cluster job terraform/kopia-offsite (cluster-apps/mini) with
 # `rclone sync` of the raw objects: no repository password is involved.
 #
@@ -43,8 +43,17 @@ resource "garage_key" "kopia_offsite" {
   name = "kopia-offsite"
 }
 
+# On the retired v1 bucket, unused; removed with it.
 resource "garage_bucket_key" "kopia_offsite" {
   bucket_id     = module.garage_kopia.bucket.id
+  access_key_id = garage_key.kopia_offsite.access_key_id
+  read          = true
+  write         = false
+  owner         = false
+}
+
+resource "garage_bucket_key" "kopia_offsite_v2" {
+  bucket_id     = module.garage_kopia_v2.bucket.id
   access_key_id = garage_key.kopia_offsite.access_key_id
   read          = true
   write         = false
@@ -84,16 +93,18 @@ resource "doppler_secret" "kopia_offsite" {
       # ingress over HTTPS (#2404 phase 2), not Garage's plain :3900.
       endpoint           = "https://${local.nas_ingress_garage_s3_hostname}"
       region             = local.kopia_region
-      bucket             = module.garage_kopia.bucket.name
+      bucket             = module.garage_kopia_v2.bucket.name
       application_key_id = garage_key.kopia_offsite.access_key_id
       application_key    = garage_key.kopia_offsite.secret_access_key
     }
     dst = {
       application_key_id = local.kopia_offsite_b2_key.application_key_id
       application_key    = local.kopia_offsite_b2_key.application_key
-      bucket             = module.kopia_offsite_store.bucket.name
+      # The v2 repository's copy is under v2/; the retired v1 copy stays at
+      # the bucket's root until it's cleaned out. rclone takes bucket/path.
+      bucket = "${module.kopia_offsite_store.bucket.name}/v2"
     }
   })
 
-  depends_on = [garage_bucket_key.kopia_offsite]
+  depends_on = [garage_bucket_key.kopia_offsite_v2]
 }
