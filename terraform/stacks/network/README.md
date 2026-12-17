@@ -60,17 +60,15 @@ next:
    `apartment_firewall.tf` (30 IPv4 filter rules, the source NAT rule, the 2
    raw rules (both disabled on the router) and 4 address list entries),
    `apartment_firewall6.tf` (20 IPv6 filter rules) and `apartment_services.tf`
-   (8 of the 9 `/ip/service` entries, the MAC server and its WinBox and ping
-   sub-services, and neighbor discovery settings). Rules are imported by
+   (the MAC server and its WinBox and ping sub-services, and neighbor
+   discovery settings). Rules are imported by
    RouterOS `.id` and keyed in code by readable names. **Rule order is the
    router's, not enforced yet**: the rules sit in each chain's order in code,
    but no `routeros_move_items` places them (the plan user is read-only), so
    add no rule until a write credential exists. Left out: dynamic entries, the
-   `reverse-proxy` service (the provider rejects its name), the mangle tables
-   and connection tracking. `www-ssl`'s `available-from` is not in code (the
-   provider calls the field `address` and never reads it), and `numbers` of
-   each service is `ignore_changes` (the router doesn't return it); both are
-   explained in `apartment_services.tf`. Every resource carries
+   mangle tables, connection tracking and `/ip/service` (the provider's
+   importer can't import a service; they come in with the write credential,
+   see `apartment_services.tf`). Every resource carries
    `prevent_destroy`.
 
 The ZTNet droplet is imported; moving its public record out of the `dns`
