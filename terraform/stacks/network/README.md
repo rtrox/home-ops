@@ -52,10 +52,26 @@ next:
    bridge ports name interfaces as plain strings), `/interface/bridge/settings`
    and `/ipv6/settings` (singletons; the provider can import them by
    passthrough, so they could join a later layer), the ZeroTier interface (step
-   6), the firewall, address lists, NAT and mangle (layer 3), and every dynamic
+   6), mangle (not managed), and every dynamic
    entry (WAN and ZeroTier addresses, link-local IPv6 addresses, connected and
    DHCP routes, the bridge VLAN entry "added by pvid").
 4. Firewall rules, last (a wrong rule can cut off the management path).
+   **Layer 3 is imported** (#2555), apartment router only:
+   `apartment_firewall.tf` (30 IPv4 filter rules, the source NAT rule, the 2
+   raw rules (both disabled on the router) and 4 address list entries),
+   `apartment_firewall6.tf` (20 IPv6 filter rules) and `apartment_services.tf`
+   (8 of the 9 `/ip/service` entries, the MAC server and its WinBox and ping
+   sub-services, and neighbor discovery settings). Rules are imported by
+   RouterOS `.id` and keyed in code by readable names. **Rule order is the
+   router's, not enforced yet**: the rules sit in each chain's order in code,
+   but no `routeros_move_items` places them (the plan user is read-only), so
+   add no rule until a write credential exists. Left out: dynamic entries, the
+   `reverse-proxy` service (the provider rejects its name), the mangle tables
+   and connection tracking. `www-ssl`'s `available-from` is not in code (the
+   provider calls the field `address` and never reads it), and `numbers` of
+   each service is `ignore_changes` (the router doesn't return it); both are
+   explained in `apartment_services.tf`. Every resource carries
+   `prevent_destroy`.
 
 The ZTNet droplet is imported; moving its public record out of the `dns`
 stack, and the nightly database dump, are later PRs.
