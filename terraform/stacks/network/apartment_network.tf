@@ -277,14 +277,14 @@ resource "routeros_ipv6_address" "apartment_trusted_ula" {
 }
 
 # Trusted's global /64, cut from the prefix the ISP delegates to the DHCPv6
-# client (apartment_wan.tf, pool `whitesky-pool`). RouterOS stores only the
+# client (apartment_wan.tf, pool `wan-pd`). RouterOS stores only the
 # pool name and the host part (`::/64`) and shows the expanded ISP prefix in
 # `address`; the provider's own diff suppression for from-pool addresses
 # treats the read-back `<prefix>::/64` as equal to the configured `::/64`, so
 # the ISP prefix never appears here and nothing needs ignore_changes.
 import {
   to = routeros_ipv6_address.apartment_trusted_global
-  id = "from-pool=whitesky-pool"
+  id = "from-pool=wan-pd"
 }
 
 resource "routeros_ipv6_address" "apartment_trusted_global" {

@@ -43,7 +43,7 @@ next:
    addresses and the 3 static routes to mini's LoadBalancer pool),
    `apartment_interface_lists.tf` (6 lists, 13 members) and `apartment_wan.tf`
    (the WAN's DHCP client and the DHCPv6 prefix delegation). Trusted's global
-   IPv6 address is cut from the delegated prefix (`from-pool=whitesky-pool`):
+   IPv6 address is cut from the delegated prefix (`from-pool=wan-pd`):
    it is written as `::/64` plus the pool name, and the provider treats the
    read-back expanded prefix as equal, so the ISP prefix is never in code. The
    ULA address and ND's `dns` come from NetBox (`apartment_ula.tf`). Members of

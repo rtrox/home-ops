@@ -35,12 +35,12 @@ resource "routeros_ip_dhcp_client" "apartment_wan" {
   }
 }
 
-# The prefix delegation that fills `whitesky-pool`, which trusted's global
+# The prefix delegation that fills `wan-pd`, which trusted's global
 # address is cut from (apartment_network.tf). `prefix_hint` stays unset: the
 # provider treats it as always present, so the router's `::/64` is not diffed.
 import {
   to = routeros_ipv6_dhcp_client.apartment_wan
-  id = "pool-name=whitesky-pool"
+  id = "pool-name=wan-pd"
 }
 
 resource "routeros_ipv6_dhcp_client" "apartment_wan" {
@@ -48,7 +48,7 @@ resource "routeros_ipv6_dhcp_client" "apartment_wan" {
 
   interface                     = "ether1-wan"
   request                       = ["prefix"]
-  pool_name                     = "whitesky-pool"
+  pool_name                     = "wan-pd"
   pool_prefix_length            = 64
   disabled                      = false
   add_default_route             = true
