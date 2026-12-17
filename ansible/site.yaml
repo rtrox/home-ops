@@ -155,79 +155,9 @@
       vars:
         knot_mode: secondary
 
-# The apartment's first resolver, a Proxmox VM (Debian 13). Same roles as the
-# Pis where they apply; the Pi-only ones (journald in its RAM mode, armbian, raspberry-pi,
-# raspi-monitor, keepalived) are left out. The `pis` common play doesn't cover
-# the VMs, so this play gives dns-a1 what it needs itself.
-- name: Configure the apartment DNS hosts
-  hosts: dns_apartment:!offline
-  become: true
-  # A failing Knot role (last) must not drop handlers notified by blocky.
-  force_handlers: true
-
-  # Its settings are in inventory/group_vars/dns_apartment.yaml.
-  pre_tasks:
-    - name: Detect Docker (read-only; see tasks/docker-present.yaml)
-      ansible.builtin.import_tasks: tasks/docker-present.yaml
-
-  roles:
-    - role: admin-user
-    - role: secure-ssh
-      vars:
-        ssh_get_public_keys_from_github: true
-        ssh_github_username: "rtrox"
-    - role: geerlingguy.docker
-      when: not (docker_unchecked | default(false))
-      vars:
-        docker_users:
-          - "{{ ansible_user }}"
-        # Same as the Pis: container output goes to journald.
-        docker_daemon_options:
-          log-driver: journald
-          log-opts:
-            tag: !unsafe "{{.Name}}"
-    - role: node-exporter
-    - role: valkey
-    - role: blocky
-    # Ships the journal (Blocky's query log included) to Loki, like ns1/ns2.
-    - role: alloy
-    # A Knot secondary of the internal rtrox.io zone, on port 8053 (Blocky keeps 53).
-    - role: knot
-      vars:
-        knot_mode: secondary
-    # TODO: auto-upgrade is left out: it reboots at a fixed hour and dns-a1 is
-    # the apartment's only resolver until a second one exists. Add it then (with the
-    # dns-peer-check) so the two never upgrade together.
-
-  tasks:
-    - name: Install qemu-guest-agent (Proxmox reads the VM's IPs and shuts it down cleanly through it)
-      apt:
-        name: qemu-guest-agent
-        state: present
-        update_cache: true
-      register: qemu_guest_agent_install
-
-    # Debian's unit is static (udev starts it when the VM's virtio port shows
-    # up), so it's started, not enabled.
-    - name: Start qemu-guest-agent
-      systemd:
-        name: qemu-guest-agent
-        state: started
-      # In --check the package may only be simulated, so its unit doesn't exist yet.
-      when: not (ansible_check_mode and qemu_guest_agent_install is changed)
-
-    - name: Install common packages
-      apt:
-        name:
-          - bind9-dnsutils # Provides dig (dnsutils is transitional on trixie)
-          - curl
-          - htop
-          - vim
-        state: present
-
 # The hidden Knot primary of the internal rtrox.io zone (phase 5), a Proxmox VM
 # (Debian 13). Knot itself is a native package (roles/knot); Docker is here only
-# for the node-exporter role, like dns-a1. Keys come from KNOT_TSIG (Doppler
+# for the node-exporter role. Keys come from KNOT_TSIG (Doppler
 # ansible/prd), so run it through task ansible:*.
 - name: Configure the Knot primary
   hosts: dns_primary:!offline

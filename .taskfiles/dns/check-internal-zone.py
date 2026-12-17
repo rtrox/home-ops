@@ -67,13 +67,12 @@ ZONE = "rtrox.io"
 REPO = __import__("pathlib").Path(__file__).resolve().parents[2]
 TOKEN_PROJECT, TOKEN_CONFIG, TOKEN_KEY = "tf-at-home", "ci", "CLOUDFLARE_DNS_TOKEN"
 
-# Default secondaries (addresses from inventory/hosts.yaml): dns-a1, ns1, ns2,
-# ns3, ns4.
+# Default secondaries (addresses from inventory/hosts.yaml): ns1, ns2, ns3,
+# ns4.
 # Mini's knot-secondary (172.19.32.203:53) is left out: its
 # loadBalancerSourceRanges block the laptop. Add it with --server from a host
 # it allows.
 DEFAULT_SERVERS = [
-    "172.21.99.1:8053",
     "172.30.99.1:8053",
     "172.30.99.2:8053",
     "172.21.99.3:8053",

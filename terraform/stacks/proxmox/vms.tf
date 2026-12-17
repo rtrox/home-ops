@@ -2,7 +2,8 @@
 # gateway come from inventory/ (hosts.yaml, sites.yaml); nothing about the network
 # is written here, so renumbering a site is an inventory edit.
 #
-# The runner never manages its own VM: prevent_destroy on all three, CI never
+# The runner never manages its own VM: prevent_destroy on the VMs (off for the
+# one apply that destroys dns-a1, #2847; see the lifecycle block), CI never
 # applies a change to the runner's own VM (the apply job refuses it, since it
 # would reboot the VM running the apply; apply it from the laptop), and every
 # other apply of this stack waits for the owner's approval in tofu-apply-gated
@@ -14,7 +15,7 @@ locals {
   inventory_sites = yamldecode(file("${path.module}/../../../inventory/sites.yaml"))
 
   # The VMs are the vms group's own hosts plus those of every group listed
-  # under vms.children (e.g. dns_apartment, runners), which Ansible defines as
+  # under vms.children (e.g. runners), which Ansible defines as
   # top-level groups. One level of children is enough today.
   inventory_groups = local.inventory_hosts.all.children
   inventory_vm_hosts = merge(
@@ -25,8 +26,8 @@ locals {
 
   pve_node  = "pve"
   vm_bridge = "vmbr0"
-  # Public resolver for the VMs that resolve nothing internal (dns-a1 is itself
-  # a resolver, going away in #2847; the Knot primary only serves the zone).
+  # Public resolver for the VMs that resolve nothing internal (the Knot primary
+  # only serves the zone).
   vm_dns_public = ["1.1.1.1"]
   # The runner resolves through the apartment's resolver Pis: the DNS VIP
   # (dns-vip-apartment, keepalived on ns3/ns4), then ns3 and ns4 on their own
@@ -52,14 +53,6 @@ locals {
       memory    = 8192
       disk_size = 64
       dns       = local.vm_dns_internal
-    }
-    dns-a1 = {
-      fqdn      = "dns-a1.rtrox.io"
-      vmid      = 120
-      cores     = 2
-      memory    = 2048
-      disk_size = 16
-      dns       = local.vm_dns_public
     }
     # The hidden Knot primary of the internal zone: small, since it only holds
     # the zone and answers the secondaries' transfers.
@@ -272,7 +265,13 @@ resource "proxmox_virtual_environment_vm" "vm" {
   }
 
   lifecycle {
-    prevent_destroy = true
+    # TEMPORARILY false for #2847: removing dns-a1 from local.vms plans its
+    # destroy, which prevent_destroy refuses (it applies to every instance of
+    # this resource, including one dropped from for_each). Restore `true` in a
+    # follow-up PR as soon as the gated apply has destroyed dns-a1 (a no-op
+    # apply). The runner's own VM is still never destroyed by CI: the apply job
+    # refuses any plan touching it, and this stack is always gated.
+    prevent_destroy = false
     # cloud-init's user and keys apply at first boot only. Changing them later
     # (e.g. a new key on GitHub) would reboot the VM and, because Proxmox
     # derives the cloud-init instance-id from the user-data, re-run cloud-init

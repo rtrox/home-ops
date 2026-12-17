@@ -24,7 +24,7 @@ dns_pair_groups:
 # The apartment's reverse zones in the internal DNS (issue #2556 section D),
 # one per VLAN /16 in sites.yaml (172.20-23/16: 20.172.in-addr.arpa through
 # 23.172.in-addr.arpa). The Knot primary serves them; the apartment's Knot
-# secondaries carry them (dns-a1, ns3 and ns4 through `knot_secondary_zones` in
+# secondaries carry them (ns3 and ns4 through `knot_secondary_zones` in
 # their group_vars, and mini's), and Blocky there forwards them to Knot. Never
 # the house's resolvers (ns1/ns2). The knot role checks that every VLAN is a /16.
 # At the move the house gets its own list; this one retires with the apartment.

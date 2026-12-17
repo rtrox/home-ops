@@ -1,7 +1,7 @@
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
 # A secondary of the internal rtrox.io zone (migration phase 5), so the cluster
-# answers it locally: CoreDNS forwards rtrox.io here (then dns-a1's). It
+# answers it locally: CoreDNS forwards rtrox.io here (then ns3/ns4's). It
 # transfers the zone from the hidden primary (ansible/roles/knot, 172.21.99.5)
 # and holds nothing that needs a backup.
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -152,20 +152,19 @@ spec:
         annotations:
           # Reserved in inventory/sites.yaml (loadbalancer_pools.mini.reserved.knot-secondary).
           # A hard-coded copy: change it there and here together (phase 8 move checklist).
-          # Another copy: inventory/group_vars/dns_apartment.yaml (dns-a1's Blocky)
+          # Another copy: inventory/group_vars/dns_apartment_pis.yaml (ns3/ns4's Blocky)
           # and cluster-apps/mini/kube-system/coredns/app/values.yaml (CoreDNS).
           lbipam.cilium.io/ips: 172.19.32.203
-        # Only the primary (NOTIFY), mini itself and the apartment's Blocky resolvers
-        # may reach the LB IP. mini's pods (10.244.0.0/16) are load-bearing: CoreDNS
-        # and the blackbox SOA probe reach the LB IP from a pod. dns-a1 uses it
-        # as Blocky's second upstream.
+        # Only the primary (NOTIFY) and mini itself may reach the LB IP (dns-a1,
+        # retired 2026-12-17, #2847, was the last outside client). mini's pods
+        # (10.244.0.0/16) are load-bearing: CoreDNS and the blackbox SOA probe
+        # reach the LB IP from a pod.
         loadBalancerSourceRanges:
           - 172.21.99.5/32 # knot-primary
           - 172.21.31.1/32 # mini nodes
           - 172.21.31.2/32
           - 172.21.31.3/32
           - 10.244.0.0/16 # mini's pods
-          - 172.21.99.1/32 # dns-a1 (Blocky's second upstream)
         ports:
           dns-udp:
             port: 53

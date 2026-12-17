@@ -19,7 +19,7 @@ fit a second slot; unverified.
 | Backups | vzdump to NFS (`truenas-nfs` = `nas.rtrox.io:/mnt/rusty/proxmox-nfs`) |
 | NFS export | allowed host `172.21.1.21`, mapall to a dedicated `proxmox` user |
 | Removed | TrueNAS iSCSI plugin and apt repo, enterprise repos, the old `restreamer` VM |
-| DNS on the host | The apartment Pis: the keepalived VIP, then ns3 and ns4 (Ansible `proxmox` role, `dns` tag); never dns-a1, a VM on this host. Was `1.1.1.1` |
+| DNS on the host | The apartment Pis: the keepalived VIP, then ns3 and ns4 (Ansible `proxmox` role, `dns` tag); never a VM on this host (dns-a1 was one, retired 2026-12-17). Was `1.1.1.1` |
 | Subscription popup | Hidden by a patch that an apt hook reapplies after upgrades |
 
 ## Access

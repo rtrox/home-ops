@@ -82,12 +82,11 @@ all:
           dns_name: pve.rtrox.io
 
     # VMs on Proxmox (terraform/stacks/proxmox), configured by Ansible once their
-    # roles exist (runner: #8, dns-a1: #9). A group of their own, not `unmanaged`.
+    # roles exist (runner: #8). A group of their own, not `unmanaged`.
     # The plays that target `all:!unmanaged` would match it, but every task in
     # .taskfiles/ansible passes --limit, so nothing runs against it until named.
     vms:
       children:
-        dns_apartment:
         dns_primary:
         runners:
 
@@ -104,20 +103,6 @@ all:
           dns_name: runner.rtrox.io
           purpose: CI runner (Proxmox VM, never manages its own VM)
 
-    # The apartment's resolvers (the `dns_apartment` play in site.yaml): Blocky
-    # and Valkey, no keepalived. dns-a2 (Blocky in mini) was never a host here; retired 2026-12-16, #2847.
-    # Kept apart from `dns` (the house Pis), whose plays never touch these.
-    dns_apartment:
-      hosts:
-        dns-a1.rtrox.io:
-          ansible_host: 172.21.99.1
-          site: apartment
-          vlan: trusted
-          subnet: network-services
-          address: 172.21.99.1
-          dns_name: dns-a1.rtrox.io
-          purpose: DNS (Proxmox VM)
-
     # The apartment's resolver Pis (ns3, ns4), the apartment's counterpart to
     # ns1/ns2: Raspberry Pi 4Bs on Raspberry Pi OS Lite trixie (SD card) for
     # now; ns4 moves to an Orange Pi 5 Max (Armbian trixie, vendor kernel, eMMC)
@@ -125,7 +110,7 @@ all:
     # (and `task ansible:upgrade`) covers them, plus the `low-write` role that
     # only they get, and their own play in site.yaml (Valkey, Blocky,
     # keepalived, the Knot secondary; Kea comes later, issue #2556). Kept apart
-    # from `dns` and `dns_apartment`. Static addresses on the hosts (a DHCP
+    # from `dns`. Static addresses on the hosts (a DHCP
     # server must not depend on DHCP). keepalived holds the shared address
     # 172.21.99.10 (dns-vip-apartment under `unmanaged`).
     dns_apartment_pis:

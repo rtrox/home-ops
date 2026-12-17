@@ -1,23 +1,24 @@
 # Internal DNS: cold start
 
 The internal `rtrox.io` zone has a hidden Knot primary (`knot-primary`,
-172.21.99.5) and six Knot secondaries: dns-a1 (172.21.99.1:8053), ns1 and ns2
-(172.30.99.1/.2:8053), ns3 and ns4 (172.21.99.3/.4:8053), and
-`knot-secondary` in mini (LoadBalancer 172.19.32.203). This page lists the
+172.21.99.5) and five Knot secondaries: ns1 and ns2 (172.30.99.1/.2:8053), ns3
+and ns4 (172.21.99.3/.4:8053), and `knot-secondary` in mini (LoadBalancer
+172.19.32.203). dns-a1 (a Proxmox VM) was a sixth until it was retired
+2026-12-17 (#2847). This page lists the
 zones and who writes them, then the power-up order after a full power loss.
 
 ## Zones and who serves them
 
 | Zone | Primary | Secondaries | Blocky forwards it on |
 | --- | --- | --- | --- |
-| `rtrox.io` | knot-primary | dns-a1, ns1, ns2, ns3, ns4, mini's `knot-secondary` | dns-a1, ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
-| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | dns-a1, ns3, ns4, mini's `knot-secondary` (the apartment's only) | dns-a1, ns3, ns4 (each to the secondaries at its own site; never ns1/ns2) |
+| `rtrox.io` | knot-primary | ns1, ns2, ns3, ns4, mini's `knot-secondary` | ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
+| `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | ns3, ns4, mini's `knot-secondary` (the apartment's only) | ns3, ns4 (each to the secondaries at its own site; never ns1/ns2) |
 
 The reverse zones are one per apartment VLAN /16 in `inventory/sites.yaml`
 (`dns_apartment_reverse_zones` in `inventory/group_vars/all.yaml`). They're set
 up like `rtrox.io` on the primary (journal-backed, SOA and NS in the zone file,
 unixtime serial, the same `zonefile-skip`). A secondary carries the zones in its
-`knot_secondary_zones` (group_vars of `dns_apartment` and `dns_apartment_pis`);
+`knot_secondary_zones` (group_vars of `dns_apartment_pis`);
 mini's lists them in its ExternalSecret (and the primary's copy of that list
 is `knot_mini_secondary_zones`). The primary NOTIFYs and allows transfers per
 zone, only to the secondaries that carry it. Blackbox probes
@@ -84,7 +85,7 @@ ACLs are in `ansible/roles/knot`):
     `172.2x.250-252.*` today) and of the subnets flagged `kea_reservations:
     true` (the iot device-class subnets, `172.22.10-15.*`): Kea (key
     `kea-ddns`), only names below those /24s, types PTR, DHCID, TXT (and its delete-all of a name);
-  - the static hosts' PTRs (ns3, ns4, dns-a1, mini's nodes, the VMs, pve,
+  - the static hosts' PTRs (ns3, ns4, mini's nodes, the VMs, pve,
     the NAS): the `dns` stack (`internal_reverse.tf`, key `tf-apply`), which
     may update only PTR records at exactly those names (ACL
     `tf-apply-reverse`, `update-owner-match: equal`). The Knot role derives
@@ -110,7 +111,7 @@ Blocky, the Knot ACLs, the probes, LoadBalancer source ranges). Before moving
 any of these hosts (phase 8), find every copy with:
 
 ```bash
-git grep -nE '172\.(21\.99\.(1|3|4|5|10)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -- . ':!.archive'
+git grep -nE '172\.(21\.99\.(3|4|5|10)|19\.32\.(53|203)|30\.99\.(1|2|10))\b' -- . ':!.archive'
 ```
 
 The runner's resolvers are derived, not literal: `vm_dns_internal` in
@@ -133,8 +134,9 @@ repo.
 
 Blocky and CoreDNS have no public fallback for `rtrox.io`: until a Knot server
 holds the zone, internal names fail there (NXDOMAIN or SERVFAIL). One
-exception resolves publicly: the Talos nodes use dns-a1, then 1.1.1.1, so they
-fall back to it while dns-a1 is down. That gives the public record, or
+exception resolves publicly: the Talos nodes use the apartment VIP
+(172.21.99.10), then 1.1.1.1, so they fall back to 1.1.1.1 while the VIP is
+down (the Pis are standalone hardware, so no circularity). That gives the public record, or
 NXDOMAIN for a name that is internal only (after the public cleanup, most of
 them). The names the nodes themselves need don't depend on either: static host
 entries (`clusters/mini/talos/control-plane/16-static-hosts.yaml`) answer
@@ -156,12 +158,12 @@ and `garage-admin.nas`; the Pis don't depend on mini or pve.
 - The Proxmox host resolves through 1.1.1.1 and finds the NAS (its
   `truenas-nfs` backup storage) through a static `/etc/hosts` entry, so it needs
   no internal DNS.
-- knot-primary and dns-a1 are Proxmox VMs (`on_boot`), so they come back with
+- knot-primary is a Proxmox VM (`on_boot`), so it comes back with
   the Proxmox host. The host has no UPS and doesn't power on by itself after a
   power cut: press its power button.
 - The primary keeps the zone in its journal, so it serves the zone as soon as
   Knot starts. It needs no other host.
-- dns-a1, ns1, ns2, ns3 and ns4 keep their own copy of the zone in Knot's journal
+- ns1, ns2, ns3 and ns4 keep their own copy of the zone in Knot's journal
   (`journal-content: all`, `zonefile-load: none`, no zone file; see
   `ansible/roles/knot/templates/knot-secondary.conf.j2`). After a restart they
   load it from the journal and serve it, even with the primary down. They
@@ -185,10 +187,10 @@ and `garage-admin.nas`; the Pis don't depend on mini or pve.
   the primary is back it can take a while to catch up; restarting the pod
   retries at once.
 - mini's CoreDNS forwards `rtrox.io` to knot-secondary (172.19.32.203), then
-  dns-a1 (172.21.99.1:8053), in that order. It fails over on SERVFAIL or
+  ns3 and ns4 (172.21.99.3/.4:8053), in that order. It fails over on SERVFAIL or
   REFUSED. So pods get internal names once either one has the zone.
-- dns-a2 (Blocky in mini) was retired 2026-12-16 (#2847).
-- The Talos nodes use dns-a1, then 1.1.1.1, with static entries for
+- dns-a2 (Blocky in mini) was retired 2026-12-16 and dns-a1 2026-12-17 (#2847).
+- The Talos nodes use the apartment VIP, then 1.1.1.1, with static entries for
   `nas.rtrox.io` and `mini.rtrox.io`.
 - `external-dns-internal` and CI plans and applies of `dns`, `truenas` and
   `clusters/mini` (the `dns` provider) need the primary. They block while it is
@@ -196,21 +198,24 @@ and `garage-admin.nas`; the Pis don't depend on mini or pve.
 
 ### Power-up order
 
-1. Network gear and the router.
-2. The Proxmox host, by hand (see above). Wait for the `knot-primary` and `dns-a1` VMs to boot.
-3. knot-primary serves the zone from its journal. dns-a1's Knot serves its own
-   journal copy, then transfers any newer serial.
-4. The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
-   DNS: the nodes find it and the cluster endpoint through static host
-   entries, but pods need internal names from step 5 or ns3/ns4's Knot.
-5. In mini, knot-secondary starts and transfers the zone from the primary
-   (seconds if the primary is up; longer if it isn't yet, see above). Until it
-   does, CoreDNS falls back to ns3/ns4's Knot secondaries (`:8053`).
-6. `external-dns-internal` and the apps that need internal names catch up on
-   their own. Restart a pod only if it cached a failed lookup.
+1. The resolver Pis, ns3 and ns4 (and ns1 and ns2 at their own site). They depend
+   on nothing else: they serve their journal copy of the zone as soon as Knot
+   starts, and keepalived brings up the apartment VIP.
+2. Network gear and the router (the switches). Anything that needs DHCP waits
+   for Kea on ns3/ns4, which doesn't need the router's own server.
+3. Everything else, in any order. In particular:
+   - The Proxmox host, by hand (see above). knot-primary boots with it and serves
+     the zone from its journal; the secondaries refresh from it when it is back.
+   - The NAS, then mini's nodes. The NAS goes first for the NFS mounts, not for
+     DNS: the nodes find it and the cluster endpoint through static host
+     entries.
+   - In mini, knot-secondary starts and transfers the zone from the primary
+     (seconds if the primary is up; longer if it isn't yet, see above). Until it
+     does, CoreDNS falls back to ns3/ns4's Knot secondaries (`:8053`).
+   - `external-dns-internal` and the apps that need internal names catch up on
+     their own. Restart a pod only if it cached a failed lookup.
 
-ns1, ns2, ns3 and ns4 don't depend on this order (ns3 and ns4 only need the
-network gear).
+ns1, ns2, ns3 and ns4 don't depend on this order beyond step 1.
 
 ### What still works meanwhile
 
@@ -250,13 +255,12 @@ shred -u ./tf-apply.tsig
 
 ```bash
 kdig @172.21.99.5 rtrox.io SOA            # the primary
-kdig @172.21.99.1 -p 8053 rtrox.io SOA    # dns-a1
 kdig @172.30.99.1 -p 8053 rtrox.io SOA    # ns1 (and .2 for ns2)
 kdig @172.21.99.3 -p 8053 rtrox.io SOA    # ns3 (and .4 for ns4)
 kdig @172.19.32.203 rtrox.io SOA          # knot-secondary (from an allowed host)
 task dns:check-internal-zone              # every name and type of the public zone is present
 task dns:check-internal-names             # the names built from the inventory (hosts, apex, *.nas, mini), exact addresses
-kdig @172.21.99.3 -p 8053 21.172.in-addr.arpa SOA   # a reverse zone (dns-a1, ns3, ns4, mini only)
+kdig @172.21.99.3 -p 8053 21.172.in-addr.arpa SOA   # a reverse zone (ns3, ns4, mini only)
 ```
 
 `task dns:check-internal-zone` checks ns3 and ns4 by default, so it fails

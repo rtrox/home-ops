@@ -6,8 +6,8 @@
 #
 # Key (Knot name)  Rights on the zone                          Consumers
 # external-dns     update + transfer (AXFR, to list the zone)  external-dns in mini
-# transfer         transfer only                               Knot secondaries (Ansible: dns-a1,
-#                                                              ns1, ns2; in mini: from min-ci)
+# transfer         transfer only                               Knot secondaries (Ansible: ns1,
+#                                                              ns2, ns3, ns4; in mini: from min-ci)
 # tf-apply         update                                      the dns stack's applies
 # tf-plan          query only (signed reads, no AXFR)          the dns stack's CI plans
 # kea-ddns         update: only A/AAAA/DHCID/TXT under         Kea DHCP-DDNS on ns3/ns4 (Ansible,

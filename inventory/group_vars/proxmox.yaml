@@ -4,7 +4,7 @@
 proxmox_admin_user: rtrox
 
 # The host resolves through the apartment's Pis: the keepalived VIP, then ns3
-# and ns4 on their own addresses. Not dns-a1: it is a VM on this host, so
+# and ns4 on their own addresses. Never a VM on this host (dns-a1 was one, retired #2847), since
 # resolving through it would be circular (at boot, before it is up). The
 # addresses come from the inventory (roles/proxmox/tasks/dns.yaml).
 proxmox_dns_servers:

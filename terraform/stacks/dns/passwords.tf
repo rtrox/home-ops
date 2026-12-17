@@ -1,7 +1,10 @@
 # Passwords for the DNS hosts, generated here and written to Doppler: Ansible
-# reads ansible/prd (task ansible:*), and Blocky in mini reads the apartment's
-# Valkey password from k8s-at-home/min-ci (secrets written by stacks CI plans
-# live there, read through the doppler-ci store).
+# reads ansible/prd (task ansible:*). The apartment VM's Valkey password went
+# with dns-a1 (#2847, 2026-12-17): VALKEY_APARTMENT_PASSWORD is gone;
+# random_password.valkey_apartment and BLOCKY_APARTMENT (k8s-at-home/min-ci,
+# dns-a2's copy, no reader left) stay until a follow-up PR removes them with
+# the min-ci provider alias (destroying a secret needs its provider configured,
+# and an unused alias fails tflint, so the two can't go in one PR).
 #
 # They are in this stack's (encrypted) state, so state is the only other place
 # they exist. Nothing here regenerates them by accident: ignore_changes = all
@@ -21,8 +24,7 @@
 #   passwords they ignore each other's IPv4 adverts. ns1/ns2's IPv6 ones have
 #   no password and share a sync group, so the backup should stay backup (not
 #   tested); ns3/ns4 have no IPv6 instance. Keep the gap short.
-# - Hosts change only when the owner runs Ansible; dns-a2 (Blocky in mini)
-#   switches by itself within an hour of the apply (its ExternalSecret's refresh).
+# - Hosts change only when the owner runs Ansible.
 
 # Alphanumeric only: Valkey's are quoted in valkey.conf and Blocky's YAML.
 resource "random_password" "valkey_house" {
@@ -34,6 +36,7 @@ resource "random_password" "valkey_house" {
   }
 }
 
+# Remove with BLOCKY_APARTMENT below (follow-up to #2847).
 resource "random_password" "valkey_apartment" {
   length  = 40
   special = false
@@ -95,15 +98,6 @@ resource "doppler_secret" "valkey_house" {
   value   = random_password.valkey_house.result
 }
 
-resource "doppler_secret" "valkey_apartment" {
-  provider = doppler.ansible_prd
-
-  project = "ansible"
-  config  = "prd"
-  name    = "VALKEY_APARTMENT_PASSWORD"
-  value   = random_password.valkey_apartment.result
-}
-
 resource "doppler_secret" "keepalived_house" {
   provider = doppler.ansible_prd
 
@@ -140,7 +134,10 @@ resource "doppler_secret" "kea_ha" {
   value   = random_password.kea_ha.result
 }
 
-# dns-a2's copy, the JSON shape cluster-apps/mini/network/blocky reads.
+# dns-a2's copy of the apartment Valkey password: retired with dns-a2 and
+# dns-a1 (#2847), nothing reads it. Kept only so the min-ci provider stays used
+# until the follow-up PR deletes it, the provider alias and the stack's
+# `k8s-at-home/min-ci` entry in doppler_writes together.
 resource "doppler_secret" "blocky_apartment" {
   provider = doppler.k8s_at_home_min_ci
 

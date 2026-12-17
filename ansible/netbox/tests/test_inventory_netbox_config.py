@@ -48,7 +48,7 @@ SITES = {1: ref(1, "apartment", prefix_count=0), 2: ref(2, "house", prefix_count
 ROLES = {
     s: ref(n, s)
     for n, s in enumerate(
-        ["dns", "avahi", "dns_apartment_pis", "proxmox", "runners", "dns_apartment", "dns_primary", "unmanaged", "discovered", "ztnet"],
+        ["dns", "avahi", "dns_apartment_pis", "proxmox", "runners", "dns_primary", "unmanaged", "discovered", "ztnet"],
         start=1,
     )
 }
@@ -124,7 +124,6 @@ DEVICES = [
 ]
 VMS = [
     device(101, "runner.rtrox.io", "runners", 1, "172.21.1.30", virtual=True, cluster=PVE),
-    device(102, "dns-a1.rtrox.io", "dns_apartment", 1, "172.21.99.1", virtual=True, cluster=PVE),
     device(103, "knot-primary.rtrox.io", "dns_primary", 1, "172.21.99.5", virtual=True, cluster=PVE),
     # The ZTNet droplet (a public address in real life): a VM in a cloud cluster.
     device(104, "ztnet.rtrox.io", "ztnet", 1, "203.0.113.9", virtual=True, cluster=DO),
@@ -299,7 +298,7 @@ class NetboxInventoryConfigTest(unittest.TestCase):
     def test_meta_groups(self):
         self.assertEqual(self.members("pis"), ["ns1.rtrox.io", "ns3.rtrox.io"])
         self.assertEqual(self.members("offline"), ["avahi.rtrox.io", "norole.rtrox.io", "planned-pi.rtrox.io"])
-        self.assertEqual(self.members("vms"), ["dns-a1.rtrox.io", "knot-primary.rtrox.io", "runner.rtrox.io"])
+        self.assertEqual(self.members("vms"), ["knot-primary.rtrox.io", "runner.rtrox.io"])
 
     def test_oob_address(self):
         self.assertEqual(self.hv("nas.rtrox.io")["oob_address"], "172.20.1.12/16")

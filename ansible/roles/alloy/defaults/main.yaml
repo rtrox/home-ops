@@ -1,6 +1,5 @@
 ---
-# Ships this host's journal to Loki on Mini (in RAM on the Pis, roles/journald;
-# on disk on dns-a1, read-only), including Blocky's per-query JSON lines.
+# Ships this host's journal to Loki on Mini (in RAM on the Pis, roles/journald), including Blocky's per-query JSON lines.
 # Alloy writes nothing to disk: it reads the journal from alloy_journal_dirs,
 # keeps its read positions on a tmpfs, and buffers unsent
 # logs only in memory.
@@ -14,7 +13,7 @@ alloy_loki_push_url: "http://{{ loki_lan_address }}:3100/loki/api/v1/push"
 # Host directories the journal is read from, mounted read-only. The Pis keep it
 # in RAM (roles/journald, /run/log/journal). A host without that role may
 # keep it on disk instead (Debian's default when /var/log/journal exists):
-# add /var/log/journal there (inventory/group_vars/dns_apartment.yaml).
+# add /var/log/journal in that host's group_vars.
 alloy_journal_dirs:
   - /run/log/journal
 # On (re)start, ship at most this much journal history.
