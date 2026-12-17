@@ -65,6 +65,23 @@ is fine: it retries).
   and back) so pocket-id makes one.
 - Changing a callback, group or name updates the client in place.
 
+## Rotating a client secret
+
+A confidential client's secret is `random_password.infra_client["<app>"]`, set
+on the client as `client_secret`. Replacing that password rotates the secret
+in place: the client id stays the same, the provider revokes the old secret,
+and the new one goes to Doppler. From the laptop:
+
+```sh
+task tf:plan STACK=clusters/mini-services -- -replace='random_password.infra_client["<app>"]' -out=<absolute path>
+task tf:apply STACK=clusters/mini-services -- <same path>
+```
+
+The app's logins fail until its ExternalSecret refreshes (force it with
+`kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s)
+--overwrite`) and the app restarts. Check in pocket-id that the client has
+only one secret left.
+
 ## Recovery: a client deleted in pocket-id's UI
 
 The next plan fails reading it (404). Forget it from the state, from the
