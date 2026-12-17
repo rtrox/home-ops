@@ -161,6 +161,8 @@ sites:
         # device's NetBox name becomes its DNS name). Kea then owns the subnet's
         # /24 PTRs, so no static host or LoadBalancer address may sit there
         # (task inventory:check), and Knot's kea-ddns-reverse ACL covers them.
+        # The netbox stack reads the flag too (netbox-reserve's permission
+        # constraints); a flag change reaches that token at its next laptop apply.
         subnets:
           home-automation:
             {
