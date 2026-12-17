@@ -22,7 +22,7 @@ _.python.venv = { path = "{{config_root}}/.venv", create = true }
 "pipx:yamllint" = ["1.38.0"]
 "pipx:ansible-lint" = ["26.11.1"]
 # Terraform (migration phase 1). Pinned: Renovate's mise manager bumps them.
-"aqua:opentofu/opentofu" = ["1.13.11"]
+"aqua:opentofu/opentofu" = ["1.13.12"]
 "aqua:terramate-io/terramate" = ["0.17.4"]
 "aqua:terraform-linters/tflint" = ["0.66.0"]
 "aqua:gitleaks/gitleaks" = ["8.30.1"]
