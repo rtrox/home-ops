@@ -8,7 +8,9 @@ ignored since the API doesn't return them reliably and a change replaces the
 droplet), and its DigitalOcean firewall (`ztnet_firewall.tf`, owner decisions
 Dec 14, 2026: SSH (keys only), HTTP/HTTPS and ZeroTier's UDP 9993 open to
 anywhere, ICMP in, everything out). Router resources so far: the apartment
-router's DHCP and IPv6 ND settings (layer 1 of step 3, below).
+router's DHCP and IPv6 ND settings (layer 1 of step 3, below) and its VLANs,
+bridge, interface lists, addresses, static routes and WAN DHCP clients
+(layer 2).
 
 Firewall rollback: revert and apply (a destroy, so it goes through the gated
 approval and needs the token's firewall delete), or in an emergency detach it
@@ -34,7 +36,25 @@ next:
    (`TODO(#2847)`). The house router comes in a later layer. All resources
    carry `prevent_destroy`.
 2. Static leases.
-3. VLANs and addresses.
+3. VLANs and addresses. **Layer 2 is imported** (#2859: 46 imports, no add,
+   change or destroy), apartment router only:
+   `apartment_network.tf` (the 4 VLAN interfaces, `bridge-lan`, its 4 bridge
+   VLAN entries and 7 ports, the 4 static IPv4 addresses, trusted's two IPv6
+   addresses and the 3 static routes to mini's LoadBalancer pool),
+   `apartment_interface_lists.tf` (6 lists, 13 members) and `apartment_wan.tf`
+   (the WAN's DHCP client and the DHCPv6 prefix delegation). Trusted's global
+   IPv6 address is cut from the delegated prefix (`from-pool=wan-pd`):
+   it is written as `::/64` plus the pool name, and the provider treats the
+   read-back expanded prefix as equal, so the ISP prefix is never in code. The
+   ULA address and ND's `dns` come from NetBox (`apartment_ula.tf`). Members of
+   interface lists are imported by RouterOS `.id` (no single unique field); the
+   rest by name or one `field=value`. Left out: `/interface/ethernet` (MACs;
+   bridge ports name interfaces as plain strings), `/interface/bridge/settings`
+   and `/ipv6/settings` (singletons; the provider can import them by
+   passthrough, so they could join a later layer), the ZeroTier interface (step
+   6), the firewall, address lists, NAT and mangle (layer 3), and every dynamic
+   entry (WAN and ZeroTier addresses, link-local IPv6 addresses, connected and
+   DHCP routes, the bridge VLAN entry "added by pvid").
 4. Firewall rules, last (a wrong rule can cut off the management path).
 
 The ZTNet droplet is imported; moving its public record out of the `dns`
@@ -137,9 +157,16 @@ scaffolding.
   `DISK_BASE_UNIT` (default 1000).
 - **inventory-diff:** `task netbox:inventory-diff` lists `ztnet.rtrox.io` as a
   NetBox-only host until #2771's exclusion merges.
+- **NetBox sits behind this stack's own routes:** `netbox.rtrox.io` is on
+  mini's envoy-internal (172.19.32.1), which the runner reaches through the
+  router's static routes to 172.19.32.0/24 (`routeros_ip_route.apartment`). If
+  those routes or mini break, NetBox is unreachable, so every CI plan of this
+  stack fails, including the one that would fix the routes. Use the laptop
+  recipe below. Before a write user exists, consider moving the ULA prefix to a
+  Doppler `secret_vars` key so router plans don't need NetBox.
 - **If NetBox is down** (CI plans of this stack fail too), a laptop plan of
   everything else needs:
-  `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet -exclude=data.netbox_prefix.apartment_ula` (the last one also leaves out the apartment IPv6 ND entry, which reads the ULA from it)
+  `task tf:plan STACK=network -- -exclude=data.netbox_site.digitalocean -exclude=data.netbox_cluster.digitalocean_sfo3 -exclude=data.netbox_device_role.ztnet -exclude=netbox_virtual_machine.ztnet -exclude=netbox_virtual_machine_interface.ztnet_eth0 -exclude=netbox_ip_address.ztnet -exclude=netbox_primary_ip.ztnet -exclude=data.netbox_prefix.apartment_ula -exclude=routeros_ipv6_neighbor_discovery.apartment_default -exclude=routeros_ipv6_address.apartment_trusted_ula` (the last three leave out the ULA lookup and what reads it: the apartment IPv6 ND entry and trusted's ULA address)
 - **Token:** `network-stack` can write only this VM name, in this cluster and
   role, and its interfaces and IPs (netbox stack README). It can set `dns_name`
   on its own IP, so DNS and Kea tooling that reads NetBox must filter that
