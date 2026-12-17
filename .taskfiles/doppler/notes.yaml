@@ -416,6 +416,10 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-network user: view on the dcim, ipam, virtualization and extras models; change on devices that carry the tag `network-collector` and a role `unmanaged` or `discovered` only; add on platforms, manufacturers and device types; add and change on interfaces of those same devices only; add, change and delete on cables tagged `discovered-cable` only. In tf-at-home/prd, laptop only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-network"])'
     read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
+  ROUTEROS_TF_APPLY:
+    what: 'JSON {"apartment": "<password>"}: passwords of the RouterOS write user `tf-apply` (group policy read, write, reboot, sensitive, api, rest-api; address 172.21.0.0/16) on each router, for applies of the network stack and its auto-revert guard. In prd and ci-apply only, never ci (plans never read it). Use passwords of 16+ characters: CI masks the JSON line, and each password on its own only from 8 characters'
+    written_by: "the owner, by hand (RouterOS users and Doppler)"
+    read_by: "network applies only (task tf:apply and the CI apply job, as TF_VAR_routeros_tf_apply) and .github/scripts/routeros-guard.py"
   ROUTEROS_TF_PLAN:
     what: 'JSON {"apartment": "<password>", "house": "<password>"}: passwords of the read-only RouterOS user `tf-plan` (group policy read, api, rest-api) on each router, for the network stack. In prd, ci and ci-apply. Use passwords of 16+ characters: CI masks the JSON line, and each password on its own only from 8 characters'
     written_by: "the owner, by hand (RouterOS users and Doppler)"

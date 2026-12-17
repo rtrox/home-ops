@@ -21,6 +21,7 @@ on:
       - "cluster-apps/**/infra.yaml"
       - ".github/workflows/terraform-plan.yaml"
       - ".github/scripts/tf-ci.sh"
+      - ".github/scripts/routeros-guard.py"
 
 permissions:
   contents: read

@@ -27,6 +27,14 @@ name: terraform-apply
 # or prints a plan: init, plan and apply write to files that are never
 # printed, and the job summary holds only resource headers and counts.
 #
+# Router guard. Before applying a plan that changes a routeros_* resource
+# (network stack), the apply job arms an auto-revert on the router
+# (.github/scripts/routeros-guard.py: a backup and a one-shot scheduler entry
+# that restores it and reboots 10 minutes later) and disarms it only after a
+# successful apply. A failed apply, a failed disarm or a dead job leaves it
+# armed, and the router reverts. Applies log in as the write user (ci-apply's
+# ROUTEROS_TF_APPLY, exported only for the apply); plans keep tf-plan.
+#
 # Approve what you saw:
 #   1. Two plan jobs plan every ci-apply stack and show the headers and counts
 #      in their job summaries. That is what the approver reviews. Each outputs a
@@ -113,6 +121,7 @@ on:
       - "cluster-apps/**/infra.yaml"
       - ".github/workflows/terraform-apply.yaml"
       - ".github/scripts/tf-ci.sh"
+      - ".github/scripts/routeros-guard.py"
       - ".github/scripts/tf-apply-plan.sh"
   workflow_dispatch:
 
@@ -423,8 +432,57 @@ jobs:
           EXCLUDES=()
           tf_summary_block "$STACK" "$out/plan.log" >> "$summary"
 
+          # Apply-only credentials (_apply_env.json: the RouterOS write user
+          # tf-apply). The plan above used the plan credentials; the variables
+          # are ephemeral, so the apply reads these instead.
+          # A stack with apply-only credentials but no guard file would apply
+          # unguarded: refuse (fail closed as the stack grows).
+          if [ -f _apply_env.json ] && [ ! -f _routeros_guard.json ]; then
+            stop "_apply_env.json exists but _routeros_guard.json does not (run terramate generate); not applying" refused
+          fi
+          tf_export_apply_env || stop "could not read the apply credentials"
+          # Router applies are guarded (network README, "The guard"): when the
+          # plan changes a routeros_* resource (or can't be read), arm an
+          # auto-revert on the router first, and disarm it only after a
+          # successful apply. If it can't be armed, nothing is applied.
+          # needs-guard exits 10 only for "no router change", 2 for a router
+          # change on an alias the guard doesn't cover (stop); anything else,
+          # a crash included, arms.
+          revert_warning() {
+            printf '\n> [!CAUTION]\n> **The router auto-revert is still armed.** Within 10 minutes of arming, the router restores the backup taken before this apply and reboots, undoing it. If the router is reachable and should keep this change, remove `tf-guard-revert` by hand (`/system/scheduler/remove tf-guard-revert`). See the network stack README, "The guard".\n' >> "$summary"
+            echo "::error::$STACK: THE ROUTER AUTO-REVERT IS STILL ARMED: the router restores its pre-apply backup and reboots within 10 minutes of arming unless tf-guard-revert is removed by hand"
+          }
+
+          guarded=false
+          if [ -f _routeros_guard.json ]; then
+            guard_rc=0
+            tf_routeros_guard needs-guard "$out/plan.json" _routeros_guard.json || guard_rc=$?
+            if [ "$guard_rc" -eq 2 ]; then
+              stop "the plan changes a router the guard doesn't cover (see the log); nothing applied" refused
+            elif [ "$guard_rc" -ne 10 ]; then
+              tf_routeros_guard arm . "$out/guard-deadline" || stop "could not arm the router auto-revert; nothing applied (see the log: a site armed before the failure still reverts and reboots unless tf-guard-revert is removed there)"
+              guarded=true
+              printf '\nRouter auto-revert armed (`tf-guard-revert`, 10 minutes).\n' >> "$summary"
+              if ! tf_routeros_deadline_ok "$out/guard-deadline"; then
+                # Don't reboot the router for nothing: take the guard off again.
+                if tf_routeros_guard disarm .; then
+                  stop "less than 7 minutes left before the router revert fires; nothing applied (the guard was disarmed again)"
+                fi
+                revert_warning
+                stop "less than 7 minutes left before the router revert fires; nothing applied, and the guard could not be disarmed"
+              fi
+            fi
+          fi
           if ! tofu apply -input=false -no-color "$out/tfplan" >"$out/apply.log" 2>&1; then
+            if [ "$guarded" = true ]; then revert_warning; fi
             stop "tofu apply failed (output is not printed); check the state and re-run"
+          fi
+          if [ "$guarded" = true ]; then
+            if ! tf_routeros_guard disarm .; then
+              revert_warning
+              stop "applied, but the router auto-revert could not be disarmed: the router restores its pre-apply backup and reboots"
+            fi
+            printf '\nRouter auto-revert disarmed.\n' >> "$summary"
           fi
           result=$(grep -oE '^Apply complete! Resources: [^.]*\.' "$out/apply.log" || echo "Apply finished, no summary line found.")
           printf '\n%s\n' "$result" >> "$summary"

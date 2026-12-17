@@ -253,6 +253,22 @@ globals {
     ]
   }
 
+  # Provider -> credentials read ONLY for applies, same row shape as
+  # provider_env, generated into _apply_env.json (a stack with no such provider
+  # gets no file). Plans never read them: tf-ci.sh's tf_export_apply_env and
+  # `task tf:apply` export them just before `tofu apply`, so a plan (PRs,
+  # drift, `task tf:plan`) never needs the key, and tf-at-home/ci never holds it.
+  # The variables they feed are ephemeral, so a saved plan (made with the plan
+  # credentials) doesn't carry them and the apply reads them fresh.
+  provider_apply_env = {
+    # ROUTEROS_TF_APPLY: JSON {"apartment": "<password>"}, the `tf-apply` write
+    # user on each router, in tf-at-home prd and ci-apply only. Router applies
+    # are guarded (network README, "The guard").
+    routeros = [
+      { env = "TF_VAR_routeros_tf_apply", project = "tf-at-home", key = "ROUTEROS_TF_APPLY" },
+    ]
+  }
+
   # The internal zone's hidden Knot primary: the hashicorp/dns provider's update
   # server, read from inventory/hosts.yaml (host knot-primary.rtrox.io) so a
   # renumbering is one edit there. Terramate's root is the repository root.
@@ -311,6 +327,34 @@ generate_file "_provider_env.json" {
       key     = v.key
     }],
   ))}\n"
+}
+
+# The apply-only credential mapping (provider_apply_env), same shape. Only
+# stacks with such a provider get the file; only the apply paths read it.
+generate_file "_apply_env.json" {
+  condition = tm_length(tm_flatten([for p in global.providers : tm_try(global.provider_apply_env[p], [])])) > 0
+
+  content = "${tm_jsonencode(tm_flatten([for p in global.providers : tm_try(global.provider_apply_env[p], [])]))}\n"
+}
+
+# What .github/scripts/routeros-guard.py arms before a router apply: each
+# router site the stack's provider aliases reach, its REST URL (from the
+# inventory), the CA file (relative to the stack), the write user and the
+# environment variable holding the JSON of passwords by site. The `house` site
+# joins with its provider alias.
+generate_file "_routeros_guard.json" {
+  condition = tm_contains(global.providers, "routeros")
+
+  content = "${tm_jsonencode({
+    sites = {
+      apartment = {
+        url          = "https://${global.routeros_apartment_host}"
+        ca           = "routeros-ca/apartment.pem"
+        user         = "tf-apply"
+        password_env = "TF_VAR_routeros_tf_apply"
+      }
+    }
+  })}\n"
 }
 
 generate_hcl "_providers.tf" {
@@ -445,7 +489,15 @@ generate_hcl "_providers.tf" {
     }
 
     # The routeros provider (terraform-routeros/routeros) takes the credentials
-    # as attributes; ROUTEROS_TF_PLAN is a JSON object of passwords by site.
+    # as attributes; ROUTEROS_TF_PLAN and ROUTEROS_TF_APPLY are JSON objects of
+    # passwords by site. Plans log in as the read-only `tf-plan`; applies as
+    # `tf-apply`, whose password only the apply paths export
+    # (provider_apply_env). Both variables are ephemeral: a saved plan doesn't
+    # store them, so `tofu apply <plan>` re-reads them from the environment and
+    # the provider is configured with tf-apply even though tf-plan made the
+    # plan (checked on OpenTofu 1.13: an ephemeral variable unset at plan time
+    # may be set at apply). Every router apply is guarded by an auto-revert
+    # (routeros-guard.py; network README).
     # TLS: the provider can verify against a CA file (`ca_certificate`) or skip
     # verification (`insecure`); it has no fingerprint pinning. Each router has
     # its own small CA that signs its rest-api certificate (with the management
@@ -461,6 +513,19 @@ generate_hcl "_providers.tf" {
       attributes = {
         type      = tm_hcl_expression("string")
         sensitive = true
+        ephemeral = true
+      }
+    }
+
+    # Unset (null) in every plan; set only by the apply paths.
+    tm_dynamic "variable" {
+      for_each = tm_contains(global.providers, "routeros") ? [1] : []
+      labels   = ["routeros_tf_apply"]
+      attributes = {
+        type      = tm_hcl_expression("string")
+        sensitive = true
+        ephemeral = true
+        default   = null
       }
     }
 
@@ -470,8 +535,8 @@ generate_hcl "_providers.tf" {
       attributes = {
         alias          = "apartment"
         hosturl        = "https://${global.routeros_apartment_host}"
-        username       = "tf-plan"
-        password       = tm_hcl_expression("jsondecode(var.routeros_tf_plan)[\"apartment\"]")
+        username       = tm_hcl_expression("var.routeros_tf_apply == null ? \"tf-plan\" : \"tf-apply\"")
+        password       = tm_hcl_expression("jsondecode(var.routeros_tf_apply == null ? var.routeros_tf_plan : var.routeros_tf_apply)[\"apartment\"]")
         ca_certificate = tm_hcl_expression("\"$${path.module}/routeros-ca/apartment.pem\"")
         insecure       = false
       }

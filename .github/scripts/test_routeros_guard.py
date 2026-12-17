@@ -1,0 +1,553 @@
+"""Tests for routeros-guard.py. Run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
+The plan fixtures are made up (`tofu show -json` shape, no real values)."""
+
+import datetime as dt
+import importlib.util
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location("routeros_guard", Path(__file__).with_name("routeros-guard.py"))
+guard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(guard)
+
+ROS = "registry.opentofu.org/terraform-routeros/routeros"
+NB = "registry.opentofu.org/e-breuninger/netbox"
+DO = "registry.opentofu.org/digitalocean/digitalocean"
+
+
+def rc(rtype, actions, provider=None, importing=False):
+    change = {"actions": actions, "before": {}, "after": {}}
+    if importing:
+        change["importing"] = {"id": "*1"}
+    if provider is None:
+        provider = ROS if rtype.startswith("routeros_") else NB
+    return {
+        "address": f"{rtype}.x",
+        "mode": "managed",
+        "type": rtype,
+        "name": "x",
+        "provider_name": provider,
+        "change": change,
+    }
+
+
+def plan(*changes, **extra):
+    doc = {"format_version": "1.2", "terraform_version": "1.13.12", "resource_changes": list(changes)}
+    doc.update(extra)
+    return json.dumps(doc)
+
+
+class NeedsGuard(unittest.TestCase):
+    def check(self, text, want):
+        got, reason = guard.needs_guard(text)
+        self.assertEqual(got, want, reason)
+
+    def test_router_update_is_guarded(self):
+        self.check(plan(rc("routeros_ip_firewall_filter", ["update"])), True)
+
+    def test_router_create_delete_replace_forget_are_guarded(self):
+        for actions in (["create"], ["delete"], ["delete", "create"], ["create", "delete"], ["forget"]):
+            self.check(plan(rc("routeros_ip_address", actions)), True)
+
+    def test_router_imports_only_are_not_guarded(self):
+        self.check(plan(rc("routeros_ip_address", ["no-op"], importing=True), rc("routeros_ip_pool", ["no-op"], importing=True)), False)
+
+    def test_import_with_update_is_guarded(self):
+        self.check(plan(rc("routeros_ip_address", ["update"], importing=True)), True)
+
+    def test_no_changes(self):
+        self.check(plan(), False)
+        self.check(json.dumps({"format_version": "1.2"}), False)
+        self.check(json.dumps({"format_version": "1.2", "resource_changes": None}), False)
+
+    def test_router_noop_and_read(self):
+        self.check(plan(rc("routeros_ip_address", ["no-op"]), rc("routeros_system_resource", ["read"])), False)
+
+    def test_netbox_and_digitalocean_only(self):
+        self.check(
+            plan(
+                rc("netbox_virtual_machine", ["update"]),
+                rc("netbox_ip_address", ["create"]),
+                rc("digitalocean_firewall", ["delete", "create"], provider=DO),
+            ),
+            False,
+        )
+
+    def test_mixed_is_guarded(self):
+        self.check(plan(rc("netbox_virtual_machine", ["update"]), rc("routeros_interface_vlan", ["update"])), True)
+
+    def test_router_provider_with_other_type_prefix_is_guarded(self):
+        self.check(plan(rc("something_else", ["update"], provider=ROS)), True)
+
+    def test_deferred_changes_are_guarded(self):
+        self.check(plan(deferred_changes=[{"reason": "x"}]), True)
+
+    def test_fails_closed(self):
+        for text in (
+            "",
+            "not json",
+            "[]",
+            json.dumps({"resource_changes": []}),  # no format_version
+            json.dumps({"format_version": "1.2", "resource_changes": "x"}),
+            json.dumps({"format_version": "1.2", "resource_changes": ["x"]}),
+            json.dumps({"format_version": "1.2", "resource_changes": [{"type": "routeros_ip_address"}]}),
+            plan({**rc("routeros_ip_address", ["update"]), "change": {}}),
+            plan(rc("routeros_ip_address", [])),
+            plan(rc("routeros_ip_address", ["Update"])),
+            plan(rc("routeros_ip_address", ["explode"])),
+            plan(deferred_changes="x"),
+        ):
+            with self.subTest(text=text[:60]):
+                self.check(text, True)
+
+    def test_unknown_action_on_other_provider_is_ignored(self):
+        # Only router resources decide; tf-ci.sh's gate covers the rest.
+        self.check(plan(rc("netbox_ip_address", ["explode"])), False)
+
+    def test_cli_exit_codes(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "plan.json")
+            Path(p).write_text(plan(rc("routeros_ip_address", ["update"])))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(guard.main(["x", "needs-guard", p]), 0)
+            Path(p).write_text(plan(rc("netbox_ip_address", ["update"])))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(guard.main(["x", "needs-guard", p]), 10)
+                self.assertEqual(guard.main(["x", "needs-guard", os.path.join(d, "missing.json")]), 0)
+
+    def test_non_utf8_input_is_guarded(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "plan.json")
+            Path(p).write_bytes(b'{"format_version": "1.2", "x": "\xff\xfe"}')
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(guard.main(["x", "needs-guard", p]), 0)
+
+    def test_exception_in_is_router_change_is_guarded(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "plan.json")
+            Path(p).write_text(plan(rc("netbox_ip_address", ["update"])))
+            orig = guard.is_router_change
+            guard.is_router_change = lambda rc: 1 / 0
+            try:
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(guard.main(["x", "needs-guard", p]), 0)
+            finally:
+                guard.is_router_change = orig
+
+    def test_import_failure_is_guarded(self):
+        # needs-guard in a fresh interpreter whose `ssl` can't be imported (and
+        # with python's isolated mode, as the callers run it): still guard or
+        # no guard on the plan, never a bare exit 1.
+        import subprocess, sys
+        script = str(Path(__file__).with_name("routeros-guard.py"))
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "ssl.py").write_text("raise ImportError('broken')\n")
+            p = os.path.join(d, "plan.json")
+            Path(p).write_text(plan(rc("netbox_ip_address", ["update"])))
+            env = {**os.environ, "PYTHONPATH": d}
+            r = subprocess.run([sys.executable, script, "needs-guard", p], env=env, capture_output=True)
+            self.assertEqual(r.returncode, 10, r.stderr)
+            # a broken stdlib module the script needs at import time: rc != 10
+            Path(d, "secrets.py").write_text("raise ImportError('broken')\n")
+            r = subprocess.run([sys.executable, script, "needs-guard", p], env=env, capture_output=True)
+            self.assertNotEqual(r.returncode, 10)
+            self.assertNotEqual(r.returncode, 2)
+
+
+def with_config(change, key):
+    """A plan whose configuration maps the change's address to provider key."""
+    return json.loads(
+        plan(
+            change,
+            configuration={"root_module": {"resources": [{"address": change["address"].split("[")[0], "provider_config_key": key}]}},
+        )
+    )
+
+
+class Aliases(unittest.TestCase):
+    def code(self, doc, sites=("apartment",)):
+        return guard.classify(json.dumps(doc), set(sites))[0]
+
+    def test_listed_alias_is_guarded(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["update"]), "routeros.apartment")), 0)
+
+    def test_unlisted_alias_is_refused(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["update"]), "routeros.house")), 2)
+
+    def test_default_provider_is_refused(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["update"]), "routeros")), 2)
+
+    def test_unresolvable_provider_is_refused(self):
+        self.assertEqual(self.code(json.loads(plan(rc("routeros_ip_address", ["update"])))), 2)
+
+    def test_indexed_address_resolves(self):
+        c = rc("routeros_ip_address", ["update"])
+        c["address"] = "routeros_ip_address.x[0]"
+        self.assertEqual(self.code(with_config(c, "routeros.apartment")), 0)
+
+    def orphan(self, actions, reason=None, listed="apartment"):
+        c = rc("routeros_ip_address", actions)
+        if reason:
+            c["action_reason"] = reason
+        return {
+            **json.loads(plan(c)),
+            "configuration": {
+                # As OpenTofu emits it: the implied unaliased provider (no
+                # expressions) next to the configured alias.
+                "provider_config": {
+                    "routeros": {"name": "routeros", "full_name": ROS},
+                    f"routeros.{listed}": {"name": "routeros", "alias": listed, "full_name": ROS, "expressions": {"hosturl": {}}},
+                },
+                "root_module": {"resources": []},
+            },
+        }
+
+    def test_orphan_delete_and_forget_on_a_listed_provider_are_guarded(self):
+        self.assertEqual(self.code(self.orphan(["delete"], "delete_because_no_resource_config")), 0)
+        self.assertEqual(self.code(self.orphan(["forget"])), 0)
+
+    def test_orphan_with_a_real_default_provider_is_refused(self):
+        d = self.orphan(["delete"])
+        d["configuration"]["provider_config"]["routeros"]["expressions"] = {"hosturl": {}}
+        self.assertEqual(self.code(d), 2)
+
+    def test_orphan_on_the_shape_of_a_real_plan(self):
+        # Shape of real `tofu show -json` output (checked with a stand-in
+        # provider): implied default entry first, then the alias, which has
+        # no `expressions` in this fixture.
+        d = self.orphan(["delete"], "delete_because_no_resource_config")
+        d["configuration"]["provider_config"] = {
+            "routeros": {"name": "routeros", "full_name": ROS},
+            "routeros.apartment": {"name": "routeros", "full_name": ROS, "alias": "apartment"},
+        }
+        self.assertEqual(self.code(d), 0)
+
+    def test_orphan_with_an_unlisted_provider_is_refused(self):
+        self.assertEqual(self.code(self.orphan(["delete"], "delete_because_no_resource_config", listed="house")), 2)
+
+    def test_orphan_with_no_provider_config_is_refused(self):
+        d = self.orphan(["delete"])
+        d["configuration"]["provider_config"] = {}
+        self.assertEqual(self.code(d), 2)
+
+    def test_noop_with_unlisted_alias_is_fine(self):
+        self.assertEqual(self.code(with_config(rc("routeros_ip_address", ["no-op"]), "routeros.house")), 10)
+
+    def test_cli_refuse_exit_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            p, g = os.path.join(d, "plan.json"), os.path.join(d, "g.json")
+            Path(p).write_text(json.dumps(with_config(rc("routeros_ip_address", ["update"]), "routeros.house")))
+            Path(g).write_text(json.dumps({"sites": {"apartment": {}}}))
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(guard.main(["x", "needs-guard", p, g]), 2)
+                self.assertEqual(guard.main(["x", "needs-guard", p, os.path.join(d, "missing")]), 0)
+
+
+class Clock(unittest.TestCase):
+    def test_iso(self):
+        self.assertEqual(guard.parse_clock("2026-12-17", "14:05:09"), dt.datetime(2026, 12, 17, 14, 5, 9))
+
+    def test_old_format(self):
+        self.assertEqual(guard.parse_clock("dec/17/2026", "14:05:09"), dt.datetime(2026, 12, 17, 14, 5, 9))
+
+    def test_bad(self):
+        for d, t in (("", "14:00:00"), ("2026-13-01", "14:00:00"), ("2026-12-17", "25:00:00"), (None, "1")):
+            with self.assertRaises(guard.GuardError):
+                guard.parse_clock(d, t)
+
+    def test_fire_at_rolls_over_midnight_and_year(self):
+        self.assertEqual(guard.fire_at(dt.datetime(2026, 12, 31, 23, 55, 30)), ("2027-01-01", "00:05:30"))
+        self.assertEqual(guard.fire_at(dt.datetime(2026, 12, 17, 14, 0, 0)), ("2026-12-17", "14:10:00"))
+
+
+class Script(unittest.TestCase):
+    def test_password_is_alphanumeric_and_fresh(self):
+        a, b = guard.backup_password(), guard.backup_password()
+        self.assertNotEqual(a, b)
+        self.assertEqual(len(a), 40)
+        self.assertTrue(a.isalnum())
+
+    def test_script_loads_the_backup(self):
+        s = guard.revert_script("abc123")
+        self.assertIn('/system/backup/load name=tf-guard password="abc123"', s)
+
+
+class FakeRouter(guard.Router):
+    """A router in memory: the scheduler and file menus, and the clock."""
+
+    def __init__(self, entries=None, backup=None):
+        self.site = "apartment"
+        self.redact = ["userpass"]
+        self.sched = list(entries or [])
+        self.file = backup
+        self.calls = []
+        self.fail_delete = 0
+        self.saved_password = None
+        self.on_event = None
+
+    def call(self, method, path, body=None, query=None):
+        self.calls.append((method, path))
+        if method == "GET" and path == "/system/scheduler":
+            return [{k: v for k, v in e.items() if k != "on-event"} for e in self.sched]
+        if method == "GET" and path == "/file":
+            return [self.file] if self.file else []
+        if method == "GET" and path == "/system/resource":
+            self.up = getattr(self, "up", [1000])
+            return {"uptime": f"{self.up.pop(0) if len(self.up) > 1 else self.up[0]}s"}
+        if method == "GET" and path == "/system/clock":
+            return {"date": "2026-12-17", "time": "23:55:00"}
+        if method == "POST" and path == "/system/backup/save":
+            self.saved_password = body["password"]
+            self.file = {".id": "*9", "name": "tf-guard.backup", "last-modified": f"t{len(self.calls)}"}
+            return []
+        if method == "PUT" and path == "/system/scheduler":
+            self.on_event = body["on-event"]
+            self.sched.append(
+                {
+                    ".id": "*A",
+                    "name": body["name"],
+                    "next-run": f"{body['start-date']} {body['start-time']}",
+                    "run-count": "0",
+                    "disabled": "false",
+                    "policy": body["policy"],
+                    "on-event": body["on-event"],
+                }
+            )
+            return {".id": "*A"}
+        if method == "DELETE" and path.startswith("/system/scheduler/"):
+            rid = path.rsplit("/", 1)[1]
+            self.sched = [e for e in self.sched if e[".id"] != rid]
+            if self.fail_delete:
+                self.fail_delete -= 1
+                raise guard.GuardError("apartment: DELETE failed: timed out")
+            return None
+        raise AssertionError(f"unexpected call {method} {path}")
+
+
+class ArmDisarm(unittest.TestCase):
+    def setUp(self):
+        guard.DISARM_PAUSE = 0
+        self.slept = []
+        orig = guard.time.sleep
+        guard.time.sleep = self.slept.append
+        self.addCleanup(setattr, guard.time, "sleep", orig)
+
+    def test_arm_then_disarm(self):
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            guard.arm_one(r)
+        e = r.sched[0]
+        self.assertEqual(e["name"], "tf-guard-revert")
+        self.assertEqual(e["next-run"], "2026-12-18 00:05:00")
+        self.assertEqual(e["policy"], guard.POLICY)
+        self.assertIn(r.saved_password, r.on_event)
+        # Nothing printed carries the backup password or the script.
+        self.assertNotIn(r.saved_password, out.getvalue())
+        self.assertNotIn("backup/load", out.getvalue())
+        with redirect_stdout(io.StringIO()):
+            guard.disarm_one(r)
+        self.assertEqual(r.sched, [])
+
+    def test_arm_refuses_an_existing_entry(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        with self.assertRaisesRegex(guard.GuardError, "already exists"):
+            guard.arm_one(r)
+        self.assertNotIn(("POST", "/system/backup/save"), r.calls)
+
+    def test_arm_fails_when_the_backup_did_not_change(self):
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "same"})
+
+        def save_noop(method, path, body=None, query=None, _orig=r.call):
+            if path == "/system/backup/save":
+                return []
+            return _orig(method, path, body, query)
+
+        r.call = save_noop
+        with self.assertRaisesRegex(guard.GuardError, "did not change"):
+            guard.arm_one(r)
+        self.assertEqual(r.sched, [])
+
+    def test_disarm_when_entry_missing_fails(self):
+        r = FakeRouter()
+        with self.assertRaisesRegex(guard.GuardError, "not on the router"):
+            guard.disarm_one(r)
+
+    def test_disarm_when_already_fired_fails(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "1"}])
+        with self.assertRaisesRegex(guard.GuardError, "already run"):
+            guard.disarm_one(r)
+        self.assertNotIn("DELETE", [m for m, _ in r.calls])
+
+    def test_disarm_survives_a_lost_delete_reply(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        r.fail_delete = 1
+        with redirect_stdout(io.StringIO()):
+            guard.disarm_one(r)
+        self.assertEqual(r.sched, [])
+
+    def test_disarm_fails_loudly_when_the_router_rebooted(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        r.up = [5000, 20]  # uptime at start, then after the revert's reboot
+        with self.assertRaisesRegex(guard.GuardError, "THE REVERT FIRED"):
+            guard.disarm_one(r)
+
+    def test_disarm_near_the_fire_time_waits_and_rechecks(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-17 23:55:30"}])
+        r.up = [5000, 20]
+        with self.assertRaisesRegex(guard.GuardError, "THE REVERT FIRED"):
+            guard.disarm_one(r)
+        self.assertTrue(self.slept and self.slept[-1] >= 90)
+
+    def test_disarm_far_from_the_fire_time_does_not_wait(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-18 00:05:00"}])
+        with redirect_stdout(io.StringIO()):
+            guard.disarm_one(r)
+        self.assertEqual(self.slept, [])
+
+    def test_disarm_near_fire_time_unreachable_says_may_have_fired(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-17 23:55:10"}])
+        orig = r.call
+        state = {"up": 0}
+
+        def down(method, path, body=None, query=None):
+            if path == "/system/resource":
+                state["up"] += 1
+                if state["up"] > 1:
+                    raise guard.GuardError("apartment: GET failed: timed out")
+            return orig(method, path, body, query)
+
+        r.call = down
+        with self.assertRaisesRegex(guard.GuardError, "may have fired"):
+            guard.disarm_one(r)
+
+    def test_uptime_forms(self):
+        self.assertEqual(guard.parse_uptime("1w2d3h4m5s"), 604800 + 2 * 86400 + 3 * 3600 + 245)
+        self.assertEqual(guard.parse_uptime("45s"), 45)
+        for bad in ("", "03:04:05", "5ms", None):
+            with self.assertRaises(guard.GuardError):
+                guard.parse_uptime(bad)
+
+    def test_disarm_only_deletes_the_entry_by_name(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "other", "run-count": "0"}, {".id": "*2", "name": "tf-guard-revert", "run-count": "0"}])
+        orig = r.call
+
+        def listing(method, path, body=None, query=None):
+            if method == "GET" and path == "/system/scheduler":
+                return [{k: v for k, v in e.items() if k != "on-event"} for e in r.sched]
+            return orig(method, path, body, query)
+
+        r.call = listing
+        with redirect_stdout(io.StringIO()):
+            try:
+                guard.disarm_one(r)
+            except guard.GuardError:
+                pass
+        self.assertEqual([m for m in r.calls if m[0] == "DELETE"], [("DELETE", "/system/scheduler/*2")])
+
+    def test_arm_failure_after_put_removes_the_entry(self):
+        r = FakeRouter()
+        orig = r.call
+        state = {"n": 0}
+
+        def flaky(method, path, body=None, query=None):
+            if method == "GET" and path == "/system/scheduler":
+                state["n"] += 1
+                if state["n"] == 2:  # the post-PUT verification
+                    raise guard.GuardError("apartment: GET failed: timed out")
+            return orig(method, path, body, query)
+
+        r.call = flaky
+        with self.assertRaisesRegex(guard.GuardError, "timed out") as cm:
+            guard.arm_one(r)
+        self.assertNotIn("WILL FIRE", str(cm.exception))
+        self.assertEqual(r.sched, [])
+
+    def test_arm_failure_with_failed_cleanup_is_loud(self):
+        r = FakeRouter()
+        orig = r.call
+
+        def broken(method, path, body=None, query=None):
+            if method == "PUT":
+                orig(method, path, body, query)
+                raise guard.GuardError("apartment: PUT failed: timed out")
+            if method == "DELETE":
+                raise guard.GuardError("apartment: DELETE failed: timed out")
+            return orig(method, path, body, query)
+
+        r.call = broken
+        with self.assertRaisesRegex(guard.GuardError, "THE REVERT WILL FIRE at 2026-12-18 00:05:00"):
+            guard.arm_one(r)
+
+    def test_arm_returns_a_deadline(self):
+        r = FakeRouter()
+        with redirect_stdout(io.StringIO()):
+            d = guard.arm_one(r)
+        self.assertGreater(d, __import__("time").time() + 590)
+
+    def test_delete_non_2xx_is_an_error(self):
+        class Resp:
+            status = 302
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b""
+
+        r = guard.Router.__new__(guard.Router)
+        r.site, r.base, r.auth, r.redact, r.ctx = "apartment", "https://x/rest", "Basic x", [], None
+        orig = guard.urllib.request.urlopen
+        guard.urllib.request.urlopen = lambda *a, **k: Resp()
+        try:
+            with self.assertRaisesRegex(guard.GuardError, "HTTP 302"):
+                r.call("DELETE", "/system/scheduler/*1")
+        finally:
+            guard.urllib.request.urlopen = orig
+
+    def test_disarm_gives_up_when_the_entry_stays(self):
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+
+        def stuck(method, path, body=None, query=None, _orig=r.call):
+            if method == "DELETE":
+                raise guard.GuardError("apartment: DELETE failed: HTTP 500 not enough permissions")
+            return _orig(method, path, body, query)
+
+        r.call = stuck
+        with self.assertRaisesRegex(guard.GuardError, "not enough permissions"):
+            guard.disarm_one(r)
+        self.assertEqual(len(r.sched), 1)
+
+
+class Sites(unittest.TestCase):
+    def write(self, d, conf):
+        Path(d, "_routeros_guard.json").write_text(json.dumps(conf))
+
+    def test_missing_password_fails_without_printing_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.write(d, {"sites": {"apartment": {"url": "https://172.20.0.1", "ca": "ca.pem", "user": "tf-apply", "password_env": "GUARD_TEST_PW"}}})
+            os.environ["GUARD_TEST_PW"] = json.dumps({"house": "fakepassword"})
+            try:
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(guard.main(["x", "arm", d]), 2)
+                self.assertNotIn("fakepassword", err.getvalue())
+            finally:
+                del os.environ["GUARD_TEST_PW"]
+
+    def test_missing_file(self):
+        with tempfile.TemporaryDirectory() as d, redirect_stderr(io.StringIO()):
+            self.assertEqual(guard.main(["x", "disarm", d]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

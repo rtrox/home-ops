@@ -82,7 +82,14 @@ repos:
         name: tf-ci.sh unit tests
         language: system
         entry: bash -e .github/scripts/test-tf-ci.sh
-        files: ^\.github/scripts/(tf-ci|tf-apply-plan|test-tf-ci)\.sh$
+        files: ^\.github/scripts/(tf-ci|tf-apply-plan|test-tf-ci)\.sh$|^\.github/scripts/routeros-guard\.py$
+        pass_filenames: false
+      # Unit tests for the router apply guard (stdlib only; no router).
+      - id: test-routeros-guard
+        name: routeros-guard.py unit tests
+        language: python
+        entry: python -m unittest discover -s .github/scripts -p test_*.py
+        files: ^\.github/scripts/(routeros-guard|test_routeros_guard)\.py$
         pass_filenames: false
       # Unit tests for the inventory-to-NetBox transform (ansible/netbox).
       - id: test-netbox-transform
