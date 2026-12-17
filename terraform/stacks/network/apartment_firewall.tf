@@ -20,9 +20,14 @@
 # the import; an id that pointed at another rule would import it and plan an
 # in-place update, which the read-only user and the gated apply can't carry out.
 #
-# Fields the router never returns (`log`, `log-prefix`, `invalid`, `bytes`,
-# `packets`) stay unset; the provider treats `log` and `disabled` as always
-# present and doesn't diff them when unset.
+# `disabled` is always set (false unless a rule says otherwise): the provider
+# doesn't diff an unset `disabled`, so without it a rule disabled on the router
+# would never show as drift. `log` and `log-prefix` stay unset (all false or
+# empty on the router; not diffed when unset), and `invalid`, `bytes` and
+# `packets` are read-only. A key the resource blocks don't map is silently
+# ignored, so add the attribute to the block when a rule needs a new matcher.
+# Renaming a key later needs a `moved` block (prevent_destroy refuses the
+# destroy otherwise).
 
 locals {
   # Input chain (traffic to the router itself), in router order.
@@ -63,6 +68,46 @@ locals {
     forward_drop_all                  = { id = "*16", chain = "forward", action = "drop", comment = "Drop all other forwarded traffic" }
   }
 
+  # Router order of the filter rules, as data (#2555). The maps above are
+  # keyed by name, and Terraform iterates a map in lexical key order, so
+  # anything that must follow the router's order (routeros_move_items, once a
+  # write credential exists) reads these lists, never keys() or a for over
+  # the maps. The check below keeps each list and its map in step.
+  apartment_filter_input_order = [
+    "input_accept_established",
+    "input_drop_invalid",
+    "input_accept_icmp",
+    "input_accept_loopback",
+    "input_accept_dns_udp",
+    "input_accept_dns_tcp",
+    "input_accept_mgmt",
+    "input_accept_trusted",
+    "input_accept_zerotier",
+    "input_accept_mdns",
+    "input_drop_all",
+  ]
+  apartment_filter_forward_order = [
+    "forward_fasttrack",
+    "forward_accept_established",
+    "forward_accept_lb_dsr",
+    "forward_drop_invalid",
+    "forward_accept_mgmt_to_wan",
+    "forward_accept_vlans_to_wan",
+    "forward_accept_trusted_to_mgmt",
+    "forward_accept_trusted_to_iot",
+    "forward_accept_to_zerotier",
+    "forward_accept_from_zerotier",
+    "forward_accept_to_lb",
+    "forward_accept_port_forward",
+    "forward_accept_dns_udp",
+    "forward_accept_dns_tcp",
+    "forward_accept_dhcp_renewals",
+    "forward_accept_mgmt_dns_udp",
+    "forward_accept_mgmt_dns_tcp",
+    "forward_accept_mgmt_dhcp_renewals",
+    "forward_drop_all",
+  ]
+
   # Keyed by a stable name; `id` is the RouterOS `.id` for the import.
   apartment_address_lists = {
     mini_loadbalancers = { id = "*2", list = "addr-list-mini-loadbalancers", address = "172.19.32.0/24", comment = "Mini LoadBalancer IPs" }
@@ -92,9 +137,10 @@ resource "routeros_ip_firewall_addr_list" "apartment" {
   provider = routeros.apartment
   for_each = local.apartment_address_lists
 
-  list    = each.value.list
-  address = each.value.address
-  comment = try(each.value.comment, null)
+  list     = each.value.list
+  address  = each.value.address
+  comment  = try(each.value.comment, null)
+  disabled = try(each.value.disabled, false)
 
   lifecycle {
     prevent_destroy = true
@@ -114,6 +160,7 @@ resource "routeros_ip_firewall_filter" "apartment" {
   chain                = each.value.chain
   action               = each.value.action
   comment              = try(each.value.comment, null)
+  disabled             = try(each.value.disabled, false)
   connection_state     = try(each.value.connection_state, null)
   connection_nat_state = try(each.value.connection_nat_state, null)
   protocol             = try(each.value.protocol, null)
@@ -143,6 +190,7 @@ resource "routeros_ip_firewall_nat" "apartment" {
   chain         = each.value.chain
   action        = each.value.action
   comment       = try(each.value.comment, null)
+  disabled      = try(each.value.disabled, false)
   out_interface = try(each.value.out_interface, null)
 
   lifecycle {
@@ -170,5 +218,17 @@ resource "routeros_ip_firewall_raw" "apartment" {
 
   lifecycle {
     prevent_destroy = true
+  }
+}
+
+check "apartment_filter_order_complete" {
+  assert {
+    condition = (
+      length(local.apartment_filter_input_order) == length(local.apartment_filter_input) &&
+      length(setsubtract(local.apartment_filter_input_order, keys(local.apartment_filter_input))) == 0 &&
+      length(local.apartment_filter_forward_order) == length(local.apartment_filter_forward) &&
+      length(setsubtract(local.apartment_filter_forward_order, keys(local.apartment_filter_forward))) == 0
+    )
+    error_message = "Every rule in apartment_filter_input/_forward must appear exactly once in its _order list."
   }
 }

@@ -12,7 +12,8 @@
 # credential as creates that set the router's current values (ftp, telnet, api
 # and api-ssl disabled; ssh, www, www-ssl (available-from 172.21.0.0/16) and
 # winbox enabled; reverse-proxy, which the provider's name validation rejects,
-# stays out).
+# stays out). Check then that www-ssl's available-from round-trips: 1.99.1
+# calls it `address` and has no drift mapping for it.
 #
 # The four singletons (MAC server and its two sub-services, neighbor discovery
 # settings) have no objects to find: the import id is only a placeholder, and
@@ -67,9 +68,9 @@ resource "routeros_tool_mac_server_ping" "apartment" {
 }
 
 # Neighbor discovery runs on the `static` interface list in both directions
-# (CDP, LLDP, MNDP). The provider's importer for this one looks the id up as a
-# RouterOS `.id` unless it starts with `*`, so it gets a `*` placeholder (the
-# read ignores it; the singleton has no id).
+# (CDP, LLDP, MNDP). The provider's importer for this one looks the id up by
+# `name` and passes an id starting with `*` through unchecked, so it gets a
+# `*` placeholder (the read ignores it; the singleton has no id).
 import {
   to = routeros_ip_neighbor_discovery_settings.apartment
   id = "*0"

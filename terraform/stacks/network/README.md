@@ -10,7 +10,8 @@ Dec 14, 2026: SSH (keys only), HTTP/HTTPS and ZeroTier's UDP 9993 open to
 anywhere, ICMP in, everything out). Router resources so far: the apartment
 router's DHCP and IPv6 ND settings (layer 1 of step 3, below) and its VLANs,
 bridge, interface lists, addresses, static routes and WAN DHCP clients
-(layer 2).
+(layer 2), and its firewall, MAC server and neighbor discovery settings
+(layer 3).
 
 Firewall rollback: revert and apply (a destroy, so it goes through the gated
 approval and needs the token's firewall delete), or in an emergency detach it

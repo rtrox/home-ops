@@ -43,6 +43,36 @@ locals {
     forward_accept_vlans_to_wan    = { id = "*13", chain = "forward", action = "accept", connection_state = "new", in_interface_list = "vlan", out_interface_list = "wan" }
     forward_drop_all               = { id = "*14", chain = "forward", action = "drop", comment = "Drop all other forwarded traffic" }
   }
+
+  # Router order of the filter rules, as data (#2555). The maps above are
+  # keyed by name, and Terraform iterates a map in lexical key order, so
+  # anything that must follow the router's order (routeros_move_items, once a
+  # write credential exists) reads these lists, never keys() or a for over
+  # the maps. The check below keeps each list and its map in step.
+  apartment_filter6_input_order = [
+    "input_accept_established",
+    "input_drop_invalid",
+    "input_accept_dhcpv6_client",
+    "input_accept_icmpv6",
+    "input_accept_loopback",
+    "input_accept_dns_udp",
+    "input_accept_dns_tcp",
+    "input_accept_mgmt",
+    "input_accept_trusted",
+    "input_accept_mdns",
+    "input_drop_all",
+  ]
+  apartment_filter6_forward_order = [
+    "forward_fasttrack",
+    "forward_accept_established",
+    "forward_drop_invalid",
+    "forward_accept_icmpv6",
+    "forward_accept_trusted_to_iot",
+    "forward_accept_trusted_to_mgmt",
+    "forward_accept_mgmt_to_wan",
+    "forward_accept_vlans_to_wan",
+    "forward_drop_all",
+  ]
 }
 
 import {
@@ -58,6 +88,7 @@ resource "routeros_ipv6_firewall_filter" "apartment" {
   chain              = each.value.chain
   action             = each.value.action
   comment            = try(each.value.comment, null)
+  disabled           = try(each.value.disabled, false)
   connection_state   = try(each.value.connection_state, null)
   protocol           = try(each.value.protocol, null)
   dst_address        = try(each.value.dst_address, null)
@@ -69,5 +100,17 @@ resource "routeros_ipv6_firewall_filter" "apartment" {
 
   lifecycle {
     prevent_destroy = true
+  }
+}
+
+check "apartment_filter6_order_complete" {
+  assert {
+    condition = (
+      length(local.apartment_filter6_input_order) == length(local.apartment_filter6_input) &&
+      length(setsubtract(local.apartment_filter6_input_order, keys(local.apartment_filter6_input))) == 0 &&
+      length(local.apartment_filter6_forward_order) == length(local.apartment_filter6_forward) &&
+      length(setsubtract(local.apartment_filter6_forward_order, keys(local.apartment_filter6_forward))) == 0
+    )
+    error_message = "Every rule in apartment_filter6_input/_forward must appear exactly once in its _order list."
   }
 }
