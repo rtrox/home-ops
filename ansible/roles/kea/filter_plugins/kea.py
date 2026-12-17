@@ -57,7 +57,7 @@ def kea_reservation_hostname(name):
 # check-with-dhcid only the first of them would get the name. Regexes, matched
 # against the lower-cased label, as a whole (no `^`/`$` needed, but harmless).
 DEFAULT_GENERIC_NAMES = [
-    "^iphone$", "^ipad$", "^watch$", "^android-[0-9a-f]+$", "^esp[_-][0-9a-f]+$",
+    "^iphone$", "^ipad$", "^watch$", "^android-[0-9a-f]+$", "^esp-[0-9a-f]+$",
     "^galaxy-.*$", "^macbook(-(pro|air))?$",
 ]
 # `-<octet>-<octet>` is at most 8 characters, so a base of 55 keeps the label

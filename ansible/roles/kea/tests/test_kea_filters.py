@@ -232,7 +232,7 @@ class GenericNames(unittest.TestCase):
         return bool(regex) and re.fullmatch(regex, label) is not None
 
     def test_generic_labels_match_case_insensitively(self):
-        for label in ["iphone", "ipad", "watch", "android-1a2b3c4d", "esp_ab12cd", "esp-ab12cd",
+        for label in ["iphone", "ipad", "watch", "android-1a2b3c4d", "esp-ab12cd",
                       "galaxy-s24", "galaxy-", "macbook", "macbook-pro", "macbook-air"]:
             self.assertTrue(self.generic(label), label)
         # The label is lower-cased before the test, so upper-case patterns work too.

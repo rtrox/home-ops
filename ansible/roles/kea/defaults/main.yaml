@@ -149,7 +149,9 @@ kea_ddns_generic_names:
   - "^ipad$"
   - "^watch$"
   - "^android-[0-9a-f]+$"
-  - "^esp[_-][0-9a-f]+$"
+  # Only the hyphen form: ESP_<hex> (underscore) isn't a valid DNS label, so it
+  # never reaches this match and gets the unique dhcp-<address> name instead.
+  - "^esp-[0-9a-f]+$"
   - "^galaxy-.*$"
   - "^macbook(-(pro|air))?$"
 # Conflict resolution (Kea's default, set explicitly): a name is only
