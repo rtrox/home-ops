@@ -93,7 +93,26 @@ locals {
   # A constraint given as a list is an OR of its dicts. `net_host_contained`
   # matches the address's host part, whatever its prefix length (the same
   # lookup as the ip-addresses `parent` filter).
-  reserve_ip_constraint = jsonencode([for c in local.reserve_subnets : { address__net_host_contained = c }])
+  # Only on an interface of an active `unmanaged` device (a core host is
+  # ansible-managed or has another role, and its IPs never match).
+  reserve_ip_constraint = jsonencode([
+    for c in local.reserve_subnets : {
+      address__net_host_contained   = c
+      interface__device__status     = "active"
+      interface__device__role__slug = "unmanaged"
+    }
+  ])
+  # The device change: active `unmanaged` devices whose primary IPv4 is empty,
+  # a `dhcp` lease, or already in a reservation subnet. A core host has a static
+  # primary IP outside those, so it can't be changed. NetBox re-checks the saved
+  # object, so the new primary (in a flagged subnet) passes.
+  reserve_device_constraint = jsonencode(concat(
+    [
+      { status = "active", role__slug = "unmanaged", primary_ip4__isnull = true },
+      { status = "active", role__slug = "unmanaged", primary_ip4__status = "dhcp" },
+    ],
+    [for c in local.reserve_subnets : { status = "active", role__slug = "unmanaged", primary_ip4__address__net_host_contained = c }]
+  ))
 
   # What the network collector reads: the inventory models, plus cables and the
   # custom-field definitions (to skip a field that doesn't exist).
@@ -312,15 +331,14 @@ locals {
     }
     # The primary IPv4 is a change to the device. NetBox object permissions
     # can't restrict which fields change, so this token can change any field of
-    # an active device (role, tags, status). The constraint keeps it to active
-    # devices (the saved object is re-checked, so it can't move one out of
-    # active); the script itself refuses planned, ansible-managed and guarded
-    # hosts.
+    # the devices the constraint admits (see reserve_device_constraint), not
+    # only primary_ip4; the script itself refuses planned, ansible-managed and
+    # guarded hosts.
     netbox-reserve-change-device = {
       writer      = "netbox-reserve"
       actions     = ["change"]
       types       = ["dcim.device"]
-      constraints = jsonencode({ status = "active" })
+      constraints = local.reserve_device_constraint
     }
     netbox-network-change-device = {
       writer      = "netbox-network"
@@ -476,6 +494,17 @@ resource "netbox_permission" "writer" {
   object_types = each.value.types
   group_ids    = [netbox_group.writer[each.value.writer].id]
   constraints  = try(each.value.constraints, null)
+
+  lifecycle {
+    precondition {
+      condition     = try(each.value.constraints, null) == null || !contains(["[]", "{}", "null"], each.value.constraints)
+      error_message = "${each.key}: an empty constraint list is unrestricted in NetBox"
+    }
+    precondition {
+      condition     = !startswith(each.key, "netbox-reserve") || length(local.reserve_subnets) > 0
+      error_message = "${each.key}: no subnet is flagged kea_reservations in sites.yaml, so its constraints would be empty"
+    }
+  }
 }
 
 # v2 tokens (the default on NetBox 4.5+, "nbt_<key>.<secret>"); NetBox shows

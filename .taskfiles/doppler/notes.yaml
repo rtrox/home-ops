@@ -401,7 +401,7 @@ tf-at-home:
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-discovery"])'
     read_by: "ansible/netbox/discovery.py (`task netbox:discover`)"
   NETBOX_RESERVE_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-reserve user: view on devices, interfaces, MACs, tags, IP addresses, prefixes and VMs; add and change IP addresses only inside the kea_reservations subnets of sites.yaml; delete IP addresses only there (tagged dhcp-reservation) or with status dhcp; change active devices (to set the primary IPv4). In tf-at-home/prd, laptop only"
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-reserve user: view on devices, interfaces, MACs, tags, IP addresses, prefixes and VMs; add and change IP addresses only inside the kea_reservations subnets of sites.yaml; delete IP addresses only there (tagged dhcp-reservation) or with status dhcp; change active `unmanaged` devices whose primary IPv4 is empty, `dhcp` or inside those subnets (any field of them, not only the primary IP). In tf-at-home/prd, laptop only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-reserve"])'
     read_by: "ansible/netbox/reserve.py (`task netbox:reserve`)"
   ROUTEROS_NETBOX_RO:

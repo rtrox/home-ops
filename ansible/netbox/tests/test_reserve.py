@@ -89,11 +89,11 @@ class Classes(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def test_happy_path(self):
-        p = plan(device_ips=[ip("172.22.250.5/16", "dhcp"), ip("172.22.4.4/16")],
+        p = plan(device_ips=[ip("172.22.250.5/16", "dhcp"), ip("172.22.251.6/16", "dhcp")],
                  network_ips=[ip("172.22.13.11/16")])
         self.assertEqual(p["new"]["address"], "172.22.13.12/16")
         self.assertEqual(p["new"]["assigned_object_id"], 5)
-        self.assertEqual([i["address"] for i in p["stale"]], ["172.22.250.5/16"])
+        self.assertEqual([i["address"] for i in p["stale"]], ["172.22.250.5/16", "172.22.251.6/16"])
         self.assertEqual(p["retire"], [])
 
     def test_explicit(self):
@@ -161,8 +161,12 @@ class Stub:
             return self.device_ips if "device_id" in p else []
         raise AssertionError(path)
 
+    fail = ()
+
     def _req(self, *a, **k):
         self.writes.append(a)
+        if a[0] in self.fail:
+            raise SystemExit(f"NetBox {a[0]}: HTTP 403")
         return {"id": 1}
 
 
@@ -194,6 +198,44 @@ class Run(unittest.TestCase):
         nb = Stub([dev()], device_ips=[ip("172.22.250.5/16", "dhcp")])
         self.assertEqual(r.run(args("roku", True), nb, SITES, self.defaults, lambda s: None), 0)
         self.assertEqual([w[0] for w in nb.writes], ["POST", "PATCH", "DELETE"])
+
+    def test_patch_failure_rolls_back_the_new_ip(self):
+        nb = Stub([dev()], device_ips=[ip("172.22.250.5/16", "dhcp")])
+        nb.fail = ("PATCH",)
+        lines = []
+        self.assertEqual(r.run(args("roku", True), nb, SITES, self.defaults, lines.append), 1)
+        self.assertEqual([w[0] for w in nb.writes], ["POST", "PATCH", "DELETE"])
+        self.assertEqual(nb.writes[2][1], "ipam/ip-addresses/1/")
+        self.assertTrue(any("rolled back" in line for line in lines))
+
+    def test_delete_failure_says_what_was_written(self):
+        nb = Stub([dev()], device_ips=[ip("172.22.250.5/16", "dhcp")])
+        nb.fail = ("DELETE",)
+        lines = []
+        self.assertEqual(r.run(args("roku", True), nb, SITES, self.defaults, lines.append), 1)
+        text = "\n".join(lines)
+        self.assertIn("added 172.22.13.11/16", text)
+        self.assertIn("to recover: delete 172.22.250.5/16", text)
+
+    def test_duplicate_names_refused(self):
+        lines = []
+        self.assertEqual(r.run(args("roku"), Stub([dev(), dev()]), SITES, self.defaults, lines.append), 1)
+        self.assertIn("more than one", lines[0])
+
+
+class Static(unittest.TestCase):
+    def test_static_ip_refused(self):
+        for addr in ("172.21.31.1/16", "172.22.99.5/16"):
+            with self.assertRaises(r.Refuse, msg=addr):
+                plan(device_ips=[ip(addr)])
+
+    def test_reservation_outside_subnets_refused(self):
+        with self.assertRaises(r.Refuse):
+            plan(device_ips=[ip("172.22.99.5/16", tags=["dhcp-reservation"])], replace=True)
+
+    def test_dhcp_and_reservation_ok(self):
+        p = plan(device_ips=[ip("172.22.250.5/16", "dhcp"), ip("172.22.13.30/16", tags=["dhcp-reservation"])], replace=True)
+        self.assertEqual(len(p["retire"]) + len(p["stale"]), 2)
 
 
 if __name__ == "__main__":

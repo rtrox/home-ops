@@ -156,10 +156,25 @@ def pick_interface(interfaces: list, wanted: str | None) -> dict:
     return withmac[0]
 
 
-def plan(device, interface, device_ips, network_ips, network, vlan_len, ip, replace, guard_roles, guard_hosts, guard_cluster="pve"):
+def check_not_static(device, device_ips, flagged):
+    """Refuse a device with any IP that is not a `dhcp` lease or a
+    dhcp-reservation address inside a reservation subnet: that is a static or
+    core host (mini's nodes, switches, the backup host), whatever its tags."""
+    for i in device_ips:
+        if _status(i) == "dhcp":
+            continue
+        if TAG in _tags(i) and any(addr_of(i) in n for n in flagged):
+            continue
+        raise Refuse(f"{device['name']} is a static/core host ({i['address']}): never gets a reservation; "
+                     "delete an old reservation outside the reservation subnets by hand first")
+
+
+def plan(device, interface, device_ips, network_ips, network, vlan_len, ip, replace, guard_roles, guard_hosts,
+         guard_cluster="pve", flagged=None):
     """The writes to make, or Refuse. device_ips: every IP on the device's
     interfaces; network_ips: every IP NetBox holds inside the class subnet."""
     check_device(device, guard_roles, guard_hosts)
+    check_not_static(device, device_ips, flagged or [network])
     old = [i for i in device_ips if TAG in _tags(i)]
     if old and not replace:
         raise Refuse(f"{device['name']} is already reserved ({', '.join(str(addr_of(i)) for i in old)}); REPLACE=true retires it")
@@ -245,13 +260,16 @@ def run(args, nb: NetBox, sites: dict, kea_defaults: dict, out=print) -> int:
             if nb.list("virtualization/virtual-machines/", name=args.device):
                 raise Refuse(f"{args.device} is a VM: VMs are out of scope (their addresses come from Terraform)")
             raise Refuse(f"no device named {args.device} in NetBox")
+        if len(found) > 1:
+            raise Refuse(f"more than one device is named {args.device}")
         device = found[0]
         interfaces = nb.list("dcim/interfaces/", device_id=device["id"])
         interface = pick_interface(interfaces, args.interface)
         device_ips = nb.list("ipam/ip-addresses/", device_id=device["id"])
         network_ips = nb.list("ipam/ip-addresses/", parent=str(network))
         p = plan(device, interface, device_ips, network_ips, network, vlan_len, args.ip, args.replace,
-                 set(kea_defaults.get("kea_guard_roles") or []), set(kea_defaults.get("kea_guard_hosts") or []))
+                 set(kea_defaults.get("kea_guard_roles") or []), set(kea_defaults.get("kea_guard_hosts") or []),
+                 flagged=[n for n, _ in classes.values()])
     except Refuse as e:
         out(f"refused: {e}")
         return 1
@@ -261,9 +279,29 @@ def run(args, nb: NetBox, sites: dict, kea_defaults: dict, out=print) -> int:
         out("preview only: APPLY=true writes it")
         return 0
     created = nb._req("POST", "ipam/ip-addresses/", p["new"])
-    nb._req("PATCH", f"dcim/devices/{device['id']}/", {"primary_ip4": created["id"]})
+    new_addr = p["new"]["address"]
+    try:
+        nb._req("PATCH", f"dcim/devices/{device['id']}/", {"primary_ip4": created["id"]})
+    except SystemExit as e:
+        out(f"failed setting the primary IPv4 of {device['name']} ({e}); rolling back")
+        try:
+            nb._req("DELETE", f"ipam/ip-addresses/{created['id']}/")
+            out(f"rolled back: {new_addr} deleted, nothing changed")
+        except SystemExit as e2:
+            out(f"rollback failed ({e2}): delete {new_addr} by hand in NetBox (it is on {device['name']}, tagged {TAG})")
+        return 1
+    gone = []
     for i in p["retire"] + p["stale"]:
-        nb._req("DELETE", f"ipam/ip-addresses/{i['id']}/")
+        try:
+            nb._req("DELETE", f"ipam/ip-addresses/{i['id']}/")
+            gone.append(i["address"])
+        except SystemExit as e:
+            out(f"failed deleting {i['address']} on {device['name']} ({e})")
+            out(f"written: added {new_addr} and made it {device['name']}'s primary IPv4"
+                + (f"; deleted {', '.join(gone)}" if gone else ""))
+            left = [x["address"] for x in p["retire"] + p["stale"] if x["address"] not in gone]
+            out(f"to recover: delete {', '.join(left)} by hand in NetBox, or fix the cause and rerun (a rerun says already reserved: use REPLACE=true)")
+            return 1
     out("done")
     out(NEXT_STEP)
     return 0
