@@ -247,9 +247,11 @@ resource "routeros_ip_address" "apartment" {
 }
 
 # Trusted's ULA: the router is ::1 in the VLAN's /64 (apartment_ula.tf).
+# Imported by RouterOS `.id`: the importer splits a `field=value` id at the
+# comma in the comment, and the address itself would put the ULA in the repo.
 import {
   to = routeros_ipv6_address.apartment_trusted_ula
-  id = "comment=ULA, router DNS"
+  id = "*15"
 }
 
 resource "routeros_ipv6_address" "apartment_trusted_ula" {
