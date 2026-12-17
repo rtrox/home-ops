@@ -228,7 +228,7 @@ k8s-at-home:
     written_by: "by hand (the api_key value is any random string of 32+ characters, e.g. from openssl rand -hex 32; the value in Doppler is the JSON object, not the bare string)"
     read_by: "downloads/recyclarr"
   RESTIC_PASSWORD:
-    what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
+    what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD_V2. Changing it makes them unreadable"
     written_by: "by hand"
     read_by: "the volsync component"
   ROUTEROS_NETBOX_RO:
