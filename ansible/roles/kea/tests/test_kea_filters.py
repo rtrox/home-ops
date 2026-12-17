@@ -6,6 +6,7 @@ MACs here are made up and locally administered (02:...).
 
 import importlib.util
 import pathlib
+import re
 import unittest
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[1] / "filter_plugins" / "kea.py"
@@ -219,6 +220,65 @@ class Subnets(unittest.TestCase):
         # A client in the reservation class keeps the reserved name: the hook replaces it with any non-empty result.
         self.assertTrue(e.startswith("ifelse(member('named-reservation'), '', ifelse(not option[81].exists"))
         self.assertEqual(e.count("("), e.count(")"))
+
+
+class GenericNames(unittest.TestCase):
+    """Generic client names get the address's last two octets."""
+
+    def generic(self, label, patterns=None):
+        # Kea's match() is a full match (std::regex_match), like re.fullmatch.
+        patterns = kea.DEFAULT_GENERIC_NAMES if patterns is None else patterns
+        regex = kea.kea_generic_names_regex(patterns)
+        return bool(regex) and re.fullmatch(regex, label) is not None
+
+    def test_generic_labels_match_case_insensitively(self):
+        for label in ["iphone", "ipad", "watch", "android-1a2b3c4d", "esp-ab12cd",
+                      "galaxy-s24", "galaxy-", "macbook", "macbook-pro", "macbook-air"]:
+            self.assertTrue(self.generic(label), label)
+        # The label is lower-cased before the test, so upper-case patterns work too.
+        self.assertTrue(self.generic("iphone", ["^iPhone$"]))
+
+    def test_unique_labels_do_not_match(self):
+        for label in ["russells-iphone", "iphone-12", "ipads", "watch2", "android-xyz", "android-",
+                      "esp32", "laptop", "macbook-m3", "dhcp-172-23-250-7", "sonoszp"]:
+            self.assertFalse(self.generic(label), label)
+
+    def test_escapes_keep_their_case(self):
+        self.assertEqual(kea.kea_generic_names_regex([r"^Pixel-\D+$"]), r"(?:^pixel-\D+$)")
+
+    def test_bad_patterns_fail(self):
+        for bad in ["(", "it's", "", None]:
+            with self.assertRaises(kea.AnsibleFilterError):
+                kea.kea_generic_names_regex([bad])
+
+    def test_expression_appends_the_last_two_octets(self):
+        e = kea.kea_hostname_expr("dhcp")
+        addr = "ifelse(option[50].exists, option[50].hex, pkt4.ciaddr)"
+        suffix = (f"'-' + uint8totext(substring({addr}, 2, 1)) + '-' + uint8totext(substring({addr}, 3, 1))")
+        self.assertIn(suffix, e)
+        self.assertIn("match('" + kea.kea_generic_names_regex(kea.DEFAULT_GENERIC_NAMES), e)
+        self.assertEqual(e.count("("), e.count(")"))
+        # Reserved clients and clients without a name are decided before the generic test.
+        self.assertLess(e.index("member('named-reservation')"), e.index("(?:^iphone$)"))
+        self.assertLess(e.index("not option[81].exists and not option[12].exists, ''"), e.index("(?:^iphone$)"))
+
+    def test_the_base_is_cut_so_the_label_stays_valid(self):
+        e = kea.kea_hostname_expr("dhcp")
+        self.assertIn(", 0, 55) + '-' + ", e)
+        self.assertEqual(55 + len("-255-255"), 63)
+
+    def test_generic_names_are_optional(self):
+        plain = kea.kea_hostname_expr("dhcp", [])
+        self.assertNotIn("(?:", plain)
+        self.assertNotIn(", 0, 55)", plain)
+        self.assertEqual(plain.count("("), plain.count(")"))
+
+    def test_subnets_pass_the_list_on(self):
+        vlans = SITES["apartment"]["vlans"]
+        subnets = kea.kea_subnets(vlans, ["trusted"], [], ["trusted"], "apt.rtrox.io.", "dhcp", ["^foo$"])
+        expr = subnets[0]["user-context"]["ddns-tuning"]["hostname-expr"]
+        self.assertIn("match('(?:^foo$)'", expr)
+        self.assertNotIn("iphone", expr)
 
 
 class Reserved(unittest.TestCase):

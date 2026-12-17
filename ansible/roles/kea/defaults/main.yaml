@@ -137,6 +137,23 @@ kea_ddns_qualifying_suffix: apt.rtrox.io.
 # group_vars (all four apartment VLANs: Blocky names clients by their PTRs).
 kea_ddns_keep_hostnames: []
 kea_ddns_generated_prefix: dhcp
+# Generic client names, as regexes (matched against the lower-cased label, as a
+# whole; case doesn't matter). Many devices send the same one, and under
+# check-with-dhcid (below) only the first would get the DNS name, so a client
+# whose label matches gets the requested address's last two octets appended:
+# iphone-250-14.trusted.apt.rtrox.io. Other names, and reserved clients, are
+# unchanged. Applies to the VLANs in kea_ddns_keep_hostnames. Don't use a
+# single quote; use [_-] for a hyphen next to an underscore.
+kea_ddns_generic_names:
+  - "^iphone$"
+  - "^ipad$"
+  - "^watch$"
+  - "^android-[0-9a-f]+$"
+  # Only the hyphen form: ESP_<hex> (underscore) isn't a valid DNS label, so it
+  # never reaches this match and gets the unique dhcp-<address> name instead.
+  - "^esp-[0-9a-f]+$"
+  - "^galaxy-.*$"
+  - "^macbook(-(pro|air))?$"
 # Conflict resolution (Kea's default, set explicitly): a name is only
 # overwritten by the client whose DHCID record holds it, so one client can't
 # take over a name another holds.
