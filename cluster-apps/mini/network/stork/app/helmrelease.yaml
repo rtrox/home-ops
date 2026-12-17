@@ -270,6 +270,11 @@ spec:
               STORK_OIDC_GROUPS_CLAIM: groups
               STORK_OIDC_GROUP_ALLOW: admins
               STORK_OIDC_MAP_GROUPS: "true"
+              # Stork 2.6.1 logs "Unknown environment variable:
+              # 'STORK_OIDC_GROUP_SUPER_ADMIN' set in a shell" at startup. It's
+              # spurious: the variable is in the binary and the mapping works
+              # (owner-tested 2026-12-15: with the group removed by hand, the
+              # next pocket-id login restored super-admin). Don't "fix" it (#2844).
               STORK_OIDC_GROUP_SUPER_ADMIN: admins
             envFrom:
               - secretRef:
