@@ -31,8 +31,11 @@ globals {
 
   # The generated passwords (passwords.tf): the Ansible plays' in ansible/prd,
   # The read-only tokens in tf-at-home/ci plan; ci-apply and prd hold the
-  # read/write ones. k8s-at-home/min-ci stays only for BLOCKY_APARTMENT, which
-  # nothing reads since #2847: a follow-up PR deletes it, then drops this entry
-  # and regenerates (task tf:generate).
-  doppler_writes = ["ansible/prd", "k8s-at-home/min-ci"]
+  # read/write ones.
+  doppler_writes = ["ansible/prd"]
+
+  # BLOCKY_APARTMENT (k8s-at-home/min-ci) was deleted from passwords.tf: the
+  # apply destroys it through this alias.
+  # TODO: remove this entry and run task tf:generate after that apply.
+  doppler_writes_retiring = ["k8s-at-home/min-ci"]
 }

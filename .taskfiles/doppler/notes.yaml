@@ -71,10 +71,6 @@ k8s-at-home:
     what: "autobrr session secret"
     written_by: "by hand (any random string)"
     read_by: "downloads/autobrr"
-  BLOCKY_APARTMENT:
-    what: "Old apartment Valkey password (min-ci), dns-a2's copy; unread since dns-a2 and dns-a1 were retired (#2847)"
-    written_by: "dns"
-    read_by: "nothing; the dns stack still writes it until a follow-up removes it"
   BLUESKY:
     what: "PDS secrets: JWT secret, admin password, SMTP URL and the PLC rotation key (don't change it)"
     written_by: "by hand"
