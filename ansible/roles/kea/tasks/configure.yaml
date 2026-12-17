@@ -3,7 +3,7 @@
 # kea_reservations_from_netbox). no_log: they hold MACs.
 - name: Render the subnets
   ansible.builtin.set_fact:
-    kea_subnets: "{{ kea_site_vlans | kea_subnets(kea_serve_vlans, kea_reservations | default([]), kea_ddns_keep_hostnames, kea_ddns_qualifying_suffix, kea_ddns_generated_prefix) }}"
+    kea_subnets: "{{ kea_site_vlans | kea_subnets(kea_serve_vlans, kea_reservations | default([]), kea_ddns_keep_hostnames, kea_ddns_qualifying_suffix, kea_ddns_generated_prefix, kea_ddns_generic_names) }}"
   no_log: true
 
 # The ddns-tuning hook parses its subnet expressions only when kea-dhcp4 starts

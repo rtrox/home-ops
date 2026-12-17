@@ -53,7 +53,48 @@ def kea_reservation_hostname(name):
     return label if _LABEL_FULL.match(label) else None
 
 
-def kea_hostname_expr(prefix="dhcp"):
+# Labels many devices send (phones, tablets, ESP boards): under
+# check-with-dhcid only the first of them would get the name. Regexes, matched
+# against the lower-cased label, as a whole (no `^`/`$` needed, but harmless).
+DEFAULT_GENERIC_NAMES = [
+    "^iphone$", "^ipad$", "^watch$", "^android-[0-9a-f]+$", "^esp[_-][0-9a-f]+$",
+    "^galaxy-.*$", "^macbook(-(pro|air))?$",
+]
+# `-<octet>-<octet>` is at most 8 characters, so a base of 55 keeps the label
+# within 63.
+_BASE_MAX = 63 - len("-255-255")
+
+
+def _lower_pattern(pattern):
+    """Lower-case a regex, except the characters an escape (`\\D`) names."""
+    out, escaped = [], False
+    for ch in str(pattern):
+        out.append(ch if escaped else ch.lower())
+        escaped = ch == "\\" and not escaped
+    return "".join(out)
+
+
+def kea_generic_names_regex(generic_names):
+    """The generic-name regexes as one alternation for Kea's match(), or ''.
+
+    Case-insensitive: the label is lower-cased before it is tested, so the
+    patterns are lower-cased here (escapes kept). Each must compile and may
+    not contain a single quote (it sits inside Kea's quoted string).
+    """
+    parts = []
+    for pattern in generic_names or []:
+        if not isinstance(pattern, str) or not pattern or "'" in pattern:
+            raise AnsibleFilterError(f"kea_ddns_generic_names: not a usable regex: {pattern!r}")
+        pattern = _lower_pattern(pattern)
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            raise AnsibleFilterError(f"kea_ddns_generic_names: {pattern!r} is not a regex: {e}")
+        parts.append(f"(?:{pattern})")
+    return "|".join(parts)
+
+
+def kea_hostname_expr(prefix="dhcp", generic_names=DEFAULT_GENERIC_NAMES):
     """A libdhcp_ddns_tuning hostname-expr that keeps only the client's first label.
 
     The client's candidate name is the FQDN option's (81) domain name if it
@@ -70,6 +111,12 @@ def kea_hostname_expr(prefix="dhcp"):
         50, INIT/SELECTING) or ciaddr (renewing). The hook's result is not
         sanitised by Kea, so nothing unchecked may reach it.
     A client's FQDN is therefore never used as is: its domain part is dropped.
+
+    A valid label that matches one of `generic_names` (regexes, case-insensitive,
+    e.g. `^iphone$`) is not unique to its client, and under check-with-dhcid
+    only the first client to register it would get the name. It gets the
+    requested address's last two octets appended, `iphone-250-14`, the base
+    cut to keep the label within 63 characters. Other labels stay as they are.
 
     The hook replaces the hostname Kea formed (the reservation's, if there is
     one) with a non-empty result (Kea 3.0, ddns_tuning_callouts.cc, ddns4_update:
@@ -88,16 +135,25 @@ def kea_hostname_expr(prefix="dhcp"):
     addr = "ifelse(option[50].exists, option[50].hex, pkt4.ciaddr)"
     octets = " + '-' + ".join(f"uint8totext(substring({addr}, {i}, 1))" for i in range(4))
     generated = f"'{prefix}-' + {octets}"
+    kept = f"lcase({label})"
+    generic = kea_generic_names_regex(generic_names)
+    if generic:
+        tail = " + '-' + ".join(f"uint8totext(substring({addr}, {i}, 1))" for i in (2, 3))
+        kept = (
+            f"ifelse(match('{generic}', {kept}), "
+            f"substring({kept}, 0, {_BASE_MAX}) + '-' + {tail}, {kept})"
+        )
     # '' only when the client sent no name option at all; once it sent one, the
     # result is never empty, so Kea's own name (the client's FQDN) never wins.
     return (
         f"ifelse(member('{RESERVED_CLASS}'), '', "
         f"ifelse(not option[81].exists and not option[12].exists, '', "
-        f"ifelse(match('{LABEL_RE}', {label}), lcase({label}), {generated})))"
+        f"ifelse(match('{LABEL_RE}', {label}), {kept}, {generated})))"
     )
 
 
-def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffix="apt.rtrox.io.", prefix="dhcp"):
+def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffix="apt.rtrox.io.", prefix="dhcp",
+                generic_names=DEFAULT_GENERIC_NAMES):
     """One subnet4 entry per VLAN named in `serve`, in VLAN-id order.
 
     The subnet id is the VLAN id, so it never changes when the list does (Kea
@@ -116,7 +172,8 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
 
     Names go under a per-VLAN suffix, <vlan>.<suffix>. VLANs in
     `keep_hostnames` keep the client's first label (ddns-tuning expression,
-    `when-not-present`); the others always get a generated name (`always`).
+    `when-not-present`, generic ones suffixed, see kea_hostname_expr); the
+    others always get a generated name (`always`).
     """
     reservations = reservations or []
     keep_hostnames = keep_hostnames or []
@@ -142,7 +199,7 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
         if v.get("purpose"):
             context["description"] = str(v["purpose"])
         if keep:
-            context["ddns-tuning"] = {"hostname-expr": kea_hostname_expr(prefix)}
+            context["ddns-tuning"] = {"hostname-expr": kea_hostname_expr(prefix, generic_names)}
         subnet = {
             "id": int(v["id"]),
             "subnet": str(net),
@@ -421,6 +478,7 @@ class FilterModule:
             "kea_reservation_misplaced": kea_reservation_misplaced,
             "kea_reservation_hostname": kea_reservation_hostname,
             "kea_hostname_expr": kea_hostname_expr,
+            "kea_generic_names_regex": kea_generic_names_regex,
             "kea_netbox_reservations": kea_netbox_reservations,
             "kea_core_conflicts": kea_core_conflicts,
             "kea_guard_sources": kea_guard_sources,
