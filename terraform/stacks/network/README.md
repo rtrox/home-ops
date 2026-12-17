@@ -65,8 +65,8 @@ next:
    discovery settings). Rules are imported by
    RouterOS `.id` and keyed in code by readable names. **Rule order is the
    router's, not enforced yet**: the rules sit in each chain's order in code,
-   but no `routeros_move_items` places them (the plan user is read-only), so
-   add no rule until a write credential exists. Left out: dynamic entries, the
+   but no `routeros_move_items` places them yet, so add no rule until one
+   does (the write user `tf-apply` and the guard now exist). Left out: dynamic entries, the
    mangle tables, connection tracking and `/ip/service` (the provider's
    importer can't import a service; they come in with the write credential,
    see `apartment_services.tf`). Every resource carries
@@ -75,20 +75,78 @@ next:
 The ZTNet droplet is imported; moving its public record out of the `dns`
 stack, and the nightly database dump, are later PRs.
 
-## The guard requirement
+## The guard
 
-Router changes are the one place a bad apply locks the owner out. No write
-credential exists yet. Before any apply to a router, the stack gets a guard
-(an auto-revert such as RouterOS safe mode or a scheduled rollback, designed in
-its own PR) and a separate write user. Until then the credentials below are
-read-only, so a plan or apply can't change a router.
+A bad router apply can lock the owner out (the house router has nobody on site
+to recover it), so every apply that changes a router is guarded by an
+auto-revert, `.github/scripts/routeros-guard.py` (#2555, phase 6 step 4):
+
+1. **Decide.** Before applying, the apply path reads the saved plan
+   (`tofu show -json`, never printed) and arms the guard when any
+   `routeros_*` resource changes (anything but no-op or read: a create,
+   update, replace, destroy or forget, or an import with a change). Imports
+   with no change and NetBox or DigitalOcean changes alone don't arm it. A
+   plan it can't read arms it (fail closed).
+2. **Arm** (`routeros-guard.py arm`, as `tf-apply`, on every site in the
+   generated `_routeros_guard.json`; today the apartment router):
+   refuse if a scheduler entry `tf-guard-revert` already exists; save a binary
+   backup `tf-guard.backup` (overwritten each run) encrypted with a fresh
+   random password that only the scheduler entry holds; add the one-shot
+   (`interval=0s`) entry `tf-guard-revert`, 10 minutes after the router's own
+   clock, with policy `read,write,reboot,sensitive`, whose on-event runs
+   `/system/backup/load name=tf-guard password=...`. Loading a backup restores
+   the configuration and **reboots the router**. If arming fails, nothing is
+   applied.
+3. **Apply** the saved plan, as `tf-apply`.
+4. **Disarm** (`routeros-guard.py disarm`), only if the apply exited 0: remove
+   the entry and check it is gone. If it can't (the apply cut the management
+   path, the router is down), the revert fires: that is the safe default.
+
+A failed apply, a failed disarm or a job that dies (cancelled, runner lost)
+leaves the guard armed: within 10 minutes the router restores the pre-apply
+backup and reboots. CI marks the run red with a CAUTION note; the laptop task
+prints `THE ROUTER AUTO-REVERT IS STILL ARMED`. Neither prints a password, the
+backup password or the on-event script.
+
+Where it runs: the `terraform-apply` apply job, for any stack with a
+`_routeros_guard.json` (this one), and `task tf:apply STACK=network`, which
+for this stack accepts only a saved plan
+(`task tf:apply STACK=network -- <plan file>`). An apply that takes longer
+than 10 minutes would be reverted mid-way; keep router changes small.
+
+**Cancel by hand** (the apply was right and the router is reachable, but the
+disarm failed): as a user with write rights,
+`/system/scheduler/remove tf-guard-revert`, then check
+`/system/scheduler/print where name=tf-guard-revert` shows nothing. Do it
+within the 10 minutes; the next apply refuses to arm while the entry exists.
+
+**Recover:**
+
+- *The revert fired* (the router rebooted about 10 minutes after the apply):
+  the router is back on its pre-apply configuration, but the state recorded
+  the apply. Plan again (`task tf:plan STACK=network` or the next CI plan):
+  the diff is the change that was undone. Fix the cause before applying it
+  again. The fired entry is gone (the backup predates it).
+- *Arming refuses: `tf-guard-revert` already exists*: a previous guard is
+  still armed, or its load failed (wrong password, missing file: the router's
+  log, topic `script`, says which). Check the router's log, uptime and
+  configuration first; if it is as it should be, remove the entry and apply
+  again.
+- *The router is unreachable after the revert*: the backup was taken right
+  before the apply, so it holds the last working configuration; if even that
+  doesn't come back, recover on site (Netinstall or the reset button), the
+  same as without the guard.
+
+Restoring a backup needs the RouterOS version the backup was made on, so
+never upgrade RouterOS between arming and the revert (an apply never does).
 
 ## Providers and credentials
 
 - `terraform-routeros/routeros`: the apartment router at the management
   router address in `inventory/sites.yaml` (`routeros_apartment_host` in
-  `terraform/terramate.tm.hcl`), user `tf-plan`, as the `apartment` alias
-  (`provider = routeros.apartment` on every router resource). The house router
+  `terraform/terramate.tm.hcl`), as the `apartment` alias
+  (`provider = routeros.apartment` on every router resource). Plans log in as
+  `tf-plan`, applies as `tf-apply` (below). The house router
   (CCR2116, 172.28.0.254, `routeros_house_host`; confirmed Dec 14, 2026) has its
   CA committed and `tf-plan` user ready; its `house` alias comes with its first
   import (an unused alias fails tflint).
@@ -96,12 +154,25 @@ read-only, so a plan or apply can't change a router.
 - `e-breuninger/netbox` 6.0.1: reads `NETBOX_API_TOKEN` itself; the stack's
   `provider_keys` points it at `NETBOX_NETWORK_STACK_TOKEN` (below).
 
-Doppler keys (`tf-at-home`, in `prd`, `ci` and `ci-apply`; notes in
-`.taskfiles/doppler/notes.yaml`):
+Doppler keys (`tf-at-home`, in `prd`, `ci` and `ci-apply` unless noted; notes
+in `.taskfiles/doppler/notes.yaml`):
 
 - `ROUTEROS_TF_PLAN`: JSON `{"apartment": "<password>", "house": "<password>"}`,
   the read-only `tf-plan` user (group policy `read,api,rest-api`) on each
-  router. Exported as `TF_VAR_routeros_tf_plan`.
+  router. Exported as `TF_VAR_routeros_tf_plan` for every plan and apply.
+- `ROUTEROS_TF_APPLY` (`prd` and `ci-apply` only, never `ci`): JSON
+  `{"apartment": "<password>"}`, the write user `tf-apply` (group `tf-apply`:
+  policies `read,write,reboot,sensitive,api,rest-api`, address
+  172.21.0.0/16), made by hand. Generated into `_apply_env.json`
+  (`provider_apply_env` in `terraform/terramate.tm.hcl`), which only the apply
+  paths read: CI's apply job (`tf_export_apply_env`, right before
+  `tofu apply`) and `task tf:apply`. Exported as `TF_VAR_routeros_tf_apply`.
+  The provider uses `tf-apply` when that variable is set and `tf-plan`
+  otherwise. Both variables are ephemeral, so a saved plan doesn't store them
+  and `tofu apply <plan>` reads them again: a plan made as `tf-plan` (the CI
+  apply job's re-plan, or the laptop's `task tf:plan -- -out=...`) is applied
+  as `tf-apply`. The guard uses the same user and password. The device-mode
+  `scheduler` feature must be on for the guard.
 - `DIGITALOCEAN_TOKEN`: in `ci` a read-scope token (PR plans, drift). In
   `ci-apply` and `prd` a custom-scoped write token (created Dec 14, 2026, no
   expiry). It needs at least `firewall` create/read/update/delete and `droplet`
@@ -115,7 +186,7 @@ Doppler keys (`tf-at-home`, in `prd`, `ci` and `ci-apply`; notes in
   delete only on VMs, VM interfaces and IP addresses of the `digitalocean-sfo3`
   cluster. In `ci` the `network-stack-plan` user's view-only token.
 
-The RouterOS write users come later, with the guard.
+The house router's write user comes with its first import.
 
 ### TLS
 

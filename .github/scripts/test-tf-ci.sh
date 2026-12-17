@@ -120,6 +120,40 @@ printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"},{"env":"H_ENV","pr
 rc=$?
 if [ $rc -eq 0 ]; then check "provider env: exports, masks, unsets, fails closed" ok; else check "provider env (rc=$rc)" no; fi
 
+# tf_export_apply_env: no file, nothing to do; with one, its keys are exported
+# on top of the provider ones and unset with them for the next stack.
+mkdir "$tmp/apply"
+(
+  cd "$tmp/apply" || exit 1
+  export DOPPLER_TOKEN=tf-tok TF_CI_HOSTS_TOKEN=hosts-tok
+  printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"}]\n' >_provider_env.json
+  tf_export_provider_env >/dev/null || exit 1
+  tf_export_apply_env >/dev/null || exit 2
+  [ -z "${W_ENV:-}" ] || exit 3
+  tf_doppler_secrets() { echo '{"A_KEY":"aval","W_KEY":"wval-long-enough"}'; }
+  printf '[{"env":"W_ENV","project":"tf-at-home","key":"W_KEY"}]\n' >_apply_env.json
+  tf_export_apply_env >"$tmp/apply.out" || exit 4
+  [ "$W_ENV" = wval-long-enough ] && [ "$A_ENV" = aval ] || exit 5
+  grep -q '::add-mask::wval-long-enough' "$tmp/apply.out" || exit 6
+  rm _apply_env.json
+  tf_export_provider_env >/dev/null || exit 7
+  [ -z "${W_ENV:-}" ] || exit 8
+  printf '[{"env":"W_ENV","project":"tf-at-home","key":"MISSING"}]\n' >_apply_env.json
+  ! tf_export_apply_env >/dev/null || exit 9
+)
+rc=$?
+if [ $rc -eq 0 ]; then check "apply env: exported only when asked, unset with the rest" ok; else check "apply env (rc=$rc)" no; fi
+
+# tf_routeros_guard needs-guard: 0 (guard) for a router change or anything
+# unreadable, 1 only for a plan with no router change.
+printf '{"format_version":"1.2","resource_changes":[{"type":"routeros_ip_address","provider_name":"registry.opentofu.org/terraform-routeros/routeros","change":{"actions":["update"]}}]}' >"$tmp/rg1.json"
+printf '{"format_version":"1.2","resource_changes":[{"type":"netbox_ip_address","provider_name":"registry.opentofu.org/e-breuninger/netbox","change":{"actions":["update"]}}]}' >"$tmp/rg2.json"
+: >"$tmp/rg3.json"
+if tf_routeros_guard needs-guard "$tmp/rg1.json" >/dev/null; then check "router guard: router change is guarded" ok; else check "router guard: router change is guarded" no; fi
+if ! tf_routeros_guard needs-guard "$tmp/rg2.json" >/dev/null; then check "router guard: netbox-only is not" ok; else check "router guard: netbox-only is not" no; fi
+if tf_routeros_guard needs-guard "$tmp/rg3.json" >/dev/null; then check "router guard: empty plan JSON is guarded" ok; else check "router guard: empty plan JSON is guarded" no; fi
+if (python3() { return 127; }; python() { return 127; }; command() { return 1; }; tf_routeros_guard needs-guard "$tmp/rg2.json" >/dev/null); then check "router guard: no python is guarded" ok; else check "router guard: no python is guarded" no; fi
+
 # tf_mask_value: JSON leaves (fake values) are masked in every form; short
 # non-secret leaves, numbers, booleans and braces are not.
 (

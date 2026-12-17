@@ -140,20 +140,39 @@ tf_mask_value() {
 # and a failure is a generic message and return 1.
 TF_PROVIDER_ENV_NAMES=()
 tf_export_provider_env() {
-  local n name project key token value rows
-  local -A cache=()
+  local n
   for n in "${TF_PROVIDER_ENV_NAMES[@]}"; do unset "$n"; done
   TF_PROVIDER_ENV_NAMES=()
   [ -f _provider_env.json ] || { echo "::error::no _provider_env.json (run terramate generate)"; return 1; }
+  _tf_export_env_file _provider_env.json
+}
+
+# tf_export_apply_env: run in a stack's directory, after tf_export_provider_env
+# and only right before `tofu apply`. Exports the apply-only credentials of the
+# generated _apply_env.json (same shape; provider_apply_env in
+# terramate.tm.hcl) on top of the provider ones. A stack without the file has
+# none (returns 0). Plans never call it, so a plan never needs those keys and
+# tf-at-home/ci doesn't hold them.
+tf_export_apply_env() {
+  [ -f _apply_env.json ] || return 0
+  _tf_export_env_file _apply_env.json
+}
+
+# _tf_export_env_file FILE: the shared body of the two above. Appends to
+# TF_PROVIDER_ENV_NAMES, so the next stack's tf_export_provider_env unsets
+# these too.
+_tf_export_env_file() {
+  local file=$1 name project key token value rows
+  local -A cache=()
   rows=$(jq -r 'if type == "array" and all(.[]; (.env | type) == "string" and (.project | type) == "string" and (.key | type) == "string")
-    then .[] | [.env, .project, .key] | @tsv else error end' _provider_env.json 2>/dev/null) \
-    || { echo "::error::malformed _provider_env.json"; return 1; }
+    then .[] | [.env, .project, .key] | @tsv else error end' "$file" 2>/dev/null) \
+    || { echo "::error::malformed $file"; return 1; }
   while IFS=$'\t' read -r name project key; do
     [ -n "$name" ] || continue
     case $project in
       tf-at-home) token=${DOPPLER_TOKEN:-} ;;
       hosts-at-home) token=${TF_CI_HOSTS_TOKEN:-} ;;
-      *) echo "::error::unknown Doppler project in _provider_env.json"; return 1 ;;
+      *) echo "::error::unknown Doppler project in $file"; return 1 ;;
     esac
     [ -n "$token" ] || { echo "::error::no CI token for $project"; return 1; }
     if [ -z "${cache[$project]:-}" ]; then
@@ -169,6 +188,28 @@ tf_export_provider_env() {
     TF_PROVIDER_ENV_NAMES+=("$name")
   done <<<"$rows"
   return 0
+}
+
+# tf_routeros_guard needs-guard JSON | arm DIR | disarm DIR: runs
+# routeros-guard.py (next to this file) with python3. For needs-guard, returns
+# 0 when the apply must be guarded and 1 when it provably needn't be; any other
+# outcome (no python, a crash) is 0, so a doubt arms. For arm and disarm, the
+# script's own exit code (0 done; no python is 127).
+tf_routeros_guard() {
+  local py rc=0 script
+  script="$(dirname "${BASH_SOURCE[0]}")/routeros-guard.py"
+  py=$(command -v python3 || command -v python) || py=""
+  if [ -z "$py" ]; then
+    echo "::error::no python3 for routeros-guard.py"
+    if [ "$1" = needs-guard ]; then return 0; fi
+    return 127
+  fi
+  "$py" "$script" "$@" || rc=$?
+  if [ "$1" = needs-guard ]; then
+    [ "$rc" -ne 1 ]
+    return
+  fi
+  return "$rc"
 }
 
 # tf_excludes: fill the EXCLUDES array from ci-plan-exclude.txt in the current
