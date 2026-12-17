@@ -51,6 +51,15 @@ FIRST_HOST = 11  # .1-.10 stay free
 NEXT_STEP = "Next: apply Kea, `task ansible:apply HOST=ns4.rtrox.io`, then ns3.rtrox.io."
 
 
+class NetBoxError(SystemExit):
+    """A NetBox call failed; http is True when NetBox answered with an error status
+    (so the write was refused), False for a network failure (outcome unknown)."""
+
+    def __init__(self, msg, http):
+        super().__init__(msg)
+        self.http = http
+
+
 class Refuse(Exception):
     """A check failed: nothing was written."""
 
@@ -135,6 +144,8 @@ def check_device(device: dict, guard_roles, guard_hosts) -> None:
         raise Refuse(f"{name} has role {role}, which the Kea guard protects")
     if name in guard_hosts:
         raise Refuse(f"{name} is a host the Kea guard names")
+    if role != "unmanaged":
+        raise Refuse(f"{name} has role {role or 'none'}: only unmanaged devices get reservations; the token can't change others")
 
 
 def pick_interface(interfaces: list, wanted: str | None) -> dict:
@@ -163,8 +174,11 @@ def check_not_static(device, device_ips, flagged):
     for i in device_ips:
         if _status(i) == "dhcp":
             continue
-        if TAG in _tags(i) and any(addr_of(i) in n for n in flagged):
-            continue
+        if TAG in _tags(i):
+            if any(addr_of(i) in n for n in flagged):
+                continue
+            raise Refuse(f"{device['name']} has an old reservation outside the reservation subnets ({i['address']}); "
+                         "delete it in NetBox first")
         raise Refuse(f"{device['name']} is a static/core host ({i['address']}): never gets a reservation; "
                      "delete an old reservation outside the reservation subnets by hand first")
 
@@ -231,9 +245,9 @@ class NetBox:
                 return json.load(r) if r.status != 204 else {}
         except urllib.error.HTTPError as e:
             # A response can echo submitted fields; print only the status.
-            raise SystemExit(f"NetBox {method} {path.split('?')[0]}: HTTP {e.code}") from None
+            raise NetBoxError(f"NetBox {method} {path.split('?')[0]}: HTTP {e.code}", True) from None
         except urllib.error.URLError as e:
-            raise SystemExit(f"NetBox {method} {path.split('?')[0]}: {type(e.reason).__name__}") from None
+            raise NetBoxError(f"NetBox {method} {path.split('?')[0]}: {type(e.reason).__name__}", False) from None
 
     def list(self, path: str, **params) -> list[dict]:
         body = self._req("GET", f"{path}?{urllib.parse.urlencode({'limit': 0, **params})}")
@@ -283,10 +297,24 @@ def run(args, nb: NetBox, sites: dict, kea_defaults: dict, out=print) -> int:
     try:
         nb._req("PATCH", f"dcim/devices/{device['id']}/", {"primary_ip4": created["id"]})
     except SystemExit as e:
-        out(f"failed setting the primary IPv4 of {device['name']} ({e}); rolling back")
+        out(f"failed setting the primary IPv4 of {device['name']} ({e})")
+        if not getattr(e, "http", True):
+            # No answer: the PATCH may have landed. Look before deleting.
+            try:
+                now = nb._req("GET", f"dcim/devices/{device['id']}/")
+            except SystemExit:
+                now = None
+            if now is None:
+                out(f"can't tell: check {device['name']}'s primary IPv4 in NetBox; {new_addr} was added and is left in place")
+                return 1
+            if ((now.get("primary_ip4") or {}).get("id")) == created["id"]:
+                out(f"warning: the primary IPv4 of {device['name']} is already {new_addr}, so it is kept; "
+                    "the stale addresses were not deleted: rerun with REPLACE=true or delete them by hand")
+                out(NEXT_STEP)
+                return 0
         try:
             nb._req("DELETE", f"ipam/ip-addresses/{created['id']}/")
-            out(f"rolled back: {new_addr} deleted, nothing changed")
+            out(f"rolled back: {new_addr} deleted; check {device['name']}'s primary IPv4 in NetBox")
         except SystemExit as e2:
             out(f"rollback failed ({e2}): delete {new_addr} by hand in NetBox (it is on {device['name']}, tagged {TAG})")
         return 1

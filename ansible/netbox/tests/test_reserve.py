@@ -108,6 +108,7 @@ class Plan(unittest.TestCase):
             dict(device=dev("planned")),
             dict(device=dev(tags=["ansible-managed"])),
             dict(device=dev(role="dns")),
+            dict(device=dev(role="switch")),
             dict(device=dev(name="nas.rtrox.io")),
             dict(interface=iface(mac=None)),
             dict(interface=iface(mac="not-a-mac")),
@@ -162,11 +163,15 @@ class Stub:
         raise AssertionError(path)
 
     fail = ()
+    http = True
+    primary = None
 
     def _req(self, *a, **k):
         self.writes.append(a)
+        if a[0] == "GET":
+            return {"primary_ip4": {"id": self.primary} if self.primary else None}
         if a[0] in self.fail:
-            raise SystemExit(f"NetBox {a[0]}: HTTP 403")
+            raise r.NetBoxError(f"NetBox {a[0]}: failed", self.http)
         return {"id": 1}
 
 
@@ -208,6 +213,22 @@ class Run(unittest.TestCase):
         self.assertEqual(nb.writes[2][1], "ipam/ip-addresses/1/")
         self.assertTrue(any("rolled back" in line for line in lines))
 
+    def test_network_failure_but_primary_is_new_keeps_it(self):
+        nb = Stub([dev()], device_ips=[ip("172.22.250.5/16", "dhcp")])
+        nb.fail, nb.http, nb.primary = ("PATCH",), False, 1
+        lines = []
+        self.assertEqual(r.run(args("roku", True), nb, SITES, self.defaults, lines.append), 0)
+        self.assertEqual([w[0] for w in nb.writes], ["POST", "PATCH", "GET"])
+        self.assertTrue(any("warning" in line for line in lines))
+
+    def test_network_failure_primary_not_new_rolls_back(self):
+        nb = Stub([dev()], device_ips=[ip("172.22.250.5/16", "dhcp")])
+        nb.fail, nb.http = ("PATCH",), False
+        lines = []
+        self.assertEqual(r.run(args("roku", True), nb, SITES, self.defaults, lines.append), 1)
+        self.assertEqual([w[0] for w in nb.writes], ["POST", "PATCH", "GET", "DELETE"])
+        self.assertTrue(any("check roku's primary IPv4" in line for line in lines))
+
     def test_delete_failure_says_what_was_written(self):
         nb = Stub([dev()], device_ips=[ip("172.22.250.5/16", "dhcp")])
         nb.fail = ("DELETE",)
@@ -230,6 +251,9 @@ class Static(unittest.TestCase):
                 plan(device_ips=[ip(addr)])
 
     def test_reservation_outside_subnets_refused(self):
+        with self.assertRaises(r.Refuse, msg="old reservation") as c:
+            plan(device_ips=[ip("172.22.99.5/16", tags=["dhcp-reservation"])])
+        self.assertIn("old reservation outside the reservation subnets", str(c.exception))
         with self.assertRaises(r.Refuse):
             plan(device_ips=[ip("172.22.99.5/16", tags=["dhcp-reservation"])], replace=True)
 
