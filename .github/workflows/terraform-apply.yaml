@@ -448,6 +448,11 @@ jobs:
           # needs-guard exits 10 only for "no router change", 2 for a router
           # change on an alias the guard doesn't cover (stop); anything else,
           # a crash included, arms.
+          revert_warning() {
+            printf '\n> [!CAUTION]\n> **The router auto-revert is still armed.** Within 10 minutes of arming, the router restores the backup taken before this apply and reboots, undoing it. If the router is reachable and should keep this change, remove `tf-guard-revert` by hand (`/system/scheduler/remove tf-guard-revert`). See the network stack README, "The guard".\n' >> "$summary"
+            echo "::error::$STACK: THE ROUTER AUTO-REVERT IS STILL ARMED: the router restores its pre-apply backup and reboots within 10 minutes of arming unless tf-guard-revert is removed by hand"
+          }
+
           guarded=false
           if [ -f _routeros_guard.json ]; then
             guard_rc=0
@@ -468,11 +473,6 @@ jobs:
               fi
             fi
           fi
-          revert_warning() {
-            printf '\n> [!CAUTION]\n> **The router auto-revert is still armed.** Within 10 minutes of arming, the router restores the backup taken before this apply and reboots, undoing it. If the router is reachable and should keep this change, remove `tf-guard-revert` by hand (`/system/scheduler/remove tf-guard-revert`). See the network stack README, "The guard".\n' >> "$summary"
-            echo "::error::$STACK: THE ROUTER AUTO-REVERT IS STILL ARMED: the router restores its pre-apply backup and reboots within 10 minutes of arming unless tf-guard-revert is removed by hand"
-          }
-
           if ! tofu apply -input=false -no-color "$out/tfplan" >"$out/apply.log" 2>&1; then
             if [ "$guarded" = true ]; then revert_warning; fi
             stop "tofu apply failed (output is not printed); check the state and re-run"

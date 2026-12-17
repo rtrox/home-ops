@@ -162,6 +162,12 @@ rgcode() { local rc=0; "$@" >/dev/null || rc=$?; echo "$rc"; }
 [ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/missing.json")" = 0 ] && check "router guard: unreadable guard file is guarded" ok || check "router guard: unreadable guard file is guarded" no
 if [ "$( (command() { return 1; }; rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/rgg.json") )" = 0 ]; then check "router guard: no python is guarded" ok; else check "router guard: no python is guarded" no; fi
 
+# terraform-apply.yaml: revert_warning is defined before its first use.
+wf="$(dirname "$0")/../workflows/terraform-apply.yaml"
+def=$(grep -n '^ *revert_warning()' "$wf" | head -1 | cut -d: -f1)
+use=$(grep -n 'revert_warning' "$wf" | grep -v 'revert_warning()' | grep -v '^[0-9]*: *#' | head -1 | cut -d: -f1)
+if [ -n "$def" ] && [ -n "$use" ] && [ "$def" -lt "$use" ]; then check "workflow: revert_warning defined before use" ok; else check "workflow: revert_warning defined before use (def=$def use=$use)" no; fi
+
 # tf_routeros_deadline_ok: at least 7 minutes left.
 echo $(( $(date +%s) + 600 )) >"$tmp/dl1"; echo $(( $(date +%s) + 300 )) >"$tmp/dl2"; echo junk >"$tmp/dl3"
 if tf_routeros_deadline_ok "$tmp/dl1" && ! tf_routeros_deadline_ok "$tmp/dl2" && ! tf_routeros_deadline_ok "$tmp/dl3" && ! tf_routeros_deadline_ok "$tmp/none"; then check "router guard: deadline check" ok; else check "router guard: deadline check" no; fi

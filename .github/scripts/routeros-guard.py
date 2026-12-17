@@ -163,10 +163,16 @@ def unlisted_aliases(plan: dict, changed: list, sites: set) -> list[str]:
     # entry above. Fall back to the configured routeros providers: if every
     # one of them is a guarded site, the resource can only be on one of those.
     pcfg = (plan.get("configuration") or {}).get("provider_config")
+    # OpenTofu always lists the unaliased provider implied by required_providers
+    # (alias "" and no `expressions`): it has no configuration, so it can't
+    # reach a router and is ignored. An unaliased one WITH expressions is a
+    # real default provider and must be a listed site ("" never is).
     routeros = [
         v
         for v in (pcfg.values() if isinstance(pcfg, dict) else [])
-        if isinstance(v, dict) and (str(v.get("full_name", "")).rstrip("/").endswith("/routeros") or v.get("name") == "routeros")
+        if isinstance(v, dict)
+        and (str(v.get("full_name", "")).rstrip("/").endswith("/routeros") or v.get("name") == "routeros")
+        and (v.get("alias") or v.get("expressions"))
     ]
     all_listed = bool(routeros) and all(v.get("alias", "") in sites for v in routeros)
     bad = []
@@ -482,10 +488,11 @@ def seconds_to_fire(r: Router, e: dict) -> float | None:
         return None
 
 
-def settle(r: Router, before: int, left: float | None) -> None:
+def settle(r: Router, before: int, fire_mono: float | None) -> None:
     """After the entry is gone: if the delete was near the fire time (or the
     time is unknown), a revert script that had started keeps running, so wait
     until fire time + AFTER and check the router didn't reboot."""
+    left = None if fire_mono is None else fire_mono - time.monotonic()
     if left is None or left < NEAR:
         time.sleep(max(0.0, left or 0.0) + AFTER)
         try:
@@ -519,7 +526,7 @@ def disarm_one(r: Router) -> None:
     # A DELETE was sent (its reply may have been lost). The uptime check, not
     # this flag, is what proves the revert didn't fire.
     deleted = False
-    left: float | None = None  # seconds to the revert at the last delete
+    fire_mono: float | None = None  # when the revert fires, on the monotonic clock
     for attempt in range(DISARM_ATTEMPTS):
         if attempt:
             time.sleep(DISARM_PAUSE)
@@ -528,7 +535,7 @@ def disarm_one(r: Router) -> None:
                 uptime = r.uptime()
             got = r.entries()
             if not got and deleted:
-                settle(r, uptime, left)
+                settle(r, uptime, fire_mono)
                 print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
                 return
             if not got:
@@ -550,14 +557,14 @@ def disarm_one(r: Router) -> None:
                 if not isinstance(rid, str) or not rid.startswith("*"):
                     raise GuardError(f"{r.site}: the {ENTRY} entry has no usable .id")
                 left = seconds_to_fire(r, e)
-                t0 = time.monotonic()
+                if left is not None:
+                    fire_mono = time.monotonic() + left
                 deleted = True  # before the call: a lost reply may still have deleted it
                 # DELETE /rest/system/scheduler/<id>
                 r.call("DELETE", f"/system/scheduler/{rid}")
-                left = None if left is None else left - (time.monotonic() - t0)
             if r.entries():
                 raise GuardError(f"{r.site}: {ENTRY} is still there after removing it")
-            settle(r, uptime, left)
+            settle(r, uptime, fire_mono)
             print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
             return
         except GuardError as e:

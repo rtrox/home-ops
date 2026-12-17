@@ -198,7 +198,12 @@ class Aliases(unittest.TestCase):
         return {
             **json.loads(plan(c)),
             "configuration": {
-                "provider_config": {f"routeros.{listed}": {"name": "routeros", "alias": listed, "full_name": ROS}},
+                # As OpenTofu emits it: the implied unaliased provider (no
+                # expressions) next to the configured alias.
+                "provider_config": {
+                    "routeros": {"name": "routeros", "full_name": ROS},
+                    f"routeros.{listed}": {"name": "routeros", "alias": listed, "full_name": ROS, "expressions": {"hosturl": {}}},
+                },
                 "root_module": {"resources": []},
             },
         }
@@ -206,6 +211,22 @@ class Aliases(unittest.TestCase):
     def test_orphan_delete_and_forget_on_a_listed_provider_are_guarded(self):
         self.assertEqual(self.code(self.orphan(["delete"], "delete_because_no_resource_config")), 0)
         self.assertEqual(self.code(self.orphan(["forget"])), 0)
+
+    def test_orphan_with_a_real_default_provider_is_refused(self):
+        d = self.orphan(["delete"])
+        d["configuration"]["provider_config"]["routeros"]["expressions"] = {"hosturl": {}}
+        self.assertEqual(self.code(d), 2)
+
+    def test_orphan_on_the_shape_of_a_real_plan(self):
+        # Shape of real `tofu show -json` output (checked with a stand-in
+        # provider): implied default entry first, then the alias, which has
+        # no `expressions` in this fixture.
+        d = self.orphan(["delete"], "delete_because_no_resource_config")
+        d["configuration"]["provider_config"] = {
+            "routeros": {"name": "routeros", "full_name": ROS},
+            "routeros.apartment": {"name": "routeros", "full_name": ROS, "alias": "apartment"},
+        }
+        self.assertEqual(self.code(d), 0)
 
     def test_orphan_with_an_unlisted_provider_is_refused(self):
         self.assertEqual(self.code(self.orphan(["delete"], "delete_because_no_resource_config", listed="house")), 2)
