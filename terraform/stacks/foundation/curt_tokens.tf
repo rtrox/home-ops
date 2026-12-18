@@ -15,6 +15,8 @@
 #                   Delivered to k8s-at-home/min, so it doesn't rotate on its own
 #                   either: a reissue would leave Grafana on a dead token until
 #                   its ExternalSecret refreshes.
+# - curt_d1_export: the admin Worker's D1 export token (curt_backups.tf, with
+#                   the curt-backups bucket it writes to).
 #
 # No token for Wrangler deploys: one that can deploy a Worker can bind any R2
 # bucket to it, tofu-state included, so it isn't handed to curt's GitHub repo.
