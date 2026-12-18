@@ -442,6 +442,9 @@ Delete the step 0 backups once the gate has held for a week.
   secret table on success, hence `>/dev/null`. Check `doppler secrets set
   --help` on your CLI version first.)
 
+  (History: since #727, `R2_STATE_READONLY` is only in `ci`, and `ci` has no
+  `CLOUDFLARE_TERRAFORM_TOKEN`. This section describes the P2-1 move.)
+
   **`R2_STATE_READONLY` lives in two configs**, `prd` and its copy in `ci`
   (which CI and `terraform-drift` read). Restore both, or they disagree:
 
@@ -491,7 +494,7 @@ unsaved state). So rotate deliberately, logged in as the break-glass key:
    and keeps its secret, so force the replacement instead.
 4. `tofu plan '-replace=cloudflare_api_token.r2_state["readwrite"]'` (and/or
    `["readonly"]`): expect that token replaced (create before destroy) and its
-   `R2_STATE_*` updated (for `readonly`, `ci`'s copy, its only one since #727), nothing else. Apply
+   `R2_STATE_*` updated (for `readonly`, its one secret, in `ci`, since #727), nothing else. Apply
    with the same `-replace`. The state write and lock release use the
    break-glass key, so the old token going away mid-apply doesn't matter.
 5. Restore `prevent_destroy` (`git diff` is empty again), then check every

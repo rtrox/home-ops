@@ -443,7 +443,7 @@ tf-at-home:
   R2_STATE_READONLY:
     what: "Read-only R2 key for the state bucket (ci only)"
     written_by: "foundation"
-    read_by: "CI plans and drift"
+    read_by: "CI's PR and post-merge plans, and drift"
   R2_STATE_READWRITE:
     what: "Read/write R2 key for the state bucket (a different one in ci-apply)"
     written_by: "foundation"
