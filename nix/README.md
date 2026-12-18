@@ -27,6 +27,18 @@ Build it locally with:
 nix build ./nix#devvm-image
 ```
 
+## The VM
+
+`terraform/stacks/proxmox/vms.tf` downloads the release named in
+`local.devvm_image` into a template (`nixos-devvm`, 9001) and clones the VM
+from it (`devvm`, 130: 4 vCPU, 16 GiB, 120 GiB, no cloud-init). Moving
+`local.devvm_image` to a newer release replaces only the template; the VM
+keeps its disk until it's recreated on purpose. Its inventory entry
+(`devvms` in `inventory/hosts.yaml`) gives it a DNS name, and
+`task inventory:check` fails if the address there differs from the flake's.
+After the VM exists, `task netbox:sync` adds it to NetBox. It never gets the
+`ansible-managed` tag: Ansible doesn't manage it.
+
 ## First boot
 
 1. SSH in as `rtrox`, with the same keys as `https://github.com/rtrox.keys`

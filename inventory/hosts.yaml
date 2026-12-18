@@ -89,6 +89,22 @@ all:
       children:
         dns_primary:
         runners:
+        devvms:
+
+    # The development VM (#2801): NixOS, configured by the flake in nix/, never
+    # by Ansible. Under `vms` so terraform/stacks/proxmox finds it, and a child
+    # of `unmanaged` so the plays that target `all:!unmanaged` skip it. Its
+    # address is also in nix/hosts/devvm/default.nix (the VM has no
+    # cloud-init); `task inventory:check` fails if the two differ.
+    devvms:
+      hosts:
+        devvm.rtrox.io:
+          site: apartment
+          vlan: trusted
+          subnet: servers
+          address: 172.21.1.31
+          dns_name: devvm.rtrox.io
+          purpose: Development VM and Claude Code host (NixOS, Proxmox VM)
 
     # The self-hosted GitHub Actions runner (the `runners` play in site.yaml).
     # terraform/stacks/proxmox finds it through its `vms` parent.
@@ -150,6 +166,8 @@ all:
           purpose: Hidden Knot DNS primary (Proxmox VM)
 
     unmanaged:
+      children:
+        devvms:
       hosts:
         # --- Apartment: servers and the mini cluster ---
         nas.rtrox.io:

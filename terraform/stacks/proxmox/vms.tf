@@ -285,3 +285,155 @@ resource "proxmox_virtual_environment_vm" "vm" {
     }
   }
 }
+
+# --- devvm (#2801): NixOS from the flake in nix/, not cloud-init ---
+#
+# The image is the flake's devvm-base, built and published by the
+# devvm-image workflow as a release (nix/README.md). Pointing this at a newer
+# release replaces the template, never the VM: a clone copies the disk once.
+# The address, user and SSH keys are in the image (nix/hosts/devvm), so the
+# VM has no cloud-init drive.
+locals {
+  devvm_image = {
+    release = "devvm-image-e13bbd6"
+    sha512  = "a0b416f81b420f9224470329c738d137a804fa65a4b70220d51596a5080ba862a4bdbdb17935171ec45045f84122b190cb9d221b5c224b53b5da28f0a986403c"
+  }
+  devvm_template_vmid = 9001
+}
+
+resource "proxmox_download_file" "devvm_nixos" {
+  node_name          = local.pve_node
+  datastore_id       = "local"
+  content_type       = "import"
+  file_name          = "${local.devvm_image.release}.qcow2"
+  url                = "https://github.com/rtrox/home-ops/releases/download/${local.devvm_image.release}/devvm-base.qcow2"
+  checksum           = local.devvm_image.sha512
+  checksum_algorithm = "sha512"
+}
+
+resource "proxmox_virtual_environment_vm" "devvm_template" {
+  node_name = local.pve_node
+  vm_id     = local.devvm_template_vmid
+  name      = "nixos-devvm"
+  template  = true
+  started   = false
+
+  description = "NixOS devvm base image (${local.devvm_image.release}), managed by OpenTofu (terraform/stacks/proxmox)."
+  tags        = ["nixos", "template"]
+
+  machine       = "q35"
+  bios          = "seabios"
+  scsi_hardware = "virtio-scsi-single"
+
+  cpu {
+    cores = 2
+    type  = "host"
+  }
+
+  memory {
+    dedicated = 2048
+  }
+
+  agent {
+    enabled = true
+    wait_for_ip {
+      disabled = true
+    }
+  }
+
+  # The image boots from scsi0 (/dev/sda in the flake's GRUB config).
+  disk {
+    datastore_id = "local-lvm"
+    interface    = "scsi0"
+    import_from  = proxmox_download_file.devvm_nixos.id
+    size         = 8 # GiB, the image's size; the VM grows it
+    iothread     = true
+    discard      = "on"
+  }
+
+  network_device {
+    bridge = local.vm_bridge
+    model  = "virtio"
+  }
+
+  # The flake puts the kernel console and GRUB's menu on ttyS0.
+  serial_device {
+    device = "socket"
+  }
+
+  vga {
+    type = "serial0"
+  }
+
+  operating_system {
+    type = "l26"
+  }
+}
+
+resource "proxmox_virtual_environment_vm" "devvm" {
+  node_name = local.pve_node
+  vm_id     = 130
+  name      = "devvm"
+
+  description = "devvm.rtrox.io, NixOS from nix/ (#2801), managed by OpenTofu (terraform/stacks/proxmox)."
+  tags        = ["nixos"]
+
+  machine       = "q35"
+  bios          = "seabios"
+  scsi_hardware = "virtio-scsi-single"
+  on_boot       = true
+
+  clone {
+    vm_id        = proxmox_virtual_environment_vm.devvm_template.vm_id
+    datastore_id = "local-lvm"
+    full         = true
+  }
+
+  cpu {
+    cores = 4
+    type  = "host"
+  }
+
+  memory {
+    dedicated = 16384
+  }
+
+  # The image has the guest agent; not waiting on it keeps a slow first boot
+  # from timing out the apply.
+  agent {
+    enabled = true
+    wait_for_ip {
+      disabled = true
+    }
+  }
+
+  disk {
+    datastore_id = "local-lvm"
+    interface    = "scsi0"
+    size         = 120
+    iothread     = true
+    discard      = "on"
+  }
+
+  network_device {
+    bridge = local.vm_bridge
+    model  = "virtio"
+  }
+
+  serial_device {
+    device = "socket"
+  }
+
+  vga {
+    type = "serial0"
+  }
+
+  lifecycle {
+    prevent_destroy = true
+
+    precondition {
+      condition     = try(local.inventory_vm_hosts["devvm.rtrox.io"].address, "") != ""
+      error_message = "devvm.rtrox.io is missing from the vms groups in inventory/hosts.yaml."
+    }
+  }
+}
