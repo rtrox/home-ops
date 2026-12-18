@@ -25,7 +25,7 @@ ztnet_public_name: ztnet.rtrox.io
 # fixed in .github/renovate/allowedVersions.json5): moving to a newer major is a
 # dump and restore into a new volume, see README.md.
 # renovate: datasource=docker
-ztnet_postgres_image: "postgres:17.12-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67"
+ztnet_postgres_image: "postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
 # renovate: datasource=docker
 ztnet_zerotier_image: "zyclonite/zerotier:1.16.2@sha256:aefe695d48e7819ed61eb383e5976dd1d4898bf9a735dede79d27fe0b370d052"
 # renovate: datasource=docker
