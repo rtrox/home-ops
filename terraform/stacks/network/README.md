@@ -31,10 +31,9 @@ next:
    ns3/ns4) and `apartment_dns.tf` (the default IPv6 ND entry, with
    `advertise-dns=no`). Left out: leases (they carry MACs; the leftover static
    ones are deleted later), `/ip/dns/static` (empty) and `/ip/dns` itself,
-   since the provider's `routeros_ip_dns` can't be imported (its first apply
-   overwrites the router's settings), so it waits for the write credential and
-   the guard. The house router comes in a later layer. All resources
-   carry `prevent_destroy`.
+   since the provider's `routeros_ip_dns` has no importer (its first apply
+   overwrites the router's settings); batch 1 (below) creates it. The house
+   router comes in a later layer. All resources carry `prevent_destroy`.
 2. Static leases.
 3. VLANs and addresses. **Layer 2 is imported** (#2859: 46 imports, no add,
    change or destroy), apartment router only:
@@ -62,14 +61,46 @@ next:
    `apartment_firewall6.tf` (20 IPv6 filter rules) and `apartment_services.tf`
    (the MAC server and its WinBox and ping sub-services, and neighbor
    discovery settings). Rules are imported by
-   RouterOS `.id` and keyed in code by readable names. **Rule order is the
-   router's, not enforced yet**: the rules sit in each chain's order in code,
-   but no `routeros_move_items` places them (the plan user is read-only), so
-   add no rule until a write credential exists. Left out: dynamic entries, the
-   mangle tables, connection tracking and `/ip/service` (the provider's
-   importer can't import a service; they come in with the write credential,
-   see `apartment_services.tf`). Every resource carries
-   `prevent_destroy`.
+   RouterOS `.id` and keyed in code by readable names. Rule order is enforced
+   since batch 1 (below). Left out: dynamic entries, the mangle tables,
+   connection tracking and `/ip/service` (the provider's importer can't import
+   a service; they come in with the write credential, see
+   `apartment_services.tf`). Every resource carries `prevent_destroy`.
+
+**Apartment follow-ups, batch 1 (#2555; the first router writes, so it must
+not merge before the auto-revert guard (#2890) is live and its fire drill
+(#2902) has passed):**
+
+- `/ip/dns` is managed (`apartment_dns.tf`). The provider has no importer for
+  it, so this is a create: a `set` of the values the router has now
+  (forwarders 1.1.1.1 and 1.0.0.1, remote requests allowed, no DoH). Stop
+  managing it only with `removed { lifecycle { destroy = false } }`: its
+  Delete turns remote requests off.
+- The fallback DHCP networks are unchanged: they hand out the router as DNS
+  (owner decision, 2026-12-17).
+- `dhcp-local` and its pool `pool-root` are removed (a destroy on the router;
+  neither a network entry nor a 192.168.88.x address was ever in the stack).
+  `moved` blocks send only those two to undeclared addresses, so
+  `prevent_destroy` stays on everything else; delete the `moved` blocks after
+  the apply.
+- MAC Telnet and MAC WinBox are limited to the `mgmt` interface list
+  (`ether8-mgmt` and `vlan-10-mgmt`). Neighbor discovery is deferred: the
+  NetBox network collector builds the router's cables from LLDP.
+- Filter rule order is enforced with `routeros_move_items` (IPv4 and IPv6,
+  input and forward). `routeros_move_items` has no read, so for the first
+  apply a precondition compares the live rules of each chain (a
+  `routeros_ip_firewall` / `routeros_ipv6_firewall` data source) with the
+  recorded order and fails the plan on a difference; delete that precondition
+  and the data sources right after the first apply, and before the next rule
+  add or reorder (a new rule's id is unknown at plan, so the apply would fail
+  after creating the rule; #2555). Another precondition fails the
+  plan if a rule is in the map but not the `_order` list or the reverse. To
+  add a rule, add its entry to the chain's map and its key to the chain's
+  `_order` list at the position it must have; one apply creates it (at the end
+  of the table) and moves it. NAT and raw have no order lists (one rule, and
+  two disabled rules).
+- Still by hand under the guard: turning off plain `www` (80) in
+  `/ip/service`, which the provider can't import.
 
 The ZTNet droplet is imported. Its public record stays in the `dns` stack,
 and the Ansible `ztnet` role runs its nightly backup.
