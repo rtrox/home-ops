@@ -18,8 +18,14 @@
 # - curt_d1_export: the admin Worker's D1 export token (curt_backups.tf, with
 #                   the curt-backups bucket it writes to).
 #
-# No token for Wrangler deploys: one that can deploy a Worker can bind any R2
-# bucket to it, tofu-state included, so it isn't handed to curt's GitHub repo.
+# - curt_builds:    the admin Worker's Workers Builds token (curt_backups.tf).
+#
+# curt_builds exists for Workers Builds (owner's decision, 2026-12-17). The
+# accepted risk: Workers Scripts Write lets a deployed Worker bind any bucket
+# (tofu-state included: encrypted, and copied nightly to versioned,
+# object-locked B2), and the token lives in Cloudflare's build system, which
+# runs curt's code and dependencies. R2, KV and Routes write are left out on
+# purpose. No token goes to curt's GitHub repo.
 locals {
   curt_token_permissions = {
     stack_zone = ["Zone Read"]

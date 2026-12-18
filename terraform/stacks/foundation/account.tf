@@ -22,6 +22,7 @@ locals {
       local.pve_acme_token_permissions,
       flatten(values(local.curt_token_permissions)),
       local.curt_d1_export_permissions,
+      flatten(values(local.curt_builds_permissions)),
     )) :
     name => one([for g in data.cloudflare_api_token_permission_groups_list.all.result : g.id if g.name == name])
   }

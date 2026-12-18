@@ -33,8 +33,11 @@ account-wide; copied by hand as the admin Worker's `D1_EXPORT_TOKEN`) and
 manages the `curt-backups` R2 bucket the Worker writes nightly D1 exports to
 (`d1/<date>.sql`, deleted after 30 days).
 
-There is no deploy token: a token that can deploy a Worker can bind any R2
-bucket to it, `tofu-state` included. Deploy from the laptop (`wrangler login`).
+`curt_backups.tf` also makes `CURT_BUILDS_TOKEN` for the admin Worker's Workers
+Builds (pasted by hand into its build settings; no expiry). It can deploy a
+Worker, so a deployed Worker could bind any R2 bucket, `tofu-state` included:
+an accepted risk (encrypted state, copied nightly to object-locked B2). It has
+no R2, KV or Routes write. No token goes to curt's GitHub repo.
 
 pocket-id's client and groups are in `clusters/mini-services`. The zones (trx.fm,
 rmt.dev, trxl.ink), their WAF and rate-limit rules and DNSSEC are the `dns`

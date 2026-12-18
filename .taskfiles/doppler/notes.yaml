@@ -340,6 +340,10 @@ tf-at-home:
     what: "Cloudflare D1 Write token (account-wide) for the curt admin Worker's nightly D1 export to the curt-backups bucket"
     written_by: "foundation"
     read_by: "copied by hand to curt's admin Worker (D1_EXPORT_TOKEN, wrangler secret put)"
+  CURT_BUILDS_TOKEN:
+    what: "Cloudflare token for the curt admin Worker's Workers Builds (Account Settings Read, D1 Write, Workers Scripts Write; User Details Read, Memberships Read on the owner's user); no expiry"
+    written_by: "foundation"
+    read_by: "pasted by hand into the curt admin Worker's Workers Builds settings"
   DNS_UPDATE_KEYALGORITHM:
     what: "TSIG algorithm (hmac-sha256) for the dns stack's RFC2136 updates to the internal zone; the hashicorp/dns provider reads it from the environment"
     written_by: "foundation"
