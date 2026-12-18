@@ -57,7 +57,7 @@ lets a token alter what the inventory and Kea read.
 - **Reservations** (`netbox-reserve`): adds and changes IP addresses only in the `kea_reservations` subnets, deletes only there (tagged `dhcp-reservation`) or `dhcp`-status ones, changes active `unmanaged` devices whose primary IPv4 is empty, `dhcp` or inside those subnets (any field of them, not only the primary IP; laptop only); see [Reservations](#reservations).
 - **Network collector** (`netbox-network`): views dcim, ipam, virtualization, tags, cables and custom fields; changes devices only when they carry the tag `network-collector` and a role `unmanaged` or `discovered`; adds platforms, manufacturers and device types; adds and changes interfaces only on those same devices (never a host's); adds, changes and deletes only cables tagged `discovered-cable`. Laptop-only. See "Network collector".
 - **Importers:** add only.
-- **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
+- **Readers** (`netbox-export`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
 
 Tags (`managed-by-terraform`, `inventory-sync`, `mac-import`) show in the UI who

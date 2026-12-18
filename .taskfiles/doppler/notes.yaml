@@ -309,8 +309,8 @@ tf-at-home:
     written_by: "foundation"
     read_by: "clusters/mini"
   CLOUDFLARE_TERRAFORM_TOKEN:
-    what: "Cloudflare token for stacks without their own (read-only in ci)"
-    written_by: "foundation in ci; by hand in prd"
+    what: "Cloudflare token for stacks without their own (foundation, the only one; laptop-only). prd only"
+    written_by: "by hand"
     read_by: "foundation"
   CLOUDFLARE_KOPIA_ACME_TOKEN:
     what: "Cloudflare token for Kopia's Traefik DNS-01 (kopia.nas.rtrox.io): the real token in prd, ci and ci-apply, since it's part of the app's compose"
@@ -376,10 +376,6 @@ tf-at-home:
     what: "Fine-grained GitHub token limited to home-ops; expires yearly"
     written_by: "by hand (GitHub)"
     read_by: "foundation"
-  HEALTHCHECKS_TF_DRIFT_PING_URL:
-    what: "Superseded: the drift ping URL now lives in k8s-at-home/min-ci (written by observability). Delete after the cutover"
-    written_by: "by hand (healthchecks.io)"
-    read_by: "nothing since the cutover"
   HEALTHCHECKSIO_API_KEY:
     what: "healthchecks.io API key for the observability stack: read-write in prd, ci and ci-apply (a read-only key can't see ping URLs or channels)"
     written_by: "the owner, by hand (healthchecks.io project settings, API access)"
@@ -428,10 +424,6 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) the network stack's netbox provider uses (not the network collector's NETBOX_NETWORK_TOKEN). prd and ci-apply: the network-stack user, view on the inventory models and add, change and delete only on VMs, VM interfaces and IP addresses of the digitalocean-sfo3 cluster. ci: the network-stack-plan user, view only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["network-stack"] or ["network-stack-plan"])'
     read_by: "the network stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
-  NETBOX_READ_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
-    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'
-    read_by: "nothing yet (future CI plans)"
   NETBOX_WRITE_TOKEN:
     what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it. Must belong to a superuser (the netbox stack creates users, permissions and tokens with it)"
     written_by: "by hand (the owner creates the token in the NetBox UI)"

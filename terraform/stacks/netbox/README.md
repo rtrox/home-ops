@@ -33,15 +33,15 @@ task tf:apply STACK=netbox -- <same path>
 | `netbox-reserve` | `task netbox:reserve`: view on devices, interfaces, MACs, tags, IP addresses, prefixes and VMs; add and change IP addresses only inside the subnets flagged `kea_reservations` in `inventory/sites.yaml` (read by the stack); delete IP addresses only there (tagged `dhcp-reservation`) or with status `dhcp` (old router leases); change devices with status `active` and role `unmanaged` whose primary IPv4 is empty, `dhcp` or inside a reservation subnet (it can change any field of them, not only the primary IP: NetBox permissions can't restrict fields); IP add/change also requires an active `unmanaged` device. Empty constraint lists are refused by a precondition | `tf-at-home/prd` `NETBOX_RESERVE_TOKEN` (laptop only). Verified against NetBox 4.7.7 source: `net_host_contained` is registered on `IPAddressField` (ipam/fields.py), and the dicts of a constraint list are ORed |
 | `network-stack` | the `network` stack's apply: view on the 12 types its provider reads (sites, clusters and cluster types, device roles, platforms, VMs, VM interfaces, IP addresses, prefixes (the apartment's ULA), tags, tenants, custom field definitions); add, change and delete on one VM only: name `ztnet.rtrox.io`, cluster `digitalocean-sfo3`, role `ztnet` (so it can't create a VM in another role, which would put it in another Ansible group, or another name), on that VM's interfaces, and on IP addresses assigned to those interfaces. Setting the primary IP is a change to the VM. Nothing else: no devices, no roles, no scaffolding. **Limit:** it can set `dns_name`, tags and status on its own IP, which DNS and Kea tooling read from NetBox: when they read NetBox, they must filter this cluster | `tf-at-home/prd` and `tf-at-home/ci-apply` `NETBOX_NETWORK_STACK_TOKEN` |
 | `network-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_NETWORK_STACK_TOKEN` (same key name, so the stack's `provider_keys` finds it in every config) |
-| `ci-read` | view on dcim, ipam and virtualization models and tags | `tf-at-home/ci` `NETBOX_READ_TOKEN` (nothing reads it yet) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
 | `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |
 
 Each token is a plain string (`nbt_<key>.<secret>`), written once at creation. The
 users' passwords are random, kept only in the encrypted state, and never used:
-the accounts exist for their tokens. The first two tokens go through the write
-tokens foundation makes (`doppler_writes`); `ci-read` goes through the default
-Doppler provider, the owner's token, because `tf-at-home` has no write token.
+the accounts exist for their tokens. The tokens for `ansible/prd` and
+`k8s-at-home/min` go through the write tokens foundation makes
+(`doppler_writes`); those for `tf-at-home` go through the default Doppler
+provider, the owner's token, because `tf-at-home` has no write token.
 
 The `generic` manufacturer and device type that a discovery draft gets are
 seeded by `task netbox:sync` and not managed here.
@@ -91,7 +91,7 @@ task tf:apply STACK=netbox -- <same path>
 The plan shows the token and its Doppler secret changing; the old token is
 revoked at once, so run the consumer after the apply (the export's ExternalSecret
 refreshes itself; for `ansible-facts`, the next `task ansible:*` reads Doppler).
-Use `ci-read` or `netbox-export` the same way. The tokens have no expiry and no
+Use `netbox-export` the same way. The tokens have no expiry and no
 allowed IPs; rotation is by `-replace` only.
 
 ## Notes

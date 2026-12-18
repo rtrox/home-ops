@@ -11,10 +11,6 @@ locals {
       description   = "The Ansible fact play: records facts and MACs on devices and VMs"
       write_enabled = true
     }
-    ci-read = {
-      description   = "CI plans of the stacks that read NetBox (read only)"
-      write_enabled = false
-    }
     kea = {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
       write_enabled = false
@@ -430,11 +426,6 @@ locals {
         vminterface__virtual_machine__name          = local.cloud_vm_name
       })
     }
-    ci-read-view = {
-      writer  = "ci-read"
-      actions = ["view"]
-      types   = local.inventory_read_types
-    }
     kea-view = {
       writer  = "kea"
       actions = ["view"]
@@ -547,15 +538,6 @@ resource "doppler_secret" "facts_token" {
   config  = "prd"
   name    = "NETBOX_FACTS_TOKEN"
   value   = local.token_value["ansible-facts"]
-}
-
-# tf-at-home has no write token: the default provider (the owner's Doppler
-# token from `task tf:*`), as foundation uses.
-resource "doppler_secret" "read_token" {
-  project = "tf-at-home"
-  config  = "ci"
-  name    = "NETBOX_READ_TOKEN"
-  value   = local.token_value["ci-read"]
 }
 
 # In tf-at-home/prd for the laptop tasks (`task netbox:discover`): it creates
