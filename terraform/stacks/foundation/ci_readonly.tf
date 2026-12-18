@@ -88,17 +88,6 @@ check "ci_readonly_token_expiry" {
   }
 }
 
-# Same key names as in prd, so CI reads them with the same names the laptop
-# does: tf-ci.sh exports each stack's _provider_env.json keys (for
-# cloudflare, CLOUDFLARE_TERRAFORM_TOKEN) and R2_STATE_READONLY from the ci
-# config.
-resource "doppler_secret" "ci_cloudflare_token" {
-  project = "tf-at-home"
-  config  = "ci"
-  name    = "CLOUDFLARE_TERRAFORM_TOKEN"
-  value   = cloudflare_api_token.ci_readonly.value
-}
-
 # The same read-only token under the per-stack keys of the stacks that plan in
 # CI with it (provider_keys). The real tokens go to ci-apply (mini_ci_apply.tf,
 # curt_tokens.tf).
