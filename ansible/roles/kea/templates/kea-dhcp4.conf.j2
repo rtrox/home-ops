@@ -136,6 +136,6 @@
   - Logs: stdout, which systemd hands to journald.
   - Reservations: each subnet's list is `<?include "<dir>/<vlan>.json"?>`, a
     Kea parser directive (not JSON), so the reservation sync can rewrite the
-    lists alone and config-reload. Everything else here is Ansible's.
+    lists alone and restart kea-dhcp4. Everything else here is Ansible's.
 #}
 {{ config | to_nice_json(indent=2) | kea_include_directives }}

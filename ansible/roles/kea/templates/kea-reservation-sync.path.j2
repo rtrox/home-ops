@@ -7,6 +7,9 @@ Description=Kea reservation sync: NetBox's webhook (kea-sync-webhook touches the
 # run go once more (the sync compares the trigger's time before and after).
 PathModified={{ kea_sync_webhook_trigger }}
 Unit=kea-reservation-sync.service
+# No trigger rate limit (it would put the path unit in a failed state during
+# a bulk edit); the job debounces and coalesces.
+TriggerLimitIntervalSec=0
 
 [Install]
 WantedBy=paths.target

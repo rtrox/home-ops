@@ -211,11 +211,13 @@ kea_guard_subnets:
 kea_reservations_dir: "{{ kea_conf_dir }}/reservations"
 
 # --- Reservation sync (issue #2886; on with kea_reservations_from_netbox) ---
-# kea-reservation-sync.service reads NetBox on the host with NETBOX_KEA_TOKEN,
-# runs this role's filter plugin (installed on the host) with the guard's
-# inventory inputs rendered at apply time, checks the result with kea-dhcp4 -t
-# and, only if it differs from what Kea runs, swaps the include files in and
-# sends config-reload. Triggered by NetBox's webhook (kea-sync-webhook, through
+# kea-reservation-sync.service reads NetBox on the host with its own token
+# (NETBOX_KEA_SYNC_TOKEN), runs this role's filter plugin (installed on the
+# host; the host-level guard live from NetBox, the address-level guard with the
+# inventory inputs rendered at apply time), checks the result with
+# kea-dhcp4 -t and, only if a reservation differs from what Kea runs, swaps
+# the include files in and restarts kea-dhcp4 (files that differ only in bytes
+# are written without a restart). Triggered by NetBox's webhook (kea-sync-webhook, through
 # kea-reservation-sync.path) and by an hourly timer that catches drift. DHCP
 # never depends on it: a failed run keeps the last good files.
 kea_reservation_sync_dir: /etc/kea-reservation-sync
@@ -228,14 +230,25 @@ kea_reservation_sync_interval: 1h
 # roles/stork-agent pins the Stork server.
 kea_reservation_sync_netbox_address: >-
   {{ (lookup('file', kea_sites_file) | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['envoy-internal'].address }}
-# A reload restarts Kea's hooks, HA included (the peer goes back through
-# waiting and syncing). So a run reloads only once both peers are in
-# hot-standby (or this one serves alone, partner-down), waiting up to
-# kea_reservation_sync_ha_wait seconds, and the HA primary first waits
-# kea_reservation_sync_reload_delay seconds, so after a webhook (both peers
-# are told at once) the standby reloads first.
+# Its own view-only NetBox reader (the netbox stack's `kea-sync` user), so the
+# copy that lives on the Pis is not the apply's NETBOX_KEA_TOKEN.
+kea_sync_netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_KEA_SYNC_TOKEN') }}"
+# A reservation change restarts kea-dhcp4 (systemctl restart, as an apply
+# does; config-reload would reload the hooks with no rollback). The restarted
+# peer goes back through waiting and syncing. So a run restarts only while
+# both peers are in hot-standby and the partner is really alive (in touch, no
+# interrupted communication, heard from within two heartbeats), never while
+# this one serves alone, waiting up to kea_reservation_sync_ha_wait seconds;
+# and the HA primary first waits kea_reservation_sync_restart_delay seconds, so
+# after a webhook (both peers are told at once) the standby restarts first.
 kea_reservation_sync_ha_wait: 180
-kea_reservation_sync_reload_delay: "{{ 20 if inventory_hostname == kea_ha_primary else 0 }}"
+kea_reservation_sync_restart_delay: "{{ 20 if inventory_hostname == kea_ha_primary else 0 }}"
+# After the restart: how long Kea may take to answer status-get with HA on its
+# way to hot-standby before the previous files are put back.
+kea_reservation_sync_kea_up_wait: 60
+# Seconds the job waits before reading NetBox, so a bulk edit (many hooks)
+# becomes one run and at most one restart.
+kea_reservation_sync_debounce: 10
 
 # The webhook listener: its own unprivileged user, on the host's own address.
 # A POST signed with KEA_SYNC_WEBHOOK_SECRET (X-Hook-Signature, HMAC-SHA512;

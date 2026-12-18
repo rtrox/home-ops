@@ -57,6 +57,9 @@
       netbox_address: "{{ kea_reservation_sync_netbox_address }}"
       netbox_tag: "{{ kea_netbox_tag }}"
       guard_vm_cluster: "{{ kea_guard_vm_cluster }}"
+      # The host-level guard, checked live against NetBox's tags and roles.
+      guard_roles: "{{ kea_guard_roles }}"
+      guard_hosts: "{{ kea_guard_hosts }}"
       guard:
         addresses: "{{ kea_guard.addresses | default([]) }}"
         networks: "{{ kea_guard.networks | default([]) }}"
@@ -70,12 +73,17 @@
       conf_file: "{{ kea_conf_dir }}/kea-dhcp4.conf"
       control_socket: /run/kea/kea4-ctrl-socket
       kea_dhcp4_bin: /usr/sbin/kea-dhcp4
+      # The one unit the job may restart.
+      kea_service: "{{ kea_dhcp4_service }}"
+      kea_up_wait: "{{ kea_reservation_sync_kea_up_wait | int }}"
+      ha_heartbeat_delay: "{{ kea_ha_heartbeat_delay | int }}"
+      debounce: "{{ kea_reservation_sync_debounce | int }}"
       kea_user: _kea
       runtime_dir: /run/kea-reservation-sync
       metrics_dir: "{{ kea_ha_metrics_textfile_dir }}"
       filter_plugin: "{{ kea_reservation_sync_lib_dir }}/kea.py"
       trigger_file: "{{ kea_sync_webhook_trigger }}"
-      reload_delay: "{{ kea_reservation_sync_reload_delay | int }}"
+      restart_delay: "{{ kea_reservation_sync_restart_delay | int }}"
       ha_wait: "{{ kea_reservation_sync_ha_wait | int }}"
 
 # Root-only files, handed to the services with LoadCredential (the listener's
@@ -88,7 +96,8 @@
     group: root
     mode: "0600"
   loop:
-    - { name: netbox-token, value: "{{ kea_netbox_token }}" }
+    # The sync's own reader (NETBOX_KEA_SYNC_TOKEN), not the apply's.
+    - { name: netbox-token, value: "{{ kea_sync_netbox_token }}" }
     - { name: webhook-secret, value: "{{ kea_sync_webhook_secret }}" }
   loop_control:
     label: "{{ item.name }}"
@@ -128,21 +137,25 @@
 
 # daemon_reload here, not a handler (a flush would restart Kea early). In
 # --check the units may not exist yet.
-- name: Enable and start the drift timer
+- name: Enable the drift timer
   ansible.builtin.systemd:
     name: kea-reservation-sync.timer
     enabled: true
-    state: started
     daemon_reload: true
   when: not ansible_check_mode
 
-- name: Start or stop the webhook listener and its trigger
+- name: Enable or disable the webhook listener and its trigger
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: "{{ kea_reservations_from_netbox | bool }}"
-    state: "{{ 'started' if kea_reservations_from_netbox | bool else 'stopped' }}"
   loop: [kea-sync-webhook.service, kea-reservation-sync.path]
   when: not ansible_check_mode
+
+- name: Start the webhook listener
+  ansible.builtin.systemd:
+    name: kea-sync-webhook.service
+    state: started
+  when: kea_reservations_from_netbox | bool and not ansible_check_mode
 
 - name: Restart the webhook listener after a change
   ansible.builtin.systemd:
@@ -152,16 +165,32 @@
     kea_reservations_from_netbox | bool and not ansible_check_mode
     and (kea_sync_units is changed or kea_sync_scripts is changed or kea_sync_credentials is changed)
 
-- name: Pick up a changed timer or path unit
+- name: Stop the webhook listener and its trigger (reservations off)
   ansible.builtin.systemd:
     name: "{{ item }}"
-    state: restarted
-  loop: "{{ ['kea-reservation-sync.timer'] + (['kea-reservation-sync.path'] if kea_reservations_from_netbox | bool else []) }}"
-  when: kea_sync_units is changed and not ansible_check_mode
+    state: stopped
+  loop: [kea-sync-webhook.service, kea-reservation-sync.path]
+  when: not (kea_reservations_from_netbox | bool) and not ansible_check_mode
+
+# pause_sync.yaml stopped the triggers on both peers; start them again on both
+# here, before the one-off run below, so a failing run can't leave them
+# stopped. A peer whose units don't exist yet is skipped (systemctl says 5).
+# `restart` also picks up a changed timer or path unit.
+- name: Start the drift timer and the webhook trigger again on both peers
+  ansible.builtin.command: >-
+    systemctl restart kea-reservation-sync.timer
+    {{ 'kea-reservation-sync.path' if kea_reservations_from_netbox | bool else '' }}
+  delegate_to: "{{ item }}"
+  loop: "{{ kea_ha_peers }}"
+  register: kea_sync_resume
+  changed_when: kea_sync_resume.rc == 0
+  failed_when: kea_sync_resume.rc not in [0, 5]
+  when: not ansible_check_mode
 
 # One run now, through systemd (its sandbox and credentials): right after this
-# apply it finds nothing to change, so it doesn't reload Kea, but it checks
-# that the sync works on this host before the play moves on to the other peer.
+# apply it finds nothing to change, so it doesn't restart Kea, but it checks
+# that the sync works on this host (kea-dhcp4 -t runs in its sandbox every
+# time) before the play moves on to the other peer.
 - name: Run the sync once
   ansible.builtin.command: systemctl start kea-reservation-sync.service
   register: kea_sync_run

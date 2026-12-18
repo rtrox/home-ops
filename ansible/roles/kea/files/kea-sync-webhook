@@ -8,6 +8,8 @@
 # parsed or logged: the sync re-reads NetBox, so a forged or replayed hook can
 # at most cause one extra sync. Runs as its own unprivileged user with no
 # capabilities; nftables (table inet kea) admits only mini's nodes and loopback.
+# One thread per connection, at most MAX_CONNECTIONS, each cut DEADLINE seconds
+# after accept, so a slow client can't hold the listener.
 #
 # Usage: kea-sync-webhook <bind address> <port> <trigger file>
 #        (the secret comes from $CREDENTIALS_DIRECTORY/webhook-secret)
@@ -15,11 +17,16 @@ import hashlib
 import hmac
 import http.server
 import os
+import socket
 import sys
+import threading
 
 MAX_BODY = 64 * 1024
-# Per-connection socket timeout: a client that stalls is dropped.
+# Per-read socket timeout: a client that stalls is dropped.
 TIMEOUT = 5
+# Whole-connection deadline, from accept to close, and the connection cap.
+DEADLINE = 10
+MAX_CONNECTIONS = 8
 
 
 def valid_signature(secret, body, header):
@@ -95,8 +102,52 @@ def read_secret():
     return secret
 
 
+class Server(http.server.ThreadingHTTPServer):
+    """One thread per connection, at most MAX_CONNECTIONS at once (more are
+    closed unanswered), and each connection is cut DEADLINE seconds after it
+    was accepted, however slowly its client sends: a slow-drip client holds one
+    slot for DEADLINE seconds at most."""
+
+    daemon_threads = True
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def handle_error(self, request, client_address):
+        # A cut or reset connection: one line, no traceback.
+        sys.stderr.write("%s connection error: %s\n" % (client_address[0], sys.exc_info()[0].__name__))
+
+    def process_request_thread(self, request, client_address):
+        timer = threading.Timer(DEADLINE, _cut, args=(request,))
+        timer.daemon = True
+        timer.start()
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            timer.cancel()
+            self.slots.release()
+
+
+def _cut(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 def serve(address, port, trigger, secret):
-    server = http.server.HTTPServer((address, port), make_handler(secret, trigger))
+    server = Server((address, port), make_handler(secret, trigger))
     server.timeout = TIMEOUT
     return server
 

@@ -5,6 +5,9 @@ Wants=network-online.target
 # Never listens unfiltered: table inet kea (mini's nodes and loopback only).
 Requires={{ kea_firewall_unit }}.service
 After=network-online.target {{ kea_firewall_unit }}.service
+# Restart=on-failure keeps retrying (an address late at boot) instead of
+# hitting systemd's start limit and giving up.
+StartLimitIntervalSec=0
 
 [Service]
 User={{ kea_sync_webhook_user }}

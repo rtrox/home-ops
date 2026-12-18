@@ -121,6 +121,26 @@ class Reservations(unittest.TestCase):
             self.assertEqual(r["reservations"], [])
             self.assertRegex(r["problems"][0], r"no cluster")
 
+    def test_host_level_guard_is_live_from_netbox(self):
+        ips = [ip("172.22.13.9/16", 1)]
+        iface = [dcim_iface(1, 10, "Thing.rtrox.io", "02:00:00:00:00:01")]
+        cases = [
+            ({"tags": [{"slug": "ansible-managed"}]}, "tagged ansible-managed"),
+            ({"role": {"slug": "dns-apartment-pis"}}, "role dns_apartment_pis is guarded"),
+            ({"name": "nas.rtrox.io"}, "kea_guard_hosts"),
+            # Whatever its status: an offline core host keeps its address.
+            ({"tags": [{"slug": "ansible-managed"}], "status": {"value": "offline"}}, "tagged ansible-managed"),
+        ]
+        for extra, why in cases:
+            dev = dict({"id": 10, "status": ACTIVE, "name": "Thing.rtrox.io"}, **extra)
+            r = kea.kea_netbox_reservations(ips, iface, [], [dev], [], "pve", ["dns_apartment_pis"], ["nas.rtrox.io"])
+            self.assertEqual(r["reservations"], [], extra)
+            self.assertIn(why, r["problems"][0])
+            self.assertNotIn("02:00", r["problems"][0])
+        dev = {"id": 10, "status": ACTIVE, "role": {"slug": "unmanaged"}, "tags": [{"slug": "dhcp"}]}
+        r = kea.kea_netbox_reservations(ips, iface, [], [dev], [], "pve", ["dns_apartment_pis"], ["nas.rtrox.io"])
+        self.assertEqual(r["problems"], [])
+
     def test_empty_guard_cluster_is_a_problem(self):
         self.assertIn("kea_guard_vm_cluster is empty", kea.kea_netbox_reservations([], [], [], [], [], "")["problems"][0])
 

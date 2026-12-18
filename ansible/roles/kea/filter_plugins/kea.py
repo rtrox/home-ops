@@ -337,19 +337,49 @@ def kea_reservation_misplaced(reservations, site_vlans, serve=None):
     return hits
 
 
-def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices, vms, guard_cluster):
+def _slug(value):
+    """A role slug or group name, compared with - and _ as one."""
+    return str(value or "").strip().lower().replace("-", "_")
+
+
+def _guarded_host(parent, host, guard_roles, guard_hosts, managed_tag):
+    """Why NetBox says this device or VM is a core host, or ''. Read live from
+    the fetched object (its tags, role and name), whatever its status."""
+    tags = {_slug(t.get("slug") if isinstance(t, dict) else t) for t in parent.get("tags") or []}
+    if managed_tag and _slug(managed_tag) in tags:
+        return f"tagged {managed_tag}"
+    role = parent.get("role") or {}
+    slug = _slug(role.get("slug") if isinstance(role, dict) else role)
+    if slug and slug in {_slug(r) for r in guard_roles or []}:
+        return f"role {slug} is guarded"
+    names = {str(h).lower() for h in guard_hosts or []}
+    if str(parent.get("name") or host).lower() in names:
+        return "a host kea_guard_hosts names"
+    return ""
+
+
+def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices, vms, guard_cluster,
+                            guard_roles=None, guard_hosts=None, managed_tag="ansible-managed"):
     """Join NetBox's tagged IPs with their interfaces' primary MACs.
 
     ip_results: the IPs tagged dhcp-reservation (queried with status=active).
     dcim_interfaces, vm_interfaces: their interfaces. devices, vms: the
     interfaces' parent devices and VMs, fetched by id.
 
+    The host-level guard runs here, live from NetBox, so the apply and the
+    reservation sync check it the same way: a parent device or VM tagged
+    `managed_tag` (ansible-managed), with a role in `guard_roles`
+    (kea_guard_roles) or named in `guard_hosts` (kea_guard_hosts) is a problem,
+    whatever its status. The address-level guard (kea_core_conflicts) reads
+    the inventory instead.
+
     Returns {reservations: [{address, mac, host, interface}], problems: [str]}.
     A problem (naming the address and host only, never a MAC) is:
       - an IP that isn't `active` (the query asks for active ones only; one
         that slips through fails rather than reserves);
       - an IP with no interface, or whose interface's parent device or VM is
-        missing or isn't `active` (discovery creates `planned` devices);
+        missing, guarded (above) or isn't `active` (discovery creates
+        `planned` devices);
       - a VM of the guard_cluster (Proxmox guests are core, static hosts), or a
         VM with no cluster (fail closed: can't tell it isn't a guest);
       - an interface with no valid primary MAC;
@@ -387,6 +417,10 @@ def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices,
         parent = parents.get(ref.get("id"))
         if parent is None:
             problems.append(f"{addr} ({host}): {kind} not found in NetBox")
+            continue
+        guarded = _guarded_host(parent, host, guard_roles, guard_hosts, managed_tag)
+        if guarded:
+            problems.append(f"{addr} ({host}): {guarded} (core, never DHCP)")
             continue
         parent_status = _status(parent)
         if parent_status != "active":

@@ -1,0 +1,40 @@
+---
+# No reservation sync while Kea is being applied (it could restart Kea or swap
+# include files under the apply). On both HA peers (each host's run does it
+# again, since the play is serial: 1): stop the sync's path unit and timer, so
+# nothing starts it, then wait for a running sync to finish (it holds its lock
+# until done; a restart and its HA wait take a few minutes at most) and drop a
+# pending retry (Restart=on-failure's auto-restart). sync.yaml starts the path
+# unit and the timer again on both peers once this host's units are installed.
+#
+# If the apply fails in between, they stay stopped (still enabled: a reboot
+# starts them). The next apply starts them again, and KeaReservationSyncMissing
+# fires once no sync has run for 2 hours. Units that don't exist yet (a peer
+# never applied with the sync) are skipped: systemctl says 5, not loaded.
+- name: Stop the reservation sync's triggers on both peers
+  ansible.builtin.command: systemctl stop kea-reservation-sync.path kea-reservation-sync.timer
+  delegate_to: "{{ item }}"
+  loop: "{{ kea_ha_peers }}"
+  register: kea_sync_pause
+  changed_when: kea_sync_pause.rc == 0
+  failed_when: kea_sync_pause.rc not in [0, 5]
+
+- name: Wait for a running reservation sync to finish on both peers
+  ansible.builtin.command: systemctl show -p SubState --value kea-reservation-sync.service
+  delegate_to: "{{ item }}"
+  loop: "{{ kea_ha_peers }}"
+  register: kea_sync_substate
+  changed_when: false
+  # `start`: running. Anything else (dead, failed, exited, auto-restart, or
+  # empty for a unit that doesn't exist) is idle.
+  until: kea_sync_substate.stdout | trim != 'start'
+  retries: 120
+  delay: 5
+
+- name: Drop a pending reservation sync retry on both peers
+  ansible.builtin.command: systemctl stop kea-reservation-sync.service
+  delegate_to: "{{ item }}"
+  loop: "{{ kea_ha_peers }}"
+  register: kea_sync_stop
+  changed_when: false
+  failed_when: kea_sync_stop.rc not in [0, 5]

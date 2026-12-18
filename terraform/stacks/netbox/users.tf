@@ -15,6 +15,10 @@ locals {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
       write_enabled = false
     }
+    kea-sync = {
+      description   = "The Kea reservation sync on ns3/ns4 (its copy lives on the Pis): reads the tagged IPs, their interfaces, MACs, devices and VMs (read only)"
+      write_enabled = false
+    }
     netbox-discovery = {
       description   = "task netbox:discover: creates draft devices for unknown hosts and stamps last-seen (never deletes)"
       write_enabled = true
@@ -75,6 +79,16 @@ locals {
     "ipam.vlan", "ipam.prefix", "ipam.iprange", "ipam.ipaddress",
     "virtualization.virtualmachine", "virtualization.vminterface",
     "extras.tag",
+  ]
+
+  # What the reservation sync reads on the Pis (kea-reservation-sync: the
+  # tagged IPs, their interfaces and MACs, the parent devices and VMs, whose
+  # tags and role the host-level guard checks), no more: no prefixes, ranges,
+  # VLANs or sites, which the apply's token also reads. extras.tag for the
+  # `tag=` filter.
+  kea_sync_read_types = [
+    "ipam.ipaddress", "dcim.interface", "dcim.macaddress", "dcim.device",
+    "virtualization.virtualmachine", "virtualization.vminterface", "extras.tag",
   ]
 
   # The subnets flagged `kea_reservations: true` in sites.yaml (every site): the
@@ -431,6 +445,11 @@ locals {
       actions = ["view"]
       types   = local.kea_read_types
     }
+    kea-sync-view = {
+      writer  = "kea-sync"
+      actions = ["view"]
+      types   = local.kea_sync_read_types
+    }
     # The inventory plugin also reads config contexts (host vars such as
     # keepalived_state), the objects a context can be scoped to, and the
     # extra endpoints it queries (rack roles, virtual chassis, cluster
@@ -490,6 +509,10 @@ resource "netbox_permission" "writer" {
     precondition {
       condition     = try(each.value.constraints, null) == null || !contains(["[]", "{}", "null"], each.value.constraints)
       error_message = "${each.key}: an empty constraint list is unrestricted in NetBox"
+    }
+    precondition {
+      condition     = length(each.value.types) > 0 && length(each.value.actions) > 0
+      error_message = "${each.key}: a permission must name its object types and actions"
     }
     precondition {
       condition     = !startswith(each.key, "netbox-reserve") || length(local.reserve_subnets) > 0
@@ -587,6 +610,17 @@ resource "doppler_secret" "kea_token" {
   config  = "prd"
   name    = "NETBOX_KEA_TOKEN"
   value   = local.token_value["kea"]
+}
+
+# The reservation sync's own reader: the Kea role copies it to the Pis
+# (root-only), so a Pi holds this narrower token, not NETBOX_KEA_TOKEN.
+resource "doppler_secret" "kea_sync_token" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "NETBOX_KEA_SYNC_TOKEN"
+  value   = local.token_value["kea-sync"]
 }
 
 resource "doppler_secret" "inventory_token" {

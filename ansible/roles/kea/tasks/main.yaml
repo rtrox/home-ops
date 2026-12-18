@@ -32,6 +32,11 @@
       install and the config can't be checked until then
   when: kea_unchecked
 
+# Before anything is written; not in --check (it stops units).
+- name: Pause the reservation sync on both peers
+  ansible.builtin.import_tasks: pause_sync.yaml
+  when: not kea_unchecked and not ansible_check_mode
+
 - name: Install and configure Kea
   when: not kea_unchecked
   block:

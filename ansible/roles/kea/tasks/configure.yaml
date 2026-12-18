@@ -60,7 +60,7 @@
 # checked together first: both written into a scratch directory (the config
 # pointing at the scratch copies) and run through kea-dhcp4 -t. Only then is
 # anything written in /etc/kea, so a rejected reservation list never lands
-# where a restart (or the sync's config-reload) would read it.
+# where a restart (the apply's or the sync's) would read it.
 - name: Check the config with these reservations
   block:
     - name: Create a scratch directory for the candidate config

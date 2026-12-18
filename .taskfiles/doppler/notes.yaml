@@ -41,7 +41,11 @@ ansible:
   NETBOX_KEA_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the kea user: view only, on sites, devices, interfaces, MACs, VLANs, prefixes, ranges and IP addresses, plus VMs, VM interfaces and tags, Kea's reservations are rendered from. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["kea"])'
-    read_by: "the Kea role on ns3/ns4 (#2556 section D), and the reservation sync on the Pis (a root-only copy the role writes, #2886)"
+    read_by: "the Kea role on ns3/ns4 (#2556 section D), from the controller at apply time; the Pis' reservation sync uses NETBOX_KEA_SYNC_TOKEN instead"
+  NETBOX_KEA_SYNC_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the kea-sync user: view only, on IP addresses, interfaces, MACs, devices, VMs, VM interfaces and tags. The Kea role copies it root-only to ns3/ns4 for the reservation sync, so the Pis never hold NETBOX_KEA_TOKEN"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["kea-sync"], then re-apply Kea)'
+    read_by: "the Kea role (written to ns3/ns4 for kea-reservation-sync, #2886)"
   VALKEY_APARTMENT_PIS_PASSWORD:
     what: "Valkey password on ns3 and ns4"
     written_by: "dns"

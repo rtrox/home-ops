@@ -5,34 +5,46 @@
 # kea-reservation-sync.service: hourly (the drift check), at boot, and when the
 # webhook listener touches its trigger file (kea-reservation-sync.path).
 #
-# It reads the IPs tagged dhcp-reservation with the view-only NETBOX_KEA_TOKEN
-# and runs the role's own functions on them: the filter plugin
-# (filter_plugins/kea.py), installed on the host, is imported, not copied. The
-# guard's inventory inputs (core addresses, infrastructure subnets, pools) and
-# the subnet settings come from inputs.json, which the role renders at apply
-# time. Only each served subnet's reservation list changes, and those lists live
-# in include files (<?include "<dir>/<vlan>.json"?> in kea-dhcp4.conf) that the
-# apply and this job write with the same function, byte for byte.
+# It reads the IPs tagged dhcp-reservation with its own view-only token
+# (NETBOX_KEA_SYNC_TOKEN) and runs the role's own functions on them: the filter
+# plugin (filter_plugins/kea.py), installed on the host, is imported, not
+# copied. The host-level guard (ansible-managed tag, guarded roles and hosts)
+# is checked live from NetBox inside kea_netbox_reservations; the address-level
+# guard's inputs (core addresses, infrastructure subnets, pools) and the subnet
+# settings come from inputs.json, rendered at the last Kea apply. Only each
+# served subnet's reservation list changes, and those lists live in include
+# files (<?include "<dir>/<vlan>.json"?> in kea-dhcp4.conf) that the apply and
+# this job write with the same function, byte for byte.
 #
-# Steps: read NetBox; validate (problems, the guard, misplaced reservations,
-# the subnets render); write the include files and a copy of the live config
-# that points at them into a scratch directory and run `kea-dhcp4 -t` on it;
-# compare the files with the ones in place and the reservations with Kea's
-# running config (config-get, the drift check). Only when something differs:
-# wait until HA is settled, swap the files in (an atomic rename each), send
-# config-reload over the unix control socket and check config-get again. A
-# reload restarts Kea's hooks, HA's state machine included (the peer re-syncs
-# leases from its partner), hence the HA wait: the two peers never reload at
-# the same time.
+# Steps: wait a few seconds (a bulk edit in NetBox fires many hooks: one run
+# reads them all); read NetBox; validate (problems, the guard, misplaced
+# reservations, the subnets render); write the include files and a copy of the
+# live config that points at them into a scratch directory and run
+# `kea-dhcp4 -t` on it; compare the files with the ones in place and the
+# reservations with Kea's running config (config-get, the drift check). Then:
+#   - nothing differs: nothing to do;
+#   - only the files' bytes differ (no reservation does): write them, no restart;
+#   - a reservation differs: wait until both HA peers are settled and in touch,
+#     swap the files in (an atomic rename each), restart kea-dhcp4 (as an apply
+#     does: config-reload would reload the hooks with no rollback, and a failed
+#     one can leave HA unloaded), wait for Kea and HA to come back, and check
+#     config-get. If Kea doesn't come back, the previous files are put back and
+#     Kea is restarted again (kea_reservation_sync_restart_failed 1).
+#   - the files are already what this job last restarted Kea for and Kea still
+#     differs: never restart again for the same content
+#     (kea_reservation_sync_drift_stuck 1).
 #
-# On any failure the files in place stay as they were (they are put back if the
-# reload fails), the exit status is 1 and kea_reservation_sync_success is 0.
-# Logs and metrics name addresses and hosts only, never a MAC; kea-dhcp4 -t's
-# output is never logged (it can quote one): see --show-check-output.
+# On any failure the files in place stay as they were, the exit status is 1
+# and kea_reservation_sync_success is 0; after MAX_FAILURES failures in a row
+# the exit status is 3, which the unit doesn't retry (the hourly timer still
+# runs). Logs and metrics name addresses and hosts only, never a MAC;
+# kea-dhcp4 -t's output is never logged (it can quote one): see
+# --show-check-output.
 #
-# Usage: kea-reservation-sync [--inputs FILE] [--dry-run] [--show-check-output]
+# Usage: kea-reservation-sync [--inputs FILE] [--dry-run] [--show-check-output] [--no-debounce]
 import argparse
 import fcntl
+import hashlib
 import http.client
 import importlib.util
 import json
@@ -53,6 +65,13 @@ DEFAULT_TOKEN_FILE = "/etc/kea-reservation-sync/netbox-token"
 METRICS_NAME = "kea_reservation_sync.prom"
 # Runs that a webhook asked for while one was going: at most this many more.
 MAX_RERUNS = 5
+# Failures in a row after which the unit's own retry (Restart=on-failure)
+# stops: exit status EXIT_NO_RETRY is in its RestartPreventExitStatus.
+MAX_FAILURES = 3
+EXIT_NO_RETRY = 3
+# HA states of a Kea that came back after a restart and is on its way to
+# hot-standby.
+UP_STATES = {"waiting", "syncing", "ready", "hot-standby"}
 # Anything shaped like a MAC (colon, hyphen or dot form, or 12 bare hex digits)
 # is masked in every line this job prints.
 _MAC_RE = re.compile(
@@ -161,11 +180,16 @@ def fetch(nb, tag):
 def desired(kea, inputs, fetched):
     """The subnets and the include files' text, after every check the role runs.
     Raises SyncError naming addresses and hosts only."""
-    joined = kea.kea_netbox_reservations(*fetched, inputs["guard_vm_cluster"])
+    guard = inputs.get("guard") or {}
+    if not guard.get("addresses") or not guard.get("networks"):
+        # Fail closed: an apply with reservations on always renders both.
+        raise SyncError("inputs.json holds no guarded addresses or networks: run the Kea apply")
+    joined = kea.kea_netbox_reservations(
+        *fetched, inputs["guard_vm_cluster"], inputs.get("guard_roles") or [], inputs.get("guard_hosts") or [],
+    )
     if joined["problems"]:
         raise SyncError("NetBox reservations: " + "; ".join(joined["problems"]))
     reservations = joined["reservations"]
-    guard = inputs["guard"]
     hits = kea.kea_core_conflicts(reservations, guard["addresses"], guard["networks"])
     if hits:
         raise SyncError(
@@ -188,6 +212,14 @@ def desired(kea, inputs, fetched):
     lists = kea.kea_reservation_lists(subnets)
     files = {vlan: kea.kea_reservations_json(lst) for vlan, lst in lists.items()}
     return subnets, files
+
+
+def content_hash(files):
+    """One hash of all include files' text (no MAC leaves this process)."""
+    h = hashlib.sha256()
+    for vlan in sorted(files):
+        h.update(vlan.encode() + b"\0" + files[vlan].encode() + b"\0")
+    return h.hexdigest()
 
 
 def _project(r):
@@ -248,7 +280,15 @@ def candidate_config(conf_text, paths, stage_paths):
     )
 
 
-# --- Kea's control socket --------------------------------------------------------
+def check_failure(rc):
+    """The message for a failed kea-dhcp4 -t (never its output)."""
+    hint = "run `sudo kea-reservation-sync --dry-run --show-check-output` on the host"
+    if rc < 0 or rc >= 128:
+        return f"kea-dhcp4 -t crashed (rc {rc}); {hint}"
+    return f"kea-dhcp4 -t rejected the new reservations (rc {rc}; output not logged: it can quote a MAC); {hint}"
+
+
+# --- Kea's control socket and unit ---------------------------------------------
 
 def kea_command(path, command, timeout=15):
     s = socket.socket(socket.AF_UNIX)
@@ -279,34 +319,82 @@ def kea_command(path, command, timeout=15):
     return reply.get("arguments") or {}
 
 
-def ha_states(status):
-    """(local state, partner's last state) from status-get's arguments, or
-    (None, None) without HA."""
+def ha_servers(status):
+    """(local, remote) dicts from status-get's arguments, or (None, None)
+    without HA."""
     servers = (status.get("high-availability") or [{}])[0].get("ha-servers") or {}
     if not servers:
         return None, None
-    return (servers.get("local") or {}).get("state"), (servers.get("remote") or {}).get("last-state")
+    return servers.get("local") or {}, servers.get("remote") or {}
 
 
-def ok_to_reload(local, remote):
-    """A reload restarts HA: only when both peers are settled in hot-standby, or
-    this one serves alone (partner-down), or there is no HA."""
+def ha_states(status):
+    local, remote = ha_servers(status)
+    if local is None:
+        return None, None
+    return local.get("state"), remote.get("last-state")
+
+
+def ok_to_restart(status, heartbeat_ms):
+    """A restart takes this peer through waiting and syncing: only while both
+    peers are in hot-standby and the partner is really alive (in touch, no
+    interrupted communication, heard from within two heartbeats). Never while
+    this one serves alone (partner-down): a reservation change can wait."""
+    local, remote = ha_servers(status)
     if local is None:
         return True
-    return local == "partner-down" or (local == "hot-standby" and remote == "hot-standby")
+    try:
+        age = float(remote.get("age"))
+    except (TypeError, ValueError):
+        return False
+    return (
+        local.get("state") == "hot-standby"
+        and remote.get("last-state") == "hot-standby"
+        and remote.get("in-touch") is True
+        and remote.get("communication-interrupted") is False
+        and age < 2 * heartbeat_ms / 1000.0
+    )
 
 
-def wait_for_ha(sock, delay, wait, sleep=time.sleep, now=time.monotonic):
+def wait_for_ha(sock, delay, wait, heartbeat_ms, sleep=time.sleep, now=time.monotonic):
     if delay > 0:
         sleep(delay)
     deadline = now() + wait
     while True:
-        local, remote = ha_states(kea_command(sock, "status-get"))
-        if ok_to_reload(local, remote):
+        status = kea_command(sock, "status-get")
+        if ok_to_restart(status, heartbeat_ms):
             return
         if now() >= deadline:
-            raise SyncError(f"HA isn't settled (this peer {local}, partner {remote}) after {wait}s: not reloading")
+            local, remote = ha_states(status)
+            raise SyncError(f"HA isn't settled (this peer {local}, partner {remote}) after {wait}s: not restarting")
         sleep(5)
+
+
+def kea_is_up(sock):
+    """Kea answers status-get and its HA (if any) is on the way to hot-standby."""
+    try:
+        local, _ = ha_states(kea_command(sock, "status-get", timeout=5))
+    except SyncError:
+        return False
+    return local is None or local in UP_STATES
+
+
+def restart_kea(inputs, runner, sleep=time.sleep, now=time.monotonic):
+    """systemctl restart of kea-dhcp4's unit (the one fixed command this job may
+    run), then wait for Kea to answer with HA on its way. True if it came back."""
+    try:
+        res = runner(["systemctl", "restart", inputs["kea_service"]], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if res.returncode != 0:
+        return False
+    deadline = now() + inputs.get("kea_up_wait", 60)
+    while True:
+        if kea_is_up(inputs["control_socket"]):
+            return True
+        if now() >= deadline:
+            return False
+        sleep(2)
 
 
 # --- Files ---------------------------------------------------------------------
@@ -365,6 +453,19 @@ def count_in_place(paths):
     return n
 
 
+def read_state(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+            return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(path, state):
+    write_atomic(path, json.dumps(state) + "\n", mode=0o600)
+
+
 # --- Metrics -------------------------------------------------------------------
 
 METRICS = [
@@ -374,7 +475,9 @@ METRICS = [
     ("kea_reservation_sync_success", "1 if the last run succeeded."),
     ("kea_reservation_sync_reservations", "Reservations in the include files in place."),
     ("kea_reservation_sync_drift", "Reservations that differed between NetBox and Kea's running config at the last run's start (-1: unknown)."),
-    ("kea_reservation_sync_changed_total", "Reloads that changed Kea's reservations since boot."),
+    ("kea_reservation_sync_drift_stuck", "1 if Kea still differs from files it was already restarted for (not restarted again)."),
+    ("kea_reservation_sync_restart_failed", "1 if Kea didn't come back after the last run's restart (previous files put back)."),
+    ("kea_reservation_sync_changed_total", "Restarts that changed Kea's reservations since boot."),
 ]
 
 
@@ -426,8 +529,11 @@ def should_rerun(before, after):
 
 # --- One run -------------------------------------------------------------------
 
-def sync_once(kea, inputs, token, args, runner=subprocess.run):
-    """Returns {reservations, drift, changed}. Raises SyncError."""
+def sync_once(kea, inputs, token, args, state, runner=None, sleep=time.sleep, now=time.monotonic):
+    """Returns {reservations, drift, changed, wrote}. Updates `state`
+    (restarted_for). Raises SyncError; a failed restart sets
+    state["restart_failed"] and a stuck drift state["drift_stuck"]."""
+    runner = runner or subprocess.run
     sock = inputs["control_socket"]
     paths = {v: kea.kea_reservation_path(inputs["reservations_dir"], v) for v in inputs["serve"]}
     nb = NetBox(inputs["netbox_url"], token, inputs.get("netbox_address", ""))
@@ -449,36 +555,55 @@ def sync_once(kea, inputs, token, args, runner=subprocess.run):
         if res.returncode != 0:
             if args.show_check_output:
                 sys.stderr.write(res.stdout + res.stderr)
-            raise SyncError(
-                "kea-dhcp4 -t rejected the new reservations (output not logged: it can quote a MAC; "
-                "run `sudo kea-reservation-sync --dry-run --show-check-output` on the host)"
-            )
+            raise SyncError(check_failure(res.returncode))
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
     running = kea_command(sock, "config-get").get("Dhcp4") or {}
     before = drift(subnets, running)
     to_write = changed_files(files, paths)
+    digest = content_hash(files)
+    result = {"reservations": count, "drift": before, "changed": False, "wrote": to_write}
     if not to_write and before == 0:
-        return {"reservations": count, "drift": 0, "changed": False}
+        return result
     if args.dry_run:
         log(f"dry run: would write {to_write or 'no file'}; {before} reservation(s) differ from Kea's running config")
-        return {"reservations": count, "drift": before, "changed": False}
+        return result
 
-    wait_for_ha(sock, inputs["reload_delay"], inputs["ha_wait"])
     kea_user = pwd.getpwnam(inputs["kea_user"])
     uid, gid = kea_user.pw_uid, kea_user.pw_gid
+    if before == 0:
+        # Same reservations, other bytes (a NetBox rename that leaves the DNS
+        # label alone, say): Kea needs nothing, so no restart.
+        install(files, paths, to_write, uid, gid)
+        log(f"{count} reservation(s); wrote {to_write}; Kea already runs these reservations: no restart")
+        return result
+    if not to_write and state.get("restarted_for") == digest:
+        state["drift_stuck"] = True
+        raise SyncError(
+            f"{before} reservation(s) still differ from Kea's running config, which was already restarted for "
+            "these files: not restarting again (check Kea, or run the Kea apply)"
+        )
+
+    wait_for_ha(sock, inputs["restart_delay"], inputs["ha_wait"], inputs.get("ha_heartbeat_delay", 5000),
+                sleep=sleep, now=now)
     previous = install(files, paths, to_write, uid, gid)
-    try:
-        kea_command(sock, "config-reload", timeout=60)
-    except SyncError:
+    state["restarted_for"] = digest
+    if not restart_kea(inputs, runner, sleep=sleep, now=now):
+        state["restart_failed"] = True
         restore(previous, paths, uid, gid)
-        raise SyncError("Kea refused config-reload: the previous include files are back in place")
+        back = restart_kea(inputs, runner, sleep=sleep, now=now)
+        raise SyncError(
+            "Kea didn't come back after the restart: the previous include files are back and Kea was restarted "
+            + ("again and answers" if back else "again but STILL doesn't answer: check isc-kea-dhcp4-server now")
+        )
     after = drift(subnets, kea_command(sock, "config-get").get("Dhcp4") or {})
     if after:
-        raise SyncError(f"after the reload {after} reservation(s) still differ from NetBox's")
-    log(f"{count} reservation(s); wrote {to_write or 'no file'}; {before} differed from Kea's running config; Kea reloaded")
-    return {"reservations": count, "drift": before, "changed": True}
+        raise SyncError(f"after the restart {after} reservation(s) still differ from NetBox's")
+    log(f"{count} reservation(s); wrote {to_write or 'no file'}; {before} differed from Kea's running config; "
+        "Kea restarted")
+    result["changed"] = True
+    return result
 
 
 def read_token(path):
@@ -491,30 +616,33 @@ def read_token(path):
     except OSError:
         token = ""
     if not token:
-        raise SyncError("no NetBox token (NETBOX_KEA_TOKEN, written by the Kea apply)")
+        raise SyncError("no NetBox token (NETBOX_KEA_SYNC_TOKEN, written by the Kea apply)")
     return token
 
 
-def main(argv):
+def main(argv, sleep=time.sleep, runner=None):
     ap = argparse.ArgumentParser(description="Sync Kea's reservations from NetBox")
     ap.add_argument("--inputs", default=DEFAULT_INPUTS)
     ap.add_argument("--token-file", default=DEFAULT_TOKEN_FILE)
     ap.add_argument("--dry-run", action="store_true", help="validate and compare; change nothing, write no metric")
     ap.add_argument("--show-check-output", action="store_true",
                     help="print kea-dhcp4 -t's output if it fails (can hold MACs: a terminal only)")
+    ap.add_argument("--no-debounce", action="store_true", help="read NetBox at once")
     args = ap.parse_args(argv[1:])
 
     with open(args.inputs, encoding="utf-8") as f:
         inputs = json.load(f)
     os.makedirs(inputs["runtime_dir"], mode=0o700, exist_ok=True)
-    # One run at a time, also against a manual run on the host.
+    # One run at a time, also against a manual run on the host and the Kea
+    # apply (which waits for this lock's unit to finish).
     with open(os.path.join(inputs["runtime_dir"], "lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return run(args, inputs)
+        return run(args, inputs, sleep, runner)
 
 
-def run(args, inputs):
+def run(args, inputs, sleep=time.sleep, runner=None):
     metrics_path = os.path.join(inputs["metrics_dir"], METRICS_NAME) if inputs.get("metrics_dir") else ""
+    state_path = os.path.join(inputs["runtime_dir"], "state.json")
     prev = read_previous(metrics_path) if metrics_path else {}
     now = int(time.time())
     values = {
@@ -534,29 +662,43 @@ def run(args, inputs):
         return 0
 
     kea = load_filters(inputs["filter_plugin"])
+    state = read_state(state_path)
+    state.pop("drift_stuck", None)
+    state.pop("restart_failed", None)
     rc = 1
     try:
         token = read_token(args.token_file)
         for _ in range(1 + MAX_RERUNS):
+            if not args.no_debounce:
+                sleep(inputs.get("debounce", 10))
             started = trigger_mtime(inputs.get("trigger_file"))
-            result = sync_once(kea, inputs, token, args)
+            result = sync_once(kea, inputs, token, args, state, runner=runner, sleep=sleep)
             values["kea_reservation_sync_drift"] = result["drift"]
             if result["changed"]:
                 values["kea_reservation_sync_changed_total"] += 1
             if not should_rerun(started, trigger_mtime(inputs.get("trigger_file"))):
                 break
-        if not result["changed"] and not args.dry_run:
+        if not result["changed"] and not result["wrote"] and not args.dry_run:
             log(f"{result['reservations']} reservation(s), in step with NetBox: nothing to do")
         values["kea_reservation_sync_success"] = 1
         values["kea_reservation_sync_last_success_timestamp_seconds"] = int(time.time())
+        state["failures"] = 0
         rc = 0
     except SyncError as e:
         log(f"failed, Kea keeps its last good reservations: {e}")
     except Exception as e:  # anything else: still a metric, still no MAC
         log(f"failed, Kea keeps its last good reservations: {type(e).__name__}: {e}")
+    if rc:
+        state["failures"] = int(state.get("failures", 0)) + 1
+        if state["failures"] >= MAX_FAILURES:
+            log(f"{state['failures']} failures in a row: no quick retry, the hourly drift check tries again")
+            rc = EXIT_NO_RETRY
+    values["kea_reservation_sync_drift_stuck"] = 1 if state.get("drift_stuck") else 0
+    values["kea_reservation_sync_restart_failed"] = 1 if state.get("restart_failed") else 0
     paths = {v: kea.kea_reservation_path(inputs["reservations_dir"], v) for v in inputs["serve"]}
     values["kea_reservation_sync_reservations"] = count_in_place(paths)
     if not args.dry_run:
+        write_state(state_path, state)
         write_metrics(inputs.get("metrics_dir"), values)
     return rc
 
