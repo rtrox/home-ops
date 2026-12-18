@@ -64,15 +64,9 @@ and the `pve` cluster, which this stack looks up and never creates.
   prints them.
 - **Destroy:** removing a VM removes its NetBox VM, interface, MAC and IP in the
   same apply (the Proxmox VMs keep `prevent_destroy`).
-- **Imports** (`netbox_imports.tf`): the runner's and knot-primary's VM,
-  interface, IP and primary IP were made by `task netbox:sync`; their NetBox ids
-  are literals, read with a view-only token on 2026-12-17. The first plan imports
-  them (with in-place updates: the tag swap, vCPUs, memory and disk, which the
-  sync never set), creates their MACs and primary MACs, and creates devvm's six
-  objects (devvm wasn't in NetBox). **Delete the file in a follow-up right after
-  the first apply:** an import block whose target leaves the configuration fails
-  the plan, so while it exists, removing the runner or knot-primary needs its
-  entry removed too.
+- **Imports:** the runner's and knot-primary's NetBox objects, made earlier by
+  `task netbox:sync`, were imported in the first apply (#2917) and the import
+  blocks then removed. A new VM's objects are simply created.
 
 ### When NetBox is down
 
@@ -83,32 +77,3 @@ To plan or apply the Proxmox side from the laptop without it:
 `task tf:plan STACK=proxmox -- -exclude=data.netbox_cluster.pve -exclude=data.netbox_device.pve -exclude=data.netbox_site.vm -exclude=data.netbox_device_role.vm -exclude=data.netbox_virtual_machines.pve -exclude=netbox_virtual_machine.vm -exclude=netbox_virtual_machine_interface.vm -exclude=netbox_mac_address.vm -exclude=netbox_virtual_machine_interface_primary_mac_address.vm -exclude=netbox_ip_address.vm -exclude=netbox_primary_ip.vm -out=<absolute scratchpad path>`
 
 A VM created that way is registered at the next full apply.
-
-## Order of the first rollout (#2917)
-
-Steps 0 to 2 run **before the merge**, from a checkout of this change's branch:
-the merge triggers `terraform-apply`, whose post-merge plan of this stack needs
-the `devvms` role and the token to exist already, or it fails.
-
-0. **The `devvms` role**, which NetBox doesn't have yet (the data source
-   `data.netbox_device_role.vm["devvms"]` fails without it). From the branch:
-   `task netbox:sync-check`, which must list only the role `devvms` to create
-   (stop if it lists anything else), then `task netbox:sync`. **Never run the
-   sync from main before the merge:** main's sync still creates VMs, so it
-   would create devvm's VM, interface and IP, which this stack then creates a
-   second time. Alternatively the owner creates the role in the UI (name and
-   slug `devvms`, "VM role" on), as the sync would.
-1. **The `netbox` stack**, from the laptop: it creates the `proxmox-stack` and
-   `proxmox-stack-plan` users and writes `NETBOX_PROXMOX_STACK_TOKEN` to
-   `tf-at-home` prd, ci-apply and ci. Until then this stack's plans fail (no key).
-2. **This stack, planned from the laptop:** imports with in-place updates, the
-   MAC and primary-MAC creates and devvm's objects only; nothing here changes a
-   `proxmox_virtual_environment_vm` (a pending devvm create from #2915 would
-   show if it hasn't been applied yet).
-3. **Merge**, then the gated CI apply.
-4. **Follow-up PR deleting `netbox_imports.tf`**, right after that apply (see
-   "Imports" above).
-
-From step 0 until the step 3 apply, the sync's drift report lists the runner's
-and knot-primary's IPs as "tagged inventory-sync but no longer in the YAML".
-That's harmless: the apply replaces that tag with `managed-by-terraform`.
