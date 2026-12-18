@@ -60,9 +60,12 @@ resource "doppler_secret" "curt_d1_export_token" {
 # are in Terraform).
 #
 # Accepted risk (owner's decision, 2026-12-17): Workers Scripts Write lets a
-# deployed Worker bind any bucket, tofu-state included (it is encrypted and
-# copied nightly to versioned, object-locked B2), and the token lives in
-# Cloudflare's build system, which runs curt's code and dependencies.
+# deployed Worker bind any R2 bucket, so read, overwrite and delete objects in
+# every bucket: tofu-state (encrypted; copied nightly to versioned B2 with a
+# 90-day compliance lock) and curt-backups (plaintext D1 dumps, no off-site
+# copy). It can also replace or delete any Worker in the account and set its
+# secrets, and D1 Write is account-wide. The token lives in Cloudflare's build
+# system, which runs curt's code and dependencies.
 #
 # As curt_d1_export: user-owned, no expiry, no rotation (copied by hand into
 # the Worker's Workers Builds settings), and no IP condition, since
@@ -99,6 +102,13 @@ resource "cloudflare_api_token" "curt_builds" {
     precondition {
       condition     = alltrue([for name in flatten(values(local.curt_builds_permissions)) : local.permission_group_ids[name] != null])
       error_message = "A Cloudflare permission group was not found by name; Cloudflare may have renamed it."
+    }
+    precondition {
+      condition = alltrue([
+        for g in data.cloudflare_api_token_permission_groups_list.all.result :
+        contains(g.scopes, "com.cloudflare.api.account") if contains(local.curt_builds_permissions.account, g.name)
+      ])
+      error_message = "An account-scoped curt-builds permission group is no longer account-scoped; Cloudflare may have moved it."
     }
     precondition {
       condition = alltrue([

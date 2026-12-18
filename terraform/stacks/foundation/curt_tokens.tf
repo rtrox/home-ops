@@ -21,11 +21,14 @@
 # - curt_builds:    the admin Worker's Workers Builds token (curt_backups.tf).
 #
 # curt_builds exists for Workers Builds (owner's decision, 2026-12-17). The
-# accepted risk: Workers Scripts Write lets a deployed Worker bind any bucket
-# (tofu-state included: encrypted, and copied nightly to versioned,
-# object-locked B2), and the token lives in Cloudflare's build system, which
-# runs curt's code and dependencies. R2, KV and Routes write are left out on
-# purpose. No token goes to curt's GitHub repo.
+# accepted risk: Workers Scripts Write lets a deployed Worker bind any R2
+# bucket, so read, overwrite and delete objects in every bucket: tofu-state
+# (encrypted; copied nightly to versioned B2 with a 90-day compliance lock) and
+# curt-backups (plaintext D1 dumps, no off-site copy). It can also replace or
+# delete any Worker in the account and set its secrets, and D1 Write is
+# account-wide. The token lives in Cloudflare's build system, which runs curt's
+# code and dependencies. R2, KV and Routes write are left out on purpose. No
+# token goes to curt's GitHub repo.
 locals {
   curt_token_permissions = {
     stack_zone = ["Zone Read"]
