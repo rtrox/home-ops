@@ -82,9 +82,10 @@ all:
           dns_name: pve.rtrox.io
 
     # VMs on Proxmox (terraform/stacks/proxmox), configured by Ansible once their
-    # roles exist (runner: #8). A group of their own, not `unmanaged`.
-    # The plays that target `all:!unmanaged` would match it, but every task in
-    # .taskfiles/ansible passes --limit, so nothing runs against it until named.
+    # roles exist (runner: #8), except devvms (NixOS, also under `unmanaged`).
+    # The plays that target `all:!unmanaged` would match the others, but every
+    # task in .taskfiles/ansible passes --limit, so nothing runs against a VM
+    # until named.
     vms:
       children:
         dns_primary:
@@ -93,7 +94,10 @@ all:
 
     # The development VM (#2801): NixOS, configured by the flake in nix/, never
     # by Ansible. Under `vms` so terraform/stacks/proxmox finds it, and a child
-    # of `unmanaged` so the plays that target `all:!unmanaged` skip it. Its
+    # of `unmanaged` so the fact play (`all:!unmanaged`) skips it. In NetBox it
+    # has role `devvms` and no `ansible-managed` tag, so it stays out of every
+    # play there too (`task netbox:inventory-diff` expects the group
+    # difference). Its
     # address is also in nix/hosts/devvm/default.nix (the VM has no
     # cloud-init); `task inventory:check` fails if the two differ.
     devvms:

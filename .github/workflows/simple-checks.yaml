@@ -67,6 +67,7 @@ jobs:
           filters: |
             inventory:
               - "inventory/**"
+              - "nix/hosts/**"
               - "ansible/netbox/**"
               - "ansible/roles/truenas/**"
               - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"

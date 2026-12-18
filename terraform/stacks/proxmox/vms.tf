@@ -290,7 +290,10 @@ resource "proxmox_virtual_environment_vm" "vm" {
 #
 # The image is the flake's devvm-base, built and published by the
 # devvm-image workflow as a release (nix/README.md). Pointing this at a newer
-# release replaces the template, never the VM: a clone copies the disk once.
+# release replaces the download and, through replace_triggered_by, the
+# template (import_from alone is only read at create); never the VM, which
+# copied the disk once. Apply an image bump from the laptop: deleting the old
+# file needs Datastore.Allocate, which CI's apply role doesn't have.
 # The address, user and SSH keys are in the image (nix/hosts/devvm), so the
 # VM has no cloud-init drive.
 locals {
@@ -367,6 +370,12 @@ resource "proxmox_virtual_environment_vm" "devvm_template" {
 
   operating_system {
     type = "l26"
+  }
+
+  # No prevent_destroy: an image bump replaces it on purpose (the stack is
+  # always gated, so the owner approves that).
+  lifecycle {
+    replace_triggered_by = [proxmox_download_file.devvm_nixos]
   }
 }
 

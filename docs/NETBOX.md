@@ -162,7 +162,9 @@ Things to know:
    `ci-apply-gated`, so the merge waits for the owner's approval in
    `tofu-apply-gated`.
 3. **After it's applied, run `task netbox:sync`.** The VM is created in cluster
-   `pve`. Then bootstrap with Ansible as for a physical host. `task netbox:facts`
+   `pve`. Then bootstrap with Ansible as for a physical host. The exception is
+   the NixOS devvm (group `devvms`, also under `unmanaged`): the flake in
+   `nix/` configures it, so it never gets `ansible-managed`. `task netbox:facts`
    then records the OS and kernel on the VM (nothing else: its shape and MAC are
    Terraform's) and reports, by field name, any vCPU or memory difference.
 
