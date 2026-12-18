@@ -88,10 +88,6 @@ check "ci_readonly_token_expiry" {
   }
 }
 
-# No CLOUDFLARE_TERRAFORM_TOKEN here: every stack CI plans reads its own key
-# (provider_keys), and foundation, the only one on the default key, is
-# laptop-only (#727).
-
 # The same read-only token under the per-stack keys of the stacks that plan in
 # CI with it (provider_keys). The real tokens go to ci-apply (mini_ci_apply.tf,
 # curt_tokens.tf).
@@ -109,11 +105,10 @@ resource "doppler_secret" "curt_token_ci" {
   value   = cloudflare_api_token.ci_readonly.value
 }
 
-# The R2 state bucket's read-only credentials (r2_state.tf), which CI's plan
-# and drift jobs read.
+# The R2 state bucket's read-only credentials (r2_state.tf), copied into ci.
 resource "doppler_secret" "ci_r2_state_readonly" {
   project = "tf-at-home"
   config  = "ci"
   name    = "R2_STATE_READONLY"
-  value   = local.r2_state_credentials["readonly"]
+  value   = doppler_secret.r2_state["readonly"].value
 }

@@ -18,7 +18,7 @@ create service tokens on the free plan. It never runs in CI.
 | R2 tokens `tofu-state-readonly`/`-readwrite` | rotate: new `tofu-state-ci-plan-readonly` and `tofu-state-laptop-readwrite` here; the old ones stay in terraform-record until step 6 |
 | `tf-at-home/prd` `R2_STATE_READONLY`, `R2_STATE_READWRITE` | import, pointed at the new R2 tokens |
 | CI token `ci-plan-readonly-<date>` | rotate: new `home-ops-ci-plan-readonly-<date>` here, same 90-day rotation and expiry check; the old one stays until step 6 |
-| `tf-at-home/ci` `CLOUDFLARE_TERRAFORM_TOKEN`, `R2_STATE_READONLY` | import, pointed at the new tokens |
+| `tf-at-home/ci` `CLOUDFLARE_TERRAFORM_TOKEN`, `R2_STATE_READONLY` | import, pointed at the new tokens (history: the `CLOUDFLARE_TERRAFORM_TOKEN` copy in `ci` was removed later, #727: nothing in CI read it) |
 | Doppler projects (4), environments (7), configs (10) | import (all hand-made); `prevent_destroy` on every one |
 | Environment `tf-at-home/ci-apply` | create (empty; a later task fills it) |
 | Root config `tf-at-home/ci-apply` | import: Doppler creates it with the environment, and the provider's create is refused on the free plan (#2202) |
@@ -154,6 +154,7 @@ write tokens were removed, since nothing used them.
     | jq '{R2_STATE_READONLY, R2_STATE_READWRITE, DOPPLER_TRUENAS_WRITE_TOKEN,
            DOPPLER_MINI_WRITE_TOKEN, DOPPLER_TF_WRITE_TOKEN, DOPPLER_TF_CI_WRITE_TOKEN}' \
     | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-prd-$STAMP.json.age"
+  # Historical: ci's CLOUDFLARE_TERRAFORM_TOKEN was removed in #2904.
   doppler secrets download -p tf-at-home -c ci --no-file --format json \
     | jq '{CLOUDFLARE_TERRAFORM_TOKEN, R2_STATE_READONLY}' \
     | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-ci-$STAMP.json.age"
@@ -456,7 +457,7 @@ Delete the step 0 backups once the gate has held for a week.
   done
   ```
 
-  The CI Cloudflare token is `ci`'s `CLOUDFLARE_TERRAFORM_TOKEN` (from
+  Historical (removed in #2904): the CI Cloudflare token was `ci`'s `CLOUDFLARE_TERRAFORM_TOKEN` (from
   `foundation-ci-*`). Never restore `prd`'s `CLOUDFLARE_TERRAFORM_TOKEN`: it
   isn't in the backup, and this stack doesn't manage it.
 

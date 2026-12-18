@@ -33,8 +33,7 @@ next:
    ones are deleted later), `/ip/dns/static` (empty) and `/ip/dns` itself,
    since the provider's `routeros_ip_dns` can't be imported (its first apply
    overwrites the router's settings), so it waits for the write credential and
-   the guard. The trusted network's DNS servers still name dns-a2 and dns-a1
-   (`TODO(#2847)`). The house router comes in a later layer. All resources
+   the guard. The house router comes in a later layer. All resources
    carry `prevent_destroy`.
 2. Static leases.
 3. VLANs and addresses. **Layer 2 is imported** (#2859: 46 imports, no add,

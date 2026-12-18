@@ -11,10 +11,6 @@ locals {
       description   = "The Ansible fact play: records facts and MACs on devices and VMs"
       write_enabled = true
     }
-    ci-read = {
-      description   = "CI plans of the stacks that read NetBox (read only)"
-      write_enabled = false
-    }
     kea = {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
       write_enabled = false
@@ -430,11 +426,6 @@ locals {
         vminterface__virtual_machine__name          = local.cloud_vm_name
       })
     }
-    ci-read-view = {
-      writer  = "ci-read"
-      actions = ["view"]
-      types   = local.inventory_read_types
-    }
     kea-view = {
       writer  = "kea"
       actions = ["view"]
@@ -541,21 +532,12 @@ resource "doppler_secret" "export_token" {
 # In tf-at-home/prd, not ansible/prd: CI can read ansible/prd, and this token
 # can change any device or VM (role, tags, status, primary IP), so it could
 # steer which hosts Ansible targets. Only the laptop reads tf-at-home/prd.
-# Default provider, as for read_token.
+# Default Doppler provider (the owner's token): tf-at-home has no write token.
 resource "doppler_secret" "facts_token" {
   project = "tf-at-home"
   config  = "prd"
   name    = "NETBOX_FACTS_TOKEN"
   value   = local.token_value["ansible-facts"]
-}
-
-# tf-at-home has no write token: the default provider (the owner's Doppler
-# token from `task tf:*`), as foundation uses.
-resource "doppler_secret" "read_token" {
-  project = "tf-at-home"
-  config  = "ci"
-  name    = "NETBOX_READ_TOKEN"
-  value   = local.token_value["ci-read"]
 }
 
 # In tf-at-home/prd for the laptop tasks (`task netbox:discover`): it creates
@@ -619,7 +601,7 @@ resource "doppler_secret" "inventory_token" {
 # The network stack's token under one key name in three configs, so the stack's
 # `provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }` finds its own
 # credential wherever it runs: write in prd (laptop) and ci-apply (apply job),
-# view only in ci (PR plans and drift). Default Doppler provider, as read_token.
+# view only in ci (PR plans and drift). Default Doppler provider (tf-at-home has no write token).
 # (Not NETBOX_NETWORK_TOKEN: that is the network collector's.)
 resource "doppler_secret" "network_stack_token_prd" {
   project = "tf-at-home"

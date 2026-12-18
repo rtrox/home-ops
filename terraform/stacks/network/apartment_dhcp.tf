@@ -83,8 +83,10 @@ locals {
     }
   }
 
-  # By network address. The trusted network's DNS servers are dns-a2 and dns-a1,
-  # which #2847 retires: imported as they are.
+  # By network address. These are the router's own (disabled) fallback DHCP
+  # servers; Kea on ns3/ns4 serves every VLAN. Each hands out the router itself
+  # as DNS (it forwards to 1.1.1.1): the fallback is for when the Pis are down,
+  # and then the apartment resolvers are down too (owner, 2026-12-17).
   apartment_dhcp_networks = {
     "172.20.0.0/16" = {
       comment = "Mgmt Network"
@@ -93,10 +95,7 @@ locals {
     }
     "172.21.0.0/16" = {
       comment = "Trusted Network"
-      # TODO(#2847): a follow-up PR points this at the apartment VIP and
-      # ns3/ns4 (dns-a1 and dns-a2 are retired). Unchanged here, so the import
-      # plan is clean.
-      dns     = ["172.19.32.53", "172.21.99.1"]
+      dns     = ["172.21.254.1"]
       gateway = "172.21.254.1"
     }
     "172.22.0.0/16" = {

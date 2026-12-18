@@ -309,7 +309,7 @@ tf-at-home:
     written_by: "foundation"
     read_by: "clusters/mini"
   CLOUDFLARE_TERRAFORM_TOKEN:
-    what: "Cloudflare token for stacks without their own scoped key (prd only; foundation, laptop-only, is the one stack that uses it)"
+    what: "Cloudflare token for stacks without their own (foundation, the only one; laptop-only). prd only"
     written_by: "by hand"
     read_by: "foundation"
   CLOUDFLARE_KOPIA_ACME_TOKEN:
@@ -408,10 +408,6 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-network user: view on the dcim, ipam, virtualization and extras models; change on devices that carry the tag `network-collector` and a role `unmanaged` or `discovered` only; add on platforms, manufacturers and device types; add and change on interfaces of those same devices only; add, change and delete on cables tagged `discovered-cable` only. In tf-at-home/prd, laptop only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-network"])'
     read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
-  ROUTEROS_TF_APPLY:
-    what: "Passwords of the RouterOS users the network stack will apply with, by site (the write counterpart of ROUTEROS_TF_PLAN). In prd and ci-apply. Not wired into the stack yet"
-    written_by: "the owner, by hand (RouterOS users and Doppler)"
-    read_by: "nothing yet (planned: network applies)"
   ROUTEROS_TF_PLAN:
     what: 'JSON {"apartment": "<password>", "house": "<password>"}: passwords of the read-only RouterOS user `tf-plan` (group policy read, api, rest-api) on each router, for the network stack. In prd, ci and ci-apply. Use passwords of 16+ characters: CI masks the JSON line, and each password on its own only from 8 characters'
     written_by: "the owner, by hand (RouterOS users and Doppler)"
@@ -428,10 +424,6 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) the network stack's netbox provider uses (not the network collector's NETBOX_NETWORK_TOKEN). prd and ci-apply: the network-stack user, view on the inventory models and add, change and delete only on VMs, VM interfaces and IP addresses of the digitalocean-sfo3 cluster. ci: the network-stack-plan user, view only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["network-stack"] or ["network-stack-plan"])'
     read_by: "the network stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
-  NETBOX_READ_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
-    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'
-    read_by: "nothing yet (future CI plans)"
   NETBOX_WRITE_TOKEN:
     what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it. Must belong to a superuser (the netbox stack creates users, permissions and tokens with it)"
     written_by: "by hand (the owner creates the token in the NetBox UI)"
@@ -441,9 +433,9 @@ tf-at-home:
     written_by: "by hand (pocket-id account settings, API Keys)"
     read_by: "clusters/mini-services"
   R2_STATE_READONLY:
-    what: "Read-only R2 key for the state bucket (ci only)"
+    what: "Read-only R2 key for the state bucket"
     written_by: "foundation"
-    read_by: "CI's PR and post-merge plans, and drift"
+    read_by: "CI plans and drift"
   R2_STATE_READWRITE:
     what: "Read/write R2 key for the state bucket (a different one in ci-apply)"
     written_by: "foundation"
