@@ -1,0 +1,130 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: devvm-image
+
+# Builds the devvm's NixOS base image from the flake in nix/ (#2801) and, on
+# main, publishes it as a GitHub release `devvm-image-<short commit>`. The
+# release holds the compressed qcow2 and its SHA-512, and has a signed SLSA
+# build provenance attestation (`gh attestation verify <file> --repo
+# rtrox/home-ops`). The proxmox stack downloads it by URL and checksum, as it
+# does the Debian image.
+#
+# A pull request touching nix/ or this file runs `nix flake check`, which
+# builds both the base and the full configuration, and builds the image
+# without publishing it. So a broken change to either config fails before
+# merge. Only GITHUB_TOKEN, on GitHub-hosted runners.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - nix/**
+      - .github/workflows/devvm-image.yaml
+  pull_request:
+    paths:
+      - nix/**
+      - .github/workflows/devvm-image.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devvm-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Check and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      # A flake without a committed lock would resolve its inputs anew on
+      # every build, so the image wouldn't be reproducible.
+      - name: Lock file present
+        run: |
+          test -f nix/flake.lock || {
+            echo "::error::nix/flake.lock is missing: run 'nix flake lock ./nix' and commit it"
+            exit 1
+          }
+
+      - name: Flake check
+        run: nix flake check ./nix --no-update-lock-file --print-build-logs
+
+      - name: Build image
+        run: nix build ./nix#devvm-image --no-update-lock-file --print-build-logs
+
+      # The module writes an uncompressed (sparse) qcow2; compress it for the
+      # release. GitHub's limit is 2 GiB per release asset.
+      - name: Compress
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends qemu-utils >/dev/null
+          src=$(find -L result -maxdepth 1 -name '*.qcow2' | head -1)
+          test -n "$src" || { echo "::error::no qcow2 in the build result"; exit 1; }
+          mkdir -p out
+          qemu-img convert -c -O qcow2 "$src" out/devvm-base.qcow2
+          size=$(stat -c %s out/devvm-base.qcow2)
+          echo "image size: $size bytes"
+          [ "$size" -lt 2000000000 ] || { echo "::error::image over 2 GB; trim the base config"; exit 1; }
+          (cd out && sha512sum devvm-base.qcow2 > devvm-base.qcow2.sha512)
+
+      - name: Keep for publishing
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devvm-image
+          path: out/
+          retention-days: 3
+
+  publish:
+    name: Publish release
+    needs: build
+    if: ${{ github.repository == 'rtrox/home-ops' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devvm-image
+          path: out
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/devvm-base.qcow2
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="devvm-image-${GITHUB_SHA::7}"
+          sha=$(cut -d' ' -f1 out/devvm-base.qcow2.sha512)
+          gh release create "$tag" out/devvm-base.qcow2 out/devvm-base.qcow2.sha512 \
+            --target "$GITHUB_SHA" --latest=false \
+            --title "devvm base image ${GITHUB_SHA::7}" \
+            --notes "NixOS base image for the devvm (nix/, #2801), built from ${GITHUB_SHA}. SHA-512: ${sha}"
+          {
+            echo "Published \`$tag\`."
+            echo
+            echo "Point the proxmox stack's devvm image at it: URL"
+            echo "\`https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/devvm-base.qcow2\`,"
+            echo "SHA-512 \`${sha}\`."
+          } >> "$GITHUB_STEP_SUMMARY"

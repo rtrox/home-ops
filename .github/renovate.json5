@@ -13,6 +13,17 @@
     "github>rtrox/home-ops//.github/renovate/imageBuilds.json5",
   ],
   ignorePaths: [".archive/**"],
+  // nix/flake.lock (the devvm, #2801): a weekly PR moves nixpkgs and
+  // home-manager along their release branches. The devvm's daily auto-upgrade
+  // applies what merges, so this is how it gets security updates. Lock
+  // maintenance is on for this manager only.
+  nix: {
+    enabled: true,
+    lockFileMaintenance: {
+      enabled: true,
+      schedule: ["before 6am on monday"],
+    },
+  },
   flux: {
     managerFilePatterns: ["/^cluster-apps/.+\\.ya?ml$/"],
   },

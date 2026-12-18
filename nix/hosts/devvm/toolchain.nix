@@ -1,0 +1,143 @@
+# The full devvm on top of the base (default.nix): the home-ops toolchain, the
+# shell, home-manager and the /home backup. Applied with
+# `nixos-rebuild switch --flake .#devvm`, never baked into the image.
+{ lib, pkgs, ... }:
+let
+  user = "rtrox";
+in
+{
+  environment.systemPackages = with pkgs; [
+    # The repo's own tool manager: `mise install` in a checkout pins the same
+    # versions as .mise.toml, so these system copies are only a fallback.
+    mise
+    git
+    gh
+    jq
+    yq-go
+    go-task
+    age
+    sops
+
+    # Infrastructure
+    opentofu
+    terramate
+    ansible
+    kubectl
+    kustomize
+    kubernetes-helm
+    fluxcd
+    talosctl
+    doppler
+
+    # Long-running sessions that outlive an SSH connection or a laptop. Claude
+    # Code itself comes from its native installer into ~/.local/bin, so it can
+    # update itself (the Nix store is read-only; nix/README.md). Its sandbox
+    # needs bubblewrap and socat on Linux.
+    tmux
+    bubblewrap
+    socat
+
+    # /home backups (below) and restores.
+    kopia
+
+    # Dotfiles stay in chezmoi, as on the laptop.
+    chezmoi
+
+    ripgrep
+    fd
+    vim
+    curl
+  ];
+
+  programs.zsh.enable = true;
+  users.users.${user} = {
+    shell = pkgs.zsh;
+    # User services and tmux sessions keep running with nobody logged in, and
+    # start again after a reboot.
+    linger = true;
+  };
+
+  # Daily upgrade to what main declares. The lock only moves through the
+  # weekly flake-update PR, so this applies exactly what was reviewed and
+  # merged. A reboot happens only when the kernel or initrd changed, and only
+  # in the early-morning window.
+  system.autoUpgrade = {
+    enable = true;
+    flake = "github:rtrox/home-ops?dir=nix#devvm";
+    dates = "04:00";
+    randomizedDelaySec = "30min";
+    allowReboot = true;
+    rebootWindow = {
+      lower = "04:00";
+      upper = "05:30";
+    };
+  };
+
+  # mise runs downloaded binaries (tofu, talosctl, ...) that expect a normal
+  # dynamic linker.
+  programs.nix-ld.enable = true;
+
+  home-manager = {
+    useGlobalPkgs = true;
+    useUserPackages = true;
+    users.${user} = {
+      home.stateVersion = "26.11";
+      # Dotfiles come from chezmoi; home-manager is here for what has to be
+      # declared next to the system (none yet).
+    };
+  };
+
+  # Claude Code's Remote Control server: while it runs, new sessions can be
+  # started on this VM from the Claude app (Code tab, Devices) or
+  # claude.ai/code (environment selector, Remote Control). Each session gets
+  # its own git worktree of the home-ops checkout. It's a user service, so it
+  # runs as the user with their login, and lingering starts it at boot. It
+  # exits after about 10 minutes without network; systemd restarts it. Waits
+  # for the one-time setup in nix/README.md (install, /login, enabling Remote
+  # Control, trusting the folder), which needs a terminal.
+  systemd.user.services.claude-remote-control = {
+    description = "Claude Code Remote Control server (home-ops)";
+    wantedBy = [ "default.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig = {
+      ConditionPathExists = [
+        "%h/.local/bin/claude"
+        "%h/home-ops/.git"
+      ];
+    };
+    # The system's tools plus the user's own (~/.local/bin, mise shims).
+    # systemd expands %h in Environment=.
+    environment.PATH = lib.mkForce "%h/.local/bin:%h/.local/share/mise/shims:/run/wrappers/bin:/run/current-system/sw/bin";
+    serviceConfig = {
+      WorkingDirectory = "%h/home-ops";
+      ExecStart = "%h/.local/bin/claude remote-control --name devvm --spawn worktree";
+      Restart = "always";
+      RestartSec = 30;
+    };
+  };
+
+  # Hourly Kopia snapshot of /home/<user> to the NAS's repository server, as
+  # the user (connection and password set up once by hand: nix/README.md).
+  # Skips quietly until that setup exists.
+  systemd.services.kopia-home = {
+    description = "Kopia snapshot of /home/${user}";
+    unitConfig.ConditionPathExists = "/home/${user}/.config/kopia/repository.config";
+    serviceConfig = {
+      Type = "oneshot";
+      User = user;
+      Nice = 10;
+      IOSchedulingClass = "idle";
+      ExecStart = "${pkgs.kopia}/bin/kopia snapshot create /home/${user}";
+    };
+  };
+
+  systemd.timers.kopia-home = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnCalendar = "hourly";
+      RandomizedDelaySec = "10m";
+      Persistent = true;
+    };
+  };
+}
