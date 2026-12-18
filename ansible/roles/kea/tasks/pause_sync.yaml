@@ -1,0 +1,61 @@
+---
+# No reservation sync while Kea is being applied (it could restart Kea or swap
+# include files under the apply). On both HA peers (each host's run does it
+# again, since the play is serial: 1): stop the sync's path unit and timer, so
+# nothing starts it, then wait for a running sync to finish (it holds its lock
+# until done) and drop a pending retry (Restart=on-failure's auto-restart).
+# sync.yaml starts the path unit and the timer again on both peers once this
+# host's units are installed.
+#
+# If the apply fails in between, they stay stopped (still enabled: a reboot
+# starts them). The next apply starts them again, and KeaReservationSyncMissing
+# fires once no sync has run for 2 hours. Units that don't exist yet (a peer
+# never applied with the sync) are skipped: systemctl says 5, not loaded.
+#
+# The partner may be down (the reason for an apply, sometimes): an unreachable
+# peer is skipped with a warning (ignore_unreachable), so this host's apply
+# never needs SSH to the other one. A down peer runs no sync anyway; if it
+# comes back mid-apply its sync may run once, which is the same as before this
+# pause existed.
+- name: Stop the reservation sync's triggers on both peers
+  ansible.builtin.command: systemctl stop kea-reservation-sync.path kea-reservation-sync.timer
+  delegate_to: "{{ item }}"
+  loop: "{{ kea_ha_peers }}"
+  register: kea_sync_pause
+  ignore_unreachable: true
+  changed_when: kea_sync_pause.rc | default(1) == 0
+  failed_when: not (kea_sync_pause.unreachable | default(false)) and kea_sync_pause.rc not in [0, 5]
+
+# A sync run takes at most about 15 minutes (TimeoutStartSec is 30): wait up to 30.
+- name: Wait for a running reservation sync to finish on both peers
+  ansible.builtin.command: systemctl show -p SubState --value kea-reservation-sync.service
+  delegate_to: "{{ item }}"
+  loop: "{{ kea_ha_peers }}"
+  register: kea_sync_substate
+  ignore_unreachable: true
+  changed_when: false
+  # `start`: running. Anything else (dead, failed, exited, auto-restart, or
+  # empty for a unit that doesn't exist) is idle; an unreachable peer is skipped.
+  until: kea_sync_substate.unreachable | default(false) or (kea_sync_substate.stdout | default('') | trim) != 'start'
+  retries: 360
+  delay: 5
+
+- name: Drop a pending reservation sync retry on both peers
+  ansible.builtin.command: systemctl stop kea-reservation-sync.service
+  delegate_to: "{{ item }}"
+  loop: "{{ kea_ha_peers }}"
+  register: kea_sync_stop
+  ignore_unreachable: true
+  changed_when: false
+  failed_when: not (kea_sync_stop.unreachable | default(false)) and kea_sync_stop.rc not in [0, 5]
+
+- name: Warn about peers the sync couldn't be paused on
+  ansible.builtin.debug:
+    msg: >-
+      Couldn't reach {{ kea_sync_unreachable | join(', ') }} to pause its reservation sync (skipped). It runs no sync
+      while it is down; once it is back, its timer and webhook trigger work as before.
+  vars:
+    kea_sync_unreachable: >-
+      {{ (kea_sync_pause.results + kea_sync_substate.results + kea_sync_stop.results)
+      | selectattr('unreachable', 'defined') | selectattr('unreachable') | map(attribute='item') | unique | list }}
+  when: kea_sync_unreachable | length > 0

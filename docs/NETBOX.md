@@ -57,7 +57,7 @@ lets a token alter what the inventory and Kea read.
 - **Reservations** (`netbox-reserve`): adds and changes IP addresses only in the `kea_reservations` subnets, deletes only there (tagged `dhcp-reservation`) or `dhcp`-status ones, changes active `unmanaged` devices whose primary IPv4 is empty, `dhcp` or inside those subnets (any field of them, not only the primary IP; laptop only); see [Reservations](#reservations).
 - **Network collector** (`netbox-network`): views dcim, ipam, virtualization, tags, cables and custom fields; changes devices only when they carry the tag `network-collector` and a role `unmanaged` or `discovered`; adds platforms, manufacturers and device types; adds and changes interfaces only on those same devices (never a host's); adds, changes and deletes only cables tagged `discovered-cable`. Laptop-only. See "Network collector".
 - **Importers:** add only.
-- **Readers** (`netbox-export`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
+- **Readers** (`netbox-export`, `kea`, `kea-sync` (the reservation sync on the Pis: IPs, interfaces, MACs, devices and VMs only), `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
 
 Tags (`managed-by-terraform`, `inventory-sync`, `mac-import`) show in the UI who
@@ -147,7 +147,9 @@ Things to know:
 - `auto_upgrade_slot` counts managed hosts by sorted name; `ztnet.rtrox.io` sorts
   after every current one, so no slot moves.
 - The Kea guard sees its public address as a guarded address (it only refuses
-  reservations of it; nothing else).
+  reservations of it; nothing else). The reservation sync on the Pis checks
+  addresses with the inventory from the last Kea apply, so a new address
+  reaches it at the next one.
 - The `dns` stack owns its public `ztnet` record (`host_records.tf`); NetBox's IP
   and that record must agree when the droplet changes address.
 
@@ -213,10 +215,24 @@ It refuses before writing: a missing, non-`active` (planned draft) or VM device;
 a device with any IP that is not a `dhcp` lease or a tagged reservation in a reservation subnet (a static or core host, e.g. mini's nodes, the switches and the backup host: delete an old reservation outside those subnets by hand first); a device tagged `ansible-managed`, with a role in `kea_guard_roles` or named in
 `kea_guard_hosts` (read from the Kea role's defaults); an interface with no
 valid primary MAC; an unknown class or an `IP` outside its subnet (or the network
-or broadcast address); an address already in NetBox at any prefix length; a duplicate device name. If setting the primary IP fails after the IP was added, the new IP is deleted again; if a later delete fails, it prints what was written and how to recover. The
-Kea apply re-runs the full guard from the inventory.
+or broadcast address); an address already in NetBox at any prefix length; a duplicate device name. If setting the primary IP fails after the IP was added, the new IP is deleted again; if a later delete fails, it prints what was written and how to recover. Kea
+re-runs the full guard itself before it serves the reservation: the host-level
+checks (the `ansible-managed` tag, `kea_guard_roles`, `kea_guard_hosts`) live
+from NetBox, and the address-level ones (guarded hosts' addresses, VIPs,
+infrastructure subnets, LoadBalancer pools, routers and DNS servers) with the
+inventory from the last Kea apply.
 
-Then apply Kea: `task ansible:apply HOST=ns4.rtrox.io`, then ns3.
+**Kea picks it up on its own** (issue #2886): NetBox's webhook starts the
+reservation sync on ns3 and ns4 within seconds (after a 10 s debounce, so a
+bulk edit is one run), and an hourly drift check catches a missed hook. The
+sync runs the Kea role's own checks (the guard included, its address-level
+part with the inventory from the last Kea apply) and keeps the last good
+reservations if any fails. A changed reservation restarts kea-dhcp4 on each
+Pi (standby first, only while HA is healthy); a few seconds without DHCP
+answers on the primary. No Kea apply is needed; one is harmless (it writes the
+same files). To check: on a Pi, `sudo journalctl -u kea-reservation-sync -n 5`,
+or the `kea_reservation_sync_*` metrics; see ansible/README.md, "Reservation
+sync".
 
 ## Changing a MAC (hardware swap, new NIC)
 

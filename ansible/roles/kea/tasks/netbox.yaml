@@ -163,7 +163,7 @@
          (kea_nb_vm.json.results if kea_nb_vm is not skipped else []),
          (kea_nb_devices.json.results if kea_nb_devices is not skipped else []),
          (kea_nb_vms.json.results if kea_nb_vms is not skipped else []),
-         kea_guard_vm_cluster) }}
+         kea_guard_vm_cluster, kea_guard_roles, kea_guard_hosts) }}
   no_log: true
 
 # Names and addresses only.

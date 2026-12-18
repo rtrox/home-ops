@@ -52,6 +52,20 @@
   vars:
     kea_partner_address: "{{ (kea_ha_peers | difference([inventory_hostname]) | map('extract', hostvars, 'address') | first) }}"
 
+- name: Check that the Kea firewall only lets mini's nodes and loopback reach the webhook
+  ansible.builtin.assert:
+    that:
+      - kea_nft_table.stdout is search('tcp dport ' ~ kea_sync_webhook_port ~ ' drop')
+      - kea_nft_table.stdout is search('iif "lo" tcp dport ' ~ kea_sync_webhook_port ~ ' accept')
+        or kea_nft_table.stdout is search('tcp dport ' ~ kea_sync_webhook_port ~ ' iif "lo" accept')
+      - kea_sync_webhook_allowed_addresses | reject('in', kea_nft_allowed) | list | length == 0
+    fail_msg: "table inet kea doesn't hold the expected rules for tcp/{{ kea_sync_webhook_port }}: run nft list table inet kea"
+    quiet: true
+  vars:
+    kea_nft_allowed: >-
+      {{ kea_nft_table.stdout | regex_findall('(?:ip saddr (\S+) tcp dport ' ~ kea_sync_webhook_port ~ ' accept|tcp dport '
+      ~ kea_sync_webhook_port ~ ' ip saddr (\S+) accept)') | flatten | select | list }}
+
 # Last: the primary's preflight (tasks/preflight.yaml) reads this to be sure the
 # standby went first. Set only when every check above passed.
 - name: Record that this host was verified

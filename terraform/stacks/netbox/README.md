@@ -22,6 +22,7 @@ task tf:apply STACK=netbox -- <same path>
 | `custom_fields.tf` | `os_version`, `kernel` (text; devices and VMs), `cpu_model` (text), `memory_mb` (integer), `facts_updated` (datetime); devices only; `discovered_last_seen` (datetime, devices, group "Discovery"); `seen_interfaces` (multiobject, interfaces) and `discovered_cable_misses` (integer, cables) for the network collector; the device role `discovered` that drafts get |
 | `cloud.tf` | the cloud scaffolding the `network` stack writes the ZTNet droplet into: site `digitalocean`, cluster type `cloud`, cluster `digitalocean-sfo3`, device role `ztnet` (`vm_role`). The `network` stack looks them up by name and creates none; this stack reads nothing from it |
 | `users.tf` | a user, a group, object permissions and a v2 API token for each writer below, and the token's Doppler secret |
+| `kea_webhooks.tf` | the Kea reservation sync's trigger (#2886): a webhook per Kea peer (`http://<address>:8091/`, ns3 and ns4 from `inventory/hosts.yaml`, the port from the kea role's defaults) and an event rule each, on create, update and delete of IP addresses, interfaces, MAC addresses, devices, VMs and VM interfaces; the shared signing secret (`random_password`), written to `ansible/prd` `KEA_SYNC_WEBHOOK_SECRET` for the Kea role. The body carries no object data (event, model, time), since the listener ignores it |
 
 | User | Permissions | Token written to |
 | --- | --- | --- |
@@ -34,6 +35,7 @@ task tf:apply STACK=netbox -- <same path>
 | `network-stack` | the `network` stack's apply: view on the 12 types its provider reads (sites, clusters and cluster types, device roles, platforms, VMs, VM interfaces, IP addresses, prefixes (the apartment's ULA), tags, tenants, custom field definitions); add, change and delete on one VM only: name `ztnet.rtrox.io`, cluster `digitalocean-sfo3`, role `ztnet` (so it can't create a VM in another role, which would put it in another Ansible group, or another name), on that VM's interfaces, and on IP addresses assigned to those interfaces. Setting the primary IP is a change to the VM. Nothing else: no devices, no roles, no scaffolding. **Limit:** it can set `dns_name`, tags and status on its own IP, which DNS and Kea tooling read from NetBox: when they read NetBox, they must filter this cluster | `tf-at-home/prd` and `tf-at-home/ci-apply` `NETBOX_NETWORK_STACK_TOKEN` |
 | `network-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_NETWORK_STACK_TOKEN` (same key name, so the stack's `provider_keys` finds it in every config) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
+| `kea-sync` | the Kea reservation sync on the Pis (#2886): view on IP addresses, interfaces, MAC addresses, devices, VMs, VM interfaces and tags, nothing else (no prefixes, ranges, VLANs or sites). The Kea role copies it to ns3/ns4 root-only, so the Pis hold this narrower token, not `NETBOX_KEA_TOKEN`. It needs no view on clusters or device roles: the sync reads a VM's `cluster.name` and a device's `role.slug` from the nested objects, which NetBox renders from the parent without a permission check (NetBox 4.7.7 `netbox/api/serializers/base.py`: only input, `to_internal_value`, is restricted by user; the viewset restricts the top-level queryset). If a later NetBox hides them, the sync fails closed (a VM with no cluster is a problem; an unknown role passes only the role check, and the tag and name checks still apply) | `ansible/prd` `NETBOX_KEA_SYNC_TOKEN` |
 | `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |
 
 Each token is a plain string (`nbt_<key>.<secret>`), written once at creation. The
@@ -93,6 +95,12 @@ revoked at once, so run the consumer after the apply (the export's ExternalSecre
 refreshes itself; for `ansible-facts`, the next `task ansible:*` reads Doppler).
 Use `netbox-export` the same way. The tokens have no expiry and no
 allowed IPs; rotation is by `-replace` only.
+
+**The Kea webhook secret** rotates the same way,
+`-replace=random_password.kea_sync_webhook`: the apply updates both webhooks and
+`KEA_SYNC_WEBHOOK_SECRET`; then apply Kea (ns4, then ns3) so the listeners read
+it. Until then the listeners refuse NetBox's hooks (403), and the hourly drift
+check still brings changes in.
 
 ## Notes
 

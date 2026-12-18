@@ -1,14 +1,17 @@
 """Filters for the kea role: subnets from sites.yaml, reservations from NetBox,
 and the guard that keeps core static hosts out of them.
 
-Nothing here prints or returns a MAC except kea_subnets (the config itself) and
-kea_netbox_reservations (the list the template reads), and both run under
-no_log in the role. Errors name addresses and hosts only.
+Nothing here prints or returns a MAC except kea_subnets (the config itself),
+kea_netbox_reservations (the list the template reads) and kea_reservation_lists /
+kea_reservations_json (the include files' content); the role runs them under
+no_log and the reservation sync (files/kea-reservation-sync, which imports this
+file on the host) never logs them. Errors name addresses and hosts only.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 
 try:
@@ -158,12 +161,15 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
 
     The subnet id is the VLAN id, so it never changes when the list does (Kea
     keys leases by subnet id). Pools send DDNS updates. The subnet itself
-    doesn't (the global default is off), unless it holds a reservation outside
-    the pool: that reservation is in one of the VLAN's subnets flagged
-    `kea_reservations` in sites.yaml (kea_reservation_misplaced fails any
-    other), whose PTRs Knot lets the kea-ddns key write, so the subnet sends
-    updates too. Only the pool and those reservations are ever handed out, so
-    this widens nothing else.
+    doesn't (the global default is off), unless the VLAN has a subnet flagged
+    `kea_reservations` in sites.yaml: a reservation outside the pool can only
+    sit in one of those (kea_reservation_misplaced fails any other), whose PTRs
+    Knot lets the kea-ddns key write, so the subnet sends updates too. Only the
+    pool and the reservations are ever handed out, so this widens nothing
+    else. It depends on sites.yaml only, never on the reservations, so
+    everything but each subnet's `reservations` list is the same whatever
+    NetBox holds: the reservation sync (files/kea-reservation-sync) rewrites
+    only those lists (kea_reservation_lists, the include files).
 
     A reservation carries `hostname` (the NetBox name's first label, see
     kea_reservation_hostname) and joins RESERVED_CLASS, so the ddns-tuning
@@ -239,10 +245,65 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
                     entry["client-classes"] = [RESERVED_CLASS]
                 out.append(entry)
             subnet["reservations"] = out
-            if any(not start <= _ip(r["address"]) <= end for r in mine):
-                subnet["ddns-send-updates"] = True
+        if any(s.get("kea_reservations") for s in (v.get("subnets") or {}).values()):
+            subnet["ddns-send-updates"] = True
         subnets.append(subnet)
     return subnets
+
+
+# The include files. Each served subnet's `reservations` is read from
+# <dir>/<vlan>.json through Kea's <?include "<path>"?> directive (a parser
+# directive, valid in place of any JSON value: checked with kea-dhcp4 -t on
+# Kea 3.0.5). The template writes a marker string where the directive goes
+# (to_nice_json can't emit one) and kea_include_directives swaps it in.
+INCLUDE_MARK = "@@kea-include:"
+_INCLUDE_RE = re.compile(r'"' + re.escape(INCLUDE_MARK) + r'(/[A-Za-z0-9._/-]+)@@"')
+_VLAN_FILE = re.compile(r"^[a-z0-9-]+$")
+
+
+def kea_reservation_path(directory, vlan):
+    """The include file of one VLAN's reservations: <directory>/<vlan>.json."""
+    if not _VLAN_FILE.match(str(vlan)):
+        raise AnsibleFilterError(f"VLAN name {vlan!r} can't name an include file")
+    if not re.match(r"^/[A-Za-z0-9._/-]+$", str(directory)):
+        raise AnsibleFilterError(f"kea_reservations_dir {directory!r} must be an absolute plain path")
+    return f"{str(directory).rstrip('/')}/{vlan}.json"
+
+
+def kea_reservation_paths(vlans, directory):
+    """The include files of these VLANs."""
+    return [kea_reservation_path(directory, v) for v in vlans]
+
+
+def kea_reservation_lists(subnets):
+    """{vlan: reservations} for every subnet kea_subnets rendered, [] if none."""
+    return {s["user-context"]["vlan"]: list(s.get("reservations") or []) for s in subnets}
+
+
+def kea_reservations_json(reservations):
+    """One include file's text. The apply and the sync both write exactly this,
+    so the sync can tell a change by comparing text."""
+    return json.dumps(list(reservations), indent=2, sort_keys=True) + "\n"
+
+
+def kea_subnets_with_includes(subnets, directory):
+    """The subnets with each `reservations` replaced by the include marker."""
+    out = []
+    for s in subnets:
+        s = dict(s)
+        s["reservations"] = INCLUDE_MARK + kea_reservation_path(directory, s["user-context"]["vlan"]) + "@@"
+        out.append(s)
+    return out
+
+
+def kea_include_directives(text):
+    """Swap each JSON string marker for Kea's <?include "<path>"?> directive."""
+    return _INCLUDE_RE.sub(lambda m: f'<?include "{m.group(1)}"?>', text)
+
+
+def kea_include_paths(text):
+    """The paths of the <?include?> directives in a Kea config's text."""
+    return re.findall(r'<\?include\s*"([^"]+)"\s*\?>', text)
 
 
 def kea_reservation_misplaced(reservations, site_vlans, serve=None):
@@ -276,19 +337,49 @@ def kea_reservation_misplaced(reservations, site_vlans, serve=None):
     return hits
 
 
-def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices, vms, guard_cluster):
+def _slug(value):
+    """A role slug or group name, compared with - and _ as one."""
+    return str(value or "").strip().lower().replace("-", "_")
+
+
+def _guarded_host(parent, host, guard_roles, guard_hosts, managed_tag):
+    """Why NetBox says this device or VM is a core host, or ''. Read live from
+    the fetched object (its tags, role and name), whatever its status."""
+    tags = {_slug(t.get("slug") if isinstance(t, dict) else t) for t in parent.get("tags") or []}
+    if managed_tag and _slug(managed_tag) in tags:
+        return f"tagged {managed_tag}"
+    role = parent.get("role") or {}
+    slug = _slug(role.get("slug") if isinstance(role, dict) else role)
+    if slug and slug in {_slug(r) for r in guard_roles or []}:
+        return f"role {slug} is guarded"
+    names = {str(h).lower() for h in guard_hosts or []}
+    if str(parent.get("name") or host).lower() in names:
+        return "a host kea_guard_hosts names"
+    return ""
+
+
+def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices, vms, guard_cluster,
+                            guard_roles=None, guard_hosts=None, managed_tag="ansible-managed"):
     """Join NetBox's tagged IPs with their interfaces' primary MACs.
 
     ip_results: the IPs tagged dhcp-reservation (queried with status=active).
     dcim_interfaces, vm_interfaces: their interfaces. devices, vms: the
     interfaces' parent devices and VMs, fetched by id.
 
+    The host-level guard runs here, live from NetBox, so the apply and the
+    reservation sync check it the same way: a parent device or VM tagged
+    `managed_tag` (ansible-managed), with a role in `guard_roles`
+    (kea_guard_roles) or named in `guard_hosts` (kea_guard_hosts) is a problem,
+    whatever its status. The address-level guard (kea_core_conflicts) reads
+    the inventory instead.
+
     Returns {reservations: [{address, mac, host, interface}], problems: [str]}.
     A problem (naming the address and host only, never a MAC) is:
       - an IP that isn't `active` (the query asks for active ones only; one
         that slips through fails rather than reserves);
       - an IP with no interface, or whose interface's parent device or VM is
-        missing or isn't `active` (discovery creates `planned` devices);
+        missing, guarded (above) or isn't `active` (discovery creates
+        `planned` devices);
       - a VM of the guard_cluster (Proxmox guests are core, static hosts), or a
         VM with no cluster (fail closed: can't tell it isn't a guest);
       - an interface with no valid primary MAC;
@@ -326,6 +417,10 @@ def kea_netbox_reservations(ip_results, dcim_interfaces, vm_interfaces, devices,
         parent = parents.get(ref.get("id"))
         if parent is None:
             problems.append(f"{addr} ({host}): {kind} not found in NetBox")
+            continue
+        guarded = _guarded_host(parent, host, guard_roles, guard_hosts, managed_tag)
+        if guarded:
+            problems.append(f"{addr} ({host}): {guarded} (core, never DHCP)")
             continue
         parent_status = _status(parent)
         if parent_status != "active":
@@ -483,4 +578,10 @@ class FilterModule:
             "kea_core_conflicts": kea_core_conflicts,
             "kea_guard_sources": kea_guard_sources,
             "kea_expr_check_config": kea_expr_check_config,
+            "kea_reservation_path": kea_reservation_path,
+            "kea_reservation_paths": kea_reservation_paths,
+            "kea_reservation_lists": kea_reservation_lists,
+            "kea_reservations_json": kea_reservations_json,
+            "kea_subnets_with_includes": kea_subnets_with_includes,
+            "kea_include_directives": kea_include_directives,
         }

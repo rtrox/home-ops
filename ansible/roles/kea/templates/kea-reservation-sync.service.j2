@@ -1,0 +1,54 @@
+# Managed by Ansible (roles/kea).
+[Unit]
+Description=Sync Kea's reservations from NetBox (roles/kea, issue #2886)
+Wants=network-online.target
+After=network-online.target {{ kea_dhcp4_service }}.service
+# No Requires on Kea: with Kea down the run fails (status-get, config-get) and
+# says so in kea_reservation_sync_success.
+# Webhook bursts start it often (each run coalesces them): no start limit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kea-reservation-sync --inputs {{ kea_reservation_sync_dir }}/inputs.json
+{% if kea_reservations_from_netbox | bool %}
+LoadCredential=netbox-token:{{ kea_reservation_sync_dir }}/netbox-token
+{% endif %}
+# A failed run is retried 5 minutes later; after 3 failures in a row the job
+# exits 3 and only the hourly timer (or a webhook) runs it again.
+Restart=on-failure
+RestartSec=5min
+RestartPreventExitStatus=3
+# Far beyond one pass (debounce, NetBox, -t, the HA wait, a restart and a
+# rollback restart: about 15 minutes at worst); the job stops re-running at
+# 15 minutes. A run killed here still counts as a failure (it is counted at
+# its start), so the retry cap holds.
+TimeoutStartSec=30min
+# The lock and state.json (the content Kea was last restarted for, failures
+# in a row) live here; kept between runs, gone at reboot.
+RuntimeDirectory=kea-reservation-sync
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+# Root, cut down. Root because it reads the _kea 0640 config, connects to the
+# 0770 control socket, writes the include files as _kea (chown), writes the
+# textfile metric, runs kea-dhcp4 -t, and restarts kea-dhcp4: systemd lets
+# UID 0 manage units over its private socket without polkit, and no
+# capability is involved. The one unit command the job runs is the fixed argv
+# `systemctl restart {{ kea_dhcp4_service }}` (kea_service in inputs.json,
+# root-owned 0644: readable by anyone, writable only by root, and it holds no
+# secret); it can't be steered by NetBox or the webhook, which only trigger a
+# run. Capabilities: only file access and ownership.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths={{ kea_reservations_dir }} {{ kea_ha_metrics_textfile_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# AF_NETLINK: kea-dhcp4 -t detects the interfaces over netlink.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes

@@ -276,7 +276,7 @@
 # (break_play), so every play after it would be skipped. Last, a Kea failure
 # ends the run and skips nothing else. Passive until a VLAN is listed in
 # kea_serve_vlans (group_vars). Keys: KEA_HA_PASSWORD, KEA_DDNS_TSIG (and
-# NETBOX_KEA_TOKEN when reservations are on). The Stork agent follows Kea on
+# NETBOX_KEA_TOKEN, NETBOX_KEA_SYNC_TOKEN and KEA_SYNC_WEBHOOK_SECRET when reservations are on). The Stork agent follows Kea on
 # each host, in this play, so it inherits the standby-first order.
 - name: Configure Kea on the apartment resolver Pis
   hosts: dns_apartment_pis:!offline
