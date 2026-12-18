@@ -97,9 +97,9 @@ in
   # Control, trusting the folder), which needs a terminal.
   systemd.user.services.claude-remote-control = {
     description = "Claude Code Remote Control server (home-ops)";
+    # No network-online.target in the user manager; Restart covers a start
+    # before the network is up.
     wantedBy = [ "default.target" ];
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
     unitConfig = {
       ConditionPathExists = [
         "%h/.local/bin/claude"
@@ -108,10 +108,12 @@ in
     };
     # The system's tools plus the user's own (~/.local/bin, mise shims).
     # systemd expands %h in Environment=.
-    environment.PATH = lib.mkForce "%h/.local/bin:%h/.local/share/mise/shims:/run/wrappers/bin:/run/current-system/sw/bin";
+    environment.PATH = lib.mkForce "%h/.local/bin:%h/.local/share/mise/shims:/run/wrappers/bin:/etc/profiles/per-user/${user}/bin:/run/current-system/sw/bin";
     serviceConfig = {
       WorkingDirectory = "%h/home-ops";
-      ExecStart = "%h/.local/bin/claude remote-control --name devvm --spawn worktree";
+      # --no-create-session-in-dir: every session is one you start, in its own
+      # worktree; without it each (re)start opens one in the main checkout.
+      ExecStart = "%h/.local/bin/claude remote-control --name devvm --spawn worktree --no-create-session-in-dir";
       Restart = "always";
       RestartSec = 30;
     };

@@ -24,6 +24,16 @@
       schedule: ["before 6am on monday"],
     },
   },
+  packageRules: [
+    // A NixOS release upgrade (nixos-26.11 to the next) moves nixpkgs and
+    // home-manager together and needs the release notes read: a hand-made PR,
+    // not Renovate's nixpkgs-only one.
+    {
+      matchManagers: ["nix"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+  ],
   flux: {
     managerFilePatterns: ["/^cluster-apps/.+\\.ya?ml$/"],
   },

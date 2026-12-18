@@ -69,6 +69,7 @@ jobs:
       - name: Compress
         run: |
           set -euo pipefail
+          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-utils >/dev/null
           src=$(find -L result -maxdepth 1 -name '*.qcow2' | head -1)
           test -n "$src" || { echo "::error::no qcow2 in the build result"; exit 1; }
@@ -116,6 +117,11 @@ jobs:
         run: |
           set -euo pipefail
           tag="devvm-image-${GITHUB_SHA::7}"
+          # A re-run of the same commit publishes nothing new.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag already exists" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           sha=$(cut -d' ' -f1 out/devvm-base.qcow2.sha512)
           gh release create "$tag" out/devvm-base.qcow2 out/devvm-base.qcow2.sha512 \
             --target "$GITHUB_SHA" --latest=false \

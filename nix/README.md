@@ -37,8 +37,10 @@ nix build ./nix#devvm-image
    sudo nixos-rebuild switch --flake 'github:rtrox/home-ops?dir=nix#devvm'
    ```
 
-3. **Doppler:** `doppler login` (or a scoped token you enter yourself), then
-   `doppler setup` in the repo checkout.
+3. **Doppler:** a service token you create and enter yourself, scoped to the
+   configs the VM's work needs (not `doppler login`, which is the whole
+   account). In the repo checkout: `doppler configure set token` with that
+   token.
 4. **Backups:** add the Kopia user on the NAS
    (`kopia server user add rtrox@devvm`, see
    `terraform/stacks/truenas/README.md`), then connect once:
@@ -49,7 +51,10 @@ nix build ./nix#devvm-image
    ```
 
    The `kopia-home` timer then snapshots `/home/rtrox` hourly. It does nothing
-   until the connection exists.
+   until the connection exists. The snapshot includes the tokens in `/home`
+   (Claude, gh, Doppler, kubeconfig), inside the encrypted repository. Keep
+   caches out with a `.kopiaignore` in `/home/rtrox` (`.cache/`,
+   `.local/share/mise/`).
 5. **Dotfiles:** `chezmoi init --apply`, as on the laptop.
 6. **Claude Code:** install it with the native installer
    (`curl -fsSL https://claude.ai/install.sh | bash`), which puts it in
@@ -66,6 +71,7 @@ nix build ./nix#devvm-image
    restarting after a crash or a long network outage. Start a session from
    the Claude app's Code tab (under Devices) or claude.ai/code's environment
    selector (under Remote Control); each one gets its own git worktree.
+   Anyone signed in to your claude.ai account can start sessions here.
    `journalctl --user -u claude-remote-control` shows its log.
 8. **Git and GitHub:** the repo requires signed commits. Generate an SSH key
    on the VM, add it on GitHub as an authentication and a signing key, set
@@ -89,12 +95,27 @@ nix build ./nix#devvm-image
 ## Security
 
 - SSH: keys only, only `rtrox`, no root, no X11 forwarding, three tries. The
-  firewall allows port 22 and nothing else.
+  firewall allows port 22 and nothing else. With more than three keys in
+  your agent, set `IdentitiesOnly yes` and an `IdentityFile` for this host,
+  or sshd stops at three failures.
 - sudo: passwordless for `wheel` (as on the other guests), and only `wheel`
   may run it.
 - Small kernel hardening (`kptr_restrict`, `dmesg_restrict`, reverse-path
   filtering, no ICMP redirects). `/tmp` is cleared at boot, and the journal is
   capped at 1 GB.
+
+## Break-glass
+
+Root is locked and `rtrox` has no password, so nobody can log in on the
+console. If a generation breaks SSH or networking:
+
+1. Open the VM's console in Proxmox (serial). Reboot it from there or with
+   `qm reset <vmid>` on pve.
+2. GRUB's menu shows on that console: pick the previous generation. Once
+   it's up, revert the change on `main`, or the next 04:00 auto-upgrade
+   applies it again.
+3. If that fails: recreate the VM from the flake (the proxmox stack) and
+   restore `/home` from Kopia.
 
 ## Changing it
 

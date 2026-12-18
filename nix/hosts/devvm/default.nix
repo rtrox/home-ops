@@ -51,8 +51,19 @@ in
   # BIOS boot from the virtio-scsi disk, as the Proxmox template attaches it
   # (scsi0 is /dev/sda; the qemu image module defaults to /dev/vda). The
   # serial console matches the template's vga = serial0.
+  # GRUB's menu goes to the serial console too: with root locked and no user
+  # password, picking an older generation there is the in-VM way back from a
+  # bad generation (nix/README.md, "Break-glass").
   boot = {
-    loader.grub.devices = lib.mkForce [ "/dev/sda" ];
+    loader.grub = {
+      devices = lib.mkForce [ "/dev/sda" ];
+      splashImage = null;
+      extraConfig = ''
+        serial --unit=0 --speed=115200
+        terminal_input serial console
+        terminal_output serial console
+      '';
+    };
     kernelParams = [ "console=ttyS0,115200" ];
   };
 
@@ -107,11 +118,27 @@ in
   boot.kernel.sysctl = {
     "kernel.kptr_restrict" = 2;
     "kernel.dmesg_restrict" = 1;
+    "kernel.kexec_load_disabled" = 1;
+    "net.core.bpf_jit_harden" = 2;
     "net.ipv4.conf.all.rp_filter" = 1;
     "net.ipv4.conf.default.rp_filter" = 1;
+    # The kernel honours a redirect if either `all` or the interface allows
+    # it, so set `default` too (the NIC exists before sysctl runs, hence the
+    # interface glob as well).
     "net.ipv4.conf.all.accept_redirects" = 0;
-    "net.ipv6.conf.all.accept_redirects" = 0;
+    "net.ipv4.conf.default.accept_redirects" = 0;
+    "net.ipv4.conf.*.accept_redirects" = 0;
+    "net.ipv4.conf.all.secure_redirects" = 0;
+    "net.ipv4.conf.default.secure_redirects" = 0;
+    "net.ipv4.conf.*.secure_redirects" = 0;
     "net.ipv4.conf.all.send_redirects" = 0;
+    "net.ipv4.conf.default.send_redirects" = 0;
+    "net.ipv4.conf.*.send_redirects" = 0;
+    "net.ipv6.conf.all.accept_redirects" = 0;
+    "net.ipv6.conf.default.accept_redirects" = 0;
+    "net.ipv6.conf.*.accept_redirects" = 0;
+    # Unprivileged user namespaces stay on: Claude Code's sandbox (bubblewrap)
+    # needs them.
   };
 
   boot.tmp.cleanOnBoot = true;
