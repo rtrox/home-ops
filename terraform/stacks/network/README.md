@@ -71,8 +71,8 @@ next:
    see `apartment_services.tf`). Every resource carries
    `prevent_destroy`.
 
-The ZTNet droplet is imported; moving its public record out of the `dns`
-stack, and the nightly database dump, are later PRs.
+The ZTNet droplet is imported. Its public record stays in the `dns` stack,
+and the Ansible `ztnet` role runs its nightly backup.
 
 ## The guard requirement
 

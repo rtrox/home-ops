@@ -1,6 +1,6 @@
 stack {
   name        = "dns"
-  description = "Cloudflare zones, their WAF rulesets, zone-level records (mail, verification) and parked host records"
+  description = "Cloudflare zones, their WAF rulesets, zone-level records (mail, verification) and the ZTNet droplet's public record"
   id          = "b7d34ba7-742f-4a0a-89e1-84f3eb05385b"
 
   # Applied by CI on merge (terraform-apply.yaml). A plan with a destroy,

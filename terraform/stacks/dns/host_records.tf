@@ -1,7 +1,7 @@
 # Host records. The private-address hosts (ns1, ns2, avahi, unifi) live only in
 # the internal zone now (internal_zone.tf); their public records are gone, so
 # those names resolve only through the internal resolvers. The ZTNet droplet's
-# public record stays here (it moves to the network stack in phase 6). Like
+# public record stays here too (moving it to network was dropped). Like
 # records.tf: DNS-only, automatic TTL, fully qualified names.
 
 # Every inventory host, from inventory/hosts.yaml, for the internal zone's host
