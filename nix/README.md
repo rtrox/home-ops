@@ -71,11 +71,16 @@ nix build ./nix#devvm-image
    restarting after a crash or a long network outage. Start a session from
    the Claude app's Code tab (under Devices) or claude.ai/code's environment
    selector (under Remote Control); each one gets its own git worktree.
-   Anyone signed in to your claude.ai account can start sessions here.
+   Anyone signed in to your claude.ai account can start sessions here. They
+   start in the `default` permission mode (they ask before risky actions),
+   not Remote Control's usual auto mode.
    `journalctl --user -u claude-remote-control` shows its log.
-8. **Git and GitHub:** the repo requires signed commits. Generate an SSH key
-   on the VM, add it on GitHub as an authentication and a signing key, set
-   git's `gpg.format = ssh` and `user.signingkey`, then `gh auth login`.
+8. **Git and GitHub:** the repo requires signed commits. Generate a dedicated
+   SSH key on the VM without a passphrase (sessions started remotely have no
+   agent to unlock one), add it on GitHub as an authentication and a signing
+   key, set git's `gpg.format = ssh` and `user.signingkey`, then
+   `gh auth login`. The key is only this VM's: revoke it on GitHub if the VM
+   is lost. It's in the Kopia backups too.
 9. **Cluster and hosts:** copy `kubeconfig` and `talosconfig` over. For
    Ansible, the VM's key has to be authorized on the hosts (an Ansible run of
    the users' keys).
@@ -93,6 +98,12 @@ nix build ./nix#devvm-image
   the branch names in `flake.nix`, lock, and read the NixOS release notes.
 
 ## Security
+
+- **Trust model:** the VM auto-upgrades as root from `main`, so merge rights
+  on `nix/` are root on this VM, and on the credentials it holds (Doppler,
+  kubeconfig, talosconfig, gh, the signing key). Agents ask the owner before
+  merging anything under `nix/` (CLAUDE.md). A PR merges only after CI's
+  `nix flake check` passes.
 
 - SSH: keys only, only `rtrox`, no root, no X11 forwarding, three tries. The
   firewall allows port 22 and nothing else. With more than three keys in
