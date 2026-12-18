@@ -141,7 +141,7 @@ Kopia's bucket is in `kopia.tf`; mini's buckets are in `clusters/mini`.
   itself with only a host and a token (it makes no API call until a resource
   is read or written), so the provider being configured before Garage exists
   isn't a failure by itself. But on a first apply, or a rebuild after a
-  disaster, `module.garage_kopia` needs the admin API up, which this
+  disaster, `module.garage_kopia` and `module.garage_kopia_v2` need the admin API up, which this
   stack creates, and **a rebuilt Garage has no admin tokens**: its metadata
   is new (or restored from an older snapshot). So: `task tf:apply STACK=truenas
   -- -target=truenas_app.garage`, wait until
@@ -284,13 +284,17 @@ in this app.
 - **The Garage key is on disk in plaintext:** Kopia's `connect` stores the
   S3 access key and secret in `repository.config` on `zippy/kopia`, unlike
   the repository password, which it doesn't persist
-  (`KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=false`).
+  (`KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=false` in the compose, since the v2
+  change; before it, `connect` saved the v1 password beside the config as
+  `repository.config.kopia-password`).
 - **Identity:** the server connects as `kopia@nas`
   (`--override-username`/`--override-hostname`). That is the repository's
   maintenance owner: only one `user@host` runs maintenance, and it should be
   the always-on server.
-- **Startup only connects.** The container runs `kopia repository status`,
-  then `kopia repository connect s3 ...` if that fails, then the server. It
+- **Startup only connects.** The container checks that the config on the
+  dataset names the current endpoint and bucket and that `kopia repository
+  status` succeeds, runs `kopia repository connect s3 ...` if any of that
+  fails, then the server. It
   never creates a repository. Creating one after a failed connect (a Garage
   hiccup, say) could start a second, empty repository. Until the repository
   exists, the container restarts in a loop; that's expected.
@@ -383,10 +387,16 @@ migrated). The start script reconnects when the config on the dataset names
 another bucket. Steps:
 
 1. Merge the change (CI applies it). The container restarts in a loop until
-   step 2, since the new bucket has no repository yet.
+   step 2, since the new bucket has no repository yet, so `KopiaServerDown`
+   (critical) fires after 15 minutes, and an off-site run (11:00 UTC) before
+   step 2 fails on the empty source.
 2. Create the repository (first-time setup, step 6, which names `kopia-v2`),
    restart the app, then set compression and validate the provider (same
-   step).
+   step). If the first start after that says the password is invalid, it read
+   v1's cached format blob (kept up to 15 minutes); the failed connect clears
+   the cache, so the next restart works. Then delete
+   `/data/config/repository.config.kopia-password` in the container if it
+   exists (the v1 password, saved before persistence was turned off).
 3. Copy the new `repository_password` to Bitwarden.
 4. Add each user again (step 7), then reconnect each client ("Connecting a
    client") and set its policies again: schedules and VSS are stored in the

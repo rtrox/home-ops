@@ -53,10 +53,13 @@ spec:
                 # value, and exit without pinging.
                 bad() { echo "FAILED: invalid input $1" >&2; exit 1; }
                 case "${HC_PING_URL:-}" in https://hc-ping.com/*) ;; *) bad HC_PING_URL ;; esac
-                for v in SRC_BUCKET DST_BUCKET; do
+                for v in SRC_BUCKET DST_BUCKET DST_PATH; do
                   eval "val=\${$v:-}"
                   case "$val" in ""|*[!a-zA-Z0-9-]*) bad "$v" ;; esac
                 done
+                # A folder in the destination bucket: one repository's copy
+                # (v2/ since Dec 2026; the retired v1 copy is at the root).
+                dst="OFFSITE:$DST_BUCKET/$DST_PATH"
                 for v in RCLONE_CONFIG_SRC_ENDPOINT RCLONE_CONFIG_SRC_REGION RCLONE_CONFIG_SRC_ACCESS_KEY_ID \
                   RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY RCLONE_CONFIG_OFFSITE_ACCOUNT \
                   RCLONE_CONFIG_OFFSITE_KEY; do
@@ -73,7 +76,7 @@ spec:
 
                 ping /start
 
-                before=$(count "OFFSITE:$DST_BUCKET") || die "could not count destination objects before sync"
+                before=$(count "$dst") || die "could not count destination objects before sync"
                 [ -n "$before" ] || die "empty destination count before sync"
                 echo "destination objects before: $before"
 
@@ -103,12 +106,12 @@ spec:
                 # The source key is read-only.
                 maxdel=$((before / 10))
                 [ "$maxdel" -ge 100 ] || maxdel=100
-                rclone sync "SRC:$SRC_BUCKET" "OFFSITE:$DST_BUCKET" \
+                rclone sync "SRC:$SRC_BUCKET" "$dst" \
                   --fast-list --transfers 8 --checkers 16 --max-delete "$maxdel" \
                   --stats-one-line --stats 60s -v \
                   || die "rclone sync failed"
 
-                after=$(count "OFFSITE:$DST_BUCKET") || die "could not count destination objects after sync"
+                after=$(count "$dst") || die "could not count destination objects after sync"
                 [ -n "$after" ] || die "empty destination count after sync"
                 echo "destination objects after: $after"
 

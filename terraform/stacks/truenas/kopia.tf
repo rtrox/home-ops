@@ -129,9 +129,13 @@ locals {
           KOPIA_LOG_DIR         = "/data/logs"
           HOME                  = "/data/home"
 
-          KOPIA_PASSWORD        = sensitive(random_password.kopia_repository_v2.result)
-          AWS_ACCESS_KEY_ID     = sensitive(module.garage_kopia_v2.keys[local.kopia_bucket].application_key_id)
-          AWS_SECRET_ACCESS_KEY = sensitive(module.garage_kopia_v2.keys[local.kopia_bucket].application_key)
+          # Never write the repository password to disk: connect defaults to
+          # saving it next to the config (repository.config.kopia-password).
+          # The server reads it from KOPIA_PASSWORD at every start anyway.
+          KOPIA_PERSIST_CREDENTIALS_ON_CONNECT = "false"
+          KOPIA_PASSWORD                       = sensitive(random_password.kopia_repository_v2.result)
+          AWS_ACCESS_KEY_ID                    = sensitive(module.garage_kopia_v2.keys[local.kopia_bucket].application_key_id)
+          AWS_SECRET_ACCESS_KEY                = sensitive(module.garage_kopia_v2.keys[local.kopia_bucket].application_key)
 
           KOPIA_SERVER_USERNAME         = local.kopia_ui_username
           KOPIA_SERVER_PASSWORD         = sensitive(random_password.kopia_server.result)
