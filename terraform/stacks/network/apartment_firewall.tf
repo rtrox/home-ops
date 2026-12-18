@@ -14,8 +14,10 @@
 # table (after the final drop), then moved: to add one, put its map entry in
 # `apartment_filter_input` or `_forward` AND its key in the right place of the
 # chain's `_order` list (a precondition on the move fails the plan if a rule
-# is in only one), and the same apply creates it and moves it. The NAT table has one rule
-# and the raw table two (both disabled), so neither has an order list.
+# is in only one), and the same apply creates it and moves it. (Remove the
+# live-order precondition first; see the moves at the end of this file.) The
+# NAT table has one rule and the raw table two (both disabled), so neither has
+# an order list.
 #
 # Rules are imported by RouterOS `.id` (comments are missing or repeat, and no
 # other field is unique). The id is only an import handle (the state keeps the
@@ -244,6 +246,7 @@ resource "routeros_move_items" "apartment_filter_input" {
     precondition {
       condition = (
         length(local.apartment_filter_input_order) == length(local.apartment_filter_input) &&
+        length(distinct(local.apartment_filter_input_order)) == length(local.apartment_filter_input_order) &&
         length(setsubtract(local.apartment_filter_input_order, keys(local.apartment_filter_input))) == 0
       )
       error_message = "Every rule in apartment_filter_input must appear exactly once in apartment_filter_input_order, and vice versa."
@@ -252,9 +255,10 @@ resource "routeros_move_items" "apartment_filter_input" {
     # For the first apply (move_items has no read, so a plan can't show the
     # order unchanged): the live rules of this chain, in the router's order,
     # must be the recorded order. A mismatch fails the plan instead of
-    # reordering the firewall. Relax it after the first apply by deleting this
-    # precondition and the data source above, once the order is enforced; a new
-    # rule is then created at the end of the table and moved into place.
+    # reordering the firewall. Remove it, with the data source above, right
+    # after the first apply and before the next rule add or reorder: a new
+    # rule's id is unknown at plan, so with this in place the apply would fail
+    # after creating the rule (#2555).
     precondition {
       condition     = [for r in data.routeros_ip_firewall.apartment_input.rules : r.id if !r.dynamic] == [for k in local.apartment_filter_input_order : routeros_ip_firewall_filter.apartment[k].id]
       error_message = "The IPv4 filter input chain on the router is not in the recorded order (apartment_filter_input_order). Compare them before applying."
@@ -282,6 +286,7 @@ resource "routeros_move_items" "apartment_filter_forward" {
     precondition {
       condition = (
         length(local.apartment_filter_forward_order) == length(local.apartment_filter_forward) &&
+        length(distinct(local.apartment_filter_forward_order)) == length(local.apartment_filter_forward_order) &&
         length(setsubtract(local.apartment_filter_forward_order, keys(local.apartment_filter_forward))) == 0
       )
       error_message = "Every rule in apartment_filter_forward must appear exactly once in apartment_filter_forward_order, and vice versa."
@@ -290,9 +295,10 @@ resource "routeros_move_items" "apartment_filter_forward" {
     # For the first apply (move_items has no read, so a plan can't show the
     # order unchanged): the live rules of this chain, in the router's order,
     # must be the recorded order. A mismatch fails the plan instead of
-    # reordering the firewall. Relax it after the first apply by deleting this
-    # precondition and the data source above, once the order is enforced; a new
-    # rule is then created at the end of the table and moved into place.
+    # reordering the firewall. Remove it, with the data source above, right
+    # after the first apply and before the next rule add or reorder: a new
+    # rule's id is unknown at plan, so with this in place the apply would fail
+    # after creating the rule (#2555).
     precondition {
       condition     = [for r in data.routeros_ip_firewall.apartment_forward.rules : r.id if !r.dynamic] == [for k in local.apartment_filter_forward_order : routeros_ip_firewall_filter.apartment[k].id]
       error_message = "The IPv4 filter forward chain on the router is not in the recorded order (apartment_filter_forward_order). Compare them before applying."

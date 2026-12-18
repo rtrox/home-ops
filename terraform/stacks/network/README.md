@@ -91,7 +91,9 @@ not merge before the auto-revert guard (#2890) is live and its fire drill
   apply a precondition compares the live rules of each chain (a
   `routeros_ip_firewall` / `routeros_ipv6_firewall` data source) with the
   recorded order and fails the plan on a difference; delete that precondition
-  and the data source after the first apply. Another precondition fails the
+  and the data sources right after the first apply, and before the next rule
+  add or reorder (a new rule's id is unknown at plan, so the apply would fail
+  after creating the rule; #2555). Another precondition fails the
   plan if a rule is in the map but not the `_order` list or the reverse. To
   add a rule, add its entry to the chain's map and its key to the chain's
   `_order` list at the position it must have; one apply creates it (at the end
