@@ -1,10 +1,5 @@
 # Passwords for the DNS hosts, generated here and written to Doppler: Ansible
-# reads ansible/prd (task ansible:*). The apartment VM's Valkey password went
-# with dns-a1 (#2847, 2026-12-17): VALKEY_APARTMENT_PASSWORD is gone;
-# random_password.valkey_apartment and BLOCKY_APARTMENT (k8s-at-home/min-ci,
-# dns-a2's copy, no reader left) stay until a follow-up PR removes them with
-# the min-ci provider alias (destroying a secret needs its provider configured,
-# and an unused alias fails tflint, so the two can't go in one PR).
+# reads ansible/prd (task ansible:*).
 #
 # They are in this stack's (encrypted) state, so state is the only other place
 # they exist. Nothing here regenerates them by accident: ignore_changes = all
@@ -28,16 +23,6 @@
 
 # Alphanumeric only: Valkey's are quoted in valkey.conf and Blocky's YAML.
 resource "random_password" "valkey_house" {
-  length  = 40
-  special = false
-
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
-# Remove with BLOCKY_APARTMENT below (follow-up to #2847).
-resource "random_password" "valkey_apartment" {
   length  = 40
   special = false
 
@@ -132,17 +117,4 @@ resource "doppler_secret" "kea_ha" {
   config  = "prd"
   name    = "KEA_HA_PASSWORD"
   value   = random_password.kea_ha.result
-}
-
-# dns-a2's copy of the apartment Valkey password: retired with dns-a2 and
-# dns-a1 (#2847), nothing reads it. Kept only so the min-ci provider stays used
-# until the follow-up PR deletes it, the provider alias and the stack's
-# `k8s-at-home/min-ci` entry in doppler_writes together.
-resource "doppler_secret" "blocky_apartment" {
-  provider = doppler.k8s_at_home_min_ci
-
-  project = "k8s-at-home"
-  config  = "min-ci"
-  name    = "BLOCKY_APARTMENT"
-  value   = jsonencode({ valkey_password = random_password.valkey_apartment.result })
 }
