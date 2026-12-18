@@ -128,7 +128,8 @@ tasks:
       {{.NETBOX_INVENTORY_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-inventory -i ../../inventory/netbox.yaml --list --output "$tmp/netbox.json"
       python3 -I inventory_diff.py "$tmp/yaml.json" "$tmp/netbox.json" \
         --expect-only-in-yaml dns-vip --expect-only-in-yaml dns-vip-apartment \
-        --expect-group-diff avahi.rtrox.io
+        --expect-group-diff avahi.rtrox.io \
+        --expect-group-diff devvm.rtrox.io
 
   inventory-snapshot:
     desc: Save the NetBox inventory to inventory/.netbox-snapshot.yaml (0600, gitignored, serials and asset tags stripped) for OFFLINE=true runs; ansible:check/apply/upgrade refresh it
