@@ -28,6 +28,11 @@ by hand, so it only changes on purpose:
 `task tf:apply STACK=foundation -- -replace=cloudflare_api_token.curt_analytics`.
 That deletes the old token, so metrics stop until the new one is copied.
 
+Foundation's `curt_backups.tf` also makes `CURT_D1_EXPORT_TOKEN` (D1 Write,
+account-wide; copied by hand as the admin Worker's `D1_EXPORT_TOKEN`) and
+manages the `curt-backups` R2 bucket the Worker writes nightly D1 exports to
+(`d1/<date>.sql`, deleted after 30 days).
+
 There is no deploy token: a token that can deploy a Worker can bind any R2
 bucket to it, `tofu-state` included. Deploy from the laptop (`wrangler login`).
 
