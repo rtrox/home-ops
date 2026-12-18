@@ -47,9 +47,12 @@ resource "doppler_secret" "curt_d1_export_token" {
   value   = cloudflare_api_token.curt_d1_export.value
 }
 
-# curt's admin Worker builds on Cloudflare Workers Builds (Git integration:
-# every push to curt's main deploys it, and the build applies D1 migrations).
-# The build runs wrangler with this token. Permissions, trimmed to what that
+# Both curt Workers, admin and redirect, build on Cloudflare Workers Builds
+# (Git integration: every push to curt's main deploys them, and the admin
+# build applies D1 migrations). Both builds run wrangler with this one token
+# (owner's decision, 2026-12-18), so no Cloudflare-made "Workers Builds" token,
+# which would carry R2, KV and Routes write, stays in use: delete any such
+# token after switching the builds over. Permissions, trimmed to what that
 # needs: Account Settings Read, Workers Scripts Write and D1 Write on the
 # account, and User Details Read and Memberships Read on the owner's user
 # (wrangler asks who the token is and which accounts it can reach). Left out
@@ -68,7 +71,7 @@ resource "doppler_secret" "curt_d1_export_token" {
 # system, which runs curt's code and dependencies.
 #
 # As curt_d1_export: user-owned, no expiry, no rotation (copied by hand into
-# the Worker's Workers Builds settings), and no IP condition, since
+# each Worker's Workers Builds settings), and no IP condition, since
 # Cloudflare's build machines call the API.
 locals {
   curt_builds_permissions = {

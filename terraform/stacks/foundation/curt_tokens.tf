@@ -18,7 +18,8 @@
 # - curt_d1_export: the admin Worker's D1 export token (curt_backups.tf, with
 #                   the curt-backups bucket it writes to).
 #
-# - curt_builds:    the admin Worker's Workers Builds token (curt_backups.tf).
+# - curt_builds:    the Workers Builds token of both curt Workers, admin and
+#                   redirect (curt_backups.tf).
 #
 # curt_builds exists for Workers Builds (owner's decision, 2026-12-17). The
 # accepted risk: Workers Scripts Write lets a deployed Worker bind any R2

@@ -337,9 +337,9 @@ tf-at-home:
     written_by: "foundation"
     read_by: "copied to curt's admin Worker (AE_TOKEN)"
   CURT_BUILDS_TOKEN:
-    what: "Cloudflare token for the curt admin Worker's Workers Builds (Account Settings Read, D1 Write, Workers Scripts Write, account-wide; User Details Read, Memberships Read on the owner's user); no expiry"
+    what: "Cloudflare token for the Workers Builds of both curt Workers, admin and redirect (Account Settings Read, D1 Write, Workers Scripts Write, account-wide; User Details Read, Memberships Read on the owner's user); no expiry"
     written_by: "foundation"
-    read_by: "pasted by hand into the curt admin Worker's Workers Builds settings"
+    read_by: "pasted by hand into the Workers Builds settings of curt's admin and redirect Workers"
   CURT_D1_EXPORT_TOKEN:
     what: "Cloudflare D1 Write token (account-wide) for the curt admin Worker's nightly D1 export to the curt-backups bucket"
     written_by: "foundation"
