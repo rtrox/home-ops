@@ -178,21 +178,26 @@ Things to know:
 
 ## A device that only needs a DHCP reservation (IoT, printers, cameras)
 
-**Today**, at the apartment (the MikroTik router's DHCP server):
-1. **Add the device to `inventory/hosts.yaml`** under `unmanaged`, with `site`,
-   `vlan`, `address` and `purpose`, and add `dns_name` if it needs a name. Open a
-   PR, then run `task netbox:sync` after the merge.
-2. **Add the static lease on the router by hand** (`/ip dhcp-server lease`). The
-   reservation still lives on the router until the Kea cutover.
-3. **Get its MAC into NetBox:** in the UI, or export the router's leases to a file
-   **outside the repo** and run
-   `task netbox:import-macs FILE=/absolute/path` (preview), then
-   `APPLY=true`. It fills only empty MACs, never replaces one, and prints no MACs.
-   Delete the export afterwards.
+At the apartment, Kea on ns3/ns4 serves DHCP, and its reservations come from
+NetBox (on the VLANs Kea serves, the router's DHCP servers are disabled
+fallbacks).
 
-**Later** (Kea on ns3/ns4 serves DHCP, #2556 section D): create the device in
-NetBox with its IP and MAC. Kea's reservations come from NetBox, so the router
-no longer needs a lease. The house router's leases move the same way.
+1. **Promote the device** if discovery drafted it: name, role, status `active`,
+   remove the `discovered` tag. Its interface needs the right primary MAC.
+2. **Reserve it:** `task netbox:reserve DEVICE=<name> CLASS=<device-class>`, then
+   again with `APPLY=true` (see "Reservations" below).
+3. **Nothing else:** the reservation sync puts it in Kea, usually within a
+   minute (a few minutes at most, while it waits for HA to be healthy). The
+   device moves at its next renewal; power-cycling it makes that immediate.
+
+Only subnets flagged `kea_reservations: true` in `inventory/sites.yaml` take
+reservations (today iot's device classes). Phones and watches with private
+(random) MACs can't be reserved reliably: leave them dynamic.
+
+To fill MACs in bulk from a router lease export: write it **outside the repo**,
+run `task netbox:import-macs FILE=/absolute/path` (preview), then `APPLY=true`.
+It fills only empty MACs, never replaces one, and prints no MACs. Delete the
+export afterwards.
 
 ## Reservations
 
@@ -425,7 +430,12 @@ hosts NetBox doesn't know.
 2. **In NetBox,** set the device's status to `decommissioning`, or delete it. The
    sync never deletes. Its next run lists the host under "no longer in the YAML"
    until you do.
-3. **Remove the host's static lease from the router,** if it has one.
+3. **Remove its DHCP reservation first:** delete the device, or at least its
+   `dhcp-reservation` IP (or remove the tag), and the reservation sync drops it
+   from Kea. Don't just set a reserved device to `decommissioning` or `offline`:
+   a tagged IP on a non-`active` device fails the sync's checks, so Kea keeps its
+   last good reservations, no other reservation change applies, and
+   `KeaReservationSyncFailing` fires until it's fixed.
 
 **Hosts that are down but keep their addresses** (like avahi today) go in the
 `offline` group, which every play skips. In NetBox, set the status to `offline`.
