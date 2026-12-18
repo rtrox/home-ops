@@ -35,11 +35,10 @@ spec:
           # a writable copy of the UI; the root filesystem stays read-only.
           copy-www:
             image: &image
-              # Built by .github/workflows/stork-image.yaml (images/stork-server).
-              # TODO: the digest is a placeholder; set it to the first build's
-              # digest (the workflow's run summary) before merging.
+              # Built by .github/workflows/stork-image.yaml (images/stork-server);
+              # the digest is from that workflow's run summary.
               repository: ghcr.io/rtrox/home-ops/stork-server
-              tag: 2.6.1@sha256:1e09adb644ff323911838328d4647a21f804edd5dabcc07354e08790210f0da4
+              tag: 2.6.2@sha256:cf69beb0ec43ee4381efc31c35a4701ac4f924fb9a0d4a6816cd2e3af3e9f2ef
             command:
               - cp
               - -R
