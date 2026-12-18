@@ -1,10 +1,13 @@
 # The apartment router's MAC server and discovery settings (RB5009,
 # RouterOS 7), imported unchanged (#2555, step 3, layer 3). Mirrors the router
 # as read on 2026-12-16; a plan must show only imports. prevent_destroy on every
-# resource. Batch 1 of the follow-ups (#2555) tightens MAC Telnet, MAC WinBox
-# and neighbor discovery to the `mgmt` interface list (the dedicated
-# management port ether8-mgmt and the management VLAN, see
-# apartment_interface_lists.tf); everything else here is as recorded.
+# resource. Batch 1 of the follow-ups (#2555) tightens MAC Telnet and MAC WinBox
+# to the `mgmt` interface list (the dedicated management port ether8-mgmt and
+# the management VLAN, see apartment_interface_lists.tf); everything else here
+# is as recorded. Neighbor discovery stays on `static` for now: the NetBox
+# network collector builds the router's cables from LLDP on its trunk and
+# access ports, so narrowing it waits for an owner decision (e.g. a dedicated
+# list of infrastructure ports that leaves out the WAN).
 #
 # /ip/service is not imported: provider 1.99.1 reads a service by name, but
 # its importer stores the RouterOS `.id` as the resource ID, so every import
@@ -69,8 +72,8 @@ resource "routeros_tool_mac_server_ping" "apartment" {
   }
 }
 
-# Neighbor discovery runs on the `mgmt` interface list in both directions
-# (CDP, LLDP, MNDP); it was the `static` list (every non-dynamic interface). The provider's importer for this one looks the id up by
+# Neighbor discovery runs on the `static` interface list in both directions
+# (CDP, LLDP, MNDP). The provider's importer for this one looks the id up by
 # `name` and passes an id starting with `*` through unchecked, so it gets a
 # `*` placeholder (the read ignores it; the singleton has no id).
 import {
@@ -81,7 +84,7 @@ import {
 resource "routeros_ip_neighbor_discovery_settings" "apartment" {
   provider = routeros.apartment
 
-  discover_interface_list  = "mgmt"
+  discover_interface_list  = "static"
   discover_interval        = "30s"
   mode                     = "tx-and-rx"
   protocol                 = ["cdp", "lldp", "mndp"]

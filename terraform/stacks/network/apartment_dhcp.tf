@@ -17,15 +17,15 @@
 # its pool `pool-root`) was enabled but not a working break-glass path:
 # bridge-lan has no 192.168.88.0/24 address and there is no network entry for
 # it. Owner decision (Dec 2026): remove it. Batch 1 of the follow-ups (#2555)
-# drops both from the maps below, which plans their destroy; since a lifecycle
-# setting is per resource block, not per instance, `prevent_destroy` is off on
-# the pool and server resources until that apply has run (a follow-up puts it
-# back). Leases (static ones too) are
+# drops both from the maps below and moves their state to undeclared addresses
+# (the `moved` blocks at the end of this file), so the plan destroys only those
+# two and `prevent_destroy` stays on every other pool and server. (A
+# lifecycle setting is per resource block, not per instance, so dropping the
+# keys alone would trip it.) Checked on the router on 2026-12-17: no leases on
+# dhcp-local, no 192.168.88.x address and no DHCP network for it. Leases (static
+# ones too) are
 # not imported: they carry MACs, and the leftover static leases are deleted
 # later.
-#
-# The fallback servers' networks hand out the apartment's resolvers, the same
-# addresses Kea gives each VLAN, so a fallback lease works like a Kea one.
 #
 # Import IDs are the objects' names (the provider looks up a non-`*` id by
 # name, or by `field=value`), not RouterOS `.id`s, which change if an object is
@@ -79,32 +79,28 @@ locals {
   }
 
   # By network address. These are the router's own (disabled) fallback DHCP
-  # servers; Kea on ns3/ns4 serves every VLAN. Each hands out the same DNS
-  # servers Kea does: `domain-name-servers` is the VLAN's `dns_servers` in
-  # inventory/sites.yaml (rendered by ansible/roles/kea/filter_plugins/kea.py),
-  # the same three for all four VLANs: the apartment DNS VIP, then ns3 and
-  # ns4. Keep this in step with sites.yaml.
-  apartment_fallback_dns = ["172.21.99.10", "172.21.99.3", "172.21.99.4"]
-
+  # servers; Kea on ns3/ns4 serves every VLAN. Each hands out the router itself
+  # as DNS (it forwards to 1.1.1.1): the fallback is for when the Pis are down,
+  # and then the apartment resolvers are down too (owner, 2026-12-17).
   apartment_dhcp_networks = {
     "172.20.0.0/16" = {
       comment = "Mgmt Network"
-      dns     = local.apartment_fallback_dns
+      dns     = ["172.20.254.1"]
       gateway = "172.20.254.1"
     }
     "172.21.0.0/16" = {
       comment = "Trusted Network"
-      dns     = local.apartment_fallback_dns
+      dns     = ["172.21.254.1"]
       gateway = "172.21.254.1"
     }
     "172.22.0.0/16" = {
       comment = "IoT Network"
-      dns     = local.apartment_fallback_dns
+      dns     = ["172.22.254.1"]
       gateway = "172.22.254.1"
     }
     "172.23.0.0/16" = {
       comment = "Guest Network"
-      dns     = local.apartment_fallback_dns
+      dns     = ["172.23.254.1"]
       gateway = "172.23.254.1"
     }
   }
@@ -140,6 +136,10 @@ resource "routeros_ip_pool" "apartment" {
   name    = each.key
   ranges  = each.value.ranges
   comment = try(each.value.comment, null)
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 import {
@@ -158,6 +158,10 @@ resource "routeros_ip_dhcp_server" "apartment" {
   disabled                  = each.value.disabled
   lease_time                = each.value.lease_time
   dynamic_lease_identifiers = "client-mac,client-id"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 import {
@@ -202,4 +206,17 @@ resource "routeros_ip_dhcp_relay" "apartment" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# dhcp-local and pool-root are destroyed on the router by moving their state to
+# addresses no resource declares (the server first, then its pool, by their
+# dependency). The moved blocks can be deleted after that apply.
+moved {
+  from = routeros_ip_dhcp_server.apartment["dhcp-local"]
+  to   = routeros_ip_dhcp_server.dhcp_local_retired
+}
+
+moved {
+  from = routeros_ip_pool.apartment["pool-root"]
+  to   = routeros_ip_pool.pool_root_retired
 }

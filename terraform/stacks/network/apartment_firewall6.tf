@@ -10,8 +10,8 @@
 # router's order, and a `routeros_move_items` per chain (at the end of this
 # file) places the rules in it. A new rule is created at the end of the table
 # (after the final drop), then moved: add its map entry AND its key in the
-# right place of the chain's `_order` list (the check below fails if a rule is
-# in only one), and the same apply creates and moves it.
+# right place of the chain's `_order` list (a precondition on the move fails
+# the plan if a rule is in only one), and the same apply creates and moves it.
 #
 # Rules are imported by RouterOS `.id` (comments are missing or repeat). The id
 # is only an import handle and matters only until the first apply; see
@@ -50,7 +50,7 @@ locals {
   # keyed by name, and Terraform iterates a map in lexical key order, so
   # anything that must follow the router's order (the routeros_move_items
   # below) reads these lists, never keys() or a for over
-  # the maps. The check below keeps each list and its map in step.
+  # the maps. The preconditions on the moves keep each list and its map in step.
   apartment_filter6_input_order = [
     "input_accept_established",
     "input_drop_invalid",
@@ -105,15 +105,11 @@ resource "routeros_ipv6_firewall_filter" "apartment" {
   }
 }
 
-check "apartment_filter6_order_complete" {
-  assert {
-    condition = (
-      length(local.apartment_filter6_input_order) == length(local.apartment_filter6_input) &&
-      length(setsubtract(local.apartment_filter6_input_order, keys(local.apartment_filter6_input))) == 0 &&
-      length(local.apartment_filter6_forward_order) == length(local.apartment_filter6_forward) &&
-      length(setsubtract(local.apartment_filter6_forward_order, keys(local.apartment_filter6_forward))) == 0
-    )
-    error_message = "Every rule in apartment_filter6_input/_forward must appear exactly once in its _order list."
+data "routeros_ipv6_firewall" "apartment_input" {
+  provider = routeros.apartment
+
+  rules {
+    filter = { chain = "input", dynamic = "false" }
   }
 }
 
@@ -122,6 +118,37 @@ resource "routeros_move_items" "apartment_filter6_input" {
 
   resource_path = "/ipv6/firewall/filter"
   sequence      = [for k in local.apartment_filter6_input_order : routeros_ipv6_firewall_filter.apartment[k].id]
+
+  lifecycle {
+    # Every rule is in its chain's order list exactly once, and the list names
+    # no rule that is not in the map.
+    precondition {
+      condition = (
+        length(local.apartment_filter6_input_order) == length(local.apartment_filter6_input) &&
+        length(setsubtract(local.apartment_filter6_input_order, keys(local.apartment_filter6_input))) == 0
+      )
+      error_message = "Every rule in apartment_filter6_input must appear exactly once in apartment_filter6_input_order, and vice versa."
+    }
+
+    # For the first apply (move_items has no read, so a plan can't show the
+    # order unchanged): the live rules of this chain, in the router's order,
+    # must be the recorded order. A mismatch fails the plan instead of
+    # reordering the firewall. Relax it after the first apply by deleting this
+    # precondition and the data source above, once the order is enforced; a new
+    # rule is then created at the end of the table and moved into place.
+    precondition {
+      condition     = [for r in data.routeros_ipv6_firewall.apartment_input.rules : r.id if !r.dynamic] == [for k in local.apartment_filter6_input_order : routeros_ipv6_firewall_filter.apartment[k].id]
+      error_message = "The IPv6 filter input chain on the router is not in the recorded order (apartment_filter6_input_order). Compare them before applying."
+    }
+  }
+}
+
+data "routeros_ipv6_firewall" "apartment_forward" {
+  provider = routeros.apartment
+
+  rules {
+    filter = { chain = "forward", dynamic = "false" }
+  }
 }
 
 resource "routeros_move_items" "apartment_filter6_forward" {
@@ -129,4 +156,27 @@ resource "routeros_move_items" "apartment_filter6_forward" {
 
   resource_path = "/ipv6/firewall/filter"
   sequence      = [for k in local.apartment_filter6_forward_order : routeros_ipv6_firewall_filter.apartment[k].id]
+
+  lifecycle {
+    # Every rule is in its chain's order list exactly once, and the list names
+    # no rule that is not in the map.
+    precondition {
+      condition = (
+        length(local.apartment_filter6_forward_order) == length(local.apartment_filter6_forward) &&
+        length(setsubtract(local.apartment_filter6_forward_order, keys(local.apartment_filter6_forward))) == 0
+      )
+      error_message = "Every rule in apartment_filter6_forward must appear exactly once in apartment_filter6_forward_order, and vice versa."
+    }
+
+    # For the first apply (move_items has no read, so a plan can't show the
+    # order unchanged): the live rules of this chain, in the router's order,
+    # must be the recorded order. A mismatch fails the plan instead of
+    # reordering the firewall. Relax it after the first apply by deleting this
+    # precondition and the data source above, once the order is enforced; a new
+    # rule is then created at the end of the table and moved into place.
+    precondition {
+      condition     = [for r in data.routeros_ipv6_firewall.apartment_forward.rules : r.id if !r.dynamic] == [for k in local.apartment_filter6_forward_order : routeros_ipv6_firewall_filter.apartment[k].id]
+      error_message = "The IPv6 filter forward chain on the router is not in the recorded order (apartment_filter6_forward_order). Compare them before applying."
+    }
+  }
 }
