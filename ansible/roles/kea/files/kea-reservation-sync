@@ -30,14 +30,16 @@
 #     one can leave HA unloaded), wait for Kea and HA to come back, and check
 #     config-get. If Kea doesn't come back, the previous files are put back and
 #     Kea is restarted again (kea_reservation_sync_restart_failed 1).
-#   - the files are already what this job last restarted Kea for and Kea still
-#     differs: never restart again for the same content
-#     (kea_reservation_sync_drift_stuck 1).
+# Kea is never restarted twice for the same content: not after a restart that
+# left Kea still differing (kea_reservation_sync_drift_stuck 1), and not after
+# one Kea didn't come back from (kea_reservation_sync_restart_failed stays 1
+# until a run succeeds; new NetBox content or a Kea apply gets past it).
 #
 # On any failure the files in place stay as they were, the exit status is 1
 # and kea_reservation_sync_success is 0; after MAX_FAILURES failures in a row
 # the exit status is 3, which the unit doesn't retry (the hourly timer still
-# runs). Logs and metrics name addresses and hosts only, never a MAC;
+# runs). A run counts as a failure from its start until it succeeds, so one
+# systemd kills at TimeoutStartSec counts too. Logs and metrics name addresses and hosts only, never a MAC;
 # kea-dhcp4 -t's output is never logged (it can quote one): see
 # --show-check-output.
 #
@@ -71,7 +73,13 @@ MAX_FAILURES = 3
 EXIT_NO_RETRY = 3
 # HA states of a Kea that came back after a restart and is on its way to
 # hot-standby.
-UP_STATES = {"waiting", "syncing", "ready", "hot-standby"}
+UP_STATES = {"waiting", "syncing", "ready", "hot-standby", "partner-down"}
+# Re-runs (webhooks during a run) stop once a run has gone this long. One pass
+# is bounded by its own timeouts (NetBox 20 s a request, -t 120 s, the HA wait,
+# two restarts of 120 s plus kea_up_wait each), well under the unit's
+# TimeoutStartSec (30 min).
+RUN_DEADLINE = 15 * 60
+monotonic = time.monotonic
 # Anything shaped like a MAC (colon, hyphen or dot form, or 12 bare hex digits)
 # is masked in every line this job prints.
 _MAC_RE = re.compile(
@@ -371,12 +379,14 @@ def wait_for_ha(sock, delay, wait, heartbeat_ms, sleep=time.sleep, now=time.mono
 
 
 def kea_is_up(sock):
-    """Kea answers status-get and its HA (if any) is on the way to hot-standby."""
+    """Kea answers status-get with its HA section, in a state on the way to
+    hot-standby (or serving alone). No HA section: not up (HA is always
+    configured here, so its absence means the hook didn't load)."""
     try:
         local, _ = ha_states(kea_command(sock, "status-get", timeout=5))
     except SyncError:
         return False
-    return local is None or local in UP_STATES
+    return local in UP_STATES
 
 
 def restart_kea(inputs, runner, sleep=time.sleep, now=time.monotonic):
@@ -532,7 +542,7 @@ def should_rerun(before, after):
 def sync_once(kea, inputs, token, args, state, runner=None, sleep=time.sleep, now=time.monotonic):
     """Returns {reservations, drift, changed, wrote}. Updates `state`
     (restarted_for). Raises SyncError; a failed restart sets
-    state["restart_failed"] and a stuck drift state["drift_stuck"]."""
+    state["restart_failed_for"] and a stuck drift state["drift_stuck"]."""
     runner = runner or subprocess.run
     sock = inputs["control_socket"]
     paths = {v: kea.kea_reservation_path(inputs["reservations_dir"], v) for v in inputs["serve"]}
@@ -584,13 +594,21 @@ def sync_once(kea, inputs, token, args, state, runner=None, sleep=time.sleep, no
             f"{before} reservation(s) still differ from Kea's running config, which was already restarted for "
             "these files: not restarting again (check Kea, or run the Kea apply)"
         )
+    # After a failed restart the old files are back, so the new ones differ
+    # again: without this, every run would restart Kea with the same content.
+    if state.get("restart_failed_for") == digest:
+        raise SyncError(
+            "Kea didn't come back the last time it was restarted for these reservations: "
+            "not restarting again until NetBox changes or a Kea apply"
+        )
 
     wait_for_ha(sock, inputs["restart_delay"], inputs["ha_wait"], inputs.get("ha_heartbeat_delay", 5000),
                 sleep=sleep, now=now)
     previous = install(files, paths, to_write, uid, gid)
     state["restarted_for"] = digest
     if not restart_kea(inputs, runner, sleep=sleep, now=now):
-        state["restart_failed"] = True
+        state["restart_failed_for"] = digest
+        state.pop("restarted_for", None)  # Kea runs the old files again
         restore(previous, paths, uid, gid)
         back = restart_kea(inputs, runner, sleep=sleep, now=now)
         raise SyncError(
@@ -664,11 +682,19 @@ def run(args, inputs, sleep=time.sleep, runner=None):
     kea = load_filters(inputs["filter_plugin"])
     state = read_state(state_path)
     state.pop("drift_stuck", None)
-    state.pop("restart_failed", None)
+    # Counted as a failure until it succeeds: a run that systemd kills (its
+    # TimeoutStartSec) still counts towards MAX_FAILURES.
+    state["failures"] = int(state.get("failures", 0)) + 1
+    if not args.dry_run:
+        write_state(state_path, state)
+    deadline = monotonic() + inputs.get("run_deadline", RUN_DEADLINE)
     rc = 1
     try:
         token = read_token(args.token_file)
-        for _ in range(1 + MAX_RERUNS):
+        for i in range(1 + MAX_RERUNS):
+            if i and monotonic() >= deadline:
+                log("a webhook asked for another run, but this one is past its deadline: the next trigger runs it")
+                break
             if not args.no_debounce:
                 sleep(inputs.get("debounce", 10))
             started = trigger_mtime(inputs.get("trigger_file"))
@@ -683,18 +709,18 @@ def run(args, inputs, sleep=time.sleep, runner=None):
         values["kea_reservation_sync_success"] = 1
         values["kea_reservation_sync_last_success_timestamp_seconds"] = int(time.time())
         state["failures"] = 0
+        state.pop("restart_failed_for", None)
         rc = 0
     except SyncError as e:
         log(f"failed, Kea keeps its last good reservations: {e}")
     except Exception as e:  # anything else: still a metric, still no MAC
         log(f"failed, Kea keeps its last good reservations: {type(e).__name__}: {e}")
-    if rc:
-        state["failures"] = int(state.get("failures", 0)) + 1
-        if state["failures"] >= MAX_FAILURES:
-            log(f"{state['failures']} failures in a row: no quick retry, the hourly drift check tries again")
-            rc = EXIT_NO_RETRY
+    if rc and state["failures"] >= MAX_FAILURES:
+        log(f"{state['failures']} failures in a row: no quick retry, the hourly drift check tries again")
+        rc = EXIT_NO_RETRY
     values["kea_reservation_sync_drift_stuck"] = 1 if state.get("drift_stuck") else 0
-    values["kea_reservation_sync_restart_failed"] = 1 if state.get("restart_failed") else 0
+    # Stays 1 until a run succeeds or NetBox's content changes.
+    values["kea_reservation_sync_restart_failed"] = 1 if state.get("restart_failed_for") else 0
     paths = {v: kea.kea_reservation_path(inputs["reservations_dir"], v) for v in inputs["serve"]}
     values["kea_reservation_sync_reservations"] = count_in_place(paths)
     if not args.dry_run:

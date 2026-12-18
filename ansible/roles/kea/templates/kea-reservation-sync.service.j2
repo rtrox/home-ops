@@ -19,9 +19,11 @@ LoadCredential=netbox-token:{{ kea_reservation_sync_dir }}/netbox-token
 Restart=on-failure
 RestartSec=5min
 RestartPreventExitStatus=3
-# Long enough for the debounce, the HA wait (kea_reservation_sync_ha_wait),
-# a restart and a rollback restart.
-TimeoutStartSec=10min
+# Far beyond one pass (debounce, NetBox, -t, the HA wait, a restart and a
+# rollback restart: about 15 minutes at worst); the job stops re-running at
+# 15 minutes. A run killed here still counts as a failure (it is counted at
+# its start), so the retry cap holds.
+TimeoutStartSec=30min
 # The lock and state.json (the content Kea was last restarted for, failures
 # in a row) live here; kept between runs, gone at reboot.
 RuntimeDirectory=kea-reservation-sync
@@ -32,9 +34,10 @@ RuntimeDirectoryPreserve=yes
 # textfile metric, runs kea-dhcp4 -t, and restarts kea-dhcp4: systemd lets
 # UID 0 manage units over its private socket without polkit, and no
 # capability is involved. The one unit command the job runs is the fixed argv
-# `systemctl restart {{ kea_dhcp4_service }}` (kea_service in the root-only
-# inputs.json); it can't be steered by NetBox or the webhook, which only
-# trigger a run. Capabilities: only file access and ownership.
+# `systemctl restart {{ kea_dhcp4_service }}` (kea_service in inputs.json,
+# root-owned 0644: readable by anyone, writable only by root, and it holds no
+# secret); it can't be steered by NetBox or the webhook, which only trigger a
+# run. Capabilities: only file access and ownership.
 CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
 NoNewPrivileges=yes
 ProtectSystem=strict

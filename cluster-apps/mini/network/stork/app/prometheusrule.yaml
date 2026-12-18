@@ -194,7 +194,9 @@ spec:
               kea-reservation-sync restarted kea-dhcp4 on {{ $labels.instance }}
               for new reservations and Kea didn't answer with HA on its way to
               hot-standby within a minute. The previous include files are back
-              and Kea was restarted again. Check `sudo systemctl status
+              and Kea was restarted again; the sync won't restart Kea for the
+              same reservations again (this stays firing) until NetBox changes
+              or a Kea apply. Check `sudo systemctl status
               isc-kea-dhcp4-server` and `sudo journalctl -u
               kea-reservation-sync -u isc-kea-dhcp4-server` on the host.
           expr: |-

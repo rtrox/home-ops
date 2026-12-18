@@ -183,9 +183,24 @@
   delegate_to: "{{ item }}"
   loop: "{{ kea_ha_peers }}"
   register: kea_sync_resume
-  changed_when: kea_sync_resume.rc == 0
-  failed_when: kea_sync_resume.rc not in [0, 5]
+  # An unreachable peer is skipped (warned below): its units are enabled and
+  # start at its next boot, or at its next apply.
+  ignore_unreachable: true
+  changed_when: kea_sync_resume.rc | default(1) == 0
+  failed_when: not (kea_sync_resume.unreachable | default(false)) and kea_sync_resume.rc not in [0, 5]
   when: not ansible_check_mode
+
+- name: Warn about peers the sync couldn't be resumed on
+  ansible.builtin.debug:
+    msg: >-
+      Couldn't reach {{ kea_sync_unreachable | join(', ') }} to start its reservation sync timer and trigger
+      again: they start at its next boot or next Kea apply (`sudo systemctl start kea-reservation-sync.timer
+      kea-reservation-sync.path` by hand); KeaReservationSyncMissing fires after 2 hours without a run.
+  vars:
+    kea_sync_unreachable: >-
+      {{ kea_sync_resume.results | selectattr('unreachable', 'defined') | selectattr('unreachable')
+      | map(attribute='item') | list }}
+  when: not ansible_check_mode and kea_sync_unreachable | length > 0
 
 # One run now, through systemd (its sandbox and credentials): right after this
 # apply it finds nothing to change, so it doesn't restart Kea, but it checks

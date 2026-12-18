@@ -396,7 +396,7 @@ class SyncOnce(unittest.TestCase):
         self.assertEqual(pathlib.Path(self.paths()["iot"]).read_text(), "[]\n")
         self.assertFalse(os.path.exists(self.paths()["guest"]))
         self.assertEqual(self.commands.count("restart"), 2)
-        self.assertTrue(self.state["restart_failed"])
+        self.assertEqual(self.state["restart_failed_for"], sync.content_hash(self.files))
 
     def test_kea_not_coming_back_rolls_back(self):
         pathlib.Path(self.paths()["iot"]).write_text("[]\n")
@@ -410,7 +410,7 @@ class SyncOnce(unittest.TestCase):
         with self.assertRaisesRegex(sync.SyncError, "STILL doesn't answer"):
             self.once(runner)
         self.assertEqual(pathlib.Path(self.paths()["iot"]).read_text(), "[]\n")
-        self.assertTrue(self.state["restart_failed"])
+        self.assertEqual(self.state["restart_failed_for"], sync.content_hash(self.files))
 
     def test_dry_run_changes_nothing(self):
         self.args.dry_run = True
@@ -487,6 +487,77 @@ class SyncOnce(unittest.TestCase):
         self.restart_rcs = [1, 0]
         self.assertEqual(self.main(self.write_inputs()), 1)
         self.assertEqual(self.prom()["kea_reservation_sync_restart_failed"], 1)
+
+    def test_a_failed_restart_is_not_repeated_for_the_same_content(self):
+        pathlib.Path(self.paths()["iot"]).write_text("[]\n")
+        self.restart_rcs = [1, 0]
+        argv = self.write_inputs()
+        self.assertEqual(self.main(argv), 1)
+        self.assertEqual(self.commands.count("restart"), 2)
+        calls = []
+        orig = self.runner
+
+        def runner(a, **kw):
+            calls.append(a[0])
+            return orig(a, **kw)
+        # Same NetBox data: no restart, not even an attempt; the metric stays set.
+        for _ in range(3):
+            self.commands.clear()
+            calls.clear()
+            rc = sync.main(argv, sleep=lambda s: None, runner=runner)
+            self.assertNotEqual(rc, 0)
+            self.assertNotIn("systemctl", calls)
+            self.assertNotIn("restart", self.commands)
+            self.assertEqual(self.prom()["kea_reservation_sync_restart_failed"], 1)
+        # New content in NetBox: it restarts again, and a success clears it.
+        self.rows = netbox(("172.22.13.6/16", "b", "02:00:00:00:00:02"))
+        self.assertEqual(sync.main(argv, sleep=lambda s: None, runner=runner), 0)
+        self.assertIn("systemctl", calls)
+        self.assertEqual(self.prom()["kea_reservation_sync_restart_failed"], 0)
+
+    def test_a_killed_run_still_counts_as_a_failure(self):
+        argv = self.write_inputs()
+
+        def killed(nb, tag):
+            raise KeyboardInterrupt  # stands in for systemd's SIGKILL: nothing after this runs
+        sync.fetch = killed
+        for _ in range(2):
+            with self.assertRaises(KeyboardInterrupt):
+                self.main(argv)
+        state = sync.read_state(os.path.join(self.inp["runtime_dir"], "state.json"))
+        self.assertEqual(state["failures"], 2)
+        # The third failure in a row (a normal one) hits the cap.
+        self.rows = netbox(("172.22.20.5/16", "x", "02:00:00:00:00:09"))
+        sync.fetch = lambda nb, tag: self.rows
+        self.assertEqual(self.main(argv), sync.EXIT_NO_RETRY)
+
+    def test_reruns_stop_at_the_deadline(self):
+        argv = self.write_inputs(run_deadline=100)
+        clock = iter([0, 50, 200, 300, 400, 500, 600])
+        orig_mono = sync.monotonic
+        sync.monotonic = lambda: next(clock)
+        runs = []
+        orig_once = sync.sync_once
+
+        def once(*a, **kw):
+            runs.append(1)
+            pathlib.Path(self.inp["trigger_file"]).write_text(str(len(runs)))  # a webhook during every run
+            os.utime(self.inp["trigger_file"], ns=(len(runs) * 10**9 * 1000, len(runs) * 10**9 * 1000))
+            return {"reservations": 0, "drift": 0, "changed": False, "wrote": []}
+        sync.sync_once = once
+        try:
+            self.assertEqual(self.main(argv), 0)
+        finally:
+            sync.monotonic, sync.sync_once = orig_mono, orig_once
+        self.assertEqual(len(runs), 2)  # the start (0), one re-run (50), then past 100
+
+    def test_kea_is_up(self):
+        for local, up in [("hot-standby", True), ("partner-down", True), ("waiting", True), ("syncing", True),
+                          ("terminated", False)]:
+            sync.kea_command = lambda sock, cmd, timeout=15, l=local: ha_status(local=l)
+            self.assertEqual(sync.kea_is_up("/s"), up, local)
+        sync.kea_command = lambda sock, cmd, timeout=15: {}  # no HA section
+        self.assertFalse(sync.kea_is_up("/s"))
 
     def test_main_does_nothing_when_off(self):
         self.assertEqual(self.main(self.write_inputs(enabled=False)), 0)
