@@ -179,14 +179,15 @@ Things to know:
 ## A device that only needs a DHCP reservation (IoT, printers, cameras)
 
 At the apartment, Kea on ns3/ns4 serves DHCP, and its reservations come from
-NetBox (the router's DHCP servers are disabled fallbacks; it holds no leases).
+NetBox (on the VLANs Kea serves, the router's DHCP servers are disabled
+fallbacks).
 
 1. **Promote the device** if discovery drafted it: name, role, status `active`,
-   remove the `discovered` tag. Its interface needs the right primary MAC (fill an
-   empty one with `task netbox:import-macs`, as below).
+   remove the `discovered` tag. Its interface needs the right primary MAC.
 2. **Reserve it:** `task netbox:reserve DEVICE=<name> CLASS=<device-class>`, then
    again with `APPLY=true` (see "Reservations" below).
-3. **Nothing else:** the reservation sync puts it in Kea within a minute. The
+3. **Nothing else:** the reservation sync puts it in Kea, usually within a
+   minute (a few minutes at most, while it waits for HA to be healthy). The
    device moves at its next renewal; power-cycling it makes that immediate.
 
 Only subnets flagged `kea_reservations: true` in `inventory/sites.yaml` take
@@ -429,9 +430,12 @@ hosts NetBox doesn't know.
 2. **In NetBox,** set the device's status to `decommissioning`, or delete it. The
    sync never deletes. Its next run lists the host under "no longer in the YAML"
    until you do.
-3. **Its DHCP reservation goes with it:** deleting the device (or its
-   `dhcp-reservation` IP) in NetBox removes the reservation from Kea through the
-   reservation sync.
+3. **Remove its DHCP reservation first:** delete the device, or at least its
+   `dhcp-reservation` IP (or remove the tag), and the reservation sync drops it
+   from Kea. Don't just set a reserved device to `decommissioning` or `offline`:
+   a tagged IP on a non-`active` device fails the sync's checks, so Kea keeps its
+   last good reservations, no other reservation change applies, and
+   `KeaReservationSyncFailing` fires until it's fixed.
 
 **Hosts that are down but keep their addresses** (like avahi today) go in the
 `offline` group, which every play skips. In NetBox, set the status to `offline`.
