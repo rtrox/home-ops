@@ -8,10 +8,9 @@ locals {
   curt_d1_export_permissions = ["D1 Write"]
 }
 
-# Account-owned, so it isn't tied to the owner's user. Creating one needs the
-# credential foundation runs with to hold "Account API Tokens Write"; if the
-# first plan or apply returns a 403, fall back to a user-owned
-# cloudflare_api_token like curt_analytics.
+# User-owned like curt_analytics, not a cloudflare_account_token: an account
+# token stores its creator's email in state as a non-sensitive attribute, and
+# foundation's credential isn't known to hold "Account API Tokens Write".
 #
 # D1 permissions are account-wide and can't be scoped to one database, so this
 # token can read and write every D1 database in the account.
@@ -19,10 +18,9 @@ locals {
 # Copied by hand into the admin Worker's D1_EXPORT_TOKEN secret, so, as
 # curt_analytics, it has no expiry and doesn't rotate on its own; a
 # replacement leaves the Worker on a dead token until it's copied again.
-resource "cloudflare_account_token" "curt_d1_export" {
-  account_id = local.account_id
-  name       = "curt-d1-export"
-  status     = "active"
+resource "cloudflare_api_token" "curt_d1_export" {
+  name   = "curt-d1-export"
+  status = "active"
 
   policies = [
     {
@@ -46,7 +44,7 @@ resource "doppler_secret" "curt_d1_export_token" {
   project = "tf-at-home"
   config  = "prd"
   name    = "CURT_D1_EXPORT_TOKEN"
-  value   = cloudflare_account_token.curt_d1_export.value
+  value   = cloudflare_api_token.curt_d1_export.value
 }
 
 # Created by hand (wrangler r2 bucket create), so it's imported. The first plan
@@ -71,22 +69,36 @@ resource "cloudflare_r2_bucket" "curt_backups" {
 }
 
 # Owns the bucket's whole lifecycle configuration. The rule matches the one
-# made by hand with wrangler (id expire-copies, 30 days). This resource has no
-# import in provider 5.30.0, so the first apply writes the same rule again.
+# made by hand: R2's default multipart-abort rule (it would be deleted if
+# left out of the list) and expire-copies (30 days). This resource has no
+# import in provider 5.30.0, so the first apply writes the same two rules again.
 resource "cloudflare_r2_bucket_lifecycle" "curt_backups" {
   account_id   = local.account_id
   bucket_name  = cloudflare_r2_bucket.curt_backups.name
   jurisdiction = cloudflare_r2_bucket.curt_backups.jurisdiction
 
-  rules = [{
-    id         = "expire-copies"
-    enabled    = true
-    conditions = { prefix = "d1/" }
-    delete_objects_transition = {
-      condition = {
-        type    = "Age"
-        max_age = 2592000 # 30 days
+  rules = [
+    {
+      id         = "Default Multipart Abort Rule"
+      enabled    = true
+      conditions = { prefix = "" }
+      abort_multipart_uploads_transition = {
+        condition = {
+          type    = "Age"
+          max_age = 604800 # 7 days
+        }
       }
-    }
-  }]
+    },
+    {
+      id         = "expire-copies"
+      enabled    = true
+      conditions = { prefix = "d1/" }
+      delete_objects_transition = {
+        condition = {
+          type    = "Age"
+          max_age = 2592000 # 30 days
+        }
+      }
+    },
+  ]
 }
