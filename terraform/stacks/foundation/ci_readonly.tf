@@ -105,10 +105,11 @@ resource "doppler_secret" "curt_token_ci" {
   value   = cloudflare_api_token.ci_readonly.value
 }
 
-# The R2 state bucket's read-only credentials (r2_state.tf), copied into ci.
+# The R2 state bucket's read-only credentials (r2_state.tf), which CI's plan
+# and drift jobs read.
 resource "doppler_secret" "ci_r2_state_readonly" {
   project = "tf-at-home"
   config  = "ci"
   name    = "R2_STATE_READONLY"
-  value   = doppler_secret.r2_state["readonly"].value
+  value   = local.r2_state_credentials["readonly"]
 }
