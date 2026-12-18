@@ -1,0 +1,111 @@
+#!/usr/bin/python3
+# Managed by Ansible (roles/kea).
+#
+# NetBox's webhook target for the Kea reservation sync (issue #2886). A POST
+# whose X-Hook-Signature is the hex HMAC-SHA512 of the raw body with the shared
+# secret (KEA_SYNC_WEBHOOK_SECRET, from the netbox stack) touches the trigger
+# file; kea-reservation-sync.path then starts the sync. The payload is never
+# parsed or logged: the sync re-reads NetBox, so a forged or replayed hook can
+# at most cause one extra sync. Runs as its own unprivileged user with no
+# capabilities; nftables (table inet kea) admits only mini's nodes and loopback.
+#
+# Usage: kea-sync-webhook <bind address> <port> <trigger file>
+#        (the secret comes from $CREDENTIALS_DIRECTORY/webhook-secret)
+import hashlib
+import hmac
+import http.server
+import os
+import sys
+
+MAX_BODY = 64 * 1024
+# Per-connection socket timeout: a client that stalls is dropped.
+TIMEOUT = 5
+
+
+def valid_signature(secret, body, header):
+    """NetBox's X-Hook-Signature: hex HMAC-SHA512 of the raw body."""
+    if not secret or not header:
+        return False
+    want = hmac.new(secret, body, hashlib.sha512).hexdigest()
+    return hmac.compare_digest(want, header.strip().lower())
+
+
+def touch(path):
+    with open(path, "a"):
+        pass
+    os.utime(path, None)
+
+
+def make_handler(secret, trigger):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        timeout = TIMEOUT
+        server_version = "kea-sync-webhook"
+        sys_version = ""
+
+        def _reply(self, code):
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def do_POST(self):
+            if self.headers.get("Transfer-Encoding"):
+                return self._reply(411)
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                return self._reply(411)
+            if length < 0:
+                return self._reply(400)
+            if length > MAX_BODY:
+                return self._reply(413)
+            try:
+                body = self.rfile.read(length)
+            except OSError:
+                return
+            if len(body) != length:
+                return self._reply(400)
+            if not valid_signature(secret, body, self.headers.get("X-Hook-Signature")):
+                return self._reply(403)
+            touch(trigger)
+            self._reply(202)
+
+        def _not_allowed(self):
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        do_GET = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _not_allowed
+
+        def log_message(self, fmt, *args):
+            # The client address and status only: never a header or the body.
+            sys.stderr.write("%s %s\n" % (self.client_address[0], args[1] if len(args) > 1 else ""))
+
+    return Handler
+
+
+def read_secret():
+    cred = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    with open(os.path.join(cred, "webhook-secret"), "rb") as f:
+        secret = f.read().strip()
+    if len(secret) < 32:
+        sys.exit("the webhook secret is missing or too short")
+    return secret
+
+
+def serve(address, port, trigger, secret):
+    server = http.server.HTTPServer((address, port), make_handler(secret, trigger))
+    server.timeout = TIMEOUT
+    return server
+
+
+def main(argv):
+    if len(argv) != 4:
+        sys.exit("usage: kea-sync-webhook <bind address> <port> <trigger file>")
+    serve(argv[1], int(argv[2]), argv[3], read_secret()).serve_forever()
+
+
+if __name__ == "__main__":
+    main(sys.argv)

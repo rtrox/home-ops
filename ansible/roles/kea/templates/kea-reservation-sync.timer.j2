@@ -1,0 +1,13 @@
+# Managed by Ansible (roles/kea).
+[Unit]
+Description=Kea reservation sync: the drift check
+
+[Timer]
+# After boot, once Kea is up, then every interval after the last run (a
+# webhook-triggered run counts). The random delay keeps the peers apart.
+OnBootSec=3min
+OnUnitInactiveSec={{ kea_reservation_sync_interval }}
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

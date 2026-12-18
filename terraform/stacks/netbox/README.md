@@ -22,6 +22,7 @@ task tf:apply STACK=netbox -- <same path>
 | `custom_fields.tf` | `os_version`, `kernel` (text; devices and VMs), `cpu_model` (text), `memory_mb` (integer), `facts_updated` (datetime); devices only; `discovered_last_seen` (datetime, devices, group "Discovery"); `seen_interfaces` (multiobject, interfaces) and `discovered_cable_misses` (integer, cables) for the network collector; the device role `discovered` that drafts get |
 | `cloud.tf` | the cloud scaffolding the `network` stack writes the ZTNet droplet into: site `digitalocean`, cluster type `cloud`, cluster `digitalocean-sfo3`, device role `ztnet` (`vm_role`). The `network` stack looks them up by name and creates none; this stack reads nothing from it |
 | `users.tf` | a user, a group, object permissions and a v2 API token for each writer below, and the token's Doppler secret |
+| `kea_webhooks.tf` | the Kea reservation sync's trigger (#2886): a webhook per Kea peer (`http://<address>:8091/`, ns3 and ns4 from `inventory/hosts.yaml`, the port from the kea role's defaults) and an event rule each, on create, update and delete of IP addresses, interfaces, MAC addresses, devices, VMs and VM interfaces; the shared signing secret (`random_password`), written to `ansible/prd` `KEA_SYNC_WEBHOOK_SECRET` for the Kea role. The body carries no object data (event, model, time), since the listener ignores it |
 
 | User | Permissions | Token written to |
 | --- | --- | --- |
@@ -93,6 +94,12 @@ revoked at once, so run the consumer after the apply (the export's ExternalSecre
 refreshes itself; for `ansible-facts`, the next `task ansible:*` reads Doppler).
 Use `netbox-export` the same way. The tokens have no expiry and no
 allowed IPs; rotation is by `-replace` only.
+
+**The Kea webhook secret** rotates the same way,
+`-replace=random_password.kea_sync_webhook`: the apply updates both webhooks and
+`KEA_SYNC_WEBHOOK_SECRET`; then apply Kea (ns4, then ns3) so the listeners read
+it. Until then the listeners refuse NetBox's hooks (403), and the hourly drift
+check still brings changes in.
 
 ## Notes
 

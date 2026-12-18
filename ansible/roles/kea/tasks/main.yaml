@@ -58,3 +58,8 @@
 - name: Export Kea's HA state for node-exporter
   ansible.builtin.import_tasks: metrics.yaml
   when: kea_ha_metrics | bool and not kea_unchecked
+
+# Last: it runs the sync once, against the Kea just verified.
+- name: Sync the reservations from NetBox between applies
+  ansible.builtin.import_tasks: sync.yaml
+  when: not kea_unchecked

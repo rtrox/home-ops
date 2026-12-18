@@ -213,10 +213,16 @@ It refuses before writing: a missing, non-`active` (planned draft) or VM device;
 a device with any IP that is not a `dhcp` lease or a tagged reservation in a reservation subnet (a static or core host, e.g. mini's nodes, the switches and the backup host: delete an old reservation outside those subnets by hand first); a device tagged `ansible-managed`, with a role in `kea_guard_roles` or named in
 `kea_guard_hosts` (read from the Kea role's defaults); an interface with no
 valid primary MAC; an unknown class or an `IP` outside its subnet (or the network
-or broadcast address); an address already in NetBox at any prefix length; a duplicate device name. If setting the primary IP fails after the IP was added, the new IP is deleted again; if a later delete fails, it prints what was written and how to recover. The
-Kea apply re-runs the full guard from the inventory.
+or broadcast address); an address already in NetBox at any prefix length; a duplicate device name. If setting the primary IP fails after the IP was added, the new IP is deleted again; if a later delete fails, it prints what was written and how to recover. Kea
+re-runs the full guard itself before it serves the reservation.
 
-Then apply Kea: `task ansible:apply HOST=ns4.rtrox.io`, then ns3.
+**Kea picks it up on its own** (issue #2886): NetBox's webhook starts the
+reservation sync on ns3 and ns4 within seconds, and an hourly drift check
+catches a missed hook. The sync runs the Kea role's own checks (the guard
+included) and keeps the last good reservations if any fails. No Kea apply is
+needed; one is harmless (it writes the same files). To check: on a Pi,
+`sudo journalctl -u kea-reservation-sync -n 5`, or the
+`kea_reservation_sync_*` metrics; see ansible/README.md, "Reservation sync".
 
 ## Changing a MAC (hardware swap, new NIC)
 

@@ -129,3 +129,51 @@ spec:
           for: 15m
           labels:
             severity: warning
+        # The reservation sync (ansible roles/kea, #2886): NetBox's
+        # reservations reach Kea through a webhook and an hourly drift check.
+        # A failing run keeps Kea's last good reservations, so DHCP keeps
+        # serving; only NetBox changes stop arriving.
+        - alert: KeaReservationSyncFailing
+          annotations:
+            summary: The Kea reservation sync on {{ $labels.instance }} is failing.
+            description: >-
+              kea-reservation-sync on {{ $labels.instance }} has failed for 30
+              minutes, or hasn't succeeded for 2 hours while it keeps running.
+              Kea keeps its last good reservations. `sudo journalctl -u
+              kea-reservation-sync` on the host names the cause (NetBox
+              unreachable, a guarded or misplaced address tagged
+              dhcp-reservation, kea-dhcp4 -t refusing the lists, HA not
+              settled, drift left after a reload). Fix it in NetBox, then
+              `sudo systemctl start kea-reservation-sync` on the host.
+          expr: |-
+            (
+              kea_reservation_sync_success{job="scrapeConfig/observability/node-exporter"} == 0
+              or (
+                time() - kea_reservation_sync_last_success_timestamp_seconds{job="scrapeConfig/observability/node-exporter"} > 7200
+                and on(instance) time() - kea_reservation_sync_last_run_timestamp_seconds{job="scrapeConfig/observability/node-exporter"} < 7200
+              )
+            )
+            and on(instance) kea_reservation_sync_enabled{job="scrapeConfig/observability/node-exporter"} == 1
+          for: 30m
+          labels:
+            severity: warning
+        # node-exporter up on a Pi but no sync metric, or a stale one (the
+        # timer runs hourly plus up to 5 minutes; node-exporter keeps serving
+        # the last file if it stops).
+        - alert: KeaReservationSyncMissing
+          annotations:
+            summary: The Kea reservation sync metric from {{ $labels.instance }} is missing.
+            description: >-
+              node-exporter on {{ $labels.instance }} is up but exports no
+              kea_reservation_sync_last_run_timestamp_seconds, or the sync
+              hasn't run for over 2 hours. Check `systemctl status
+              kea-reservation-sync.timer kea-reservation-sync.service` on the
+              host (the timer first runs 3 minutes after boot; the textfile
+              directory is tmpfs).
+          expr: |-
+            up{job="scrapeConfig/observability/node-exporter", instance=~"ns[34]\\.rtrox\\.io:9100"} == 1
+              unless on(instance) kea_reservation_sync_last_run_timestamp_seconds{job="scrapeConfig/observability/node-exporter"}
+              or (time() - kea_reservation_sync_last_run_timestamp_seconds{job="scrapeConfig/observability/node-exporter"} > 7200)
+          for: 15m
+          labels:
+            severity: warning

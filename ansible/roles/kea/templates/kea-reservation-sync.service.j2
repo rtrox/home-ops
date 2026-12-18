@@ -1,0 +1,34 @@
+# Managed by Ansible (roles/kea).
+[Unit]
+Description=Sync Kea's reservations from NetBox (roles/kea, issue #2886)
+Wants=network-online.target
+After=network-online.target {{ kea_dhcp4_service }}.service
+# No Requires on Kea: with Kea down the run fails (status-get, config-get) and
+# says so in kea_reservation_sync_success.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kea-reservation-sync --inputs {{ kea_reservation_sync_dir }}/inputs.json
+{% if kea_reservations_from_netbox | bool %}
+LoadCredential=netbox-token:{{ kea_reservation_sync_dir }}/netbox-token
+{% endif %}
+# Long enough for the HA wait (kea_reservation_sync_ha_wait) and a reload.
+TimeoutStartSec=10min
+RuntimeDirectory=kea-reservation-sync
+RuntimeDirectoryMode=0700
+# Root, cut down: it reads the _kea 0640 config, connects to the 0770 control
+# socket, writes the include files as _kea (chown) and the textfile metric, and
+# runs kea-dhcp4 -t. It reaches NetBox (HTTPS) and nothing else needs it.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths={{ kea_reservations_dir }} {{ kea_ha_metrics_textfile_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes

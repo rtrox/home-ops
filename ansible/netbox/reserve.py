@@ -48,7 +48,10 @@ KEA_FILTER = ROOT / "ansible" / "roles" / "kea" / "filter_plugins" / "kea.py"
 TAG = "dhcp-reservation"
 MANAGED_TAG = "ansible-managed"
 FIRST_HOST = 11  # .1-.10 stay free
-NEXT_STEP = "Next: apply Kea, `task ansible:apply HOST=ns4.rtrox.io`, then ns3.rtrox.io."
+NEXT_STEP = (
+    "Kea picks a written reservation up on its own (NetBox's webhook, plus an hourly drift check): no Kea "
+    "apply needed. Check on a Pi with `sudo journalctl -u kea-reservation-sync -n 5`."
+)
 
 
 class NetBoxError(SystemExit):

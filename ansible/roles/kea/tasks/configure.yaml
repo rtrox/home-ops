@@ -48,6 +48,93 @@
       check_mode: false
       when: kea_expr_file.path is defined
 
+# Each served subnet's reservations, as the include files' content
+# (kea_reservations_json): the reservation sync writes the same text from the
+# same functions, so an apply and a sync agree byte for byte. no_log: MACs.
+- name: Render the reservation include files
+  ansible.builtin.set_fact:
+    kea_reservation_files: "{{ kea_subnets | kea_reservation_lists }}"
+  no_log: true
+
+# The live config reads the include files in place, so they and the config are
+# checked together first: both written into a scratch directory (the config
+# pointing at the scratch copies) and run through kea-dhcp4 -t. Only then is
+# anything written in /etc/kea, so a rejected reservation list never lands
+# where a restart (or the sync's config-reload) would read it.
+- name: Check the config with these reservations
+  block:
+    - name: Create a scratch directory for the candidate config
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .kea-candidate
+      register: kea_candidate_dir
+      check_mode: false
+
+    - name: Write the candidate include files
+      ansible.builtin.copy:
+        dest: "{{ kea_candidate_dir.path | kea_reservation_path(item) }}"
+        content: "{{ kea_reservation_files[item] | kea_reservations_json }}"
+        mode: "0600"
+      loop: "{{ kea_reservation_files.keys() | list }}"
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Write the candidate config
+      ansible.builtin.template:
+        src: kea-dhcp4.conf.j2
+        dest: "{{ kea_candidate_dir.path }}/kea-dhcp4.conf"
+        mode: "0600"
+      vars:
+        kea_include_dir: "{{ kea_candidate_dir.path }}"
+      check_mode: false
+      no_log: true
+      diff: false
+
+    - name: Run kea-dhcp4 -t on the candidate
+      ansible.builtin.command: kea-dhcp4 -t {{ kea_candidate_dir.path }}/kea-dhcp4.conf
+      changed_when: false
+      check_mode: false
+      no_log: true
+  rescue:
+    - name: Stop on the rejected candidate
+      ansible.builtin.fail:
+        msg: >-
+          {{ ansible_failed_task.name }} failed (output hidden: it holds secrets and MACs); nothing in
+          {{ kea_conf_dir }} was written. {{ 'The candidate is kept in ' ~ kea_candidate_dir.path ~ ': run
+          kea-dhcp4 -t on its kea-dhcp4.conf as root, then delete the directory.'
+          if kea_debug_keep_candidate | default(false) | bool
+          else 'Re-run with -e kea_debug_keep_candidate=true to keep it on the host for kea-dhcp4 -t.' }}
+  always:
+    - name: Remove the candidate
+      ansible.builtin.file:
+        path: "{{ kea_candidate_dir.path }}"
+        state: absent
+      check_mode: false
+      when: kea_candidate_dir.path is defined and not (kea_debug_keep_candidate | default(false) | bool and ansible_failed_task is defined)
+
+# _kea's, like the configs (the Stork agent reads them through group _kea).
+- name: Create the reservations directory
+  ansible.builtin.file:
+    path: "{{ kea_reservations_dir }}"
+    state: directory
+    owner: _kea
+    group: _kea
+    mode: "0750"
+
+# Before the config that includes them (its validate reads the files in place).
+- name: Write the reservation include files
+  ansible.builtin.copy:
+    dest: "{{ kea_reservations_dir | kea_reservation_path(item) }}"
+    content: "{{ kea_reservation_files[item] | kea_reservations_json }}"
+    owner: _kea
+    group: _kea
+    mode: "0640"
+  loop: "{{ kea_reservation_files.keys() | list }}"
+  no_log: true
+  diff: false
+  notify: restart kea-dhcp4
+
 # kea-dhcp4 -t checks the whole config (hooks included) before it replaces the
 # live one. no_log: the HA password and any reservation's MAC; diff: false so
 # --check --diff never prints a MAC either. Owner and mode match the package's
@@ -100,6 +187,22 @@
           unchanged. {{ 'The candidate is in ' ~ kea_conf_dir ~ '/*.conf.candidate: run kea-dhcp4 -t (or
           kea-dhcp-ddns -t) on it as root, then delete it.' if kea_debug_keep_candidate | default(false) | bool
           else 'Re-run with -e kea_debug_keep_candidate=true to keep the rejected config on the host for kea-dhcp4 -t.' }}
+
+# A VLAN taken out of kea_serve_vlans leaves its include file behind, no longer
+# included; it holds MACs, so remove it (after the config stopped naming it).
+- name: List the reservation include files in place
+  ansible.builtin.find:
+    paths: "{{ kea_reservations_dir }}"
+    patterns: "*.json"
+  register: kea_include_found
+
+- name: Remove the include files of VLANs no longer served
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ kea_include_found.files | map(attribute='path')
+    | reject('in', kea_reservation_files.keys() | list | kea_reservation_paths(kea_reservations_dir)) | list }}
 
 - name: Enable and start Kea
   ansible.builtin.systemd:
