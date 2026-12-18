@@ -28,9 +28,7 @@ ENDPOINTS = {
     "cluster_types": "virtualization/cluster-types",
     "clusters": "virtualization/clusters",
     "devices": "dcim/devices",
-    "virtual_machines": "virtualization/virtual-machines",
     "interfaces": "dcim/interfaces",
-    "vm_interfaces": "virtualization/interfaces",
     "ip_addresses": "ipam/ip-addresses",
 }
 
@@ -41,7 +39,6 @@ DRIFT_FIELDS = {
     "prefixes": ["status", "description"],
     "ip_ranges": ["status", "description"],
     "devices": ["status", "description"],
-    "virtual_machines": ["status", "description"],
     "ip_addresses": ["status", "description", "dns_name"],
 }
 
@@ -58,7 +55,7 @@ def _name(v):
 
 
 def desired_key(kind: str, o: dict) -> str:
-    if kind in ("clusters", "devices", "virtual_machines"):
+    if kind in ("clusters", "devices"):
         return o["name"]
     if kind in ("tags", "rirs", "sites", "manufacturers", "device_roles", "cluster_types"):
         return o["slug"]
@@ -72,8 +69,6 @@ def desired_key(kind: str, o: dict) -> str:
         return f"{o['start_address']}-{o['end_address']}"
     if kind == "interfaces":
         return f"{o['device']}/{o['name']}"
-    if kind == "vm_interfaces":
-        return f"{o['virtual_machine']}/{o['name']}"
     if kind == "ip_addresses":
         return o["address"]
     raise KeyError(kind)
@@ -81,7 +76,7 @@ def desired_key(kind: str, o: dict) -> str:
 
 def existing_key(kind: str, o: dict) -> str:
     """The same key from a REST API object."""
-    if kind in ("clusters", "devices", "virtual_machines"):
+    if kind in ("clusters", "devices"):
         return o["name"]
     if kind in ("tags", "rirs", "sites", "manufacturers", "device_roles", "cluster_types"):
         return o["slug"]
@@ -96,8 +91,6 @@ def existing_key(kind: str, o: dict) -> str:
         return f"{o['start_address']}-{o['end_address']}"
     if kind == "interfaces":
         return f"{o['device']['name']}/{o['name']}"
-    if kind == "vm_interfaces":
-        return f"{o['virtual_machine']['name']}/{o['name']}"
     if kind == "ip_addresses":
         return o["address"]
     raise KeyError(kind)
@@ -150,24 +143,21 @@ def missing(want: dict, found: list[dict]) -> dict[str, list]:
     for kind in ENDPOINTS:
         keys = {existing_key(kind, o) for o in have.get(kind, [])}
         out[kind] = [o for o in want[kind] if desired_key(kind, o) not in keys]
-    # A primary IP is set only where none is set yet: on a device or VM
-    # created in this run, or on an existing one the sync created (tagged)
-    # whose primary_ip4 is still empty (a run that failed before this step).
-    # A primary IP already set, by the sync or by hand, is never replaced, and
-    # untagged (hand-made) objects are never touched.
-    def unset(kind: str) -> set[str]:
-        return {
-            o.get("name")
-            for o in have.get(kind, [])
-            if not o.get("primary_ip4") and _has_tag(o, SYNC_TAG)
-        }
-
-    open_ = {
-        "device": {o["name"] for o in out["devices"]} | unset("devices"),
-        "virtual_machine": {o["name"] for o in out["virtual_machines"]}
-        | unset("virtual_machines"),
+    # A primary IP is set only where none is set yet: on a device created in
+    # this run, or on an existing one the sync created (tagged) whose
+    # primary_ip4 is still empty (a run that failed before this step). A
+    # primary IP already set, by the sync or by hand, is never replaced, and
+    # untagged (hand-made) objects are never touched. Devices only: VMs are
+    # the proxmox stack's (#2917).
+    unset = {
+        o.get("name")
+        for o in have.get("devices", [])
+        if not o.get("primary_ip4") and _has_tag(o, SYNC_TAG)
     }
-    out["primary_ips"] = [p for p in want["primary_ips"] if p["name"] in open_[p["kind"]]]
+    open_ = {o["name"] for o in out["devices"]} | unset
+    out["primary_ips"] = [
+        p for p in want["primary_ips"] if p.get("kind") == "device" and p["name"] in open_
+    ]
     return out
 
 

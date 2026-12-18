@@ -10,6 +10,10 @@
 #   from the YAML or are no longer in it.
 # - Never creates, edits or references MACAddress objects, and never sets
 #   mac_address or primary_mac_address: MACs are entered in the NetBox UI.
+# - Never creates or reads VMs: the Proxmox VMs (the `vms` group) are the
+#   proxmox Terraform stack's, which registers each with its interface, MAC,
+#   IP and primary IP (#2917). The sync still creates their roles and the
+#   `pve` cluster, which that stack looks up.
 # - The token comes from the environment (NETBOX_TOKEN, or NETBOX_WRITE_TOKEN
 #   from Doppler tf-at-home/prd through the task).
 - name: Seed NetBox from the inventory
@@ -71,9 +75,7 @@
           cluster_types: virtualization/cluster-types
           clusters: virtualization/clusters
           devices: dcim/devices
-          virtual_machines: virtualization/virtual-machines
           interfaces: dcim/interfaces
-          vm_interfaces: virtualization/interfaces
           ip_addresses: ipam/ip-addresses
 
     # A paginated or short listing would make existing objects look missing.
@@ -276,22 +278,6 @@
       loop_control: { label: "{{ item.name }}" }
       when: not ansible_check_mode
 
-    - name: Virtual machines
-      netbox.netbox.netbox_virtual_machine:
-        <<: *conn
-        data:
-          name: "{{ item.name }}"
-          cluster: "{{ item.cluster }}"
-          virtual_machine_role: "{{ item.role }}"
-          site: "{{ item.site }}"
-          status: "{{ item.status }}"
-          description: "{{ item.description }}"
-          tags: "{{ item.tags }}"
-        state: present
-      loop: "{{ missing.virtual_machines }}"
-      loop_control: { label: "{{ item.name }}" }
-      when: not ansible_check_mode
-
     # No mac_address or primary_mac_address on purpose.
     - name: Device interfaces
       netbox.netbox.netbox_device_interface:
@@ -304,18 +290,6 @@
         state: present
       loop: "{{ missing.interfaces }}"
       loop_control: { label: "{{ item.device }} {{ item.name }}" }
-      when: not ansible_check_mode
-
-    - name: VM interfaces
-      netbox.netbox.netbox_vm_interface:
-        <<: *conn
-        data:
-          virtual_machine: "{{ item.virtual_machine }}"
-          name: "{{ item.name }}"
-          tags: "{{ item.tags }}"
-        state: present
-      loop: "{{ missing.vm_interfaces }}"
-      loop_control: { label: "{{ item.virtual_machine }} {{ item.name }}" }
       when: not ansible_check_mode
 
     - name: IP addresses
@@ -332,9 +306,9 @@
       loop_control: { label: "{{ item.address }}" }
       when: not ansible_check_mode
 
-    # Only where none is set: devices or VMs created in this run, or synced
-    # (tagged) ones whose primary_ip4 is still empty. Sends only name and
-    # primary_ip4; a primary IP already set is never replaced.
+    # Only where none is set: devices created in this run, or synced (tagged)
+    # ones whose primary_ip4 is still empty. Sends only name and primary_ip4;
+    # a primary IP already set is never replaced.
     - name: Primary IPv4 of devices without one
       netbox.netbox.netbox_device:
         <<: *conn
@@ -343,17 +317,6 @@
           primary_ip4: "{{ item.address }}"
         state: present
       loop: "{{ missing.primary_ips | selectattr('kind', 'eq', 'device') | list }}"
-      loop_control: { label: "{{ item.name }}" }
-      when: not ansible_check_mode
-
-    - name: Primary IPv4 of virtual machines without one
-      netbox.netbox.netbox_virtual_machine:
-        <<: *conn
-        data:
-          name: "{{ item.name }}"
-          primary_ip4: "{{ item.address }}"
-        state: present
-      loop: "{{ missing.primary_ips | selectattr('kind', 'eq', 'virtual_machine') | list }}"
       loop_control: { label: "{{ item.name }}" }
       when: not ansible_check_mode
 
