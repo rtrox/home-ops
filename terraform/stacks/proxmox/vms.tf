@@ -285,10 +285,3 @@ resource "proxmox_virtual_environment_vm" "vm" {
     }
   }
 }
-
-# Destroys only dns-a1 (#2847): an address with no configuration is planned
-# for destroy, and prevent_destroy stays on for every instance of vm.
-moved {
-  from = proxmox_virtual_environment_vm.vm["dns-a1"]
-  to   = proxmox_virtual_environment_vm.dns_a1_retired
-}

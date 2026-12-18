@@ -1,4 +1,4 @@
-# Off-site copy of the Kopia repository (Garage bucket `kopia`) to B2, written
+# Off-site copy of the Kopia repository (Garage bucket `kopia-v2`) to B2, written
 # nightly by the cluster job terraform/kopia-offsite (cluster-apps/mini) with
 # `rclone sync` of the raw objects: no repository password is involved.
 #
@@ -43,9 +43,25 @@ resource "garage_key" "kopia_offsite" {
   name = "kopia-offsite"
 }
 
+# The first source key and its grant on the retired v1 bucket, unused; removed
+# with it (#2899).
 resource "garage_bucket_key" "kopia_offsite" {
   bucket_id     = module.garage_kopia.bucket.id
   access_key_id = garage_key.kopia_offsite.access_key_id
+  read          = true
+  write         = false
+  owner         = false
+}
+
+# A new key for v2: the first one's secret was in the same state copies as the
+# v1 repository password (HCSEC-2026-64).
+resource "garage_key" "kopia_offsite_v2" {
+  name = "kopia-offsite-v2"
+}
+
+resource "garage_bucket_key" "kopia_offsite_v2" {
+  bucket_id     = module.garage_kopia_v2.bucket.id
+  access_key_id = garage_key.kopia_offsite_v2.access_key_id
   read          = true
   write         = false
   owner         = false
@@ -66,8 +82,8 @@ resource "doppler_secret" "kopia_offsite" {
     # Likewise a missing or malformed KOPIA_OFFSITE_B2_KEY.
     precondition {
       condition = (
-        try(length(garage_key.kopia_offsite.access_key_id), 0) > 0 &&
-        try(length(garage_key.kopia_offsite.secret_access_key), 0) > 0 &&
+        try(length(garage_key.kopia_offsite_v2.access_key_id), 0) > 0 &&
+        try(length(garage_key.kopia_offsite_v2.secret_access_key), 0) > 0 &&
         try(length(local.kopia_offsite_b2_key.application_key_id), 0) > 0 &&
         try(length(local.kopia_offsite_b2_key.application_key), 0) > 0
       )
@@ -84,16 +100,19 @@ resource "doppler_secret" "kopia_offsite" {
       # ingress over HTTPS (#2404 phase 2), not Garage's plain :3900.
       endpoint           = "https://${local.nas_ingress_garage_s3_hostname}"
       region             = local.kopia_region
-      bucket             = module.garage_kopia.bucket.name
-      application_key_id = garage_key.kopia_offsite.access_key_id
-      application_key    = garage_key.kopia_offsite.secret_access_key
+      bucket             = module.garage_kopia_v2.bucket.name
+      application_key_id = garage_key.kopia_offsite_v2.access_key_id
+      application_key    = garage_key.kopia_offsite_v2.secret_access_key
     }
     dst = {
       application_key_id = local.kopia_offsite_b2_key.application_key_id
       application_key    = local.kopia_offsite_b2_key.application_key
       bucket             = module.kopia_offsite_store.bucket.name
+      # The folder the job syncs into: the v2 repository's copy. The retired v1
+      # copy stays at the bucket's root until #2899.
+      path = "v2"
     }
   })
 
-  depends_on = [garage_bucket_key.kopia_offsite]
+  depends_on = [garage_bucket_key.kopia_offsite_v2]
 }

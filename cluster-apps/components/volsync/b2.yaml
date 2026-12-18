@@ -13,11 +13,15 @@ spec:
     template:
       engineVersion: v2
       data:
-        RESTIC_REPOSITORY: "s3:{{ .endpoint }}/{{ .bucket }}/{{ .cluster_name }}/${APP}"
+        # v2 (Dec 2026): new repositories with a new password, since the old
+        # password was in HCP Terraform state (HCSEC-2026-64) and restic never
+        # changes a repository's master key. The old repositories at
+        # <cluster>/<app> stay readable with VOLSYNC_B2_RESTIC_PASSWORD until
+        # they're cleaned out. Keep the path under <cluster>/: the bucket's
+        # `mini/` lifecycle rule is what deletes the files restic's prune hides.
+        RESTIC_REPOSITORY: "s3:{{ .endpoint }}/{{ .bucket }}/{{ .cluster_name }}/v2/${APP}"
         # Its own Doppler key, made by hand and outside Terraform: it encrypts
-        # every B2 repository and must never change. (It used to be the
-        # restic_password field of VOLSYNC_BACKBLAZE_BUCKET, which Terraform
-        # writes.)
+        # every v2 repository and must never change.
         RESTIC_PASSWORD: "{{ .b2_restic_password }}"
         AWS_ACCESS_KEY_ID: "{{ .application_key_id }}"
         AWS_SECRET_ACCESS_KEY: "{{ .application_key }}"
@@ -30,7 +34,7 @@ spec:
         key: CLUSTER_NAME
     - secretKey: b2_restic_password
       remoteRef:
-        key: VOLSYNC_B2_RESTIC_PASSWORD
+        key: VOLSYNC_B2_RESTIC_PASSWORD_V2
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/volsync.backube/replicationsource_v1alpha1.json
 apiVersion: volsync.backube/v1alpha1
