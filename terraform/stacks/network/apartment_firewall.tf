@@ -7,12 +7,15 @@
 # Only static entries are here. Dynamic ones (the "special dummy rule" rows that
 # show the fasttrack counters, services the router adds itself) stay out.
 #
-# Rule order is the router's, not enforced yet. Each chain's rules below are
-# listed in the order the router evaluates them, but nothing here places them:
-# there is no routeros_move_items or place_before, since the plan user is
-# read-only. Order gets enforced once a write credential exists. Until then a
-# new rule would be appended at the end of its chain (after the final drop),
-# so do not add rules here before that.
+# Rule order is enforced (batch 1 of the follow-ups, #2555): the
+# `apartment_filter_input_order` and `_forward_order` lists below are the
+# router's order, and a `routeros_move_items` per chain (at the end of this
+# file) places the rules in it. A new rule is created at the end of the filter
+# table (after the final drop), then moved: to add one, put its map entry in
+# `apartment_filter_input` or `_forward` AND its key in the right place of the
+# chain's `_order` list (the check at the bottom fails if a rule is in only
+# one), and the same apply creates it and moves it. The NAT table has one rule
+# and the raw table two (both disabled), so neither has an order list.
 #
 # Rules are imported by RouterOS `.id` (comments are missing or repeat, and no
 # other field is unique). The id is only an import handle (the state keeps the
@@ -70,8 +73,8 @@ locals {
 
   # Router order of the filter rules, as data (#2555). The maps above are
   # keyed by name, and Terraform iterates a map in lexical key order, so
-  # anything that must follow the router's order (routeros_move_items, once a
-  # write credential exists) reads these lists, never keys() or a for over
+  # anything that must follow the router's order (the routeros_move_items
+  # below) reads these lists, never keys() or a for over
   # the maps. The check below keeps each list and its map in step.
   apartment_filter_input_order = [
     "input_accept_established",
@@ -231,4 +234,22 @@ check "apartment_filter_order_complete" {
     )
     error_message = "Every rule in apartment_filter_input/_forward must appear exactly once in its _order list."
   }
+}
+
+# One move per chain, in the chain's order list (never keys() of the maps: a
+# map iterates in key order). The filter table holds both chains in one list;
+# each move orders only its own rules among themselves, and the chains don't
+# affect each other.
+resource "routeros_move_items" "apartment_filter_input" {
+  provider = routeros.apartment
+
+  resource_path = "/ip/firewall/filter"
+  sequence      = [for k in local.apartment_filter_input_order : routeros_ip_firewall_filter.apartment[k].id]
+}
+
+resource "routeros_move_items" "apartment_filter_forward" {
+  provider = routeros.apartment
+
+  resource_path = "/ip/firewall/filter"
+  sequence      = [for k in local.apartment_filter_forward_order : routeros_ip_firewall_filter.apartment[k].id]
 }

@@ -13,12 +13,19 @@
 # fallback pool overlaps Kea's range for that VLAN (pool-trusted was narrowed
 # during the cutover, then Kea widened over it), so enable one only with Kea
 # stopped and its leases (24 h) expired, or it hands out addresses Kea already
-# leased. `dhcp-local` on bridge-lan is a leftover factory-default server: it
-# is enabled, but bridge-lan has no 192.168.88.0/24 address and there is no
-# network entry for it, so it is not a working break-glass path (follow-up:
-# restore or remove it once a write user exists). Leases (static ones too) are
+# leased. `dhcp-local` on bridge-lan (a leftover factory-default server with
+# its pool `pool-root`) was enabled but not a working break-glass path:
+# bridge-lan has no 192.168.88.0/24 address and there is no network entry for
+# it. Owner decision (Dec 2026): remove it. Batch 1 of the follow-ups (#2555)
+# drops both from the maps below, which plans their destroy; since a lifecycle
+# setting is per resource block, not per instance, `prevent_destroy` is off on
+# the pool and server resources until that apply has run (a follow-up puts it
+# back). Leases (static ones too) are
 # not imported: they carry MACs, and the leftover static leases are deleted
 # later.
+#
+# The fallback servers' networks hand out the apartment's resolvers, the same
+# addresses Kea gives each VLAN, so a fallback lease works like a Kea one.
 #
 # Import IDs are the objects' names (the provider looks up a non-`*` id by
 # name, or by `field=value`), not RouterOS `.id`s, which change if an object is
@@ -41,10 +48,6 @@ locals {
     }
     pool-guest = {
       ranges = ["172.23.250.2-172.23.252.254"]
-    }
-    pool-root = {
-      ranges  = ["192.168.88.100-192.168.88.200"]
-      comment = "pool-root"
     }
   }
 
@@ -73,39 +76,35 @@ locals {
       disabled   = true
       lease_time = "1h"
     }
-    dhcp-local = {
-      interface  = "bridge-lan"
-      pool       = "pool-root"
-      disabled   = false
-      lease_time = "30m"
-      # RouterOS `server-address` (the provider's src_address).
-      src_address = "192.168.88.1"
-    }
   }
 
   # By network address. These are the router's own (disabled) fallback DHCP
-  # servers; Kea on ns3/ns4 serves every VLAN. Each hands out the router itself
-  # as DNS (it forwards to 1.1.1.1): the fallback is for when the Pis are down,
-  # and then the apartment resolvers are down too (owner, 2026-12-17).
+  # servers; Kea on ns3/ns4 serves every VLAN. Each hands out the same DNS
+  # servers Kea does: `domain-name-servers` is the VLAN's `dns_servers` in
+  # inventory/sites.yaml (rendered by ansible/roles/kea/filter_plugins/kea.py),
+  # the same three for all four VLANs: the apartment DNS VIP, then ns3 and
+  # ns4. Keep this in step with sites.yaml.
+  apartment_fallback_dns = ["172.21.99.10", "172.21.99.3", "172.21.99.4"]
+
   apartment_dhcp_networks = {
     "172.20.0.0/16" = {
       comment = "Mgmt Network"
-      dns     = ["172.20.254.1"]
+      dns     = local.apartment_fallback_dns
       gateway = "172.20.254.1"
     }
     "172.21.0.0/16" = {
       comment = "Trusted Network"
-      dns     = ["172.21.254.1"]
+      dns     = local.apartment_fallback_dns
       gateway = "172.21.254.1"
     }
     "172.22.0.0/16" = {
       comment = "IoT Network"
-      dns     = ["172.22.254.1"]
+      dns     = local.apartment_fallback_dns
       gateway = "172.22.254.1"
     }
     "172.23.0.0/16" = {
       comment = "Guest Network"
-      dns     = ["172.23.254.1"]
+      dns     = local.apartment_fallback_dns
       gateway = "172.23.254.1"
     }
   }
@@ -141,10 +140,6 @@ resource "routeros_ip_pool" "apartment" {
   name    = each.key
   ranges  = each.value.ranges
   comment = try(each.value.comment, null)
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 import {
@@ -163,11 +158,6 @@ resource "routeros_ip_dhcp_server" "apartment" {
   disabled                  = each.value.disabled
   lease_time                = each.value.lease_time
   dynamic_lease_identifiers = "client-mac,client-id"
-  src_address               = try(each.value.src_address, null)
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 import {
