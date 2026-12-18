@@ -532,7 +532,7 @@ resource "doppler_secret" "export_token" {
 # In tf-at-home/prd, not ansible/prd: CI can read ansible/prd, and this token
 # can change any device or VM (role, tags, status, primary IP), so it could
 # steer which hosts Ansible targets. Only the laptop reads tf-at-home/prd.
-# Default provider, as for read_token.
+# Default Doppler provider (the owner's token): tf-at-home has no write token.
 resource "doppler_secret" "facts_token" {
   project = "tf-at-home"
   config  = "prd"
@@ -601,7 +601,7 @@ resource "doppler_secret" "inventory_token" {
 # The network stack's token under one key name in three configs, so the stack's
 # `provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }` finds its own
 # credential wherever it runs: write in prd (laptop) and ci-apply (apply job),
-# view only in ci (PR plans and drift). Default Doppler provider, as read_token.
+# view only in ci (PR plans and drift). Default Doppler provider (tf-at-home has no write token).
 # (Not NETBOX_NETWORK_TOKEN: that is the network collector's.)
 resource "doppler_secret" "network_stack_token_prd" {
   project = "tf-at-home"
