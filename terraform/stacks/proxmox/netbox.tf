@@ -105,7 +105,7 @@ resource "netbox_virtual_machine" "vm" {
   site_id     = data.netbox_site.vm[local.netbox_vm_host[each.key].site].id
   device_id   = data.netbox_device.pve.id
   role_id     = data.netbox_device_role.vm[one(local.netbox_vm_roles[each.key])].id
-  status      = "active"
+  status      = "active" # at creation only; then the owner's (ignore_changes)
   description = try(local.netbox_vm_host[each.key].purpose, null)
   tags        = local.netbox_vm_tags[each.key]
 
@@ -119,11 +119,28 @@ resource "netbox_virtual_machine" "vm" {
   lifecycle {
     # The fact play (docs/NETBOX.md) owns the platform and the custom fields
     # os_version, kernel and facts_updated; this stack never sets them.
-    ignore_changes = [custom_fields, platform_id]
+    # The owner owns the status (created `active`), the local config context
+    # and comments. The other optional fields this stack doesn't set (tenant,
+    # config template, VM type, owner, serial) have no default in the
+    # provider, so an owner's value would show as a change back to null:
+    # ignored too, the stack never sets them.
+    ignore_changes = [
+      custom_fields, platform_id,
+      status, local_context_data, comments,
+      tenant_id, config_template_id, virtual_machine_type_id, owner_id, serial,
+    ]
 
     precondition {
       condition     = length(local.netbox_vm_roles[each.key]) == 1
       error_message = "${each.value.fqdn} must be listed in exactly one inventory group other than ${join(", ", local.netbox_meta_groups)} (its NetBox role)."
+    }
+    # The role must be one of the `vms` child groups: those are the roles the
+    # proxmox-stack token may write (netbox stack, pve_vm_roles).
+    precondition {
+      condition = alltrue([
+        for r in local.netbox_vm_roles[each.key] : contains(try(keys(local.inventory_groups.vms.children), []), r)
+      ])
+      error_message = "${each.value.fqdn}'s role (${join(", ", local.netbox_vm_roles[each.key])}) is not a child group of vms in inventory/hosts.yaml, so the proxmox-stack token can't write it."
     }
   }
 }
@@ -137,13 +154,21 @@ resource "netbox_virtual_machine_interface" "vm" {
 }
 
 # The MAC Proxmox assigned (never in git; it lives in state and NetBox only).
-# The provider can't make it the interface's primary MAC.
 resource "netbox_mac_address" "vm" {
   for_each = local.netbox_vms
 
   mac_address                  = each.value.mac
   virtual_machine_interface_id = netbox_virtual_machine_interface.vm[each.key].id
   tags                         = ["managed-by-terraform"]
+}
+
+# ...and the interface's primary MAC (a change to the VM interface, which the
+# proxmox-stack token's vminterface permission covers).
+resource "netbox_virtual_machine_interface_primary_mac_address" "vm" {
+  for_each = local.netbox_vms
+
+  virtual_machine_interface_id = netbox_virtual_machine_interface.vm[each.key].id
+  mac_address_id               = netbox_mac_address.vm[each.key].id
 }
 
 # The inventory address with its VLAN's prefix length, as the sync wrote it.

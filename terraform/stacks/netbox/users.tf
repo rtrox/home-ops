@@ -481,7 +481,8 @@ locals {
     # interfaces, MACs and IPs (add, change and delete: a destroy removes the
     # NetBox entry too). Constrained the same way as network-stack (NetBox
     # checks the new object on add and the saved one on change), chained
-    # through the VM. The primary IP is a change to the VM. The IP and the MAC
+    # through the VM. The primary IP is a change to the VM, the primary MAC a
+    # change to the VM interface. The IP and the MAC
     # are created already assigned to the VM's interface, in the same request,
     # so the filter matches; `vminterface` is the related_query_name of
     # VMInterface.ip_addresses and .mac_addresses (NetBox v4.7.7

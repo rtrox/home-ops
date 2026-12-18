@@ -36,7 +36,7 @@ instead.
 | Object | Originated by | Field owners |
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | The owner, in NetBox | The owner. Routers, Kea and Terraform read them. |
-| VM (Proxmox) | Terraform (`proxmox` stack, `netbox.tf`, #2917) | **Terraform:** name (the inventory key), cluster `pve`, site, role (the inventory group that lists the host, as the sync derived it), status `active`, host device (the Proxmox node), description, vCPUs, memory, disk (from `vms.tf`), the interface `eth0`, its MAC (assigned by Proxmox, read from the VM), the IP (the inventory address with its VLAN's prefix length, and `dns_name` where the inventory has one), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `vms.tf` or `inventory/hosts.yaml` instead. A destroy removes the NetBox entry too. **The owner, in NetBox:** other tags on the VM (`ansible-managed`; the stack keeps them), config context (host variables), the interface's primary MAC (the provider can't set it). **The fact play:** OS and kernel (the stack also leaves the platform and every custom field alone). |
+| VM (Proxmox) | Terraform (`proxmox` stack, `netbox.tf`, #2917) | **Terraform:** name (the inventory key), cluster `pve`, site, role (the inventory group that lists the host, as the sync derived it; one of the `vms` child groups), host device (the Proxmox node), description, vCPUs, memory, disk (from `vms.tf`), the interface `eth0`, its MAC (assigned by Proxmox, read from the VM) and primary MAC, the IP (the inventory address with its VLAN's prefix length, and `dns_name` where the inventory has one), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `vms.tf` or `inventory/hosts.yaml` instead. A destroy removes the NetBox entry too. **The owner, in NetBox:** status (created `active`, then never changed by the stack), config context and local config context data (host variables), comments, other tags on the VM (`ansible-managed`; the stack keeps them), and tenant, config template, VM type, owner and serial (the stack never sets them and ignores them). **The fact play:** OS and kernel (the stack also leaves the platform and every custom field alone). |
 | Cloud VM (the ZTNet droplet) | Terraform (`network` stack, from `digitalocean_droplet.ztnet`) | **Terraform:** name, cluster, site, role, status, the tag `managed-by-terraform`, vCPUs, memory, disk, interface, IP and primary IP; a UI edit is reverted on the next apply, except tags, which the stack ignores. **The owner, in NetBox:** the tag `ansible-managed`, the explicit step that puts the host in the Ansible inventory's `ztnet` group and plays (without it the host is in `unmanaged`, which every play and the fact play skip). **The fact play:** platform, OS and kernel, once the host is tagged and active (the play treats any NetBox VM as a VM, not only cluster `pve`). The scaffolding it sits in (site `digitalocean`, cluster `digitalocean-sfo3`, role `ztnet`) is the `netbox` stack's; the network stack's token (`network-stack`) can write only this one VM, its interfaces and their IPs. |
 | Physical host | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
 | DHCP-only device (IoT, printers) | The owner, in NetBox | **The owner:** everything. **The MAC importer:** fill-only. |
@@ -173,8 +173,8 @@ netbox:sync` no longer creates VMs.
    `ci-apply-gated`, so the merge waits for the owner's approval in
    `tofu-apply-gated`. The apply creates the Proxmox VM, then its NetBox VM
    (cluster `pve`, role, site, the pve device, vCPUs, memory, disk, status
-   `active`, tag `managed-by-terraform`), interface `eth0`, MAC, IP and primary
-   IP.
+   `active`, tag `managed-by-terraform`), interface `eth0`, MAC and primary MAC,
+   IP and primary IP.
 4. **Tag it `ansible-managed` in NetBox** when it's ready for plays (the stack
    keeps tags it doesn't own), then bootstrap with Ansible as for a physical
    host. The exception is the NixOS devvm (group `devvms`, also under
@@ -442,7 +442,11 @@ hosts NetBox doesn't know.
    sync never deletes. Its next run lists the host under "no longer in the YAML"
    until you do. **A Proxmox VM needs nothing here:** the same `proxmox` apply
    that destroys it deletes its NetBox VM, interface, MAC and IP (the VMs have
-   `prevent_destroy`, so lift that first, in the same PR).
+   `prevent_destroy`, so lift that first, in the same PR). **Until the
+   follow-up that deletes `terraform/stacks/proxmox/netbox_imports.tf`
+   (right after the first apply, #2917),** removing the runner or knot-primary
+   from `vms.tf` also needs its entry removed from that file: an import block
+   whose target is no longer in the configuration fails the plan.
 3. **Remove its DHCP reservation first:** delete the device, or at least its
    `dhcp-reservation` IP (or remove the tag), and the reservation sync drops it
    from Kea. Don't just set a reserved device to `decommissioning` or `offline`:
