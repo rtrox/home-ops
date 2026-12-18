@@ -40,8 +40,12 @@ in
     # /home backups (below) and restores.
     kopia
 
-    # Dotfiles stay in chezmoi, as on the laptop.
+    # Dotfiles stay in chezmoi, as on the laptop. Their zshrc uses starship
+    # when it's installed (pure otherwise) and loads atuin's plugin; antidote
+    # comes from its own clone in ~/.antidote, as the dotfiles expect.
     chezmoi
+    starship
+    atuin
 
     ripgrep
     fd
