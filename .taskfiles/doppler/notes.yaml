@@ -309,8 +309,8 @@ tf-at-home:
     written_by: "foundation"
     read_by: "clusters/mini"
   CLOUDFLARE_TERRAFORM_TOKEN:
-    what: "Cloudflare token for stacks without their own (read-only in ci)"
-    written_by: "foundation in ci; by hand in prd"
+    what: "Cloudflare token for stacks without their own scoped key (prd only; foundation, laptop-only, is the one stack that uses it)"
+    written_by: "by hand"
     read_by: "foundation"
   CLOUDFLARE_KOPIA_ACME_TOKEN:
     what: "Cloudflare token for Kopia's Traefik DNS-01 (kopia.nas.rtrox.io): the real token in prd, ci and ci-apply, since it's part of the app's compose"
@@ -376,10 +376,6 @@ tf-at-home:
     what: "Fine-grained GitHub token limited to home-ops; expires yearly"
     written_by: "by hand (GitHub)"
     read_by: "foundation"
-  HEALTHCHECKS_TF_DRIFT_PING_URL:
-    what: "Superseded: the drift ping URL now lives in k8s-at-home/min-ci (written by observability). Delete after the cutover"
-    written_by: "by hand (healthchecks.io)"
-    read_by: "nothing since the cutover"
   HEALTHCHECKSIO_API_KEY:
     what: "healthchecks.io API key for the observability stack: read-write in prd, ci and ci-apply (a read-only key can't see ping URLs or channels)"
     written_by: "the owner, by hand (healthchecks.io project settings, API access)"
@@ -412,6 +408,10 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the netbox-network user: view on the dcim, ipam, virtualization and extras models; change on devices that carry the tag `network-collector` and a role `unmanaged` or `discovered` only; add on platforms, manufacturers and device types; add and change on interfaces of those same devices only; add, change and delete on cables tagged `discovered-cable` only. In tf-at-home/prd, laptop only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-network"])'
     read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
+  ROUTEROS_TF_APPLY:
+    what: "Passwords of the RouterOS users the network stack will apply with, by site (the write counterpart of ROUTEROS_TF_PLAN). In prd and ci-apply. Not wired into the stack yet"
+    written_by: "the owner, by hand (RouterOS users and Doppler)"
+    read_by: "nothing yet (planned: network applies)"
   ROUTEROS_TF_PLAN:
     what: 'JSON {"apartment": "<password>", "house": "<password>"}: passwords of the read-only RouterOS user `tf-plan` (group policy read, api, rest-api) on each router, for the network stack. In prd, ci and ci-apply. Use passwords of 16+ characters: CI masks the JSON line, and each password on its own only from 8 characters'
     written_by: "the owner, by hand (RouterOS users and Doppler)"
@@ -441,7 +441,7 @@ tf-at-home:
     written_by: "by hand (pocket-id account settings, API Keys)"
     read_by: "clusters/mini-services"
   R2_STATE_READONLY:
-    what: "Read-only R2 key for the state bucket"
+    what: "Read-only R2 key for the state bucket (ci only)"
     written_by: "foundation"
     read_by: "CI plans and drift"
   R2_STATE_READWRITE:

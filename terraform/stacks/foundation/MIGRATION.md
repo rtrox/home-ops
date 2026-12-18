@@ -23,8 +23,8 @@ create service tokens on the free plan. It never runs in CI.
 | Environment `tf-at-home/ci-apply` | create (empty; a later task fills it) |
 | Root config `tf-at-home/ci-apply` | import: Doppler creates it with the environment, and the provider's create is refused on the free plan (#2202) |
 | Write tokens: one `tf-stacks-write` service token per config Terraform writes to (`hosts-at-home/prd`, `k8s-at-home/min`, `tf-at-home/prd`, `tf-at-home/ci`, `tf-at-home/ci-apply`) | create |
-| `tf-at-home/prd` `DOPPLER_TRUENAS_WRITE_TOKEN`, `DOPPLER_MINI_WRITE_TOKEN`, `DOPPLER_TF_WRITE_TOKEN`, `DOPPLER_TF_CI_WRITE_TOKEN` | import, pointed at the new write tokens. terraform-record's stacks read these names, so they pick the new tokens up unchanged |
-| `tf-at-home/prd` `DOPPLER_TF_CI_APPLY_WRITE_TOKEN` | create |
+| `tf-at-home/prd` `DOPPLER_TRUENAS_WRITE_TOKEN`, `DOPPLER_MINI_WRITE_TOKEN`, `DOPPLER_TF_WRITE_TOKEN`, `DOPPLER_TF_CI_WRITE_TOKEN` | import, pointed at the new write tokens. terraform-record's stacks read these names, so they pick the new tokens up unchanged. (History: none of these keys exists any more, Dec 2026 audit, #727.) |
+| `tf-at-home/prd` `DOPPLER_TF_CI_APPLY_WRITE_TOKEN` | create (history: no longer exists) |
 
 Not moving: the nightly copy's token `tofu-state-copy` and `TOFU_STATE_R2_SOURCE`
 (they stay in terraform-record, untouched), the break-glass R2 token, the
@@ -491,7 +491,7 @@ unsaved state). So rotate deliberately, logged in as the break-glass key:
    and keeps its secret, so force the replacement instead.
 4. `tofu plan '-replace=cloudflare_api_token.r2_state["readwrite"]'` (and/or
    `["readonly"]`): expect that token replaced (create before destroy) and its
-   `R2_STATE_*` updated (for `readonly`, `ci`'s copy too), nothing else. Apply
+   `R2_STATE_*` updated (for `readonly`, `ci`'s copy, its only one since #727), nothing else. Apply
    with the same `-replace`. The state write and lock release use the
    break-glass key, so the old token going away mid-apply doesn't matter.
 5. Restore `prevent_destroy` (`git diff` is empty again), then check every

@@ -28,8 +28,8 @@ locals {
   # token's ID, the secret access key is the SHA-256 of its value.
   #
   # Keys are the Doppler names (R2_STATE_<KEY>), which consumers read; token
-  # names say who uses them. readonly: CI's PR plans (copied into
-  # tf-at-home/ci, ci_readonly.tf). readwrite: the laptop's task tf:*. CI's
+  # names say who uses them. readonly: CI's PR plans (only in tf-at-home/ci,
+  # ci_readonly.tf). readwrite: the laptop's task tf:*. CI's
   # apply jobs get their own token, in tf-at-home/ci-apply.
   r2_state_tokens = {
     readonly  = ["Workers R2 Storage Bucket Item Read"]
@@ -69,17 +69,25 @@ resource "cloudflare_api_token" "r2_state" {
   }
 }
 
-# task tf:* reads R2_STATE_READWRITE; CI reads its copy of R2_STATE_READONLY.
+# Each token's S3 credentials, the JSON its Doppler secret holds.
+locals {
+  r2_state_credentials = {
+    for k in keys(local.r2_state_tokens) : k => jsonencode({
+      access_key_id     = cloudflare_api_token.r2_state[k].id
+      secret_access_key = sha256(cloudflare_api_token.r2_state[k].value)
+      endpoint          = local.r2_endpoint
+      bucket            = cloudflare_r2_bucket.tofu_state.name
+    })
+  }
+}
+
+# task tf:* reads R2_STATE_READWRITE. The read-only credentials go only to
+# tf-at-home/ci (ci_readonly.tf): prd's copy had no reader (#727).
 resource "doppler_secret" "r2_state" {
-  for_each = local.r2_state_tokens
+  for_each = toset(["readwrite"])
 
   project = "tf-at-home"
   config  = "prd"
   name    = "R2_STATE_${upper(each.key)}"
-  value = jsonencode({
-    access_key_id     = cloudflare_api_token.r2_state[each.key].id
-    secret_access_key = sha256(cloudflare_api_token.r2_state[each.key].value)
-    endpoint          = local.r2_endpoint
-    bucket            = cloudflare_r2_bucket.tofu_state.name
-  })
+  value   = local.r2_state_credentials[each.key]
 }
