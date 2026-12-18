@@ -3,7 +3,8 @@
 NetBox's own configuration, as code (#2573): what the tooling around NetBox
 relies on, and who may write to it. Not the inventory itself (devices, addresses
 and so on belong to the owner in the UI, to `task netbox:sync`, or to the
-`proxmox` stack, see [docs/NETBOX.md](../../../docs/NETBOX.md)).
+`proxmox` and `network` stacks for the VMs they create, see
+[docs/NETBOX.md](../../../docs/NETBOX.md)).
 
 **Laptop-only** (`laptop-only` tag): CI never plans or applies it, its state has
 its own passphrase (`TOFU_STATE_PASSPHRASE_LAPTOP`), and that state holds the API
@@ -34,6 +35,8 @@ task tf:apply STACK=netbox -- <same path>
 | `netbox-reserve` | `task netbox:reserve`: view on devices, interfaces, MACs, tags, IP addresses, prefixes and VMs; add and change IP addresses only inside the subnets flagged `kea_reservations` in `inventory/sites.yaml` (read by the stack); delete IP addresses only there (tagged `dhcp-reservation`) or with status `dhcp` (old router leases); change devices with status `active` and role `unmanaged` whose primary IPv4 is empty, `dhcp` or inside a reservation subnet (it can change any field of them, not only the primary IP: NetBox permissions can't restrict fields); IP add/change also requires an active `unmanaged` device. Empty constraint lists are refused by a precondition | `tf-at-home/prd` `NETBOX_RESERVE_TOKEN` (laptop only). Verified against NetBox 4.7.7 source: `net_host_contained` is registered on `IPAddressField` (ipam/fields.py), and the dicts of a constraint list are ORed |
 | `network-stack` | the `network` stack's apply: view on the 12 types its provider reads (sites, clusters and cluster types, device roles, platforms, VMs, VM interfaces, IP addresses, prefixes (the apartment's ULA), tags, tenants, custom field definitions); add, change and delete on one VM only: name `ztnet.rtrox.io`, cluster `digitalocean-sfo3`, role `ztnet` (so it can't create a VM in another role, which would put it in another Ansible group, or another name), on that VM's interfaces, and on IP addresses assigned to those interfaces. Setting the primary IP is a change to the VM. Nothing else: no devices, no roles, no scaffolding. **Limit:** it can set `dns_name`, tags and status on its own IP, which DNS and Kea tooling read from NetBox: when they read NetBox, they must filter this cluster | `tf-at-home/prd` and `tf-at-home/ci-apply` `NETBOX_NETWORK_STACK_TOKEN` |
 | `network-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_NETWORK_STACK_TOKEN` (same key name, so the stack's `provider_keys` finds it in every config) |
+| `proxmox-stack` | the `proxmox` stack's apply (#2917): view on the 13 types its provider reads (sites, clusters and cluster types, device roles, platforms, devices (the pve node), VMs, VM interfaces, MAC addresses, IP addresses, tags, tenants, custom field definitions); add, change and delete on VMs in cluster `pve` whose role is one of the inventory's `vms` child groups (`pve_vm_roles`, read from `inventory/hosts.yaml`: `devvms`, `dns_primary`, `runners`), on those VMs' interfaces, and on IP and MAC addresses assigned to those interfaces. Setting the primary IP is a change to the VM. Nothing else: no devices, roles, clusters or scaffolding. A VM in a new `vms` group needs this stack applied first, or the proxmox apply gets a 403. **Limit:** like `network-stack`, it can set `dns_name`, tags and status on those IPs | `tf-at-home/prd` and `tf-at-home/ci-apply` `NETBOX_PROXMOX_STACK_TOKEN` |
+| `proxmox-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_PROXMOX_STACK_TOKEN` (same key name) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
 | `kea-sync` | the Kea reservation sync on the Pis (#2886): view on IP addresses, interfaces, MAC addresses, devices, VMs, VM interfaces and tags, nothing else (no prefixes, ranges, VLANs or sites). The Kea role copies it to ns3/ns4 root-only, so the Pis hold this narrower token, not `NETBOX_KEA_TOKEN`. It needs no view on clusters or device roles: the sync reads a VM's `cluster.name` and a device's `role.slug` from the nested objects, which NetBox renders from the parent without a permission check (NetBox 4.7.7 `netbox/api/serializers/base.py`: only input, `to_internal_value`, is restricted by user; the viewset restricts the top-level queryset). If a later NetBox hides them, the sync fails closed (a VM with no cluster is a problem; an unknown role passes only the role check, and the tag and name checks still apply) | `ansible/prd` `NETBOX_KEA_SYNC_TOKEN` |
 | `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |
@@ -48,11 +51,11 @@ provider, the owner's token, because `tf-at-home` has no write token.
 The `generic` manufacturer and device type that a discovery draft gets are
 seeded by `task netbox:sync` and not managed here.
 
-The `network-stack` constraints are applied by NetBox on add and on change
-(`_validate_objects` after `perform_create` and `perform_update`, NetBox v4.7.7
-`netbox/api/viewsets/mixins.py`). The IP constraint's `vminterface` is the
-related_query_name of `VMInterface.ip_addresses` (v4.7.7
-`virtualization/models/virtualmachines.py`).
+The `network-stack` and `proxmox-stack` constraints are applied by NetBox on add
+and on change (`_validate_objects` after `perform_create` and `perform_update`,
+NetBox v4.7.7 `netbox/api/viewsets/mixins.py`). The IP and MAC constraints'
+`vminterface` is the related_query_name of `VMInterface.ip_addresses` and
+`VMInterface.mac_addresses` (v4.7.7 `virtualization/models/virtualmachines.py`).
 
 ## Provider
 

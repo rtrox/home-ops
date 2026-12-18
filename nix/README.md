@@ -38,7 +38,8 @@ bump from the laptop (`task tf:plan`/`tf:apply STACK=proxmox`): deleting the
 old image needs a privilege CI's apply role doesn't have. Its inventory entry
 (`devvms` in `inventory/hosts.yaml`) gives it a DNS name, and
 `task inventory:check` fails if the address there differs from the flake's.
-After the VM exists, `task netbox:sync` adds it to NetBox. It never gets the
+The `proxmox` stack registers it in NetBox in the same apply that creates it
+(`terraform/stacks/proxmox/netbox.tf`, #2917). It never gets the
 `ansible-managed` tag: Ansible doesn't manage it.
 
 ## First boot
