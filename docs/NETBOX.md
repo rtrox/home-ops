@@ -442,11 +442,7 @@ hosts NetBox doesn't know.
    sync never deletes. Its next run lists the host under "no longer in the YAML"
    until you do. **A Proxmox VM needs nothing here:** the same `proxmox` apply
    that destroys it deletes its NetBox VM, interface, MAC and IP (the VMs have
-   `prevent_destroy`, so lift that first, in the same PR). **Until the
-   follow-up that deletes `terraform/stacks/proxmox/netbox_imports.tf`
-   (right after the first apply, #2917),** removing the runner or knot-primary
-   from `vms.tf` also needs its entry removed from that file: an import block
-   whose target is no longer in the configuration fails the plan.
+   `prevent_destroy`, so lift that first, in the same PR).
 3. **Remove its DHCP reservation first:** delete the device, or at least its
    `dhcp-reservation` IP (or remove the tag), and the reservation sync drops it
    from Kea. Don't just set a reserved device to `decommissioning` or `offline`:
