@@ -4,9 +4,12 @@
 # Profiles are "guide-backed" (referenced by TRaSH trash_id), which pulls in the
 # profile's qualities, scores and default-on custom format groups automatically:
 # list a custom format below only to add one the guide leaves off by default, or
-# to override its score. `name:` is pinned to the existing profile names so
-# Recyclarr adopts them. The server owns what is listed here: change scores in
+# to override its score. `name:` is pinned so Recyclarr adopts an existing
+# profile of that name. The server owns what is listed here: change scores in
 # this file, never by hand in Sonarr or Radarr.
+# Target profiles are "Cinema" (movies), "TV" (shows), "Anime 1080p" (anime
+# movies) and "Remux-1080p - Anime" (anime shows). The others stay until every
+# title has moved: removing one early strips its scores while titles still use it.
 # Configuration reference: https://recyclarr.dev/reference/configuration/
 # Current guide templates: `recyclarr config list templates`
 sonarr:
@@ -17,16 +20,44 @@ sonarr:
     quality_definition:
       type: series
     quality_profiles:
+      - trash_id: dfa5eaae7894077ad6449169b6eb03e0 # WEB-2160p (Alternative)
+        name: TV
+        reset_unmatched_scores:
+          enabled: true
+        upgrade:
+          allowed: true
+          until_quality: WEB 2160p
+          until_score: 10000
+        # Listed so that 1080p remux files already on disk rank with their
+        # resolution. A quality left out ranks below everything, so any release
+        # would "upgrade" over it.
+        quality_sort: top
+        qualities:
+          - name: WEB 2160p
+            qualities: [WEBDL-2160p, WEBRip-2160p]
+          - name: Bluray-2160p
+          - name: Bluray 1080p
+            qualities: [Bluray-1080p Remux, Bluray-1080p]
+          - name: WEB 1080p
+            qualities: [WEBDL-1080p, WEBRip-1080p]
+          - name: HDTV-1080p
+          - name: WEB 720p
+            qualities: [WEBDL-720p, WEBRip-720p]
+          - name: Bluray-720p
+          - name: HDTV-720p
+      - trash_id: 20e0fc959f1f1704bed501f23bdae76f # [Anime] Remux-1080p
+        name: Remux-1080p - Anime
+        # The guide requires a score of 100, which rejects releases from
+        # unlisted groups, often the only ones for older series.
+        min_format_score: 0
+        reset_unmatched_scores:
+          enabled: true
       - trash_id: 72dae194fc92bf828f32cde7744e51a1 # WEB-1080p
         name: WEB-1080p
         reset_unmatched_scores:
           enabled: true
       - trash_id: d1498e7d189fbe6c7110ceaabb7473e6 # WEB-2160p
         name: WEB-2160p
-        reset_unmatched_scores:
-          enabled: true
-      - trash_id: 20e0fc959f1f1704bed501f23bdae76f # [Anime] Remux-1080p
-        name: Remux-1080p - Anime
         reset_unmatched_scores:
           enabled: true
       - name: Anime
@@ -39,11 +70,14 @@ sonarr:
           - e1a997ddb54e3ecbfe06341ad323c458 # Obfuscated
           - 06d66ab109d4d2eddb2794d21526d140 # Retags
         assign_scores_to:
+          - name: TV
           - name: WEB-1080p
           - name: WEB-2160p
       - trash_ids:
           - 1b3994c551cbb92a2c781af061f4ab44 # Scene
         assign_scores_to:
+          - name: TV
+            score: 0
           - name: WEB-1080p
             score: 0
           - name: WEB-2160p
@@ -56,12 +90,14 @@ sonarr:
           # (TRaSH merged the old "HDR10+ Boost" + "DV HDR10+ Boost" CFs into this one)
           - 0c4b99df9206d2cfac3c05ab897dd62a # HDR10+ Boost
         assign_scores_to:
+          - name: TV
           - name: WEB-2160p
 
       - trash_ids:
           - 2016d1676f5ee13a5b7257ff86ac9a93 # SDR
           # - 83304f261cf516bb208c18c54c0adf97 # SDR (no WEBDL)
         assign_scores_to:
+          - name: TV
           - name: WEB-2160p
 
       - trash_ids:
@@ -81,6 +117,8 @@ sonarr:
         assign_scores_to:
           - name: Anime
             score: 0 # Adjust scoring as desired
+          - name: Remux-1080p - Anime
+            score: 101 # Prefer dual audio within a release tier
 
 radarr:
   radarr:
@@ -88,24 +126,48 @@ radarr:
     api_key: !env_var RADARR__AUTH__APIKEY
     delete_old_custom_formats: true
     quality_definition:
-      type: sqp-streaming
+      # Not sqp-streaming, whose size caps are below what remuxes need
+      type: movie
     quality_profiles:
+      - trash_id: dd3cd75deb9645bae838d1c5da6388d5 # Remux 2160p (Alternative)
+        name: Cinema
+        reset_unmatched_scores:
+          enabled: true
+      - trash_id: 722b624f9af1e492284c4bc842153a38 # [Anime] Remux-1080p
+        name: Anime 1080p
+        min_format_score: 0 # See the Sonarr anime profile
+        reset_unmatched_scores:
+          enabled: true
       - trash_id: 5128baeb2b081b72126bc8482b2a86a0 # [SQP] SQP-1 (2160p)
         name: SQP-1 (2160p)
         reset_unmatched_scores:
           enabled: true
     custom_formats:
       - trash_ids:
+          - 923b6abef9b17f937fab56cfcf89e1f1 # DV (w/o HDR fallback)
+          - 9c38ebb7384dada637be8899efa68e6f # SDR (2160p only)
+          - b337d6812e06c200ec9a2d3cfa9d20a7 # DV Boost
+          - caa37d0df9c348912df1fb1d88f9273a # HDR10+ Boost
+          - ae9b7c9ebde1f3bd336a8cbd1ec4c5e5 # No-RlsGroup
+        assign_scores_to:
+          - name: Cinema
+      - trash_ids:
+          - 4a3b087eea2ce012fcc1ce319259a3be # Anime Dual Audio
+        assign_scores_to:
+          - name: Anime 1080p
+            score: 101
+      - trash_ids:
           - 839bea857ed2c0a8e084f3cbdbd65ecb # x265 (no HDR/DV)
         assign_scores_to:
           - name: SQP-1 (2160p)
             score: 0
       - trash_ids:
-          # Opt-ins of the guide's Unwanted Formats SQP group (Bad Dual Groups and
-          # No-RlsGroup are on by default there, and the guide's profile already
-          # scores the 7a0d1ad3... format, so none of the three needs a line)
+          # Opt-ins of the guide's Unwanted Formats groups (Bad Dual Groups is on
+          # by default in both, No-RlsGroup also in the SQP one, and SQP-1 already
+          # scores the 7a0d1ad3... format)
           - 7357cf5161efbf8c4d5d0c30b4815ee2 # Obfuscated
           - 5c44f52a8714fdd79bb4d98e2673be1f # Retags
           - f537cf427b64c38c8e36298f657e4828 # Scene
         assign_scores_to:
+          - name: Cinema
           - name: SQP-1 (2160p)
