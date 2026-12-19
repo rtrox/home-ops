@@ -292,7 +292,7 @@ class Script(unittest.TestCase):
             for verb in (f"add name={name}", f"set {name}"):
                 m = re.search(rf'^/system/script/{verb} .*? source="(.*)"$', text, re.M)
                 self.assertIsNotNone(m, verb)
-                got = m.group(1).replace("\\5B", "[").replace("\\5D", "]").replace('\\"', '"')
+                got = m.group(1).replace('\\"', '"')
                 self.assertEqual(got, src, verb)
 
 

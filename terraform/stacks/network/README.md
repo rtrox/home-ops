@@ -118,19 +118,18 @@ users and groups). So an admin makes two scripts that carry the policies
 themselves (`dont-require-permissions=yes`, policy
 `ftp,reboot,read,write,policy,test,sensitive`). `tf-apply` can run them and
 edit their comment, but can't change their source. Run as an admin user. For a
-new router (`[` and `]` are written as `\5B` and `\5D` so the terminal doesn't
-run them as substitutions):
+new router:
 
 ```
-/system/script/add name=tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
-/system/script/add name=tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
+/system/script/add name=tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\"]] > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
+/system/script/add name=tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\"]] = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
 ```
 
 To fix scripts that already exist:
 
 ```
-/system/script/set tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
-/system/script/set tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
+/system/script/set tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\"]] > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
+/system/script/set tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\"]] = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
 ```
 
 The scripts must be owned by an admin (never `tf-apply`: a script `tf-apply`
