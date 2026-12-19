@@ -126,14 +126,14 @@ new router:
 
 ```
 /system/script/add name=tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\"]] > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
-/system/script/add name=tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\" disabled=no]] = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
+/system/script/add name=tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\" disabled=no]] = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard password=\"\""
 ```
 
 To fix scripts that already exist:
 
 ```
 /system/script/set tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\"]] > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
-/system/script/set tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\" disabled=no]] = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
+/system/script/set tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if ([:len [/system/scheduler/find where name=\"tf-guard-revert\" disabled=no]] = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard password=\"\""
 ```
 
 The scripts must be owned by an admin (never `tf-apply`: a script `tf-apply`
@@ -221,7 +221,10 @@ guard is not armed`. Then arm and
 disarm once and confirm the entry is gone. **The drill has not been passed
 yet.** The first one (Dec 2026) showed `tf-apply` can't save a backup itself
 (it needs `policy`), hence the helper scripts; re-run it with the scripts
-before the first real apply. If the entry's run of `tf-guard-restore` fails on
+before the first real apply. A run on 2026-12-19 passed both refusals and
+showed the entry fires and the restore script runs from it, but the load
+failed: `/system/backup/load` needs `password=""` even for an unencrypted
+backup, now in the restore source. If the entry's run of `tf-guard-restore` fails on
 permissions, granting `tf-apply` more weakens the
 split between the read-only and write users: that is the owner's decision, not
 the script's, so stop and ask.

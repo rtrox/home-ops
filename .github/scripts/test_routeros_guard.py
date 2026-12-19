@@ -283,7 +283,7 @@ class Script(unittest.TestCase):
             ':if ([:len [/system/scheduler/find where name="tf-guard-revert" disabled=no]] = 0) do='
             '{:error "tf-guard-restore: refused, the guard is not armed"}; '
             ':log warning "tf-guard-revert: restoring the backup taken before the last apply"; '
-            "/system/backup/load name=tf-guard",
+            '/system/backup/load name=tf-guard password=""',
         )
 
     def test_readme_commands_unescape_to_the_sources(self):

@@ -75,7 +75,7 @@ SCRIPT_SOURCES = {
         f':if ([:len [/system/scheduler/find where name="{ENTRY}" disabled=no]] = 0) do='
         f'{{:error "{RESTORE_SCRIPT}: refused, the guard is not armed"}}; '
         f':log warning "{ENTRY}: restoring the backup taken before the last apply"; '
-        f"/system/backup/load name={BACKUP}"
+        f'/system/backup/load name={BACKUP} password=""'
     ),
 }
 # Any API user, tf-plan included, can run a dont-require-permissions script, so
