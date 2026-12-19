@@ -33,7 +33,7 @@ ztnet_app_image: "sinamics/ztnet:0.8.8@sha256:72bb13b6b57b0c8c6211e9658bd4a9aea3
 # renovate: datasource=docker
 ztnet_caddy_image: "caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7"
 # renovate: datasource=docker
-ztnet_metrics_forward_image: "alpine/socat:1.8.1.3@sha256:2443f596b9f49110a2c7de7d55cf64f5398caa1943b9552ff11469afab3137ed"
+ztnet_metrics_forward_image: "alpine/socat:1.8.1.3@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908"
 
 # The Postgres container's name and database (the backup docker-execs into it).
 ztnet_postgres_container: postgres
