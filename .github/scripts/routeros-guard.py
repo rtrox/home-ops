@@ -66,22 +66,29 @@ BACKUP = "tf-guard"
 SAVE_SCRIPT = "tf-guard-backup"
 RESTORE_SCRIPT = "tf-guard-restore"
 SCRIPT_SOURCES = {
-    SAVE_SCRIPT: f"/system/backup/save name={BACKUP} dont-encrypt=yes",
+    SAVE_SCRIPT: (
+        f':if ([:len [/system/scheduler/find where name="{ENTRY}"]] > 0) do='
+        f'{{:error "{SAVE_SCRIPT}: refused, the guard is armed"}}; '
+        f"/system/backup/save name={BACKUP} dont-encrypt=yes"
+    ),
     RESTORE_SCRIPT: (
+        f':if ([:len [/system/scheduler/find where name="{ENTRY}"]] = 0) do='
+        f'{{:error "{RESTORE_SCRIPT}: refused, the guard is not armed"}}; '
         f':log warning "{ENTRY}: restoring the backup taken before the last apply"; '
         f"/system/backup/load name={BACKUP}"
     ),
 }
-# What the helper scripts must have: backup save and load need these (policy
-# included), and the write user must not own them.
-SCRIPT_POLICY = {"read", "write", "reboot", "sensitive", "policy"}
+# Any API user, tf-plan included, can run a dont-require-permissions script, so
+# the scripts refuse to run unless the guard's state fits (see the README). The
+# policy set must be exactly this one (compared as a set), not a superset.
+SCRIPT_POLICY = {"ftp", "reboot", "read", "write", "policy", "test", "sensitive"}
 WRITE_USER = "tf-apply"
 DELAY = dt.timedelta(minutes=10)
 # The scheduler entry's policy. The entry only runs tf-guard-restore, which has
 # dont-require-permissions, so the entry needs none of the script's policies
 # (not `policy`, which tf-apply lacks). It keeps the policies the restore
 # itself would use that tf-apply's group has: a scheduler entry can't hold
-# policies its owner lacks (the group is read, write, reboot, sensitive, ftp,
+# policies its owner lacks (the group is read, write, reboot, sensitive,
 # api and rest-api; the last two are login policies, not script ones). If the
 # router turns out to need more to start a script, the fire drill shows it.
 POLICY = "read,write,reboot,sensitive"
@@ -405,11 +412,12 @@ def check_script(r: Router, name: str) -> str:
         bad.append(".id")
     if not is_true(sc.get("dont-require-permissions")):
         bad.append("dont-require-permissions")
-    if is_true(sc.get("invalid")):
+    # A missing `invalid` fails closed.
+    if "invalid" not in sc or is_true(sc.get("invalid")):
         bad.append("invalid")
     if sc.get("owner") in (WRITE_USER, None, ""):
         bad.append("owner")
-    if not SCRIPT_POLICY <= set(str(sc.get("policy", "")).split(",")):
+    if set(str(sc.get("policy", "")).split(",")) != SCRIPT_POLICY:
         bad.append("policy")
     if sc.get("source") != SCRIPT_SOURCES[name]:
         bad.append("source")

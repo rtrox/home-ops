@@ -92,10 +92,9 @@ auto-revert, `.github/scripts/routeros-guard.py` (#2555, phase 6 step 4):
    refuse if a scheduler entry `tf-guard-revert` already exists; check the
    two helper scripts (below) and refuse unless both are as expected; run
    `tf-guard-backup`, which saves an unencrypted binary backup
-   `tf-guard.backup` (overwritten each run; the file stays on the router, and
-   only users with `sensitive` or `ftp`, that is `tf-apply` and an admin, not
-   `tf-plan`, can download it); add the one-shot (`interval=0s`) entry
-   `tf-guard-revert`, 10 minutes after the router's own clock, with policy
+   `tf-guard.backup` (overwritten each run; see "The backup file" below); add the one-shot (`interval=0s`) entry
+   `tf-guard-revert`, 10 minutes after the router's own clock (the backup is
+   saved first, so the save script's own "armed" refusal never applies), with policy
    `read,write,reboot,sensitive`, whose on-event runs
    `/system/script/run tf-guard-restore`. That script loads the backup, which
    restores the configuration and **reboots the router**. If arming fails,
@@ -116,20 +115,49 @@ a script's source.
 **The helper scripts (by hand, once per router).** Saving and loading a backup
 need the `policy` policy, which `tf-apply` must not have (it would let it edit
 users and groups). So an admin makes two scripts that carry the policies
-themselves (`dont-require-permissions=yes`). `tf-apply` can run them and edit
-their comment, but can't change their source. Run as an admin user:
+themselves (`dont-require-permissions=yes`, policy
+`ftp,reboot,read,write,policy,test,sensitive`). `tf-apply` can run them and
+edit their comment, but can't change their source. Run as an admin user. For a
+new router (`[` and `]` are written as `\5B` and `\5D` so the terminal doesn't
+run them as substitutions):
 
 ```
-/system/script/add name=tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source="/system/backup/save name=tf-guard dont-encrypt=yes"
-/system/script/add name=tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
+/system/script/add name=tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
+/system/script/add name=tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
+```
+
+To fix scripts that already exist:
+
+```
+/system/script/set tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D > 0) do={:error \"tf-guard-backup: refused, the guard is armed\"}; /system/backup/save name=tf-guard dont-encrypt=yes"
+/system/script/set tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":if (\5B:len \5B/system/scheduler/find where name=\"tf-guard-revert\"\5D\5D = 0) do={:error \"tf-guard-restore: refused, the guard is not armed\"}; :log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
 ```
 
 The scripts must be owned by an admin (never `tf-apply`: a script `tf-apply`
 creates loses the flag and gets its policy cut). Before every arm the guard
-checks that each exists exactly once, is valid, has the flag, an owner other
-than `tf-apply`, the policies `read,write,reboot,sensitive,policy`, and
-exactly the source above. If anyone changes a script, the guard refuses to
-arm (and names the wrong field, never the source) until it matches again.
+checks that each exists exactly once, is valid (the `invalid` field must be
+present and false), has the flag, an owner other than `tf-apply`, a policy set
+equal to the one above (order ignored, nothing extra), and exactly the source
+above. If anyone changes a script, the guard refuses to arm (and names the
+wrong field, never the source) until it matches again.
+
+**Why the scripts check the guard's state.** Any API user, even the read-only
+`tf-plan`, can run a `dont-require-permissions` script. So `tf-guard-backup`
+refuses (`:error`) while `tf-guard-revert` exists, which stops a read-only
+credential from re-saving the backup during an armed window, and
+`tf-guard-restore` refuses unless it exists, which stops one from triggering a
+restore and reboot at will.
+
+**What `tf-apply` can still do.** It can rename or delete files, so it could
+make the restore load an older backup (a rollback, not an escalation), or
+delete the backup so the restore fails. It can't forge a backup: REST file
+contents are stored as UTF-8 and `/tool/fetch` is refused. It already has
+`write`, so this is accepted.
+
+**The backup file.** `tf-guard.backup` stays on the router between applies,
+unencrypted. Only users with `sensitive` can download it; `tf-plan` doesn't
+have it. The group
+`tf-apply` has no `ftp`, and the guard doesn't need it.
 
 Where it runs: the `terraform-apply` apply job, for any stack with a
 `_routeros_guard.json` (this one), and `task tf:apply STACK=network`, which
@@ -159,10 +187,11 @@ once, on purpose: from the laptop with the `tf-apply` credentials, run `arm`
 `python3 -I .github/scripts/routeros-guard.py arm terraform/stacks/network`),
 do not disarm, and about 10 minutes later confirm the router restored the
 backup, rebooted (uptime reset) and `tf-guard-revert` is gone. Then arm and
-disarm once and confirm the entry is gone. The first drill (Dec 2026) showed
-`tf-apply` can't save a backup itself (it needs `policy`), hence the helper
-scripts; it also needs `ftp` in its group. If the entry's run of
-`tf-guard-restore` fails on permissions, granting `tf-apply` more weakens the
+disarm once and confirm the entry is gone. **The drill has not been passed
+yet.** The first one (Dec 2026) showed `tf-apply` can't save a backup itself
+(it needs `policy`), hence the helper scripts; re-run it with the scripts
+before the first real apply. If the entry's run of `tf-guard-restore` fails on
+permissions, granting `tf-apply` more weakens the
 split between the read-only and write users: that is the owner's decision, not
 the script's, so stop and ask.
 
@@ -221,7 +250,7 @@ in `.taskfiles/doppler/notes.yaml`):
   router. Exported as `TF_VAR_routeros_tf_plan` for every plan and apply.
 - `ROUTEROS_TF_APPLY` (`prd` and `ci-apply` only, never `ci`): JSON
   `{"apartment": "<password>"}`, the write user `tf-apply` (group `tf-apply`:
-  policies `ftp,read,write,reboot,sensitive,api,rest-api`, address
+  policies `read,write,reboot,sensitive,api,rest-api`, address
   172.21.0.0/16), made by hand. Generated into `_apply_env.json`
   (`provider_apply_env` in `terraform/terramate.tm.hcl`), which only the apply
   paths read: CI's apply job (`tf_export_apply_env`, right before

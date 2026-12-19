@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -271,12 +272,28 @@ class Script(unittest.TestCase):
         self.assertEqual(guard.revert_script(), "/system/script/run tf-guard-restore")
 
     def test_expected_sources(self):
-        self.assertEqual(guard.SCRIPT_SOURCES["tf-guard-backup"], "/system/backup/save name=tf-guard dont-encrypt=yes")
+        self.assertEqual(
+            guard.SCRIPT_SOURCES["tf-guard-backup"],
+            ':if ([:len [/system/scheduler/find where name="tf-guard-revert"]] > 0) do='
+            '{:error "tf-guard-backup: refused, the guard is armed"}; '
+            "/system/backup/save name=tf-guard dont-encrypt=yes",
+        )
         self.assertEqual(
             guard.SCRIPT_SOURCES["tf-guard-restore"],
+            ':if ([:len [/system/scheduler/find where name="tf-guard-revert"]] = 0) do='
+            '{:error "tf-guard-restore: refused, the guard is not armed"}; '
             ':log warning "tf-guard-revert: restoring the backup taken before the last apply"; '
             "/system/backup/load name=tf-guard",
         )
+
+    def test_readme_commands_unescape_to_the_sources(self):
+        text = (Path(__file__).parents[2] / "terraform/stacks/network/README.md").read_text()
+        for name, src in guard.SCRIPT_SOURCES.items():
+            for verb in (f"add name={name}", f"set {name}"):
+                m = re.search(rf'^/system/script/{verb} .*? source="(.*)"$', text, re.M)
+                self.assertIsNotNone(m, verb)
+                got = m.group(1).replace("\\5B", "[").replace("\\5D", "]").replace('\\"', '"')
+                self.assertEqual(got, src, verb)
 
 
 def good_scripts():
@@ -423,6 +440,82 @@ class ArmDisarm(unittest.TestCase):
             sc = good_scripts()
             sc[0]["policy"] = ",".join(p for p in sc[0]["policy"].split(",") if p != missing)
             self.refused(sc, "wrong: policy")
+
+    def test_arm_refuses_an_extra_policy(self):
+        sc = good_scripts()
+        sc[0]["policy"] += ",api"
+        self.refused(sc, "wrong: policy")
+
+    def test_policy_order_is_ignored(self):
+        sc = good_scripts()
+        sc[0]["policy"] = "sensitive,test,policy,write,read,reboot,ftp"
+        r = FakeRouter(scripts=sc)
+        with redirect_stdout(io.StringIO()):
+            guard.arm_one(r)
+
+    def test_policy_with_spaces_fails_closed(self):
+        sc = good_scripts()
+        sc[1]["policy"] = "ftp, reboot, read, write, policy, test, sensitive"
+        self.refused(sc, "wrong: policy")
+
+    def test_flag_forms_that_pass(self):
+        for flag in ("yes", "true", True):
+            sc = good_scripts()
+            sc[0]["dont-require-permissions"] = flag
+            sc[1]["dont-require-permissions"] = flag
+            with redirect_stdout(io.StringIO()):
+                guard.arm_one(FakeRouter(scripts=sc))
+
+    def test_flag_forms_that_fail(self):
+        for flag in ("no", "false", False, None, ""):
+            sc = good_scripts()
+            sc[0]["dont-require-permissions"] = flag
+            self.refused(sc, "wrong: dont-require-permissions")
+
+    def test_missing_invalid_key_fails_closed(self):
+        sc = good_scripts()
+        del sc[1]["invalid"]
+        self.refused(sc, "wrong: invalid")
+
+    def test_another_owner_passes_only_when_the_rest_is_right(self):
+        sc = good_scripts()
+        sc[0]["owner"] = sc[1]["owner"] = "someone-else"
+        with redirect_stdout(io.StringIO()):
+            guard.arm_one(FakeRouter(scripts=sc))
+        sc = good_scripts()
+        sc[0]["owner"] = "someone-else"
+        sc[0]["dont-require-permissions"] = "false"
+        self.refused(sc, "wrong: dont-require-permissions")
+
+    def test_script_list_that_is_not_a_list(self):
+        for bad in ({"message": "x"}, None, [1]):
+            r = FakeRouter()
+            orig = r.call
+
+            def odd(method, path, body=None, query=None, _o=orig, _b=bad):
+                if path == "/system/script":
+                    return _b
+                return _o(method, path, body, query)
+
+            r.call = odd
+            with self.assertRaisesRegex(guard.GuardError, "unexpected shape"):
+                guard.arm_one(r)
+            self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
+
+    def test_a_refused_backup_run_aborts_before_the_entry(self):
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        orig = r.call
+
+        def refuse(method, path, body=None, query=None):
+            if path == "/system/script/run":
+                raise guard.GuardError("apartment: POST /system/script/run failed: HTTP 400 refused")
+            return orig(method, path, body, query)
+
+        r.call = refuse
+        with self.assertRaisesRegex(guard.GuardError, "HTTP 400"):
+            guard.arm_one(r)
+        self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
+        self.assertEqual(r.sched, [])
 
     def test_arm_refuses_an_invalid_script(self):
         sc = good_scripts()
