@@ -28,16 +28,19 @@ sonarr:
           allowed: true
           until_quality: WEB 2160p
           until_score: 10000
-        # Listed so that 1080p remux files already on disk rank with their
-        # resolution. A quality left out ranks below everything, so any release
-        # would "upgrade" over it.
+        # Remuxes are listed as disabled so files already on disk keep their
+        # rank but none are grabbed. A quality left out ranks below everything,
+        # so any release would "upgrade" over it.
         quality_sort: top
         qualities:
+          - name: Bluray-2160p Remux
+            enabled: false
           - name: WEB 2160p
             qualities: [WEBDL-2160p, WEBRip-2160p]
           - name: Bluray-2160p
-          - name: Bluray 1080p
-            qualities: [Bluray-1080p Remux, Bluray-1080p]
+          - name: Bluray-1080p Remux
+            enabled: false
+          - name: Bluray-1080p
           - name: WEB 1080p
             qualities: [WEBDL-1080p, WEBRip-1080p]
           - name: HDTV-1080p
@@ -50,6 +53,33 @@ sonarr:
         # The guide requires a score of 100, which rejects releases from
         # unlisted groups, often the only ones for older series.
         min_format_score: 0
+        upgrade:
+          allowed: true
+          until_quality: Bluray 1080p
+          until_score: 10000
+        # The guide's list leaves 576p out; 2160p files on disk are kept as above.
+        quality_sort: top
+        qualities:
+          - name: Bluray-2160p Remux
+            enabled: false
+          - name: Bluray-2160p
+            enabled: false
+          - name: WEB 2160p
+            qualities: [WEBDL-2160p, WEBRip-2160p]
+            enabled: false
+          - name: Bluray 1080p
+            qualities: [Bluray-1080p Remux, Bluray-1080p]
+          - name: WEB 1080p
+            qualities: [WEBDL-1080p, WEBRip-1080p, HDTV-1080p]
+          - name: Bluray-720p
+          - name: WEB 720p
+            qualities: [WEBDL-720p, WEBRip-720p, HDTV-720p]
+          - name: Bluray-576p
+          - name: Bluray-480p
+          - name: WEB 480p
+            qualities: [WEBDL-480p, WEBRip-480p]
+          - name: DVD
+          - name: SDTV
         reset_unmatched_scores:
           enabled: true
       - trash_id: 72dae194fc92bf828f32cde7744e51a1 # WEB-1080p
@@ -118,7 +148,7 @@ sonarr:
           - name: Anime
             score: 0 # Adjust scoring as desired
           - name: Remux-1080p - Anime
-            score: 101 # Prefer dual audio within a release tier
+            score: 50 # Guide tiers are 100 apart, so this never beats a better tier
 
 radarr:
   radarr:
@@ -136,6 +166,33 @@ radarr:
       - trash_id: 722b624f9af1e492284c4bc842153a38 # [Anime] Remux-1080p
         name: Anime 1080p
         min_format_score: 0 # See the Sonarr anime profile
+        upgrade:
+          allowed: true
+          until_quality: Remux 1080p
+          until_score: 10000
+        # 2160p files on disk keep their rank; none are grabbed.
+        quality_sort: top
+        qualities:
+          - name: Remux-2160p
+            enabled: false
+          - name: Bluray-2160p
+            enabled: false
+          - name: WEB 2160p
+            qualities: [WEBDL-2160p, WEBRip-2160p]
+            enabled: false
+          - name: Remux 1080p
+            qualities: [Remux-1080p, Bluray-1080p]
+          - name: WEB 1080p
+            qualities: [WEBDL-1080p, WEBRip-1080p, HDTV-1080p]
+          - name: Bluray-720p
+          - name: WEB 720p
+            qualities: [WEBDL-720p, WEBRip-720p, HDTV-720p]
+          - name: Bluray-576p
+          - name: Bluray-480p
+          - name: WEB 480p
+            qualities: [WEBDL-480p, WEBRip-480p]
+          - name: DVD
+          - name: SDTV
         reset_unmatched_scores:
           enabled: true
       - trash_id: 5128baeb2b081b72126bc8482b2a86a0 # [SQP] SQP-1 (2160p)
@@ -155,7 +212,7 @@ radarr:
           - 4a3b087eea2ce012fcc1ce319259a3be # Anime Dual Audio
         assign_scores_to:
           - name: Anime 1080p
-            score: 101
+            score: 50
       - trash_ids:
           - 839bea857ed2c0a8e084f3cbdbd65ecb # x265 (no HDR/DV)
         assign_scores_to:
