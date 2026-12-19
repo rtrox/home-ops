@@ -120,7 +120,8 @@ need the `policy` policy, which `tf-apply` must not have (it would let it edit
 users and groups). So an admin makes two scripts that carry the policies
 themselves (`dont-require-permissions=yes`, policy
 `ftp,reboot,read,write,policy,test,sensitive`). `tf-apply` can run them and
-edit their comment, but can't change their source. Run as an admin user. For a
+edit their comment, but can't change their source (except through the
+accepted backup-forge path, see "What `tf-apply` can do"). Run as an admin user. For a
 new router:
 
 ```
@@ -172,9 +173,14 @@ load leaves an enabled entry, until someone removes it by hand; run the
 backup script over and over when not armed (flash wear).
 
 **The backup file.** `tf-guard.backup` stays on the router between applies,
-unencrypted. Downloading it needs `ftp`, winbox or web access, which only
+unencrypted. Measured on 2026-12-19 for both `tf-plan` and `tf-apply`:
+`GET /rest/file?name=tf-guard.backup&.proplist=contents` returns 200 with no
+contents value, and `POST /rest/file/read` is refused ("not enough
+permissions"). Downloading it needs `ftp`, winbox or web access, which only
 admins have: `tf-apply` has `sensitive` but no `ftp`, and `tf-plan` has
-neither. The guard doesn't need `ftp`.
+neither. The guard doesn't need `ftp`. Because of the accepted forge path
+(see "What `tf-apply` can do"), whoever holds `tf-apply` can become admin and
+so read it too.
 
 Where it runs: the `terraform-apply` apply job, for any stack with a
 `_routeros_guard.json` (this one), and `task tf:apply STACK=network`, which
@@ -199,9 +205,12 @@ by an hour (the script does not compute that); don't apply router changes
 within 10 minutes of a time change.
 
 **Fire drill (mandatory before the first real apply).** Prove the revert works
-once, on purpose. First, right after a fresh save and with no entry, run
-`POST /rest/system/script/run` on `tf-guard-restore` as `tf-plan`: it must
-return HTTP 400 and the router must not reboot. Then, from the laptop with the
+once, on purpose. First, run `tf-guard-backup` as either user, then, with no
+entry, run `POST /rest/system/script/run` on `tf-guard-restore` as `tf-plan`:
+it must return HTTP 400 and the router must not reboot. Next, the
+disabled-entry refusal: as an admin add a disabled `tf-guard-revert` with an
+empty on-event, run `tf-guard-restore` as `tf-plan` (expect HTTP 400 and no
+reboot), then remove the entry. Then, from the laptop with the
 `tf-apply` credentials, run `arm`
 (`ROUTEROS_TF_APPLY` exported as `TF_VAR_routeros_tf_apply`;
 `python3 -I .github/scripts/routeros-guard.py arm terraform/stacks/network`),

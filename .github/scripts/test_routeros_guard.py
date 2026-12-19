@@ -330,7 +330,7 @@ class FakeRouter(guard.Router):
         self.calls.append((method, path))
         if method == "GET" and path == "/system/scheduler":
             return [{k: v for k, v in e.items() if k != "on-event"} for e in self.sched]
-        if method == "GET" and path == "/file" and query.get(".proplist") == "name":
+        if method == "GET" and path == "/file" and query.get(".proplist") == "name,type":
             return [{"name": n} for n in self.others + (["tf-guard.backup"] if self.file else [])]
         if method == "GET" and path == "/file":
             return [self.file] if self.file else []
@@ -525,11 +525,42 @@ class ArmDisarm(unittest.TestCase):
     def test_arm_refuses_other_backup_files(self):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
         r.others = ["old-config.backup", "notes.txt"]
-        with self.assertRaisesRegex(guard.GuardError, "1 other .backup") as cm:
+        with self.assertRaisesRegex(guard.GuardError, "1 other backup file") as cm:
             guard.arm_one(r)
         self.assertNotIn("old-config", str(cm.exception))
         self.assertNotIn(("POST", "/system/script/run"), r.calls)
         self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
+
+    def test_other_backups_are_counted_by_case_and_type(self):
+        for name, typ in (("OLD.BACKUP", "backup"), ("auto-before-reset.backup", "backup"), ("renamed.bak", "backup")):
+            r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+            orig = r.call
+
+            def files(method, path, body=None, query=None, _o=orig, _n=name, _t=typ):
+                if path == "/file" and query.get(".proplist") == "name,type":
+                    return [{"name": "tf-guard.backup", "type": "backup"}, {"name": _n, "type": _t}]
+                return _o(method, path, body, query)
+
+            r.call = files
+            with self.assertRaisesRegex(guard.GuardError, "1 other backup.*auto-before-reset"):
+                guard.arm_one(r)
+            self.assertNotIn(("POST", "/system/script/run"), r.calls)
+
+    def test_after_record_without_timestamps_fails_closed(self):
+        for before in (None, {".id": "*9", "name": "tf-guard.backup", "last-modified": "old"}):
+            r = FakeRouter(backup=before)
+            orig = r.call
+
+            def save(method, path, body=None, query=None, _o=orig, _r=r):
+                if path == "/system/script/run":
+                    _r.file = {".id": "*9", "name": "tf-guard.backup"}
+                    return []
+                return _o(method, path, body, query)
+
+            r.call = save
+            with self.assertRaisesRegex(guard.GuardError, "no timestamp"):
+                guard.arm_one(r)
+            self.assertEqual(r.sched, [])
 
     def test_other_non_backup_files_are_fine(self):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
@@ -542,7 +573,7 @@ class ArmDisarm(unittest.TestCase):
         orig = r.call
 
         def odd(method, path, body=None, query=None):
-            if path == "/file" and query.get(".proplist") == "name":
+            if path == "/file" and query.get(".proplist") == "name,type":
                 return {"x": 1}
             return orig(method, path, body, query)
 
