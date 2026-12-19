@@ -280,7 +280,7 @@ class Script(unittest.TestCase):
         )
         self.assertEqual(
             guard.SCRIPT_SOURCES["tf-guard-restore"],
-            ':if ([:len [/system/scheduler/find where name="tf-guard-revert"]] = 0) do='
+            ':if ([:len [/system/scheduler/find where name="tf-guard-revert" disabled=no]] = 0) do='
             '{:error "tf-guard-restore: refused, the guard is not armed"}; '
             ':log warning "tf-guard-revert: restoring the backup taken before the last apply"; '
             "/system/backup/load name=tf-guard",
@@ -294,6 +294,8 @@ class Script(unittest.TestCase):
                 self.assertIsNotNone(m, verb)
                 got = m.group(1).replace('\\"', '"')
                 self.assertEqual(got, src, verb)
+                pol = re.search(rf"^/system/script/{verb} .*? policy=(\S+) ", text, re.M).group(1)
+                self.assertEqual(set(pol.split(",")), guard.SCRIPT_POLICY, verb)
 
 
 def good_scripts():
@@ -314,6 +316,7 @@ class FakeRouter(guard.Router):
 
     def __init__(self, entries=None, backup=None, scripts=None):
         self.scripts = good_scripts() if scripts is None else scripts
+        self.others = []
         self.site = "apartment"
         self.redact = ["userpass"]
         self.sched = list(entries or [])
@@ -327,6 +330,8 @@ class FakeRouter(guard.Router):
         self.calls.append((method, path))
         if method == "GET" and path == "/system/scheduler":
             return [{k: v for k, v in e.items() if k != "on-event"} for e in self.sched]
+        if method == "GET" and path == "/file" and query.get(".proplist") == "name":
+            return [{"name": n} for n in self.others + (["tf-guard.backup"] if self.file else [])]
         if method == "GET" and path == "/file":
             return [self.file] if self.file else []
         if method == "GET" and path == "/system/resource":
@@ -515,6 +520,40 @@ class ArmDisarm(unittest.TestCase):
         with self.assertRaisesRegex(guard.GuardError, "HTTP 400"):
             guard.arm_one(r)
         self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
+        self.assertEqual(r.sched, [])
+
+    def test_arm_refuses_other_backup_files(self):
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        r.others = ["old-config.backup", "notes.txt"]
+        with self.assertRaisesRegex(guard.GuardError, "1 other .backup") as cm:
+            guard.arm_one(r)
+        self.assertNotIn("old-config", str(cm.exception))
+        self.assertNotIn(("POST", "/system/script/run"), r.calls)
+        self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
+
+    def test_other_non_backup_files_are_fine(self):
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        r.others = ["notes.txt", "x.rsc"]
+        with redirect_stdout(io.StringIO()):
+            guard.arm_one(r)
+
+    def test_file_list_that_is_not_a_list(self):
+        r = FakeRouter()
+        orig = r.call
+
+        def odd(method, path, body=None, query=None):
+            if path == "/file" and query.get(".proplist") == "name":
+                return {"x": 1}
+            return orig(method, path, body, query)
+
+        r.call = odd
+        with self.assertRaisesRegex(guard.GuardError, "unexpected shape"):
+            guard.arm_one(r)
+
+    def test_a_before_record_without_timestamps_fails_closed(self):
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup"})
+        with self.assertRaisesRegex(guard.GuardError, "did not change"):
+            guard.arm_one(r)
         self.assertEqual(r.sched, [])
 
     def test_arm_refuses_an_invalid_script(self):

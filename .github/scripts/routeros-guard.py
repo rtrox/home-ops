@@ -72,7 +72,7 @@ SCRIPT_SOURCES = {
         f"/system/backup/save name={BACKUP} dont-encrypt=yes"
     ),
     RESTORE_SCRIPT: (
-        f':if ([:len [/system/scheduler/find where name="{ENTRY}"]] = 0) do='
+        f':if ([:len [/system/scheduler/find where name="{ENTRY}" disabled=no]] = 0) do='
         f'{{:error "{RESTORE_SCRIPT}: refused, the guard is not armed"}}; '
         f':log warning "{ENTRY}: restoring the backup taken before the last apply"; '
         f"/system/backup/load name={BACKUP}"
@@ -327,6 +327,15 @@ class Router:
             raise GuardError(f"{self.site}: the script list has an unexpected shape")
         return got
 
+    def other_backups(self) -> int:
+        """How many .backup files other than ours are on the router (names
+        only; the count is all that is ever printed)."""
+        got = self.call("GET", "/file", query={".proplist": "name"})
+        if not isinstance(got, list) or not all(isinstance(x, dict) for x in got):
+            raise GuardError(f"{self.site}: the file list has an unexpected shape")
+        names = [str(x.get("name", "")) for x in got]
+        return sum(1 for n in names if n.endswith(".backup") and n != f"{BACKUP}.backup")
+
     def backup_file(self) -> dict | None:
         got = self.call(
             "GET",
@@ -482,6 +491,14 @@ def arm_one(r: Router) -> float:
     # Both scripts are checked before anything is saved or scheduled.
     save_id = check_script(r, SAVE_SCRIPT)
     check_script(r, RESTORE_SCRIPT)
+    # Another backup on the router could be renamed onto ours or confuse the
+    # restore, so there must be none (network README, "The guard").
+    others = r.other_backups()
+    if others:
+        raise GuardError(
+            f"{r.site}: {others} other .backup file(s) on the router; keep other backups off it "
+            f"(only {BACKUP}.backup may be there)"
+        )
     before = r.backup_file()
     # POST /rest/system/script/run {".id": <tf-guard-backup>}: saves tf-guard.backup
     r.call("POST", "/system/script/run", body={".id": save_id})
@@ -489,8 +506,9 @@ def arm_one(r: Router) -> float:
     if after is None:
         raise GuardError(f"{r.site}: the backup file {BACKUP}.backup is not on the router after saving it")
     stamp = ("last-modified", "creation-time")
-    if before is not None and any(k in before for k in stamp):
-        if all(before.get(k) == after.get(k) for k in stamp):
+    if before is not None:
+        # A record with no timestamp can't show a change: fail closed.
+        if not any(k in before for k in stamp) or all(before.get(k) == after.get(k) for k in stamp):
             raise GuardError(f"{r.site}: the backup file {BACKUP}.backup did not change when it was saved")
     local_start = time.time()
     date, start = fire_at(r.clock())
