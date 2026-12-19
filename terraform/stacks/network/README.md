@@ -218,13 +218,15 @@ do not disarm, and about 10 minutes later confirm the router restored the
 backup, rebooted (uptime reset) and `tf-guard-revert` is gone.
 Check the log has the `restoring the backup` warning and not `refused, the
 guard is not armed`. Then arm and
-disarm once and confirm the entry is gone. **The drill has not been passed
-yet.** The first one (Dec 2026) showed `tf-apply` can't save a backup itself
-(it needs `policy`), hence the helper scripts; re-run it with the scripts
-before the first real apply. A run on 2026-12-19 passed both refusals and
-showed the entry fires and the restore script runs from it, but the load
-failed: `/system/backup/load` needs `password=""` even for an unencrypted
-backup, now in the restore source. If the entry's run of `tf-guard-restore` fails on
+disarm once and confirm the entry is gone. **Passed on 2026-12-19** (#2902), with the helper scripts: both refusals
+returned HTTP 400 with no reboot; the fired entry ran `tf-guard-restore`, which
+restored the backup and rebooted about 11 s after the fire time, and the entry
+was gone afterwards; arm then disarm left the uptime running. The first fire
+that day failed on `/system/backup/load` without `password=""` (needed even
+for an unencrypted backup), now in the restore source. The router keeps its log
+in memory, so the `restoring the backup` line is lost in the reboot; the
+uptime and the missing entry are the evidence. Re-run the drill after any
+change to the scripts or the guard. If the entry's run of `tf-guard-restore` fails on
 permissions, granting `tf-apply` more weakens the
 split between the read-only and write users: that is the owner's decision, not
 the script's, so stop and ask.
