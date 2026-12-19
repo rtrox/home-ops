@@ -28,20 +28,22 @@ spec:
               tag: v1.1.1@sha256:37cb1b91844cc3a4d07972855e203a772cff7a82d840d9ac2584e841f09f6713
             env:
               TZ: America/Los_Angeles
-              # Keep the web UI (on by default since v1) off the pod network.
-              UN_WEBSERVER_LISTEN_ADDR: 127.0.0.1:5656
+              # The web UI (on by default since v1) is off: with no password set it
+              # prints a generated one to the log on every start.
+              UN_WEBSERVER_LISTEN_ADDR: ""
               UN_LOG_QUEUES: 5m
               UN_PARALLEL: "1"
-              UN_FILE_MODE: "0664"
-              UN_DIR_MODE: "0775"
               # Torrents only (the default protocol): SABnzbd unpacks Usenet itself.
               # DELETE_ORIG stays false so the RAR set keeps seeding.
               UN_SONARR_0_URL: http://sonarr.downloads.svc.cluster.local:8080
               UN_SONARR_0_PATHS_0: /media/.downloads/torrents/complete
               UN_SONARR_0_DELETE_ORIG: "false"
+              # Per-archive caps: the defaults (20GB, 75GB) skip season packs and 4K remuxes.
+              UN_SONARR_0_MAX_BYTES: 200GB
               UN_RADARR_0_URL: http://radarr.downloads.svc.cluster.local:8080
               UN_RADARR_0_PATHS_0: /media/.downloads/torrents/complete
               UN_RADARR_0_DELETE_ORIG: "false"
+              UN_RADARR_0_MAX_BYTES: 150GB
             envFrom:
               - secretRef:
                   name: unpackerr-secret
