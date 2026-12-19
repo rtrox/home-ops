@@ -154,7 +154,7 @@ class NeedsGuard(unittest.TestCase):
             r = subprocess.run([sys.executable, script, "needs-guard", p], env=env, capture_output=True)
             self.assertEqual(r.returncode, 10, r.stderr)
             # a broken stdlib module the script needs at import time: rc != 10
-            Path(d, "secrets.py").write_text("raise ImportError('broken')\n")
+            Path(d, "base64.py").write_text("raise ImportError('broken')\n")
             r = subprocess.run([sys.executable, script, "needs-guard", p], env=env, capture_output=True)
             self.assertNotEqual(r.returncode, 10)
             self.assertNotEqual(r.returncode, 2)
@@ -267,28 +267,43 @@ class Clock(unittest.TestCase):
 
 
 class Script(unittest.TestCase):
-    def test_password_is_alphanumeric_and_fresh(self):
-        a, b = guard.backup_password(), guard.backup_password()
-        self.assertNotEqual(a, b)
-        self.assertEqual(len(a), 40)
-        self.assertTrue(a.isalnum())
+    def test_on_event_runs_the_restore_script(self):
+        self.assertEqual(guard.revert_script(), "/system/script/run tf-guard-restore")
 
-    def test_script_loads_the_backup(self):
-        s = guard.revert_script("abc123")
-        self.assertIn('/system/backup/load name=tf-guard password="abc123"', s)
+    def test_expected_sources(self):
+        self.assertEqual(guard.SCRIPT_SOURCES["tf-guard-backup"], "/system/backup/save name=tf-guard dont-encrypt=yes")
+        self.assertEqual(
+            guard.SCRIPT_SOURCES["tf-guard-restore"],
+            ':log warning "tf-guard-revert: restoring the backup taken before the last apply"; '
+            "/system/backup/load name=tf-guard",
+        )
+
+
+def good_scripts():
+    base = {
+        "owner": "admin",
+        "policy": "ftp,reboot,read,write,policy,test,sensitive",
+        "dont-require-permissions": "true",
+        "invalid": "false",
+    }
+    return [
+        dict(base, **{".id": "*S1", "name": "tf-guard-backup", "source": guard.SCRIPT_SOURCES["tf-guard-backup"]}),
+        dict(base, **{".id": "*S2", "name": "tf-guard-restore", "source": guard.SCRIPT_SOURCES["tf-guard-restore"]}),
+    ]
 
 
 class FakeRouter(guard.Router):
     """A router in memory: the scheduler and file menus, and the clock."""
 
-    def __init__(self, entries=None, backup=None):
+    def __init__(self, entries=None, backup=None, scripts=None):
+        self.scripts = good_scripts() if scripts is None else scripts
         self.site = "apartment"
         self.redact = ["userpass"]
         self.sched = list(entries or [])
         self.file = backup
         self.calls = []
         self.fail_delete = 0
-        self.saved_password = None
+        self.ran = []
         self.on_event = None
 
     def call(self, method, path, body=None, query=None):
@@ -302,8 +317,12 @@ class FakeRouter(guard.Router):
             return {"uptime": f"{self.up.pop(0) if len(self.up) > 1 else self.up[0]}s"}
         if method == "GET" and path == "/system/clock":
             return {"date": "2026-12-17", "time": "23:55:00"}
-        if method == "POST" and path == "/system/backup/save":
-            self.saved_password = body["password"]
+        if method == "GET" and path == "/system/script":
+            return [dict(x) for x in self.scripts if x["name"] == query["name"]]
+        if method == "POST" and path == "/system/script/run":
+            self.ran.append(body[".id"])
+            if body[".id"] != "*S1":
+                raise AssertionError("only the backup script may run during arm")
             self.file = {".id": "*9", "name": "tf-guard.backup", "last-modified": f"t{len(self.calls)}"}
             return []
         if method == "PUT" and path == "/system/scheduler":
@@ -347,9 +366,10 @@ class ArmDisarm(unittest.TestCase):
         self.assertEqual(e["name"], "tf-guard-revert")
         self.assertEqual(e["next-run"], "2026-12-18 00:05:00")
         self.assertEqual(e["policy"], guard.POLICY)
-        self.assertIn(r.saved_password, r.on_event)
-        # Nothing printed carries the backup password or the script.
-        self.assertNotIn(r.saved_password, out.getvalue())
+        self.assertEqual(r.on_event, "/system/script/run tf-guard-restore")
+        self.assertEqual(r.ran, ["*S1"])
+        self.assertNotIn(("POST", "/system/backup/save"), r.calls)
+        # Nothing printed carries a script's source.
         self.assertNotIn("backup/load", out.getvalue())
         with redirect_stdout(io.StringIO()):
             guard.disarm_one(r)
@@ -359,13 +379,61 @@ class ArmDisarm(unittest.TestCase):
         r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
         with self.assertRaisesRegex(guard.GuardError, "already exists"):
             guard.arm_one(r)
-        self.assertNotIn(("POST", "/system/backup/save"), r.calls)
+        self.assertNotIn(("POST", "/system/script/run"), r.calls)
+
+    def refused(self, scripts, pattern):
+        r = FakeRouter(scripts=scripts, backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        with self.assertRaisesRegex(guard.GuardError, pattern) as cm:
+            guard.arm_one(r)
+        # Nothing saved, nothing scheduled, no source in the message.
+        self.assertNotIn(("POST", "/system/script/run"), r.calls)
+        self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
+        self.assertNotIn("/system/backup", str(cm.exception))
+
+    def test_arm_refuses_a_missing_script(self):
+        for i in (0, 1):
+            sc = good_scripts()
+            del sc[i]
+            self.refused(sc, "exactly once, found 0")
+
+    def test_arm_refuses_a_duplicate_script(self):
+        sc = good_scripts()
+        sc.append(dict(sc[0], **{".id": "*S3"}))
+        self.refused(sc, "exactly once, found 2")
+
+    def test_arm_refuses_a_changed_source(self):
+        for i in (0, 1):
+            sc = good_scripts()
+            sc[i]["source"] += "; /user remove admin"
+            self.refused(sc, "wrong: source")
+
+    def test_arm_refuses_when_permissions_are_required(self):
+        for i in (0, 1):
+            sc = good_scripts()
+            sc[i]["dont-require-permissions"] = "false"
+            self.refused(sc, "wrong: dont-require-permissions")
+
+    def test_arm_refuses_a_script_owned_by_the_write_user(self):
+        sc = good_scripts()
+        sc[1]["owner"] = "tf-apply"
+        self.refused(sc, "wrong: owner")
+
+    def test_arm_refuses_a_missing_policy(self):
+        for missing in ("read", "write", "reboot", "sensitive", "policy"):
+            sc = good_scripts()
+            sc[0]["policy"] = ",".join(p for p in sc[0]["policy"].split(",") if p != missing)
+            self.refused(sc, "wrong: policy")
+
+    def test_arm_refuses_an_invalid_script(self):
+        sc = good_scripts()
+        sc[1]["invalid"] = "true"
+        self.refused(sc, "wrong: invalid")
 
     def test_arm_fails_when_the_backup_did_not_change(self):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "same"})
 
         def save_noop(method, path, body=None, query=None, _orig=r.call):
-            if path == "/system/backup/save":
+            if path == "/system/script/run":
                 return []
             return _orig(method, path, body, query)
 

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Auto-revert guard for applies of the network stack to the RouterOS routers.
 
-Before a router apply, `arm` saves an encrypted binary backup on each router
-and schedules a one-shot RouterOS scheduler entry that restores it (and so
-reboots the router) 10 minutes later by the router's own clock. A successful
+Before a router apply, `arm` checks two admin-owned helper scripts on each
+router, runs one to save an unencrypted binary backup, and schedules a
+one-shot RouterOS scheduler entry that runs the other, which restores the
+backup (and so reboots the router) 10 minutes later by the router's own clock.
+Saving and loading a backup need the `policy` policy, which the write user
+must not have; the scripts carry it (dont-require-permissions) and the write
+user can only run them, not change their source. A successful
 apply runs `disarm`, which removes the entry and checks it is gone. If the
 apply cuts the management path, fails, or the job dies, nothing disarms and
 the router goes back to the backup. See terraform/stacks/network/README.md,
@@ -34,9 +38,9 @@ Credentials: the generated _routeros_guard.json names the write user and the
 environment variable holding the JSON of passwords by site
 (TF_VAR_routeros_tf_apply, exported by the apply paths only).
 
-home-ops is public and CI logs are readable: this never prints a password,
-the backup password, the scheduler's on-event script or plan content. Router
-error details are printed with both passwords redacted.
+home-ops is public and CI logs are readable: this never prints a password, a
+script's source or plan content. Router error details are printed with the
+password redacted.
 
 Python standard library only.
 """
@@ -48,8 +52,6 @@ import datetime as dt
 import json
 import os
 import re
-import secrets
-import string
 import sys
 import http.client
 import time
@@ -59,12 +61,29 @@ import urllib.request
 
 ENTRY = "tf-guard-revert"
 BACKUP = "tf-guard"
+# The two helper scripts, made by hand by an admin (network README, "The
+# guard"). Their sources are checked exactly before every arm.
+SAVE_SCRIPT = "tf-guard-backup"
+RESTORE_SCRIPT = "tf-guard-restore"
+SCRIPT_SOURCES = {
+    SAVE_SCRIPT: f"/system/backup/save name={BACKUP} dont-encrypt=yes",
+    RESTORE_SCRIPT: (
+        f':log warning "{ENTRY}: restoring the backup taken before the last apply"; '
+        f"/system/backup/load name={BACKUP}"
+    ),
+}
+# What the helper scripts must have: backup save and load need these (policy
+# included), and the write user must not own them.
+SCRIPT_POLICY = {"read", "write", "reboot", "sensitive", "policy"}
+WRITE_USER = "tf-apply"
 DELAY = dt.timedelta(minutes=10)
-# What /system/backup/load needs to run from the scheduler: it rewrites the
-# configuration (write, read), includes sensitive values (sensitive) and
-# reboots (reboot). A scheduler entry can't hold policies its owner lacks,
-# and tf-apply's group has exactly these (plus api and rest-api, which are
-# login policies, not script ones).
+# The scheduler entry's policy. The entry only runs tf-guard-restore, which has
+# dont-require-permissions, so the entry needs none of the script's policies
+# (not `policy`, which tf-apply lacks). It keeps the policies the restore
+# itself would use that tf-apply's group has: a scheduler entry can't hold
+# policies its owner lacks (the group is read, write, reboot, sensitive, ftp,
+# api and rest-api; the last two are login policies, not script ones). If the
+# router turns out to need more to start a script, the fire drill shows it.
 POLICY = "read,write,reboot,sensitive"
 # Exit codes of needs-guard (see the docstring).
 EXIT_GUARD = 0
@@ -275,7 +294,7 @@ class Router:
             raise GuardError(f"{self.site}: {what} returned something that isn't JSON") from None
 
     # GET /rest/system/scheduler?name=tf-guard-revert&.proplist=... (never
-    # on-event, which holds the backup password).
+    # on-event).
     def entries(self) -> list[dict]:
         got = self.call(
             "GET",
@@ -284,6 +303,21 @@ class Router:
         )
         if not isinstance(got, list) or not all(isinstance(x, dict) for x in got):
             raise GuardError(f"{self.site}: the scheduler list has an unexpected shape")
+        return got
+
+    def script(self, name: str) -> list[dict]:
+        """GET /rest/system/script?name=<name>. The source is read only to be
+        compared, never printed."""
+        got = self.call(
+            "GET",
+            "/system/script",
+            query={
+                "name": name,
+                ".proplist": ".id,name,owner,policy,dont-require-permissions,source,invalid",
+            },
+        )
+        if not isinstance(got, list) or not all(isinstance(x, dict) for x in got):
+            raise GuardError(f"{self.site}: the script list has an unexpected shape")
         return got
 
     def backup_file(self) -> dict | None:
@@ -348,18 +382,43 @@ def fire_at(now: dt.datetime) -> tuple[str, str]:
     return at.date().isoformat(), at.time().isoformat()
 
 
-def backup_password() -> str:
-    """A fresh password, letters and digits only, so it needs no quoting rules
-    beyond the double quotes in the script."""
-    alphabet = string.ascii_letters + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(40))
+def revert_script() -> str:
+    """The scheduler entry's on-event: run the restore script, whose log line
+    and backup load live on the router."""
+    return f"/system/script/run {RESTORE_SCRIPT}"
 
 
-def revert_script(password: str) -> str:
-    return (
-        f':log warning "{ENTRY}: restoring the backup taken before the last apply";'
-        f' /system/backup/load name={BACKUP} password="{password}"'
-    )
+def is_true(value: object) -> bool:
+    return str(value).lower() in ("true", "yes")
+
+
+def check_script(r: Router, name: str) -> str:
+    """The .id of the helper script `name`, or GuardError naming the field that
+    is wrong (never its source)."""
+    got = r.script(name)
+    if len(got) != 1:
+        raise GuardError(f"{r.site}: script {name} must exist exactly once, found {len(got)}")
+    sc = got[0]
+    rid = sc.get(".id")
+    bad = []
+    if not isinstance(rid, str) or not rid.startswith("*"):
+        bad.append(".id")
+    if not is_true(sc.get("dont-require-permissions")):
+        bad.append("dont-require-permissions")
+    if is_true(sc.get("invalid")):
+        bad.append("invalid")
+    if sc.get("owner") in (WRITE_USER, None, ""):
+        bad.append("owner")
+    if not SCRIPT_POLICY <= set(str(sc.get("policy", "")).split(",")):
+        bad.append("policy")
+    if sc.get("source") != SCRIPT_SOURCES[name]:
+        bad.append("source")
+    if bad:
+        raise GuardError(
+            f"{r.site}: script {name} is not as the guard needs it (wrong: {', '.join(bad)}); "
+            'see the network stack README, "The guard"'
+        )
+    return rid
 
 
 # --- arm and disarm --------------------------------------------------------
@@ -412,11 +471,12 @@ def arm_one(r: Router) -> float:
             "already fired and failed. Check the router (its log, uptime and config) before anything else. If the "
             f"router is as it should be, remove it by hand (/system/scheduler/remove {ENTRY}) and apply again."
         )
+    # Both scripts are checked before anything is saved or scheduled.
+    save_id = check_script(r, SAVE_SCRIPT)
+    check_script(r, RESTORE_SCRIPT)
     before = r.backup_file()
-    password = backup_password()
-    r.redact.append(password)
-    # POST /rest/system/backup/save {"name": "tf-guard", "password": ...}
-    r.call("POST", "/system/backup/save", body={"name": BACKUP, "password": password})
+    # POST /rest/system/script/run {".id": <tf-guard-backup>}: saves tf-guard.backup
+    r.call("POST", "/system/script/run", body={".id": save_id})
     after = r.backup_file()
     if after is None:
         raise GuardError(f"{r.site}: the backup file {BACKUP}.backup is not on the router after saving it")
@@ -442,7 +502,7 @@ def arm_one(r: Router) -> float:
                 "start-time": start,
                 "interval": "0s",
                 "policy": POLICY,
-                "on-event": revert_script(password),
+                "on-event": revert_script(),
                 "comment": "network stack apply guard: restores tf-guard.backup and reboots unless the apply removes it",
             },
         )

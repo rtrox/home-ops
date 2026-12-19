@@ -89,14 +89,17 @@ auto-revert, `.github/scripts/routeros-guard.py` (#2555, phase 6 step 4):
    plan it can't read arms it (fail closed).
 2. **Arm** (`routeros-guard.py arm`, as `tf-apply`, on every site in the
    generated `_routeros_guard.json`; today the apartment router):
-   refuse if a scheduler entry `tf-guard-revert` already exists; save a binary
-   backup `tf-guard.backup` (overwritten each run) encrypted with a fresh
-   random password that only the scheduler entry holds; add the one-shot
-   (`interval=0s`) entry `tf-guard-revert`, 10 minutes after the router's own
-   clock, with policy `read,write,reboot,sensitive`, whose on-event runs
-   `/system/backup/load name=tf-guard password=...`. Loading a backup restores
-   the configuration and **reboots the router**. If arming fails, nothing is
-   applied.
+   refuse if a scheduler entry `tf-guard-revert` already exists; check the
+   two helper scripts (below) and refuse unless both are as expected; run
+   `tf-guard-backup`, which saves an unencrypted binary backup
+   `tf-guard.backup` (overwritten each run; the file stays on the router, and
+   only users with `sensitive` or `ftp`, that is `tf-apply` and an admin, not
+   `tf-plan`, can download it); add the one-shot (`interval=0s`) entry
+   `tf-guard-revert`, 10 minutes after the router's own clock, with policy
+   `read,write,reboot,sensitive`, whose on-event runs
+   `/system/script/run tf-guard-restore`. That script loads the backup, which
+   restores the configuration and **reboots the router**. If arming fails,
+   nothing is applied.
 3. **Apply** the saved plan, as `tf-apply`.
 4. **Disarm** (`routeros-guard.py disarm`), only if the apply exited 0: remove
    the entry and check it is gone, and that the router's uptime did not drop
@@ -107,8 +110,26 @@ auto-revert, `.github/scripts/routeros-guard.py` (#2555, phase 6 step 4):
 A failed apply, a failed disarm or a job that dies (cancelled, runner lost)
 leaves the guard armed: within 10 minutes the router restores the pre-apply
 backup and reboots. CI marks the run red with a CAUTION note; the laptop task
-prints `THE ROUTER AUTO-REVERT IS STILL ARMED`. Neither prints a password, the
-backup password or the on-event script.
+prints `THE ROUTER AUTO-REVERT IS STILL ARMED`. Neither prints a password or
+a script's source.
+
+**The helper scripts (by hand, once per router).** Saving and loading a backup
+need the `policy` policy, which `tf-apply` must not have (it would let it edit
+users and groups). So an admin makes two scripts that carry the policies
+themselves (`dont-require-permissions=yes`). `tf-apply` can run them and edit
+their comment, but can't change their source. Run as an admin user:
+
+```
+/system/script/add name=tf-guard-backup dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source="/system/backup/save name=tf-guard dont-encrypt=yes"
+/system/script/add name=tf-guard-restore dont-require-permissions=yes policy=ftp,reboot,read,write,policy,test,sensitive source=":log warning \"tf-guard-revert: restoring the backup taken before the last apply\"; /system/backup/load name=tf-guard"
+```
+
+The scripts must be owned by an admin (never `tf-apply`: a script `tf-apply`
+creates loses the flag and gets its policy cut). Before every arm the guard
+checks that each exists exactly once, is valid, has the flag, an owner other
+than `tf-apply`, the policies `read,write,reboot,sensitive,policy`, and
+exactly the source above. If anyone changes a script, the guard refuses to
+arm (and names the wrong field, never the source) until it matches again.
 
 Where it runs: the `terraform-apply` apply job, for any stack with a
 `_routeros_guard.json` (this one), and `task tf:apply STACK=network`, which
@@ -138,10 +159,12 @@ once, on purpose: from the laptop with the `tf-apply` credentials, run `arm`
 `python3 -I .github/scripts/routeros-guard.py arm terraform/stacks/network`),
 do not disarm, and about 10 minutes later confirm the router restored the
 backup, rebooted (uptime reset) and `tf-guard-revert` is gone. Then arm and
-disarm once and confirm the entry is gone. If `/system/backup/load` from the
-scheduler needs the `policy` or `ftp` policy on the entry, granting it to
-`tf-apply` weakens the split between the read-only and write users: that is
-the owner's decision, not the script's, so stop and ask.
+disarm once and confirm the entry is gone. The first drill (Dec 2026) showed
+`tf-apply` can't save a backup itself (it needs `policy`), hence the helper
+scripts; it also needs `ftp` in its group. If the entry's run of
+`tf-guard-restore` fails on permissions, granting `tf-apply` more weakens the
+split between the read-only and write users: that is the owner's decision, not
+the script's, so stop and ask.
 
 **Cancel by hand** (the apply was right and the router is reachable, but the
 disarm failed): as a user with write rights,
@@ -164,7 +187,7 @@ within the 10 minutes; the next apply refuses to arm while the entry exists.
   same change again in `tofu-apply-gated`. The owner rejects that approval until
   the cause is fixed (or approves it deliberately).
 - *Arming refuses: `tf-guard-revert` already exists*: a previous guard is
-  still armed, or its load failed (wrong password, missing file: the router's
+  still armed, or its load failed (missing file, script error: the router's
   log, topic `script`, says which). Check the router's log, uptime and
   configuration first; if it is as it should be, remove the entry and apply
   again.
@@ -198,7 +221,7 @@ in `.taskfiles/doppler/notes.yaml`):
   router. Exported as `TF_VAR_routeros_tf_plan` for every plan and apply.
 - `ROUTEROS_TF_APPLY` (`prd` and `ci-apply` only, never `ci`): JSON
   `{"apartment": "<password>"}`, the write user `tf-apply` (group `tf-apply`:
-  policies `read,write,reboot,sensitive,api,rest-api`, address
+  policies `ftp,read,write,reboot,sensitive,api,rest-api`, address
   172.21.0.0/16), made by hand. Generated into `_apply_env.json`
   (`provider_apply_env` in `terraform/terramate.tm.hcl`), which only the apply
   paths read: CI's apply job (`tf_export_apply_env`, right before
@@ -208,7 +231,8 @@ in `.taskfiles/doppler/notes.yaml`):
   and `tofu apply <plan>` reads them again: a plan made as `tf-plan` (the CI
   apply job's re-plan, or the laptop's `task tf:plan -- -out=...`) is applied
   as `tf-apply`. The guard uses the same user and password. The device-mode
-  `scheduler` feature must be on for the guard.
+  `scheduler` feature must be on for the guard, and the two helper scripts
+  must exist ("The guard").
 - `DIGITALOCEAN_TOKEN`: in `ci` a read-scope token (PR plans, drift). In
   `ci-apply` and `prd` a custom-scoped write token (created Dec 14, 2026, no
   expiry). It needs at least `firewall` create/read/update/delete and `droplet`
