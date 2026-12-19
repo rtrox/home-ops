@@ -148,7 +148,7 @@ sonarr:
           - name: Anime
             score: 0 # Adjust scoring as desired
           - name: Remux-1080p - Anime
-            score: 50 # Guide tiers are 100 apart, so this never beats a better tier
+            score: 50 # Below the 100 between BD or Web tiers; can lift a remux over a BD tier
 
 radarr:
   radarr:
