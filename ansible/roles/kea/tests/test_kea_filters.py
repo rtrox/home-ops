@@ -5,6 +5,7 @@ MACs here are made up and locally administered (02:...).
 """
 
 import importlib.util
+import json
 import pathlib
 import re
 import unittest
@@ -119,6 +120,26 @@ class Reservations(unittest.TestCase):
             r = self.join(ips, vms_ifaces=[vm_iface(7, 70, "vmx", "02:00:00:00:00:02")], vms=[vm])
             self.assertEqual(r["reservations"], [])
             self.assertRegex(r["problems"][0], r"no cluster")
+
+    def test_host_level_guard_is_live_from_netbox(self):
+        ips = [ip("172.22.13.9/16", 1)]
+        iface = [dcim_iface(1, 10, "Thing.rtrox.io", "02:00:00:00:00:01")]
+        cases = [
+            ({"tags": [{"slug": "ansible-managed"}]}, "tagged ansible-managed"),
+            ({"role": {"slug": "dns-apartment-pis"}}, "role dns_apartment_pis is guarded"),
+            ({"name": "nas.rtrox.io"}, "kea_guard_hosts"),
+            # Whatever its status: an offline core host keeps its address.
+            ({"tags": [{"slug": "ansible-managed"}], "status": {"value": "offline"}}, "tagged ansible-managed"),
+        ]
+        for extra, why in cases:
+            dev = dict({"id": 10, "status": ACTIVE, "name": "Thing.rtrox.io"}, **extra)
+            r = kea.kea_netbox_reservations(ips, iface, [], [dev], [], "pve", ["dns_apartment_pis"], ["nas.rtrox.io"])
+            self.assertEqual(r["reservations"], [], extra)
+            self.assertIn(why, r["problems"][0])
+            self.assertNotIn("02:00", r["problems"][0])
+        dev = {"id": 10, "status": ACTIVE, "role": {"slug": "unmanaged"}, "tags": [{"slug": "dhcp"}]}
+        r = kea.kea_netbox_reservations(ips, iface, [], [dev], [], "pve", ["dns_apartment_pis"], ["nas.rtrox.io"])
+        self.assertEqual(r["problems"], [])
 
     def test_empty_guard_cluster_is_a_problem(self):
         self.assertIn("kea_guard_vm_cluster is empty", kea.kea_netbox_reservations([], [], [], [], [], "")["problems"][0])
@@ -309,13 +330,20 @@ class Reserved(unittest.TestCase):
         self.assertIs(iot["ddns-send-updates"], True)
         self.assertEqual(iot["ddns-qualifying-suffix"], "iot.apt.rtrox.io.")
 
-    def test_without_a_reservation_outside_the_pool_the_subnet_sends_nothing(self):
-        iot = self.render([])["iot"]
-        self.assertNotIn("ddns-send-updates", iot)
-        self.assertTrue(iot["pools"][0]["ddns-send-updates"])
-        # A reservation inside the pool is covered by the pool's setting.
-        iot = self.render([self.res("172.22.250.9", "tv")])["iot"]
-        self.assertNotIn("ddns-send-updates", iot)
+    def test_a_vlan_with_a_reservation_subnet_sends_updates_whatever_the_reservations(self):
+        # Only sites.yaml decides, so the sync never has to change anything
+        # but the reservation lists.
+        for rs in ([], [self.res("172.22.250.9", "tv")], [self.res("172.22.13.5", "x")]):
+            iot = self.render(rs)["iot"]
+            self.assertIs(iot["ddns-send-updates"], True)
+            self.assertTrue(iot["pools"][0]["ddns-send-updates"])
+
+    def test_the_subnets_differ_only_in_their_reservations(self):
+        bare = self.render([])
+        full = self.render([self.res("172.22.13.5", "x"), self.res("172.23.250.9", "y", "02:00:00:00:00:02")])
+        for vlan in bare:
+            full[vlan].pop("reservations", None)
+            self.assertEqual(bare[vlan], full[vlan], vlan)
 
     def test_an_invalid_name_leaves_the_hostname_and_class_out(self):
         r = self.render([self.res("172.22.13.5", "Sonos_Kitchen")])["iot"]["reservations"][0]
@@ -345,6 +373,42 @@ class Reserved(unittest.TestCase):
         guest = self.render([self.res("172.22.13.5", "x")])["guest"]
         self.assertNotIn("reservations", guest)
         self.assertNotIn("ddns-send-updates", guest)
+
+
+class Includes(unittest.TestCase):
+    """The include files the template and the sync share."""
+    VLANS = SITES["apartment"]["vlans"]
+
+    def subnets(self, reservations=()):
+        return kea.kea_subnets(self.VLANS, ["guest", "iot"], list(reservations), ["guest", "iot"])
+
+    def test_every_served_vlan_gets_a_list(self):
+        lists = kea.kea_reservation_lists(self.subnets([{"address": "172.22.13.5", "mac": "02:00:00:00:00:01", "host": "a"}]))
+        self.assertEqual(sorted(lists), ["guest", "iot"])
+        self.assertEqual(lists["guest"], [])
+        self.assertEqual(lists["iot"][0]["ip-address"], "172.22.13.5")
+
+    def test_json_is_canonical(self):
+        a = kea.kea_reservations_json([{"ip-address": "1", "hw-address": "2"}])
+        b = kea.kea_reservations_json([{"hw-address": "2", "ip-address": "1"}])
+        self.assertEqual(a, b)
+        self.assertTrue(a.endswith("\n"))
+        self.assertEqual(kea.kea_reservations_json([]), "[]\n")
+
+    def test_markers_become_include_directives(self):
+        subs = kea.kea_subnets_with_includes(self.subnets(), "/etc/kea/reservations")
+        text = kea.kea_include_directives(json.dumps({"Dhcp4": {"subnet4": subs}}, indent=2))
+        self.assertIn('"reservations": <?include "/etc/kea/reservations/guest.json"?>', text)
+        self.assertIn('<?include "/etc/kea/reservations/iot.json"?>', text)
+        self.assertNotIn(kea.INCLUDE_MARK, text)
+        self.assertEqual(sorted(kea.kea_include_paths(text)),
+                         ["/etc/kea/reservations/guest.json", "/etc/kea/reservations/iot.json"])
+
+    def test_paths_are_plain(self):
+        with self.assertRaises(kea.AnsibleFilterError):
+            kea.kea_reservation_path("/etc/kea", 'x"y')
+        with self.assertRaises(kea.AnsibleFilterError):
+            kea.kea_reservation_path("relative", "iot")
 
 
 if __name__ == "__main__":

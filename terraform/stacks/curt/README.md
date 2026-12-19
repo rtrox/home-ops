@@ -28,8 +28,21 @@ by hand, so it only changes on purpose:
 `task tf:apply STACK=foundation -- -replace=cloudflare_api_token.curt_analytics`.
 That deletes the old token, so metrics stop until the new one is copied.
 
-There is no deploy token: a token that can deploy a Worker can bind any R2
-bucket to it, `tofu-state` included. Deploy from the laptop (`wrangler login`).
+Foundation's `curt_backups.tf` also makes `CURT_D1_EXPORT_TOKEN` (D1 Write,
+account-wide; copied by hand as the admin Worker's `D1_EXPORT_TOKEN`) and
+manages the `curt-backups` R2 bucket the Worker writes nightly D1 exports to
+(`d1/<date>.sql`, deleted after 30 days).
+
+`curt_backups.tf` also makes `CURT_BUILDS_TOKEN` for the Workers Builds of both
+Workers, admin and redirect (pasted by hand into each one's build settings; no
+expiry). Once both use it, delete any "Workers Builds" token Cloudflare created
+for them (it carries R2, KV and Routes write). It can deploy a
+Worker, so a deployed Worker could bind any R2 bucket and read, overwrite or
+delete its objects: `tofu-state` (encrypted; copied nightly to B2 with a 90-day
+compliance lock) and `curt-backups` (plaintext D1 dumps, no off-site copy). It
+can also replace or delete any Worker in the account and set its secrets, and
+D1 Write is account-wide. An accepted risk. It has no R2, KV or Routes write.
+No token goes to curt's GitHub repo.
 
 pocket-id's client and groups are in `clusters/mini-services`. The zones (trx.fm,
 rmt.dev, trxl.ink), their WAF and rate-limit rules and DNSSEC are the `dns`

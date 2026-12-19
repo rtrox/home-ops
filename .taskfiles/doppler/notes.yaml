@@ -14,6 +14,10 @@ ansible:
     what: "Basic-auth password (40 alphanumeric characters, user kea-ha) on Kea's HTTP control sockets on ns3 and ns4, which the HA hot-standby peers use to reach each other"
     written_by: "dns"
     read_by: "the kea role (kea-dhcp4 on ns3 and ns4)"
+  KEA_SYNC_WEBHOOK_SECRET:
+    what: "Shared secret (64 alphanumeric characters) NetBox signs its webhooks to the Kea reservation sync with (X-Hook-Signature, HMAC-SHA512); the listener on ns3/ns4 only starts a sync, so a forged hook can at most cause an extra one"
+    written_by: "netbox (laptop-only; rotate with -replace=random_password.kea_sync_webhook, then re-apply Kea)"
+    read_by: "the kea role (the kea-sync-webhook listener on ns3 and ns4) and NetBox's webhooks (the netbox stack)"
   KEEPALIVED_APARTMENT_PASSWORD:
     what: "keepalived's VRRP password on ns3 and ns4 (8 characters, all VRRP uses)"
     written_by: "dns"
@@ -37,7 +41,11 @@ ansible:
   NETBOX_KEA_TOKEN:
     what: "NetBox API token (a plain string, v2 `nbt_...`) of the kea user: view only, on sites, devices, interfaces, MACs, VLANs, prefixes, ranges and IP addresses, plus VMs, VM interfaces and tags, Kea's reservations are rendered from. Readable by CI plan and apply jobs (the ansible/prd config)"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["kea"])'
-    read_by: "the Kea role on ns3/ns4 (#2556 section D)"
+    read_by: "the Kea role on ns3/ns4 (#2556 section D), from the controller at apply time; the Pis' reservation sync uses NETBOX_KEA_SYNC_TOKEN instead"
+  NETBOX_KEA_SYNC_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) of the kea-sync user: view only, on IP addresses, interfaces, MACs, devices, VMs, VM interfaces and tags. The Kea role copies it root-only to ns3/ns4 for the reservation sync, so the Pis never hold NETBOX_KEA_TOKEN"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["kea-sync"], then re-apply Kea)'
+    read_by: "the Kea role (written to ns3/ns4 for kea-reservation-sync, #2886)"
   VALKEY_APARTMENT_PIS_PASSWORD:
     what: "Valkey password on ns3 and ns4"
     written_by: "dns"
@@ -71,10 +79,6 @@ k8s-at-home:
     what: "autobrr session secret"
     written_by: "by hand (any random string)"
     read_by: "downloads/autobrr"
-  BLOCKY_APARTMENT:
-    what: "Old apartment Valkey password (min-ci), dns-a2's copy; unread since dns-a2 and dns-a1 were retired (#2847)"
-    written_by: "dns"
-    read_by: "nothing; the dns stack still writes it until a follow-up removes it"
   BLUESKY:
     what: "PDS secrets: JWT secret, admin password, SMTP URL and the PLC rotation key (don't change it)"
     written_by: "by hand"
@@ -228,7 +232,7 @@ k8s-at-home:
     written_by: "by hand (the api_key value is any random string of 32+ characters, e.g. from openssl rand -hex 32; the value in Doppler is the JSON object, not the bare string)"
     read_by: "downloads/recyclarr"
   RESTIC_PASSWORD:
-    what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD. Changing it makes them unreadable"
+    what: "Encrypts every volsync repository in Garage; B2's use VOLSYNC_B2_RESTIC_PASSWORD_V2. Changing it makes them unreadable"
     written_by: "by hand"
     read_by: "the volsync component"
   ROUTEROS_NETBOX_RO:
@@ -276,8 +280,12 @@ k8s-at-home:
     written_by: "foundation"
     read_by: "terraform/tofu-state-copy"
   VOLSYNC_B2_RESTIC_PASSWORD:
-    what: "Encrypts every volsync repository in B2; changing it makes them unreadable"
+    what: "Encrypts the retired volsync repositories in B2 (<cluster>/<app>, replaced by v2 in Dec 2026). Only for restoring from them; delete it once they're cleaned out"
     written_by: "by hand, never Terraform"
+    read_by: "nothing (restores from the old repositories only)"
+  VOLSYNC_B2_RESTIC_PASSWORD_V2:
+    what: "Encrypts every volsync repository in B2 (<cluster>/v2/<app>); changing it makes them unreadable"
+    written_by: "by hand, never Terraform (a random value set without being printed)"
     read_by: "the volsync component"
   VOLSYNC_BACKBLAZE_BUCKET:
     what: "B2 bucket and key for volsync (no delete; the bucket has compliance Object Lock)"
@@ -309,8 +317,8 @@ tf-at-home:
     written_by: "foundation"
     read_by: "clusters/mini"
   CLOUDFLARE_TERRAFORM_TOKEN:
-    what: "Cloudflare token for stacks without their own (read-only in ci)"
-    written_by: "foundation in ci; by hand in prd"
+    what: "Cloudflare token for stacks without their own (foundation, the only one; laptop-only). prd only"
+    written_by: "by hand"
     read_by: "foundation"
   CLOUDFLARE_KOPIA_ACME_TOKEN:
     what: "Cloudflare token for Kopia's Traefik DNS-01 (kopia.nas.rtrox.io): the real token in prd, ci and ci-apply, since it's part of the app's compose"
@@ -328,6 +336,14 @@ tf-at-home:
     what: "Cloudflare analytics read token for curt"
     written_by: "foundation"
     read_by: "copied to curt's admin Worker (AE_TOKEN)"
+  CURT_BUILDS_TOKEN:
+    what: "Cloudflare token for the Workers Builds of both curt Workers, admin and redirect (Account Settings Read, D1 Write, Workers Scripts Write, account-wide; User Details Read, Memberships Read on the owner's user); no expiry"
+    written_by: "foundation"
+    read_by: "pasted by hand into the Workers Builds settings of curt's admin and redirect Workers"
+  CURT_D1_EXPORT_TOKEN:
+    what: "Cloudflare D1 Write token (account-wide) for the curt admin Worker's nightly D1 export to the curt-backups bucket"
+    written_by: "foundation"
+    read_by: "copied by hand to curt's admin Worker (D1_EXPORT_TOKEN, wrangler secret put)"
   DNS_UPDATE_KEYALGORITHM:
     what: "TSIG algorithm (hmac-sha256) for the dns stack's RFC2136 updates to the internal zone; the hashicorp/dns provider reads it from the environment"
     written_by: "foundation"
@@ -376,10 +392,6 @@ tf-at-home:
     what: "Fine-grained GitHub token limited to home-ops; expires yearly"
     written_by: "by hand (GitHub)"
     read_by: "foundation"
-  HEALTHCHECKS_TF_DRIFT_PING_URL:
-    what: "Superseded: the drift ping URL now lives in k8s-at-home/min-ci (written by observability). Delete after the cutover"
-    written_by: "by hand (healthchecks.io)"
-    read_by: "nothing since the cutover"
   HEALTHCHECKSIO_API_KEY:
     what: "healthchecks.io API key for the observability stack: read-write in prd, ci and ci-apply (a read-only key can't see ping URLs or channels)"
     written_by: "the owner, by hand (healthchecks.io project settings, API access)"
@@ -432,10 +444,10 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) the network stack's netbox provider uses (not the network collector's NETBOX_NETWORK_TOKEN). prd and ci-apply: the network-stack user, view on the inventory models and add, change and delete only on VMs, VM interfaces and IP addresses of the digitalocean-sfo3 cluster. ci: the network-stack-plan user, view only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["network-stack"] or ["network-stack-plan"])'
     read_by: "the network stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
-  NETBOX_READ_TOKEN:
-    what: "NetBox API token (a plain string, v2 `nbt_...`) of the ci-read user: view only on the dcim, ipam, virtualization and tag models. In the ci config only; for CI plans of the stacks that will read NetBox"
-    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["ci-read"])'
-    read_by: "nothing yet (future CI plans)"
+  NETBOX_PROXMOX_STACK_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) the proxmox stack's netbox provider uses to register its VMs (#2917). prd and ci-apply: the proxmox-stack user, view on the models it reads and add, change and delete only on VMs in cluster pve with a role from the inventory's vms groups, their interfaces, and the IP and MAC addresses on them. ci: the proxmox-stack-plan user, view only"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["proxmox-stack"] or ["proxmox-stack-plan"])'
+    read_by: "the proxmox stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
   NETBOX_WRITE_TOKEN:
     what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it. Must belong to a superuser (the netbox stack creates users, permissions and tokens with it)"
     written_by: "by hand (the owner creates the token in the NetBox UI)"
@@ -445,9 +457,9 @@ tf-at-home:
     written_by: "by hand (pocket-id account settings, API Keys)"
     read_by: "clusters/mini-services"
   R2_STATE_READONLY:
-    what: "Read-only R2 key for the state bucket"
+    what: "Read-only R2 key for the state bucket (ci only)"
     written_by: "foundation"
-    read_by: "CI plans and drift"
+    read_by: "CI's PR and post-merge plans, and drift"
   R2_STATE_READWRITE:
     what: "Read/write R2 key for the state bucket (a different one in ci-apply)"
     written_by: "foundation"
@@ -502,11 +514,11 @@ hosts-at-home:
     written_by: "by hand (GitHub)"
     read_by: "the github-runner role"
   KOPIA:
-    what: "Kopia server: repository password (losing it loses every backup; Bitwarden copy), web UI and control API passwords"
+    what: "Kopia server: repository password (losing it loses every backup; Bitwarden copy), the retired v1 repository's password (until #2899), web UI and control API passwords"
     written_by: "truenas"
     read_by: "the Kopia app (via its compose); the owner, to create the repository and connect clients"
   KOPIA_LOCAL_BUCKET:
-    what: "Garage bucket and key for the Kopia repository"
+    what: "Garage bucket and key for the Kopia repository (kopia-v2)"
     written_by: "truenas"
     read_by: "the Kopia app (via its compose); the owner, to create or open the repository directly"
   KOPIA_OFFSITE_RESTORE_BACKBLAZE_BUCKET:

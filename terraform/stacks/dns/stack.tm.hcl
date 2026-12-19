@@ -1,6 +1,6 @@
 stack {
   name        = "dns"
-  description = "Cloudflare zones, their WAF rulesets, zone-level records (mail, verification) and parked host records"
+  description = "Cloudflare zones, their WAF rulesets, zone-level records (mail, verification) and the ZTNet droplet's public record"
   id          = "b7d34ba7-742f-4a0a-89e1-84f3eb05385b"
 
   # Applied by CI on merge (terraform-apply.yaml). A plan with a destroy,
@@ -31,8 +31,6 @@ globals {
 
   # The generated passwords (passwords.tf): the Ansible plays' in ansible/prd,
   # The read-only tokens in tf-at-home/ci plan; ci-apply and prd hold the
-  # read/write ones. k8s-at-home/min-ci stays only for BLOCKY_APARTMENT, which
-  # nothing reads since #2847: a follow-up PR deletes it, then drops this entry
-  # and regenerates (task tf:generate).
-  doppler_writes = ["ansible/prd", "k8s-at-home/min-ci"]
+  # read/write ones.
+  doppler_writes = ["ansible/prd"]
 }

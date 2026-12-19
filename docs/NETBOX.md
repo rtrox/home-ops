@@ -19,7 +19,8 @@ same PR as each migration step.
 - **NetBox** is at <https://netbox.rtrox.io> (pocket-id login). The YAML is
   copied into it with `task netbox:sync`. The sync is create-only: it adds what's
   missing and never modifies or deletes, so edits made in NetBox survive (see
-  `ansible/netbox/README.md`).
+  `ansible/netbox/README.md`). It skips the Proxmox VMs (the `vms` group): the
+  `proxmox` stack registers those itself (#2917).
 - **The public repo never holds** MAC addresses, Wi-Fi SSIDs, AP BSSIDs or public
   WAN addresses. They go in NetBox, or are read from the device or Doppler at
   apply time.
@@ -35,7 +36,7 @@ instead.
 | Object | Originated by | Field owners |
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | The owner, in NetBox | The owner. Routers, Kea and Terraform read them. |
-| VM | Terraform (`proxmox` stack) | **Terraform:** name, vCPUs, memory, disk, image, IP (allocated from NetBox's subnet), MAC (assigned by Proxmox), host device (the Proxmox node, `node_name` in `vms.tf`; set by hand on Dec 9, 2026 until the stack writes it). In NetBox these are tagged `managed-by-terraform`, and a UI edit is reverted on the next apply: change `vms.tf` instead. **The owner, in NetBox:** role (which sets the Ansible groups), tags such as `ansible-managed`, status, config context (host variables). **The fact play:** OS and kernel. |
+| VM (Proxmox) | Terraform (`proxmox` stack, `netbox.tf`, #2917) | **Terraform:** name (the inventory key), cluster `pve`, site, role (the inventory group that lists the host, as the sync derived it; one of the `vms` child groups), host device (the Proxmox node), description, vCPUs, memory, disk (from `vms.tf`), the interface `eth0`, its MAC (assigned by Proxmox, read from the VM) and primary MAC, the IP (the inventory address with its VLAN's prefix length, and `dns_name` where the inventory has one), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `vms.tf` or `inventory/hosts.yaml` instead. A destroy removes the NetBox entry too. **The owner, in NetBox:** status (created `active`, then never changed by the stack), config context and local config context data (host variables), comments, other tags on the VM (`ansible-managed`; the stack keeps them), and tenant, config template, VM type, owner and serial (the stack never sets them and ignores them). **The fact play:** OS and kernel (the stack also leaves the platform and every custom field alone). |
 | Cloud VM (the ZTNet droplet) | Terraform (`network` stack, from `digitalocean_droplet.ztnet`) | **Terraform:** name, cluster, site, role, status, the tag `managed-by-terraform`, vCPUs, memory, disk, interface, IP and primary IP; a UI edit is reverted on the next apply, except tags, which the stack ignores. **The owner, in NetBox:** the tag `ansible-managed`, the explicit step that puts the host in the Ansible inventory's `ztnet` group and plays (without it the host is in `unmanaged`, which every play and the fact play skip). **The fact play:** platform, OS and kernel, once the host is tagged and active (the play treats any NetBox VM as a VM, not only cluster `pve`). The scaffolding it sits in (site `digitalocean`, cluster `digitalocean-sfo3`, role `ztnet`) is the `netbox` stack's; the network stack's token (`network-stack`) can write only this one VM, its interfaces and their IPs. |
 | Physical host | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
 | DHCP-only device (IoT, printers) | The owner, in NetBox | **The owner:** everything. **The MAC importer:** fill-only. |
@@ -50,14 +51,14 @@ permissions there, not in the UI. Constrain a writer to the objects it owns
 wherever NetBox allows (the discovery and network collector tokens do, by tag,
 role, status and device); a device or interface change that is unconstrained
 lets a token alter what the inventory and Kea read.
-- **Terraform:** changes VMs and their IPs, not roles or config contexts.
+- **Terraform:** each stack that creates a machine registers it, with its own token: `proxmox-stack` adds, changes and deletes VMs in cluster `pve` whose role is one of the inventory's `vms` groups, their interfaces, and the IPs and MACs on them; `network-stack` the ZTNet droplet only (terraform/stacks/netbox README). Neither changes roles, devices or config contexts.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
 - **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`tf-at-home/prd`). No VM changes, no delete.
 - **Discovery in the cluster** (`netbox-discovery-cluster`, the nightly CronJob `network/netbox-discovery`; its token is the one in `k8s-at-home/min`): the same permissions, except that the device change is constrained to role `discovered` and status `planned`. NetBox re-checks the constraints after the save, so a change that moves a draft out of them (status `active`, another role) is refused with a 403 and rolled back (NetBox 4.7.7: `perform_update` calls `_validate_objects` on the saved instance, `netbox/api/viewsets/__init__.py` and `mixins.py`). This token can't touch a promoted host, so last-seen on promoted devices is written only by laptop runs of `task netbox:discover`.
 - **Reservations** (`netbox-reserve`): adds and changes IP addresses only in the `kea_reservations` subnets, deletes only there (tagged `dhcp-reservation`) or `dhcp`-status ones, changes active `unmanaged` devices whose primary IPv4 is empty, `dhcp` or inside those subnets (any field of them, not only the primary IP; laptop only); see [Reservations](#reservations).
 - **Network collector** (`netbox-network`): views dcim, ipam, virtualization, tags, cables and custom fields; changes devices only when they carry the tag `network-collector` and a role `unmanaged` or `discovered`; adds platforms, manufacturers and device types; adds and changes interfaces only on those same devices (never a host's); adds, changes and deletes only cables tagged `discovered-cable`. Laptop-only. See "Network collector".
 - **Importers:** add only.
-- **Readers** (`netbox-export`, `ci-read`, `kea`, `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
+- **Readers** (`netbox-export`, `kea`, `kea-sync` (the reservation sync on the Pis: IPs, interfaces, MACs, devices and VMs only), `ansible-inventory`): view only. By convention, the Kea role renders reservations only for IP addresses tagged `dhcp-reservation`, which core static hosts never carry. NetBox doesn't enforce it: the `kea` token can view every IP, and the role filters on the tag.
 - **The owner:** full access.
 
 Tags (`managed-by-terraform`, `inventory-sync`, `mac-import`) show in the UI who
@@ -147,50 +148,67 @@ Things to know:
 - `auto_upgrade_slot` counts managed hosts by sorted name; `ztnet.rtrox.io` sorts
   after every current one, so no slot moves.
 - The Kea guard sees its public address as a guarded address (it only refuses
-  reservations of it; nothing else).
+  reservations of it; nothing else). The reservation sync on the Pis checks
+  addresses with the inventory from the last Kea apply, so a new address
+  reaches it at the next one.
 - The `dns` stack owns its public `ztnet` record (`host_records.tf`); NetBox's IP
   and that record must agree when the droplet changes address.
 
 ## New VM (Proxmox)
 
-**Today:**
-1. **Add the VM to `inventory/hosts.yaml`** under `vms`, plus its play group, with
-   an address in the servers subnet.
-2. **Add the VM to `terraform/stacks/proxmox/vms.tf`.** The `proxmox` stack is
-   `ci-apply-gated`, so the merge waits for the owner's approval in
-   `tofu-apply-gated`.
-3. **After it's applied, run `task netbox:sync`.** The VM is created in cluster
-   `pve`. Then bootstrap with Ansible as for a physical host. `task netbox:facts`
-   then records the OS and kernel on the VM (nothing else: its shape and MAC are
-   Terraform's) and reports, by field name, any vCPU or memory difference.
+The `proxmox` stack creates the VM and registers it in NetBox in the same apply
+(`terraform/stacks/proxmox/netbox.tf`, #2917; see "Who owns what"). `task
+netbox:sync` no longer creates VMs.
 
-**Later:** Terraform originates the VM (see "Who owns what").
-- **The VM's shape stays in `vms.tf`:** vCPUs, memory, disk and image are owned by
-  the `proxmox` stack alone.
-- **Terraform asks NetBox for the next free address** in the servers subnet
-  (`netbox_available_ip_address`), so an address can't be claimed twice.
-- **Terraform registers the VM in NetBox,** so NetBox shows it, while Terraform
-  stays the owner of its shape.
-- **The fact play reports any difference** between NetBox and the running VM
-  (vCPUs, memory). It never overwrites.
+1. **Add the VM to `inventory/hosts.yaml`** under a group that is a child of
+   `vms` (its play group, which becomes its NetBox role), with an address in the
+   servers subnet. The host must be listed in exactly one group other than
+   `all`, `pis`, `offline` and `vms` (the stack checks).
+2. **A new group?** It needs a NetBox role and the `proxmox-stack` token's
+   permission for it: run `task netbox:sync` (creates the role, approval
+   prompt) and apply the `netbox` stack from the laptop (`pve_vm_roles` reads
+   the `vms` children from hosts.yaml), both before the `proxmox` apply, or it
+   fails (missing role, or a 403).
+3. **Add the VM to `terraform/stacks/proxmox/vms.tf`.** The `proxmox` stack is
+   `ci-apply-gated`, so the merge waits for the owner's approval in
+   `tofu-apply-gated`. The apply creates the Proxmox VM, then its NetBox VM
+   (cluster `pve`, role, site, the pve device, vCPUs, memory, disk, status
+   `active`, tag `managed-by-terraform`), interface `eth0`, MAC and primary MAC,
+   IP and primary IP.
+4. **Tag it `ansible-managed` in NetBox** when it's ready for plays (the stack
+   keeps tags it doesn't own), then bootstrap with Ansible as for a physical
+   host. The exception is the NixOS devvm (group `devvms`, also under
+   `unmanaged`): the flake in `nix/` configures it, so it never gets
+   `ansible-managed`. `task netbox:facts` then records the OS and kernel on the
+   VM (nothing else: its shape and MAC are Terraform's) and reports, by field
+   name, any vCPU or memory difference.
+
+**Later:** Terraform asks NetBox for the next free address in the servers
+subnet (`netbox_available_ip_address`), so an address can't be claimed twice;
+today the address is the inventory's.
 
 ## A device that only needs a DHCP reservation (IoT, printers, cameras)
 
-**Today**, at the apartment (the MikroTik router's DHCP server):
-1. **Add the device to `inventory/hosts.yaml`** under `unmanaged`, with `site`,
-   `vlan`, `address` and `purpose`, and add `dns_name` if it needs a name. Open a
-   PR, then run `task netbox:sync` after the merge.
-2. **Add the static lease on the router by hand** (`/ip dhcp-server lease`). The
-   reservation still lives on the router until the Kea cutover.
-3. **Get its MAC into NetBox:** in the UI, or export the router's leases to a file
-   **outside the repo** and run
-   `task netbox:import-macs FILE=/absolute/path` (preview), then
-   `APPLY=true`. It fills only empty MACs, never replaces one, and prints no MACs.
-   Delete the export afterwards.
+At the apartment, Kea on ns3/ns4 serves DHCP, and its reservations come from
+NetBox (on the VLANs Kea serves, the router's DHCP servers are disabled
+fallbacks).
 
-**Later** (Kea on ns3/ns4 serves DHCP, #2556 section D): create the device in
-NetBox with its IP and MAC. Kea's reservations come from NetBox, so the router
-no longer needs a lease. The house router's leases move the same way.
+1. **Promote the device** if discovery drafted it: name, role, status `active`,
+   remove the `discovered` tag. Its interface needs the right primary MAC.
+2. **Reserve it:** `task netbox:reserve DEVICE=<name> CLASS=<device-class>`, then
+   again with `APPLY=true` (see "Reservations" below).
+3. **Nothing else:** the reservation sync puts it in Kea, usually within a
+   minute (a few minutes at most, while it waits for HA to be healthy). The
+   device moves at its next renewal; power-cycling it makes that immediate.
+
+Only subnets flagged `kea_reservations: true` in `inventory/sites.yaml` take
+reservations (today iot's device classes). Phones and watches with private
+(random) MACs can't be reserved reliably: leave them dynamic.
+
+To fill MACs in bulk from a router lease export: write it **outside the repo**,
+run `task netbox:import-macs FILE=/absolute/path` (preview), then `APPLY=true`.
+It fills only empty MACs, never replaces one, and prints no MACs. Delete the
+export afterwards.
 
 ## Reservations
 
@@ -213,10 +231,24 @@ It refuses before writing: a missing, non-`active` (planned draft) or VM device;
 a device with any IP that is not a `dhcp` lease or a tagged reservation in a reservation subnet (a static or core host, e.g. mini's nodes, the switches and the backup host: delete an old reservation outside those subnets by hand first); a device tagged `ansible-managed`, with a role in `kea_guard_roles` or named in
 `kea_guard_hosts` (read from the Kea role's defaults); an interface with no
 valid primary MAC; an unknown class or an `IP` outside its subnet (or the network
-or broadcast address); an address already in NetBox at any prefix length; a duplicate device name. If setting the primary IP fails after the IP was added, the new IP is deleted again; if a later delete fails, it prints what was written and how to recover. The
-Kea apply re-runs the full guard from the inventory.
+or broadcast address); an address already in NetBox at any prefix length; a duplicate device name. If setting the primary IP fails after the IP was added, the new IP is deleted again; if a later delete fails, it prints what was written and how to recover. Kea
+re-runs the full guard itself before it serves the reservation: the host-level
+checks (the `ansible-managed` tag, `kea_guard_roles`, `kea_guard_hosts`) live
+from NetBox, and the address-level ones (guarded hosts' addresses, VIPs,
+infrastructure subnets, LoadBalancer pools, routers and DNS servers) with the
+inventory from the last Kea apply.
 
-Then apply Kea: `task ansible:apply HOST=ns4.rtrox.io`, then ns3.
+**Kea picks it up on its own** (issue #2886): NetBox's webhook starts the
+reservation sync on ns3 and ns4 within seconds (after a 10 s debounce, so a
+bulk edit is one run), and an hourly drift check catches a missed hook. The
+sync runs the Kea role's own checks (the guard included, its address-level
+part with the inventory from the last Kea apply) and keeps the last good
+reservations if any fails. A changed reservation restarts kea-dhcp4 on each
+Pi (standby first, only while HA is healthy); a few seconds without DHCP
+answers on the primary. No Kea apply is needed; one is harmless (it writes the
+same files). To check: on a Pi, `sudo journalctl -u kea-reservation-sync -n 5`,
+or the `kea_reservation_sync_*` metrics; see ansible/README.md, "Reservation
+sync".
 
 ## Changing a MAC (hardware swap, new NIC)
 
@@ -408,8 +440,15 @@ hosts NetBox doesn't know.
    that the plan names only that VM.
 2. **In NetBox,** set the device's status to `decommissioning`, or delete it. The
    sync never deletes. Its next run lists the host under "no longer in the YAML"
-   until you do.
-3. **Remove the host's static lease from the router,** if it has one.
+   until you do. **A Proxmox VM needs nothing here:** the same `proxmox` apply
+   that destroys it deletes its NetBox VM, interface, MAC and IP (the VMs have
+   `prevent_destroy`, so lift that first, in the same PR).
+3. **Remove its DHCP reservation first:** delete the device, or at least its
+   `dhcp-reservation` IP (or remove the tag), and the reservation sync drops it
+   from Kea. Don't just set a reserved device to `decommissioning` or `offline`:
+   a tagged IP on a non-`active` device fails the sync's checks, so Kea keeps its
+   last good reservations, no other reservation change applies, and
+   `KeaReservationSyncFailing` fires until it's fixed.
 
 **Hosts that are down but keep their addresses** (like avahi today) go in the
 `offline` group, which every play skips. In NetBox, set the status to `offline`.

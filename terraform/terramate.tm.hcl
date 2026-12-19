@@ -116,6 +116,14 @@ globals {
   providers      = []
   doppler_writes = []
 
+  # Doppler configs whose last resource was just deleted from config: the alias
+  # must stay for the apply that destroys it (a removed resource is destroyed
+  # through the provider configured here). They get the same alias and token
+  # variable as doppler_writes, in _providers_retiring.tf with a tflint ignore
+  # (nothing uses the alias any more). Remove the entry, and regenerate, in the
+  # PR after that apply.
+  doppler_writes_retiring = []
+
   # Extra secrets a stack reads, as sensitive variables. Name -> where it lives:
   #   secret_vars = { cloudflare_user_id = { project = "tf-at-home", key = "CLOUDFLARE_USER_ID" } }
   # generates `variable "cloudflare_user_id"` and exports TF_VAR_cloudflare_user_id.
@@ -172,6 +180,7 @@ globals {
       { env = "B2_APPLICATION_KEY_ID", project = "tf-at-home", key = "BACKBLAZE_APPLICATION_KEY_ID" },
       { env = "B2_APPLICATION_KEY", project = "tf-at-home", key = "BACKBLAZE_APPLICATION_KEY" },
     ]
+    # default key is prd-only (foundation); CI-planned stacks must set provider_keys
     cloudflare = [
       { env = "CLOUDFLARE_API_TOKEN", project = "tf-at-home", key = "CLOUDFLARE_TERRAFORM_TOKEN" },
     ]
@@ -316,7 +325,7 @@ generate_file "_provider_env.json" {
         r,
       )
     ]]),
-    [for d in global.doppler_writes : {
+    [for d in tm_concat(global.doppler_writes, global.doppler_writes_retiring) : {
       env     = "TF_VAR_doppler_write_token_${tm_replace(tm_replace(d, "-", "_"), "/", "_")}"
       project = "tf-at-home"
       key     = global.doppler_write_tokens[d]
@@ -355,6 +364,26 @@ generate_file "_routeros_guard.json" {
       }
     }
   })}\n"
+}
+
+# See doppler_writes_retiring above. Raw text, since an HCL generator can't
+# carry the tflint annotation comment.
+generate_file "_providers_retiring.tf" {
+  condition = tm_length(global.doppler_writes_retiring) > 0
+  content = "// TERRAMATE: GENERATED AUTOMATICALLY DO NOT EDIT\n\n${tm_join("", [for d in global.doppler_writes_retiring :
+    <<-EOT
+    variable "doppler_write_token_${tm_replace(tm_replace(d, "-", "_"), "/", "_")}" {
+      sensitive = true
+      type      = string
+    }
+
+    # tflint-ignore: terraform_unused_declarations
+    provider "doppler" {
+      alias         = "${tm_replace(tm_replace(d, "-", "_"), "/", "_")}"
+      doppler_token = var.doppler_write_token_${tm_replace(tm_replace(d, "-", "_"), "/", "_")}
+    }
+    EOT
+  ])}"
 }
 
 generate_hcl "_providers.tf" {

@@ -1,6 +1,8 @@
 #!/usr/sbin/nft -f
 # Managed by Ansible (roles/kea). Only Kea's HTTP control socket (tcp/{{ kea_http_port }})
-# is filtered: the HA partner and loopback may reach it, nothing else. Its own
+# and the reservation sync's webhook listener (tcp/{{ kea_sync_webhook_port }}) are
+# filtered: the HA partner (control socket) or mini's nodes (webhook) and
+# loopback may reach them, nothing else. Its own
 # table, input policy accept, so DNS, SSH, Docker and everything else on the
 # host are untouched. Loaded by {{ kea_firewall_unit }}.service.
 #
@@ -17,5 +19,12 @@ table inet kea {
         tcp dport {{ kea_http_port }} ip saddr {{ hostvars[peer].address }} accept
 {% endfor %}
         tcp dport {{ kea_http_port }} drop
+        # The reservation sync's webhook listener: mini's nodes (NetBox's
+        # worker, SNATed to its node's address) and loopback only.
+        tcp dport {{ kea_sync_webhook_port }} iif "lo" accept
+{% for a in kea_sync_webhook_allowed_addresses %}
+        tcp dport {{ kea_sync_webhook_port }} ip saddr {{ a }} accept
+{% endfor %}
+        tcp dport {{ kea_sync_webhook_port }} drop
     }
 }

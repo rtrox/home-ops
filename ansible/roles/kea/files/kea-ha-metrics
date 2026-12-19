@@ -21,6 +21,7 @@ import time
 DEFAULT_SOCKET = "/var/run/kea/kea4-ctrl-socket"
 SOCKET_DIR = "/var/run/kea"
 SAFE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+INCLUDE = re.compile(r'<\?include\s*"[^"]*"\s*\?>')
 
 
 def strip_comments(text):
@@ -57,7 +58,10 @@ def socket_path(conf_file):
     """The unix control socket of the live config, else the package default."""
     try:
         with open(conf_file, encoding="utf-8") as f:
-            dhcp4 = json.loads(strip_comments(f.read()))["Dhcp4"]
+            # The reservation lists are <?include "..."?> directives (not JSON);
+            # only control-sockets is read here, so they stand in as null.
+            text = INCLUDE.sub("null", strip_comments(f.read()))
+            dhcp4 = json.loads(text)["Dhcp4"]
         socks = dhcp4.get("control-sockets") or [dhcp4.get("control-socket") or {}]
         for s in socks:
             if s.get("socket-type") == "unix" and s.get("socket-name"):

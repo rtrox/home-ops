@@ -74,8 +74,10 @@ locals {
       untagged = ["ether2", "ether3", "ether4"]
     }
     "200" = {
-      comment  = "IoT Devices"
-      tagged   = ["bridge-lan", "ether5-wifi-trunk", "sfp-sfpplus1"]
+      comment = "IoT Devices"
+      # ether3 is the trunk to the living-room CRS304, which puts its ether2
+      # (the basement Apple TV) on IoT (owner, 2026-12-17).
+      tagged   = ["bridge-lan", "ether5-wifi-trunk", "sfp-sfpplus1", "ether3"]
       untagged = []
     }
     "300" = {

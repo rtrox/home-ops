@@ -15,9 +15,21 @@
 #                   Delivered to k8s-at-home/min, so it doesn't rotate on its own
 #                   either: a reissue would leave Grafana on a dead token until
 #                   its ExternalSecret refreshes.
+# - curt_d1_export: the admin Worker's D1 export token (curt_backups.tf, with
+#                   the curt-backups bucket it writes to).
 #
-# No token for Wrangler deploys: one that can deploy a Worker can bind any R2
-# bucket to it, tofu-state included, so it isn't handed to curt's GitHub repo.
+# - curt_builds:    the Workers Builds token of both curt Workers, admin and
+#                   redirect (curt_backups.tf).
+#
+# curt_builds exists for Workers Builds (owner's decision, 2026-12-17). The
+# accepted risk: Workers Scripts Write lets a deployed Worker bind any R2
+# bucket, so read, overwrite and delete objects in every bucket: tofu-state
+# (encrypted; copied nightly to versioned B2 with a 90-day compliance lock) and
+# curt-backups (plaintext D1 dumps, no off-site copy). It can also replace or
+# delete any Worker in the account and set its secrets, and D1 Write is
+# account-wide. The token lives in Cloudflare's build system, which runs curt's
+# code and dependencies. R2, KV and Routes write are left out on purpose. No
+# token goes to curt's GitHub repo.
 locals {
   curt_token_permissions = {
     stack_zone = ["Zone Read"]

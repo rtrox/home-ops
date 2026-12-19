@@ -36,7 +36,6 @@ its new check at its next ExternalSecret refresh. Then:
 2. Confirm each new check got its first ping, and that the second plan after
    the apply is empty.
 3. After a quiet day, the owner deletes the 8 old hand-made checks.
-4. Delete the superseded `HEALTHCHECKS_TF_DRIFT_PING_URL` in `tf-at-home`.
 
 Slugs are left unset: the provider generates them from the name, so they may
 duplicate the old checks' slugs while both exist. That is harmless: consumers

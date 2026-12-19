@@ -51,7 +51,8 @@ resource "cloudflare_api_token" "ci_readonly" {
     {
       effect            = "allow"
       permission_groups = [for name in local.ci_readonly_permissions.user : { id = local.permission_group_ids[name] }]
-      # A string, not jsonencode(): a sensitive value can't be a map key.
+      # A string, not jsonencode(): older OpenTofu refused a sensitive value as a map
+      # key (1.13 accepts it; curt_backups.tf's curt_builds uses jsonencode()).
       resources = "{\"com.cloudflare.api.user.${local.cloudflare_user_id}\":\"*\"}"
     },
     {
@@ -88,17 +89,6 @@ check "ci_readonly_token_expiry" {
   }
 }
 
-# Same key names as in prd, so CI reads them with the same names the laptop
-# does: tf-ci.sh exports each stack's _provider_env.json keys (for
-# cloudflare, CLOUDFLARE_TERRAFORM_TOKEN) and R2_STATE_READONLY from the ci
-# config.
-resource "doppler_secret" "ci_cloudflare_token" {
-  project = "tf-at-home"
-  config  = "ci"
-  name    = "CLOUDFLARE_TERRAFORM_TOKEN"
-  value   = cloudflare_api_token.ci_readonly.value
-}
-
 # The same read-only token under the per-stack keys of the stacks that plan in
 # CI with it (provider_keys). The real tokens go to ci-apply (mini_ci_apply.tf,
 # curt_tokens.tf).
@@ -116,10 +106,11 @@ resource "doppler_secret" "curt_token_ci" {
   value   = cloudflare_api_token.ci_readonly.value
 }
 
-# The R2 state bucket's read-only credentials (r2_state.tf), copied into ci.
+# The R2 state bucket's read-only credentials (r2_state.tf), which CI's plan
+# and drift jobs read.
 resource "doppler_secret" "ci_r2_state_readonly" {
   project = "tf-at-home"
   config  = "ci"
   name    = "R2_STATE_READONLY"
-  value   = doppler_secret.r2_state["readonly"].value
+  value   = local.r2_state_credentials["readonly"]
 }

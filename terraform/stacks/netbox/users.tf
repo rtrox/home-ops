@@ -11,12 +11,12 @@ locals {
       description   = "The Ansible fact play: records facts and MACs on devices and VMs"
       write_enabled = true
     }
-    ci-read = {
-      description   = "CI plans of the stacks that read NetBox (read only)"
-      write_enabled = false
-    }
     kea = {
       description   = "The Kea role on ns3/ns4: reads DHCP reservations (read only)"
+      write_enabled = false
+    }
+    kea-sync = {
+      description   = "The Kea reservation sync on ns3/ns4 (its copy lives on the Pis): reads the tagged IPs, their interfaces, MACs, devices and VMs (read only)"
       write_enabled = false
     }
     netbox-discovery = {
@@ -45,6 +45,14 @@ locals {
     }
     network-stack-plan = {
       description   = "The network stack's CI plan: reads what the stack manages (read only)"
+      write_enabled = false
+    }
+    proxmox-stack = {
+      description   = "The proxmox stack's apply (CI or laptop): writes the Proxmox VMs, their interfaces, MACs and IPs in cluster pve only"
+      write_enabled = true
+    }
+    proxmox-stack-plan = {
+      description   = "The proxmox stack's CI plan: reads what the stack manages (read only)"
       write_enabled = false
     }
   }
@@ -79,6 +87,16 @@ locals {
     "ipam.vlan", "ipam.prefix", "ipam.iprange", "ipam.ipaddress",
     "virtualization.virtualmachine", "virtualization.vminterface",
     "extras.tag",
+  ]
+
+  # What the reservation sync reads on the Pis (kea-reservation-sync: the
+  # tagged IPs, their interfaces and MACs, the parent devices and VMs, whose
+  # tags and role the host-level guard checks), no more: no prefixes, ranges,
+  # VLANs or sites, which the apply's token also reads. extras.tag for the
+  # `tag=` filter.
+  kea_sync_read_types = [
+    "ipam.ipaddress", "dcim.interface", "dcim.macaddress", "dcim.device",
+    "virtualization.virtualmachine", "virtualization.vminterface", "extras.tag",
   ]
 
   # The subnets flagged `kea_reservations: true` in sites.yaml (every site): the
@@ -142,6 +160,34 @@ locals {
 
   # The one VM the network stack's token may write (the ZTNet droplet).
   cloud_vm_name = "ztnet.rtrox.io"
+
+  # What the proxmox stack's provider reads for its 5 resources and 5 data
+  # sources (cluster, pve device, sites, device roles, the cluster's VMs; the
+  # VMs, their interfaces, MACs, IPs and primary IPs), no more: the cluster's
+  # type, the VM's platform (the fact play sets it) and tenant, and tags.
+  proxmox_stack_read_types = [
+    "dcim.site", "virtualization.cluster", "virtualization.clustertype",
+    "dcim.devicerole", "dcim.platform", "virtualization.virtualmachine",
+    "virtualization.vminterface", "ipam.ipaddress", "extras.tag", "tenancy.tenant",
+    # The Proxmox node the VMs run on (the VM's device).
+    "dcim.device",
+    # The VMs' MACs (netbox_mac_address).
+    "dcim.macaddress",
+    # Definitions only, never values: the provider lists them to type the VM's
+    # custom fields on every update once the fact play has written any.
+    "extras.customfield",
+  ]
+
+  # The cluster the proxmox stack's token may write VMs into, and the roles
+  # those VMs may have: the inventory's `vms` child groups (runners,
+  # dns_primary, devvms), which are the roles the stack gives them (the group
+  # that lists the host). A role is a host's Ansible group, so the token can't
+  # move a VM into another play's group. A VM in a new group needs this stack
+  # applied first (and the role itself from `task netbox:sync`).
+  pve_cluster_name = "pve"
+  pve_vm_roles = sort(try(keys(
+    yamldecode(file("${path.module}/../../../inventory/hosts.yaml")).all.children.vms.children
+  ), []))
 
   # permission key -> writer, actions and object types. The fact play gets no
   # change or add on ipam: an address is the owner's (or Terraform's) to edit.
@@ -430,15 +476,72 @@ locals {
         vminterface__virtual_machine__name          = local.cloud_vm_name
       })
     }
-    ci-read-view = {
-      writer  = "ci-read"
+    # The proxmox stack (terraform/stacks/proxmox, netbox.tf): the VMs it
+    # creates, in cluster pve and a role from pve_vm_roles, with their
+    # interfaces, MACs and IPs (add, change and delete: a destroy removes the
+    # NetBox entry too). Constrained the same way as network-stack (NetBox
+    # checks the new object on add and the saved one on change), chained
+    # through the VM. The primary IP is a change to the VM, the primary MAC a
+    # change to the VM interface. The IP and the MAC
+    # are created already assigned to the VM's interface, in the same request,
+    # so the filter matches; `vminterface` is the related_query_name of
+    # VMInterface.ip_addresses and .mac_addresses (NetBox v4.7.7
+    # virtualization/models/virtualmachines.py).
+    proxmox-stack-view = {
+      writer  = "proxmox-stack"
       actions = ["view"]
-      types   = local.inventory_read_types
+      types   = local.proxmox_stack_read_types
+    }
+    proxmox-stack-plan-view = {
+      writer  = "proxmox-stack-plan"
+      actions = ["view"]
+      types   = local.proxmox_stack_read_types
+    }
+    proxmox-stack-vm = {
+      writer  = "proxmox-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["virtualization.virtualmachine"]
+      constraints = jsonencode({
+        cluster__name  = local.pve_cluster_name
+        role__slug__in = local.pve_vm_roles
+      })
+    }
+    proxmox-stack-vminterface = {
+      writer  = "proxmox-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["virtualization.vminterface"]
+      constraints = jsonencode({
+        virtual_machine__cluster__name  = local.pve_cluster_name
+        virtual_machine__role__slug__in = local.pve_vm_roles
+      })
+    }
+    proxmox-stack-ip = {
+      writer  = "proxmox-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["ipam.ipaddress"]
+      constraints = jsonencode({
+        vminterface__virtual_machine__cluster__name  = local.pve_cluster_name
+        vminterface__virtual_machine__role__slug__in = local.pve_vm_roles
+      })
+    }
+    proxmox-stack-mac = {
+      writer  = "proxmox-stack"
+      actions = ["add", "change", "delete"]
+      types   = ["dcim.macaddress"]
+      constraints = jsonencode({
+        vminterface__virtual_machine__cluster__name  = local.pve_cluster_name
+        vminterface__virtual_machine__role__slug__in = local.pve_vm_roles
+      })
     }
     kea-view = {
       writer  = "kea"
       actions = ["view"]
       types   = local.kea_read_types
+    }
+    kea-sync-view = {
+      writer  = "kea-sync"
+      actions = ["view"]
+      types   = local.kea_sync_read_types
     }
     # The inventory plugin also reads config contexts (host vars such as
     # keepalived_state), the objects a context can be scoped to, and the
@@ -501,8 +604,16 @@ resource "netbox_permission" "writer" {
       error_message = "${each.key}: an empty constraint list is unrestricted in NetBox"
     }
     precondition {
+      condition     = length(each.value.types) > 0 && length(each.value.actions) > 0
+      error_message = "${each.key}: a permission must name its object types and actions"
+    }
+    precondition {
       condition     = !startswith(each.key, "netbox-reserve") || length(local.reserve_subnets) > 0
       error_message = "${each.key}: no subnet is flagged kea_reservations in sites.yaml, so its constraints would be empty"
+    }
+    precondition {
+      condition     = !startswith(each.key, "proxmox-stack") || length(local.pve_vm_roles) > 0
+      error_message = "${each.key}: inventory/hosts.yaml has no vms child groups, so the VM roles it may write would be empty"
     }
   }
 }
@@ -541,21 +652,12 @@ resource "doppler_secret" "export_token" {
 # In tf-at-home/prd, not ansible/prd: CI can read ansible/prd, and this token
 # can change any device or VM (role, tags, status, primary IP), so it could
 # steer which hosts Ansible targets. Only the laptop reads tf-at-home/prd.
-# Default provider, as for read_token.
+# Default Doppler provider (the owner's token): tf-at-home has no write token.
 resource "doppler_secret" "facts_token" {
   project = "tf-at-home"
   config  = "prd"
   name    = "NETBOX_FACTS_TOKEN"
   value   = local.token_value["ansible-facts"]
-}
-
-# tf-at-home has no write token: the default provider (the owner's Doppler
-# token from `task tf:*`), as foundation uses.
-resource "doppler_secret" "read_token" {
-  project = "tf-at-home"
-  config  = "ci"
-  name    = "NETBOX_READ_TOKEN"
-  value   = local.token_value["ci-read"]
 }
 
 # In tf-at-home/prd for the laptop tasks (`task netbox:discover`): it creates
@@ -607,6 +709,17 @@ resource "doppler_secret" "kea_token" {
   value   = local.token_value["kea"]
 }
 
+# The reservation sync's own reader: the Kea role copies it to the Pis
+# (root-only), so a Pi holds this narrower token, not NETBOX_KEA_TOKEN.
+resource "doppler_secret" "kea_sync_token" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "NETBOX_KEA_SYNC_TOKEN"
+  value   = local.token_value["kea-sync"]
+}
+
 resource "doppler_secret" "inventory_token" {
   provider = doppler.ansible_prd
 
@@ -619,7 +732,7 @@ resource "doppler_secret" "inventory_token" {
 # The network stack's token under one key name in three configs, so the stack's
 # `provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }` finds its own
 # credential wherever it runs: write in prd (laptop) and ci-apply (apply job),
-# view only in ci (PR plans and drift). Default Doppler provider, as read_token.
+# view only in ci (PR plans and drift). Default Doppler provider (tf-at-home has no write token).
 # (Not NETBOX_NETWORK_TOKEN: that is the network collector's.)
 resource "doppler_secret" "network_stack_token_prd" {
   project = "tf-at-home"
@@ -640,4 +753,29 @@ resource "doppler_secret" "network_stack_token_plan" {
   config  = "ci"
   name    = "NETBOX_NETWORK_STACK_TOKEN"
   value   = local.token_value["network-stack-plan"]
+}
+
+# The proxmox stack's token, the same way: one key name in three configs, so
+# its `provider_keys = { netbox = "NETBOX_PROXMOX_STACK_TOKEN" }` finds it
+# wherever it runs: write in prd (laptop) and ci-apply (apply job), view only
+# in ci (PR plans and drift).
+resource "doppler_secret" "proxmox_stack_token_prd" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_PROXMOX_STACK_TOKEN"
+  value   = local.token_value["proxmox-stack"]
+}
+
+resource "doppler_secret" "proxmox_stack_token_apply" {
+  project = "tf-at-home"
+  config  = "ci-apply"
+  name    = "NETBOX_PROXMOX_STACK_TOKEN"
+  value   = local.token_value["proxmox-stack"]
+}
+
+resource "doppler_secret" "proxmox_stack_token_plan" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "NETBOX_PROXMOX_STACK_TOKEN"
+  value   = local.token_value["proxmox-stack-plan"]
 }

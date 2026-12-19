@@ -10,9 +10,14 @@ terraform {
       source  = "hashicorp/http"
       version = "3.6.3"
     }
+    # The VMs in NetBox (netbox.tf).
+    netbox = {
+      source  = "e-breuninger/netbox"
+      version = "6.0.1"
+    }
     proxmox = {
       source  = "bpg/proxmox"
-      version = "0.125.2"
+      version = "0.126.0"
     }
   }
 }

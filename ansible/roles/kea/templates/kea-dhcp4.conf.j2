@@ -1,5 +1,5 @@
-// Managed by Ansible (roles/kea). Kea {{ kea_version }}. Holds the HA password
-// (and any reservation's MAC): never print it.
+// Managed by Ansible (roles/kea). Kea {{ kea_version }}. Holds the HA password:
+// never print it. The reservations (MACs) are in the include files.
 // Served VLANs: {{ kea_serve_vlans | join(', ') if kea_serve_vlans else 'none (passive: no subnet, Kea answers nobody)' }}.
 {% set peers = [] %}
 {% for h in kea_ha_peers %}
@@ -79,7 +79,7 @@
     'hostname-char-set': kea_hostname_char_set,
     'hostname-char-replacement': kea_hostname_char_replacement,
     'client-classes': [{'name': 'named-reservation'}],
-    'subnet4': kea_subnets,
+    'subnet4': kea_subnets | kea_subnets_with_includes(kea_include_dir | default(kea_reservations_dir)),
     'loggers': [{
       'name': 'kea-dhcp4',
       'output-options': [{'output': 'stdout', 'pattern': '%-5p [%c/%i.%t] %m\n'}],
@@ -134,5 +134,8 @@
   - Leases: memfile in /var/lib/kea (the only directory Kea 3.0 allows),
     compacted by kea-lfc every kea_lfc_interval seconds.
   - Logs: stdout, which systemd hands to journald.
+  - Reservations: each subnet's list is `<?include "<dir>/<vlan>.json"?>`, a
+    Kea parser directive (not JSON), so the reservation sync can rewrite the
+    lists alone and restart kea-dhcp4. Everything else here is Ansible's.
 #}
-{{ config | to_nice_json(indent=2) }}
+{{ config | to_nice_json(indent=2) | kea_include_directives }}

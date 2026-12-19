@@ -9,6 +9,8 @@ stack {
   # laptop. PR plans and nightly drift use the read-only ci-plan token and skip
   # the ACME plugin (ci-plan-exclude.txt); the post-merge plan-full job and the
   # apply job plan the full stack with the ci-apply token (terraform-apply.yaml).
+  # The VMs' NetBox entries (netbox.tf) are planned everywhere, with the
+  # view-only proxmox-stack-plan token in ci.
   tags = ["ci-apply", "ci-apply-gated"]
 
   # vms.tf reads these; an inventory change must re-plan the stack.
@@ -21,7 +23,11 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers = ["proxmox"]
+  providers = ["netbox", "proxmox"]
+
+  # NetBox (netbox.tf): the proxmox-stack token (write in prd and ci-apply,
+  # view only in ci), not the owner's admin token the netbox stack uses.
+  provider_keys = { netbox = "NETBOX_PROXMOX_STACK_TOKEN" }
 
   # The ACME plugin's DNS-01 token, made by foundation (pve_acme_token.tf): the
   # real token in prd and ci-apply, a placeholder in ci (plans skip the plugin).

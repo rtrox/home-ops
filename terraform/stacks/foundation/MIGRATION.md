@@ -18,13 +18,13 @@ create service tokens on the free plan. It never runs in CI.
 | R2 tokens `tofu-state-readonly`/`-readwrite` | rotate: new `tofu-state-ci-plan-readonly` and `tofu-state-laptop-readwrite` here; the old ones stay in terraform-record until step 6 |
 | `tf-at-home/prd` `R2_STATE_READONLY`, `R2_STATE_READWRITE` | import, pointed at the new R2 tokens |
 | CI token `ci-plan-readonly-<date>` | rotate: new `home-ops-ci-plan-readonly-<date>` here, same 90-day rotation and expiry check; the old one stays until step 6 |
-| `tf-at-home/ci` `CLOUDFLARE_TERRAFORM_TOKEN`, `R2_STATE_READONLY` | import, pointed at the new tokens |
+| `tf-at-home/ci` `CLOUDFLARE_TERRAFORM_TOKEN`, `R2_STATE_READONLY` | import, pointed at the new tokens (history: the `CLOUDFLARE_TERRAFORM_TOKEN` copy in `ci` was removed later, #727: nothing in CI read it) |
 | Doppler projects (4), environments (7), configs (10) | import (all hand-made); `prevent_destroy` on every one |
 | Environment `tf-at-home/ci-apply` | create (empty; a later task fills it) |
 | Root config `tf-at-home/ci-apply` | import: Doppler creates it with the environment, and the provider's create is refused on the free plan (#2202) |
 | Write tokens: one `tf-stacks-write` service token per config Terraform writes to (`hosts-at-home/prd`, `k8s-at-home/min`, `tf-at-home/prd`, `tf-at-home/ci`, `tf-at-home/ci-apply`) | create |
-| `tf-at-home/prd` `DOPPLER_TRUENAS_WRITE_TOKEN`, `DOPPLER_MINI_WRITE_TOKEN`, `DOPPLER_TF_WRITE_TOKEN`, `DOPPLER_TF_CI_WRITE_TOKEN` | import, pointed at the new write tokens. terraform-record's stacks read these names, so they pick the new tokens up unchanged |
-| `tf-at-home/prd` `DOPPLER_TF_CI_APPLY_WRITE_TOKEN` | create |
+| `tf-at-home/prd` `DOPPLER_TRUENAS_WRITE_TOKEN`, `DOPPLER_MINI_WRITE_TOKEN`, `DOPPLER_TF_WRITE_TOKEN`, `DOPPLER_TF_CI_WRITE_TOKEN` | import, pointed at the new write tokens. terraform-record's stacks read these names, so they pick the new tokens up unchanged. (History: none of these keys exists any more, Dec 2026 audit, #727.) |
+| `tf-at-home/prd` `DOPPLER_TF_CI_APPLY_WRITE_TOKEN` | create (history: no longer exists) |
 
 Not moving: the nightly copy's token `tofu-state-copy` and `TOFU_STATE_R2_SOURCE`
 (they stay in terraform-record, untouched), the break-glass R2 token, the
@@ -154,6 +154,7 @@ write tokens were removed, since nothing used them.
     | jq '{R2_STATE_READONLY, R2_STATE_READWRITE, DOPPLER_TRUENAS_WRITE_TOKEN,
            DOPPLER_MINI_WRITE_TOKEN, DOPPLER_TF_WRITE_TOKEN, DOPPLER_TF_CI_WRITE_TOKEN}' \
     | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-prd-$STAMP.json.age"
+  # Historical: ci's CLOUDFLARE_TERRAFORM_TOKEN was removed in #2904.
   doppler secrets download -p tf-at-home -c ci --no-file --format json \
     | jq '{CLOUDFLARE_TERRAFORM_TOKEN, R2_STATE_READONLY}' \
     | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-ci-$STAMP.json.age"
@@ -442,6 +443,9 @@ Delete the step 0 backups once the gate has held for a week.
   secret table on success, hence `>/dev/null`. Check `doppler secrets set
   --help` on your CLI version first.)
 
+  (History: since #727, `R2_STATE_READONLY` is only in `ci`, and `ci` has no
+  `CLOUDFLARE_TERRAFORM_TOKEN`. This section describes the P2-1 move.)
+
   **`R2_STATE_READONLY` lives in two configs**, `prd` and its copy in `ci`
   (which CI and `terraform-drift` read). Restore both, or they disagree:
 
@@ -453,7 +457,7 @@ Delete the step 0 backups once the gate has held for a week.
   done
   ```
 
-  The CI Cloudflare token is `ci`'s `CLOUDFLARE_TERRAFORM_TOKEN` (from
+  Historical (removed in #2904): the CI Cloudflare token was `ci`'s `CLOUDFLARE_TERRAFORM_TOKEN` (from
   `foundation-ci-*`). Never restore `prd`'s `CLOUDFLARE_TERRAFORM_TOKEN`: it
   isn't in the backup, and this stack doesn't manage it.
 
@@ -491,7 +495,7 @@ unsaved state). So rotate deliberately, logged in as the break-glass key:
    and keeps its secret, so force the replacement instead.
 4. `tofu plan '-replace=cloudflare_api_token.r2_state["readwrite"]'` (and/or
    `["readonly"]`): expect that token replaced (create before destroy) and its
-   `R2_STATE_*` updated (for `readonly`, `ci`'s copy too), nothing else. Apply
+   `R2_STATE_*` updated (for `readonly`, its one secret, in `ci`, since #727), nothing else. Apply
    with the same `-replace`. The state write and lock release use the
    break-glass key, so the old token going away mid-apply doesn't matter.
 5. Restore `prevent_destroy` (`git diff` is empty again), then check every
