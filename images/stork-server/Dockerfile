@@ -8,7 +8,7 @@
 # Cloudsmith's repository key (it signs the repo's InRelease, which carries
 # each deb's checksum), pinned on first use after fetching it over TLS; ISC
 # doesn't sign the debs separately.
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS key
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS key
 ARG STORK_SIGNER_URL=https://dl.cloudsmith.io/public/isc/stork/gpg.key
 ARG STORK_SIGNER_SHA256=ba7714baafbb9764f0645cdf996e297f8fe7bf37d909c912ca593136f1c066dc
 ARG STORK_SIGNER_FPR=7AB5064B08F069A1A5CC500C77F64EC28053D1FB
@@ -19,7 +19,7 @@ RUN apt-get update \
  && fpr="$(gpg --batch --show-keys --with-colons /isc-stork.asc | awk -F: '$1 == "fpr" { print $10; exit }')" \
  && test "${fpr}" = "${STORK_SIGNER_FPR}"
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # The full Debian version: upstream version plus ISC's build stamp. The image
 # tag is its first three fields (the workflow derives it).
 # renovate: datasource=deb depName=isc-stork-server registryUrl=https://dl.cloudsmith.io/public/isc/stork/deb/debian?suite=trixie&components=main&binaryArch=amd64
