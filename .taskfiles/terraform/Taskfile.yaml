@@ -111,6 +111,78 @@ tasks:
         value=$(doppler secrets get -p "$project" -c "$config" --plain "$key") || { echo "could not read $key from $project/$config" >&2; exit 1; }
         export "$name=$value"
       done
+      {{if eq .APPLY "true"}}
+      # Applies only: the apply-only credentials (_apply_env.json, e.g. the
+      # RouterOS write user tf-apply; provider_apply_env in terramate.tm.hcl),
+      # always from prd. Plans never read them.
+      if [ -f _apply_env.json ]; then
+        arows=$(jq -r 'if type == "array" and all(.[]; (.env | type) == "string" and (.project | type) == "string" and (.key | type) == "string")
+          then .[] | "\(.env):\(.project):\(.key)" else error end' _apply_env.json) || { echo "malformed _apply_env.json (run: task tf:generate)" >&2; exit 1; }
+        for row in $arows; do
+          name=${row%%:*}; rest=${row#*:}; project=${rest%%:*}; key=${rest#*:}
+          value=$(doppler secrets get -p "$project" -c prd --plain "$key") || { echo "could not read $key from $project/prd" >&2; exit 1; }
+          export "$name=$value"
+        done
+      fi
+      # Router applies are guarded (network README, "The guard"): when the
+      # saved plan changes a routeros_* resource (or can't be read), arm an
+      # auto-revert on the router, apply, and disarm only if the apply
+      # succeeded. Only a saved plan is accepted, so the plan is the one shown.
+      # A stack with apply-only credentials but no guard file would apply
+      # unguarded: refuse.
+      if [ -f _apply_env.json ] && [ ! -f _routeros_guard.json ]; then
+        echo "task tf: _apply_env.json exists but _routeros_guard.json does not (run: task tf:generate); not applying" >&2
+        exit 1
+      fi
+      if [ -f _routeros_guard.json ]; then
+        set -- {{.CLI_ARGS}}
+        if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+          echo "task tf: {{.STACK}} applies only a saved plan: task tf:plan STACK={{.STACK}} -- -out=<absolute path>, then task tf:apply STACK={{.STACK}} -- <that path>" >&2
+          exit 1
+        fi
+        guard="{{.ROOT_DIR}}/.github/scripts/routeros-guard.py"
+        which python3 >/dev/null || { echo "task tf: python3 is needed for the router guard; not applying" >&2; exit 1; }
+        # The plan JSON holds sensitive values: it only goes down the pipe.
+        # A failed show leaves the input empty, which the guard reads as
+        # "guard" (fail closed). Exit 10 means provably no router change and
+        # 2 a router the guard doesn't cover (stop); any other code, a crash
+        # included (Python's own is 1), arms.
+        rc=0
+        mise exec -- tofu show -json -no-color "$1" 2>/dev/null | python3 -I "$guard" needs-guard - _routeros_guard.json || rc=$?
+        if [ "$rc" -eq 2 ]; then
+          echo "task tf: the plan changes a router the guard doesn't cover; not applying" >&2
+          exit 1
+        fi
+        guarded=false
+        if [ "$rc" -ne 10 ]; then
+          deadline_file=$(mktemp)
+          python3 -I "$guard" arm . "$deadline_file" || { rm -f "$deadline_file"; echo "task tf: the router auto-revert could not be armed; nothing applied" >&2; exit 1; }
+          guarded=true
+          deadline=$(cat "$deadline_file"); rm -f "$deadline_file"
+          case $deadline in ''|*[!0-9]*) deadline=0 ;; esac
+          if [ $((deadline - $(date +%s))) -lt 420 ]; then
+            # Don't reboot the router for nothing: take the guard off again.
+            if python3 -I "$guard" disarm .; then
+              echo "task tf: less than 7 minutes left before the router revert fires; nothing applied (the guard was disarmed again)" >&2
+            else
+              echo "task tf: less than 7 minutes left before the router revert fires; nothing applied. THE ROUTER AUTO-REVERT IS STILL ARMED: remove it by hand if the router is fine: /system/scheduler/remove tf-guard-revert" >&2
+            fi
+            exit 1
+          fi
+        fi
+        loud="task tf: THE ROUTER AUTO-REVERT IS STILL ARMED: within 10 minutes of arming, the router restores its pre-apply backup and reboots. If the router is reachable and should keep this change, remove it by hand: /system/scheduler/remove tf-guard-revert"
+        if ! mise exec -- tofu apply "$1"; then
+          if [ "$guarded" = true ]; then echo "$loud" >&2; fi
+          exit 1
+        fi
+        if [ "$guarded" = true ]; then
+          python3 -I "$guard" disarm . || { echo "$loud" >&2; exit 1; }
+        fi
+        exit 0
+      fi
+      {{else}}
+      unset TF_VAR_routeros_tf_apply
+      {{end}}
       {{if .PIPE}}set -o pipefail{{end}}
       mise exec -- tofu {{.CMD}} {{if ne .NO_CLI_ARGS "true"}}{{.CLI_ARGS}}{{end}}{{if .PIPE}} | {{.PIPE}}{{end}}
 
@@ -153,8 +225,10 @@ tasks:
       # (a backend migration needs an explicit `task tf:init -- -migrate-state`).
       - task: _tofu
         vars: { STACK: "{{.STACK}}", CMD: init -input=false, NO_CLI_ARGS: "true" }
+      # APPLY: also export the apply-only credentials, and guard router
+      # applies (network README, "The guard").
       - task: _tofu
-        vars: { STACK: "{{.STACK}}", CMD: apply }
+        vars: { STACK: "{{.STACK}}", CMD: apply, APPLY: "true" }
 
   check-plan:
     desc: >-
