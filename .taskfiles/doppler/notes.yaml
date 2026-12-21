@@ -336,6 +336,10 @@ tf-at-home:
     what: "Cloudflare analytics read token for curt"
     written_by: "foundation"
     read_by: "copied to curt's admin Worker (AE_TOKEN)"
+  CURT_BUILDS_TOKEN:
+    what: "Cloudflare token for the Workers Builds of both curt Workers, admin and redirect (Account Settings Read, D1 Write, Workers Scripts Write, account-wide; User Details Read, Memberships Read on the owner's user); no expiry"
+    written_by: "foundation"
+    read_by: "pasted by hand into the Workers Builds settings of curt's admin and redirect Workers"
   CURT_D1_EXPORT_TOKEN:
     what: "Cloudflare D1 Write token (account-wide) for the curt admin Worker's nightly D1 export to the curt-backups bucket"
     written_by: "foundation"
@@ -421,9 +425,9 @@ tf-at-home:
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["netbox-network"])'
     read_by: "ansible/netbox/network_collector.py (`task netbox:network`, `task netbox:network-check`)"
   ROUTEROS_TF_APPLY:
-    what: "Passwords of the RouterOS users the network stack will apply with, by site (the write counterpart of ROUTEROS_TF_PLAN). In prd and ci-apply. Not wired into the stack yet"
+    what: 'JSON {"apartment": "<password>"}: passwords of the RouterOS write user `tf-apply` (group policy read, write, reboot, sensitive, api, rest-api; address 172.21.0.0/16) on each router, for applies of the network stack and its auto-revert guard. In prd and ci-apply only, never ci (plans never read it). Use passwords of 16+ characters: CI masks the JSON line, and each password on its own only from 8 characters'
     written_by: "the owner, by hand (RouterOS users and Doppler)"
-    read_by: "nothing yet (planned: network applies)"
+    read_by: "network applies only (task tf:apply and the CI apply job, as TF_VAR_routeros_tf_apply) and .github/scripts/routeros-guard.py"
   ROUTEROS_TF_PLAN:
     what: 'JSON {"apartment": "<password>", "house": "<password>"}: passwords of the read-only RouterOS user `tf-plan` (group policy read, api, rest-api) on each router, for the network stack. In prd, ci and ci-apply. Use passwords of 16+ characters: CI masks the JSON line, and each password on its own only from 8 characters'
     written_by: "the owner, by hand (RouterOS users and Doppler)"
@@ -440,6 +444,10 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) the network stack's netbox provider uses (not the network collector's NETBOX_NETWORK_TOKEN). prd and ci-apply: the network-stack user, view on the inventory models and add, change and delete only on VMs, VM interfaces and IP addresses of the digitalocean-sfo3 cluster. ci: the network-stack-plan user, view only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["network-stack"] or ["network-stack-plan"])'
     read_by: "the network stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
+  NETBOX_PROXMOX_STACK_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) the proxmox stack's netbox provider uses to register its VMs (#2917). prd and ci-apply: the proxmox-stack user, view on the models it reads and add, change and delete only on VMs in cluster pve with a role from the inventory's vms groups, their interfaces, and the IP and MAC addresses on them. ci: the proxmox-stack-plan user, view only"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["proxmox-stack"] or ["proxmox-stack-plan"])'
+    read_by: "the proxmox stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
   NETBOX_WRITE_TOKEN:
     what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it. Must belong to a superuser (the netbox stack creates users, permissions and tokens with it)"
     written_by: "by hand (the owner creates the token in the NetBox UI)"

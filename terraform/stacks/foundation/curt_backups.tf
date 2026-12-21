@@ -47,6 +47,93 @@ resource "doppler_secret" "curt_d1_export_token" {
   value   = cloudflare_api_token.curt_d1_export.value
 }
 
+# Both curt Workers, admin and redirect, build on Cloudflare Workers Builds
+# (Git integration: every push to curt's main deploys them, and the admin
+# build applies D1 migrations). Both builds run wrangler with this one token
+# (owner's decision, 2026-12-18), so no Cloudflare-made "Workers Builds" token,
+# which would carry R2, KV and Routes write, stays in use: delete any such
+# token after switching the builds over. Permissions, trimmed to what that
+# needs: Account Settings Read, Workers Scripts Write and D1 Write on the
+# account, and User Details Read and Memberships Read on the owner's user
+# (wrangler asks who the token is and which accounts it can reach). Left out
+# on purpose: Workers R2 Storage Write (binding an existing bucket needs only
+# Workers Scripts Write; R2 Write would add direct access to every bucket,
+# tofu-state included), Workers KV Storage Write (curt's wrangler configs bind
+# an existing namespace by id) and Workers Routes Write (curt's custom domains
+# are in Terraform).
+#
+# Accepted risk (owner's decision, 2026-12-17): Workers Scripts Write lets a
+# deployed Worker bind any R2 bucket, so read, overwrite and delete objects in
+# every bucket: tofu-state (encrypted; copied nightly to versioned B2 with a
+# 90-day compliance lock) and curt-backups (plaintext D1 dumps, no off-site
+# copy). It can also replace or delete any Worker in the account and set its
+# secrets, and D1 Write is account-wide. The token lives in Cloudflare's build
+# system, which runs curt's code and dependencies.
+#
+# As curt_d1_export: user-owned, no expiry, no rotation (copied by hand into
+# each Worker's Workers Builds settings), and no IP condition, since
+# Cloudflare's build machines call the API.
+locals {
+  curt_builds_permissions = {
+    account = ["Account Settings Read", "D1 Write", "Workers Scripts Write"]
+    user    = ["User Details Read", "Memberships Read"]
+  }
+}
+
+resource "cloudflare_api_token" "curt_builds" {
+  name   = "curt-builds"
+  status = "active"
+
+  policies = [
+    {
+      # This account only.
+      effect            = "allow"
+      permission_groups = [for name in local.curt_builds_permissions.account : { id = local.permission_group_ids[name] }]
+      resources         = jsonencode({ "com.cloudflare.api.account.${local.account_id}" = "*" })
+    },
+    {
+      # User-scoped groups can't take an account resource: the owner's user ID
+      # (ci_readonly.tf), not looked up, so no name or email lands in state.
+      effect            = "allow"
+      permission_groups = [for name in local.curt_builds_permissions.user : { id = local.permission_group_ids[name] }]
+      resources         = jsonencode({ "com.cloudflare.api.user.${local.cloudflare_user_id}" = "*" })
+    },
+  ]
+
+  lifecycle {
+    create_before_destroy = true
+    precondition {
+      condition     = alltrue([for name in flatten(values(local.curt_builds_permissions)) : local.permission_group_ids[name] != null])
+      error_message = "A Cloudflare permission group was not found by name; Cloudflare may have renamed it."
+    }
+    precondition {
+      condition = alltrue([
+        for g in data.cloudflare_api_token_permission_groups_list.all.result :
+        contains(g.scopes, "com.cloudflare.api.account") if contains(local.curt_builds_permissions.account, g.name)
+      ])
+      error_message = "An account-scoped curt-builds permission group is no longer account-scoped; Cloudflare may have moved it."
+    }
+    precondition {
+      condition = alltrue([
+        for g in data.cloudflare_api_token_permission_groups_list.all.result :
+        contains(g.scopes, "com.cloudflare.api.user") if contains(local.curt_builds_permissions.user, g.name)
+      ])
+      error_message = "A user-scoped curt-builds permission group is no longer user-scoped; Cloudflare may have moved it."
+    }
+    precondition {
+      condition     = can(regex("^[0-9a-f]{32}$", local.cloudflare_user_id))
+      error_message = "CLOUDFLARE_USER_ID is missing or not a 32-character hex ID."
+    }
+  }
+}
+
+resource "doppler_secret" "curt_builds_token" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "CURT_BUILDS_TOKEN"
+  value   = cloudflare_api_token.curt_builds.value
+}
+
 # Created by hand (wrangler r2 bucket create), so it's imported. The first plan
 # must show the import with no changes; if it shows any, match the attributes
 # here to the bucket rather than apply.

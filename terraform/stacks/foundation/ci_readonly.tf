@@ -51,7 +51,8 @@ resource "cloudflare_api_token" "ci_readonly" {
     {
       effect            = "allow"
       permission_groups = [for name in local.ci_readonly_permissions.user : { id = local.permission_group_ids[name] }]
-      # A string, not jsonencode(): a sensitive value can't be a map key.
+      # A string, not jsonencode(): older OpenTofu refused a sensitive value as a map
+      # key (1.13 accepts it; curt_backups.tf's curt_builds uses jsonencode()).
       resources = "{\"com.cloudflare.api.user.${local.cloudflare_user_id}\":\"*\"}"
     },
     {

@@ -1,0 +1,1 @@
+{"sites":{"apartment":{"ca":"routeros-ca/apartment.pem","password_env":"TF_VAR_routeros_tf_apply","url":"https://172.20.254.1","user":"tf-apply"}}}

@@ -120,6 +120,58 @@ printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"},{"env":"H_ENV","pr
 rc=$?
 if [ $rc -eq 0 ]; then check "provider env: exports, masks, unsets, fails closed" ok; else check "provider env (rc=$rc)" no; fi
 
+# tf_export_apply_env: no file, nothing to do; with one, its keys are exported
+# on top of the provider ones and unset with them for the next stack.
+mkdir "$tmp/apply"
+(
+  cd "$tmp/apply" || exit 1
+  export DOPPLER_TOKEN=tf-tok TF_CI_HOSTS_TOKEN=hosts-tok
+  printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"}]\n' >_provider_env.json
+  tf_export_provider_env >/dev/null || exit 1
+  tf_export_apply_env >/dev/null || exit 2
+  [ -z "${W_ENV:-}" ] || exit 3
+  tf_doppler_secrets() { echo '{"A_KEY":"aval","W_KEY":"wval-long-enough"}'; }
+  printf '[{"env":"W_ENV","project":"tf-at-home","key":"W_KEY"}]\n' >_apply_env.json
+  tf_export_apply_env >"$tmp/apply.out" || exit 4
+  [ "$W_ENV" = wval-long-enough ] && [ "$A_ENV" = aval ] || exit 5
+  grep -q '::add-mask::wval-long-enough' "$tmp/apply.out" || exit 6
+  rm _apply_env.json
+  tf_export_provider_env >/dev/null || exit 7
+  [ -z "${W_ENV:-}" ] || exit 8
+  printf '[{"env":"W_ENV","project":"tf-at-home","key":"MISSING"}]\n' >_apply_env.json
+  ! tf_export_apply_env >/dev/null || exit 9
+)
+rc=$?
+if [ $rc -eq 0 ]; then check "apply env: exported only when asked, unset with the rest" ok; else check "apply env (rc=$rc)" no; fi
+
+# tf_routeros_guard needs-guard: 10 only for a plan with no router change, 2
+# for a router change on an alias the guard file doesn't list, 0 (guard) for a
+# router change and for anything unreadable or broken.
+printf '{"format_version":"1.2","resource_changes":[{"address":"routeros_ip_address.x","type":"routeros_ip_address","provider_name":"registry.opentofu.org/terraform-routeros/routeros","change":{"actions":["update"]}}],"configuration":{"root_module":{"resources":[{"address":"routeros_ip_address.x","provider_config_key":"routeros.apartment"}]}}}' >"$tmp/rg1.json"
+printf '{"format_version":"1.2","resource_changes":[{"type":"netbox_ip_address","provider_name":"registry.opentofu.org/e-breuninger/netbox","change":{"actions":["update"]}}]}' >"$tmp/rg2.json"
+: >"$tmp/rg3.json"
+sed 's/routeros\.apartment/routeros.house/' "$tmp/rg1.json" >"$tmp/rg4.json"
+printf '\xff\xfe' >"$tmp/rg5.json"
+printf '{"sites":{"apartment":{}}}' >"$tmp/rgg.json"
+rgcode() { local rc=0; "$@" >/dev/null || rc=$?; echo "$rc"; }
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg1.json" "$tmp/rgg.json")" = 0 ] && check "router guard: router change is guarded" ok || check "router guard: router change is guarded" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/rgg.json")" = 10 ] && check "router guard: netbox-only is 10" ok || check "router guard: netbox-only is 10" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg3.json" "$tmp/rgg.json")" = 0 ] && check "router guard: empty plan JSON is guarded" ok || check "router guard: empty plan JSON is guarded" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg4.json" "$tmp/rgg.json")" = 2 ] && check "router guard: unlisted alias is refused" ok || check "router guard: unlisted alias is refused" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg5.json" "$tmp/rgg.json")" = 0 ] && check "router guard: non-UTF-8 plan is guarded" ok || check "router guard: non-UTF-8 plan is guarded" no
+[ "$(rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/missing.json")" = 0 ] && check "router guard: unreadable guard file is guarded" ok || check "router guard: unreadable guard file is guarded" no
+if [ "$( (command() { return 1; }; rgcode tf_routeros_guard needs-guard "$tmp/rg2.json" "$tmp/rgg.json") )" = 0 ]; then check "router guard: no python is guarded" ok; else check "router guard: no python is guarded" no; fi
+
+# terraform-apply.yaml: revert_warning is defined before its first use.
+wf="$(dirname "$0")/../workflows/terraform-apply.yaml"
+def=$(grep -n '^ *revert_warning()' "$wf" | head -1 | cut -d: -f1)
+use=$(grep -n 'revert_warning' "$wf" | grep -v 'revert_warning()' | grep -v '^[0-9]*: *#' | head -1 | cut -d: -f1)
+if [ -n "$def" ] && [ -n "$use" ] && [ "$def" -lt "$use" ]; then check "workflow: revert_warning defined before use" ok; else check "workflow: revert_warning defined before use (def=$def use=$use)" no; fi
+
+# tf_routeros_deadline_ok: at least 7 minutes left.
+echo $(( $(date +%s) + 600 )) >"$tmp/dl1"; echo $(( $(date +%s) + 300 )) >"$tmp/dl2"; echo junk >"$tmp/dl3"
+if tf_routeros_deadline_ok "$tmp/dl1" && ! tf_routeros_deadline_ok "$tmp/dl2" && ! tf_routeros_deadline_ok "$tmp/dl3" && ! tf_routeros_deadline_ok "$tmp/none"; then check "router guard: deadline check" ok; else check "router guard: deadline check" no; fi
+
 # tf_mask_value: JSON leaves (fake values) are masked in every form; short
 # non-secret leaves, numbers, booleans and braces are not.
 (

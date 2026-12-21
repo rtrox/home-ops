@@ -67,6 +67,7 @@ jobs:
           filters: |
             inventory:
               - "inventory/**"
+              - "nix/hosts/**"
               - "ansible/netbox/**"
               - "ansible/roles/truenas/**"
               - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"
@@ -159,7 +160,7 @@ jobs:
     # the check runs the same Renovate version as the real thing (pinned and
     # bumped by Renovate itself) instead of whatever an action bundles.
     container:
-      image: ghcr.io/renovatebot/renovate:45.41.3@sha256:c3ea18cae8788a84f02e6dee8a819ea7690f8550f9796e0b128981a4bab63b7f
+      image: ghcr.io/renovatebot/renovate:45.47.1@sha256:fa31fbeacf826308933f68530dbac64c0a5a794be7a749e5d7e0a827bbe05249
       # The image runs as an unprivileged user that cannot write the workspace.
       options: --user root
     steps:

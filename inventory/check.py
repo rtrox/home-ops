@@ -405,13 +405,37 @@ def check_reverse_zone_copies(sites: dict, texts: dict[str, str]) -> None:
             )
 
 
+# NixOS hosts whose network config is in the flake, not cloud-init or
+# Ansible: the inventory host and the file that repeats its address.
+NIX_HOST_FILES = {"devvm.rtrox.io": "nix/hosts/devvm/default.nix"}
+
+
+def check_nix_hosts(hosts: dict) -> None:
+    """The flake's address for each NixOS host must match the inventory's."""
+    for name, rel in NIX_HOST_FILES.items():
+        if name not in hosts:
+            continue
+        path = REPO / rel
+        if not path.is_file():
+            err(f"{name}: {rel} is missing")
+            continue
+        found = re.findall(r'^\s*address\s*=\s*"([0-9.]+)";', path.read_text(), re.MULTILINE)
+        want = hosts[name][1].get("address")
+        if len(found) != 1:
+            err(f"{name}: expected one `address = \"...\";` in {rel}, found {len(found)}")
+        elif found[0] != want:
+            err(f"{name}: {rel} has address {found[0]}, the inventory has {want}")
+
+
 def main() -> int:
     sites_doc, hosts_doc = load("sites.yaml"), load("hosts.yaml")
     ok = validate_schema(sites_doc, "sites.schema.json", "sites.yaml")
     ok = validate_schema(hosts_doc, "hosts.schema.json", "hosts.yaml") and ok
     if ok:
         parsed = check_sites(sites_doc["sites"], sites_doc["supernet"])
-        check_hosts(flatten_hosts(hosts_doc), parsed)
+        flat = flatten_hosts(hosts_doc)
+        check_hosts(flat, parsed)
+        check_nix_hosts(flat)
         check_reverse_zone_copies(
             sites_doc["sites"],
             {rel: (REPO / rel).read_text() for rel, _, _ in REVERSE_ZONE_COPIES if (REPO / rel).is_file()},

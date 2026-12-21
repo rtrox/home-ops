@@ -17,8 +17,8 @@ terraform {
       source  = "e-breuninger/netbox"
       version = "6.0.1"
     }
-    # RouterOS 7 REST API. Read-only `tf-plan` user until the guarded write
-    # user exists (README.md).
+    # RouterOS 7 REST API. Plans as the read-only `tf-plan` user, guarded
+    # applies as `tf-apply` (README.md, "The guard").
     routeros = {
       source  = "terraform-routeros/routeros"
       version = "1.99.1"

@@ -43,14 +43,13 @@ def check_slug_references(tc, d):
     refs += [("rirs", o["rir"]) for o in d["aggregates"]]
     refs += [("manufacturers", o["manufacturer"]) for o in d["device_types"]]
     refs += [("cluster_types", o["cluster_type"]) for o in d["clusters"]]
-    refs += [("sites", o["site"]) for o in d["devices"] + d["virtual_machines"]]
-    refs += [("device_roles", o["role"]) for o in d["devices"] + d["virtual_machines"]]
+    refs += [("sites", o["site"]) for o in d["devices"]]
+    refs += [("device_roles", o["role"]) for o in d["devices"]]
     refs += [("device_types", o["device_type"]) for o in d["devices"]]
     for kind, ref in refs:
         tc.assertIn(k.slugify(ref), slugs[kind], f"{kind}: {ref}")
         tc.assertEqual(k.slugify(ref), ref, f"{kind}: {ref} is not a slug")
-    for o in d["virtual_machines"]:
-        tc.assertIn(o["cluster"], names["clusters"])
+    tc.assertIn("pve", names["clusters"])
 
 
 class Fixture(unittest.TestCase):
@@ -111,12 +110,16 @@ class Fixture(unittest.TestCase):
     def test_slug_references(self):
         check_slug_references(self, self.d)
 
-    def test_vm(self):
-        vm = self.by("virtual_machines", "name", "vm1")
-        self.assertEqual(vm["cluster"], "pve")
-        self.assertEqual(vm["role"], "guests")
-        self.assertEqual(self.d["vm_interfaces"][0]["name"], "ens18")
+    def test_vm_left_to_terraform(self):
+        # The proxmox stack registers VMs (#2917): the sync emits no VM, no
+        # interface, IP or primary IP for it, only its role and the cluster.
+        self.assertNotIn("virtual_machines", self.d)
+        self.assertNotIn("vm_interfaces", self.d)
         self.assertNotIn("vm1", [x["name"] for x in self.d["devices"]])
+        self.assertNotIn("10.0.2.20/16", [x["address"] for x in self.d["ip_addresses"]])
+        self.assertNotIn("vm1", [p["name"] for p in self.d["primary_ips"]])
+        self.assertIn("guests", {r["slug"] for r in self.d["device_roles"]})
+        self.assertEqual(self.by("clusters", "name", "pve")["cluster_type"], "proxmox")
 
     def test_vip_and_skips(self):
         vip = self.by("ip_addresses", "address", "10.0.2.40/16")
@@ -164,9 +167,13 @@ class RealInventory(unittest.TestCase):
     def test_counts_and_uniqueness(self):
         d = self.d
         self.assertEqual(len(d["sites"]), 4)
-        self.assertEqual(
-            {v["name"] for v in d["virtual_machines"]},
-            {"runner.rtrox.io", "knot-primary.rtrox.io"},
+        # The Proxmox VMs are the proxmox stack's: only their roles remain.
+        self.assertNotIn("virtual_machines", d)
+        names = {x["name"] for x in d["devices"]}
+        for vm in ("runner.rtrox.io", "knot-primary.rtrox.io", "devvm.rtrox.io"):
+            self.assertNotIn(vm, names)
+        self.assertLessEqual(
+            {"runners", "dns_primary", "devvms"}, {r["slug"] for r in d["device_roles"]}
         )
         for kind, key in (
             ("prefixes", "prefix"),
@@ -177,9 +184,8 @@ class RealInventory(unittest.TestCase):
             ks = [(x["site"], x["vid"]) if key is None else x[key] for x in d[kind]]
             self.assertEqual(len(ks), len(set(ks)), kind)
         self.assertEqual(len(d["devices"]), len(d["interfaces"]))
-        self.assertEqual(
-            len(d["primary_ips"]), len(d["devices"]) + len(d["virtual_machines"])
-        )
+        self.assertEqual(len(d["primary_ips"]), len(d["devices"]))
+        self.assertEqual({p["kind"] for p in d["primary_ips"]}, {"device"})
 
     def test_known_hosts(self):
         devs = {x["name"]: x for x in self.d["devices"]}
@@ -278,6 +284,15 @@ class Keys(unittest.TestCase):
         # Only the synced device with no primary IP gets one; a set primary IP
         # and a hand-made device are never touched.
         self.assertEqual([p["name"] for p in m["primary_ips"]], ["tagged-empty"])
+
+    def test_never_vms(self):
+        # VMs are the proxmox stack's (#2917): the sync neither lists nor
+        # creates them, and never sets a VM's primary IP.
+        self.assertNotIn("virtual_machines", k.ENDPOINTS)
+        self.assertNotIn("vm_interfaces", k.ENDPOINTS)
+        want = {kind: [] for kind in k.ENDPOINTS}
+        want["primary_ips"] = [{"kind": "virtual_machine", "name": "vm", "address": "10.0.0.1/24"}]
+        self.assertEqual(k.missing(want, [])["primary_ips"], [])
 
     def test_report_names_only(self):
         want = {kind: [] for kind in k.ENDPOINTS}

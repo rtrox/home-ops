@@ -6,6 +6,9 @@ list per NetBox kind. Pure: no network, no secrets. It never emits a MAC
 address, an SSID or a WAN address: the inventory holds none, and NetBox's
 MACAddress objects are entered by hand in the NetBox UI.
 
+Proxmox VMs (the `vms` group) are not emitted: the proxmox Terraform stack
+registers them (#2917). Their roles and the `pve` cluster still are.
+
 Needs only the standard library and PyYAML.
 """
 
@@ -28,7 +31,9 @@ META_GROUPS = {"all", "pis", "offline", "vms"}
 # Hosts that are only an address (a keepalived VIP), not a machine.
 VIP_HOSTS = {"dns-vip", "dns-vip-apartment"}
 DEFAULT_INTERFACE = "eth0"
-# Group that makes a host a Proxmox VM (a parent group, so membership is transitive).
+# Group that makes a host a Proxmox VM (a parent group, so membership is
+# transitive). Those VMs are the proxmox Terraform stack's (#2917): the sync
+# creates their roles and the cluster, never the VMs.
 VM_GROUP = "vms"
 VM_CLUSTER = "pve"
 VM_CLUSTER_TYPE = "proxmox"
@@ -135,9 +140,7 @@ def render(inventory: Path = INVENTORY) -> dict:
         "cluster_types": [],
         "clusters": [],
         "devices": [],
-        "virtual_machines": [],
         "interfaces": [],
-        "vm_interfaces": [],
         "ip_addresses": [],
         "primary_ips": [],
     }
@@ -335,30 +338,27 @@ def render(inventory: Path = INVENTORY) -> dict:
         role = role_of(host)
         if role not in roles:
             roles.append(role)
-        is_vm = host in vm_hosts
+        # A Proxmox VM is the proxmox stack's (#2917): it registers the VM, its
+        # interface, MAC, IP and primary IP itself. The sync only makes sure
+        # the role (and the cluster, above) the stack looks up exists.
+        if host in vm_hosts:
+            continue
         iface = iface_of(host, hv)
-        owner_key = "virtual_machine" if is_vm else "device"
 
-        entry = {
-            "name": host,
-            "site": skey,
-            "role": role,
-            "status": "offline" if host in offline else "active",
-            "description": purpose,
-            "tags": tag_list(),
-        }
-        if is_vm:
-            entry["cluster"] = VM_CLUSTER
-            out["virtual_machines"].append(entry)
-            out["vm_interfaces"].append(
-                {"virtual_machine": host, "name": iface, "tags": tag_list()}
-            )
-        else:
-            entry["device_type"] = "generic"
-            out["devices"].append(entry)
-            out["interfaces"].append(
-                {"device": host, "name": iface, "type": "other", "tags": tag_list()}
-            )
+        out["devices"].append(
+            {
+                "name": host,
+                "site": skey,
+                "role": role,
+                "status": "offline" if host in offline else "active",
+                "description": purpose,
+                "tags": tag_list(),
+                "device_type": "generic",
+            }
+        )
+        out["interfaces"].append(
+            {"device": host, "name": iface, "type": "other", "tags": tag_list()}
+        )
 
         def add_ip(cidr: str, dns: str | None, desc: str) -> None:
             out["ip_addresses"].append(
@@ -369,14 +369,12 @@ def render(inventory: Path = INVENTORY) -> dict:
                     "dns_name": dns,
                     "description": desc,
                     "tags": tag_list(),
-                    "interface": {"name": iface, owner_key: host},
+                    "interface": {"name": iface, "device": host},
                 }
             )
 
         add_ip(primary, hv.get("dns_name"), purpose)
-        out["primary_ips"].append(
-            {"kind": owner_key, "name": host, "address": primary}
-        )
+        out["primary_ips"].append({"kind": "device", "name": host, "address": primary})
         if hv.get("app_address"):
             add_ip(f"{hv['app_address']}/{plen}", None, f"{host} app address")
         for extra in hv.get("extra_addresses") or []:
