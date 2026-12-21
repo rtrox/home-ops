@@ -258,7 +258,7 @@ resource "routeros_move_items" "apartment_filter_input" {
     # reordering the firewall. Remove it, with the data source above, right
     # after the first apply and before the next rule add or reorder: a new
     # rule's id is unknown at plan, so with this in place the apply would fail
-    # after creating the rule (#2555).
+    # after creating the rule (#2921).
     precondition {
       condition     = [for r in data.routeros_ip_firewall.apartment_input.rules : r.id if !r.dynamic] == [for k in local.apartment_filter_input_order : routeros_ip_firewall_filter.apartment[k].id]
       error_message = "The IPv4 filter input chain on the router is not in the recorded order (apartment_filter_input_order). Compare them before applying."
@@ -298,7 +298,7 @@ resource "routeros_move_items" "apartment_filter_forward" {
     # reordering the firewall. Remove it, with the data source above, right
     # after the first apply and before the next rule add or reorder: a new
     # rule's id is unknown at plan, so with this in place the apply would fail
-    # after creating the rule (#2555).
+    # after creating the rule (#2921).
     precondition {
       condition     = [for r in data.routeros_ip_firewall.apartment_forward.rules : r.id if !r.dynamic] == [for k in local.apartment_filter_forward_order : routeros_ip_firewall_filter.apartment[k].id]
       error_message = "The IPv4 filter forward chain on the router is not in the recorded order (apartment_filter_forward_order). Compare them before applying."
