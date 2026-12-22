@@ -98,7 +98,7 @@ spec:
             image:
               # psql 17, the same image as the shared cluster (database/cloudnative-pg).
               repository: ghcr.io/cloudnative-pg/postgresql
-              tag: 17-bookworm@sha256:f785551be35036d65a0f1ebe71995022d261a829391fc2f14222ca19795d7c20
+              tag: 18-bookworm@sha256:2a8ab71d3b3acddda5abeba2b97d84888fb0dfb1bc0eeb501ce3bade9b418c36
             command:
               - /bin/sh
               - -c
@@ -186,7 +186,7 @@ spec:
             dependsOn: set-admin
             image:
               repository: ghcr.io/cloudnative-pg/postgresql
-              tag: 17-bookworm@sha256:f785551be35036d65a0f1ebe71995022d261a829391fc2f14222ca19795d7c20
+              tag: 18-bookworm@sha256:2a8ab71d3b3acddda5abeba2b97d84888fb0dfb1bc0eeb501ce3bade9b418c36
             command:
               - /bin/sh
               - -c
