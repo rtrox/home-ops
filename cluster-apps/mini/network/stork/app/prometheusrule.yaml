@@ -102,7 +102,11 @@ spec:
               state (kea_ha_partner_state; `partner-down` on one host means
               the other stopped answering), the firewall table `inet kea` and
               that both peers use the same KEA_HA_PASSWORD. With the peers out
-              of touch both may serve the same pool.
+              of touch both may serve the same pool. `terminated` (usually
+              HA_HIGH_CLOCK_SKEW_CAUSED_TERMINATION: clocks over 60 s apart,
+              #2970) never clears by itself: once `timedatectl` shows both
+              synced, `sudo systemctl restart isc-kea-dhcp4-server` on ns4,
+              then ns3, and they re-sync to hot-standby.
           expr: |-
             kea_ha_state{job="scrapeConfig/observability/node-exporter", state!="hot-standby"}
               or (kea_ha_status_ok{job="scrapeConfig/observability/node-exporter"} == 0)
