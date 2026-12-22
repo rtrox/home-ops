@@ -1,5 +1,5 @@
 # Volsync's daily restic backups to B2 (cluster-apps/components/volsync,
-# b2.yaml), one repository per app under <CLUSTER_NAME>/<app>.
+# b2.yaml), one repository per app under <CLUSTER_NAME>/v2/<app>.
 #
 # The key restic uses, and its Doppler secret VOLSYNC_BACKBLAZE_BUCKET, are
 # foundation's (b2_keys.tf) since Dec 2026: no stack CI applies creates B2
@@ -18,7 +18,7 @@ module "volsync_store" {
 
   name = "k8s-rtrox-io-volsync-store"
 
-  # Mini's restic repositories live under mini/<app>. Everything else is
+  # Mini's restic repositories live under mini/v2/<app>. Everything else is
   # orphaned: Bitty's (bitty/) and Chongus's (chongus/) repositories, and an
   # older layout with no cluster prefix (object names starting with "/", last
   # written 2026-07-31). Those rules expire everything under their prefix:

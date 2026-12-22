@@ -437,7 +437,7 @@ postBuild:
 
 **Backup Backends:**
 
-- **B2 (Backblaze)**: Daily backups, 7-day retention. Object Lock (compliance, 30 days) on the bucket, and its key has no `deleteFiles`: restic's prune hides, and the bucket's lifecycle rule deletes hidden versions 30 days later. Repositories are at `<cluster>/v2/<app>` with `VOLSYNC_B2_RESTIC_PASSWORD_V2` (new in Dec 2026, after the HCP Terraform breach); the old ones at `<cluster>/<app>` use `VOLSYNC_B2_RESTIC_PASSWORD` until they're cleaned out
+- **B2 (Backblaze)**: Daily backups, 7-day retention. Object Lock (compliance, 30 days) on the bucket, and its key has no `deleteFiles`: restic's prune hides, and the bucket's lifecycle rule deletes hidden versions 30 days later. Repositories are at `<cluster>/v2/<app>` with `VOLSYNC_B2_RESTIC_PASSWORD_V2` (new in Dec 2026, after the HCP Terraform breach; the old `<cluster>/<app>` repositories were hidden, #2893)
 - **Garage** (on the NAS): Hourly backups, 24h/7d/5w retention. Secret `${APP}-volsync-garage-secret` from Doppler `VOLSYNC_LOCAL_BUCKET`; the mover gets `AWS_DEFAULT_REGION=garage` from it
 - Both use Restic with S3 protocol
 

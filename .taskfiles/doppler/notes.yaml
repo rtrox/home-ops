@@ -279,10 +279,6 @@ k8s-at-home:
     what: "Read-only R2 key for the OpenTofu state bucket"
     written_by: "foundation"
     read_by: "terraform/tofu-state-copy"
-  VOLSYNC_B2_RESTIC_PASSWORD:
-    what: "Encrypts the retired volsync repositories in B2 (<cluster>/<app>, replaced by v2 in Dec 2026). Only for restoring from them; delete it once they're cleaned out"
-    written_by: "by hand, never Terraform"
-    read_by: "nothing (restores from the old repositories only)"
   VOLSYNC_B2_RESTIC_PASSWORD_V2:
     what: "Encrypts every volsync repository in B2 (<cluster>/v2/<app>); changing it makes them unreadable"
     written_by: "by hand, never Terraform (a random value set without being printed)"
