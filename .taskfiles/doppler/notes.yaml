@@ -226,7 +226,7 @@ k8s-at-home:
   RADARR:
     what: "Radarr API key"
     written_by: "by hand"
-    read_by: "downloads/radarr"
+    read_by: "downloads/radarr, downloads/unpackerr"
   RECYCLARR:
     what: 'Recyclarr server API key, used by the recyclarr CLI in its pod. A JSON object: {"api_key": "<32+ characters>"}'
     written_by: "by hand (the api_key value is any random string of 32+ characters, e.g. from openssl rand -hex 32; the value in Doppler is the JSON object, not the bare string)"
@@ -254,7 +254,7 @@ k8s-at-home:
   SONARR:
     what: "Sonarr API key"
     written_by: "by hand"
-    read_by: "downloads/sonarr"
+    read_by: "downloads/sonarr, downloads/unpackerr"
   STORK:
     what: "ISC Stork server's Postgres password (postgres_password) and the break-glass local `admin` user's password (admin_password, set at each pod start); Stork keeps its own CA, keys and server token in Postgres"
     written_by: "by hand (random values; one-liner in cluster-apps/mini/network/stork/README.md)"

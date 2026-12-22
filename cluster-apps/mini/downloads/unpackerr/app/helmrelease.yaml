@@ -1,0 +1,78 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: unpackerr
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: unpackerr
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      unpackerr:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/unpackerr/unpackerr
+              tag: v1.1.1@sha256:37cb1b91844cc3a4d07972855e203a772cff7a82d840d9ac2584e841f09f6713
+            env:
+              TZ: America/Los_Angeles
+              # The web UI (on by default since v1) is off: with no password set it
+              # prints a generated one to the log on every start.
+              UN_WEBSERVER_LISTEN_ADDR: ""
+              UN_LOG_QUEUES: 5m
+              UN_PARALLEL: "1"
+              # Torrents only (the default protocol): SABnzbd unpacks Usenet itself.
+              # DELETE_ORIG stays false so the RAR set keeps seeding.
+              UN_SONARR_0_URL: http://sonarr.downloads.svc.cluster.local:8080
+              UN_SONARR_0_PATHS_0: /media/.downloads/torrents/complete
+              UN_SONARR_0_DELETE_ORIG: "false"
+              # Per-archive caps: the defaults (20GB, 75GB) skip season packs and 4K remuxes.
+              UN_SONARR_0_MAX_BYTES: 200GB
+              UN_RADARR_0_URL: http://radarr.downloads.svc.cluster.local:8080
+              UN_RADARR_0_PATHS_0: /media/.downloads/torrents/complete
+              UN_RADARR_0_DELETE_ORIG: "false"
+              UN_RADARR_0_MAX_BYTES: 150GB
+            envFrom:
+              - secretRef:
+                  name: unpackerr-secret
+            securityContext:
+              runAsUser: 568
+              runAsGroup: 568
+              runAsNonRoot: true
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+            resources:
+              requests:
+                cpu: 10m
+                memory: 128Mi
+              limits:
+                memory: 1Gi
+    defaultPodOptions:
+      securityContext:
+        supplementalGroups:
+          - 100
+    persistence:
+      # Same path as Sonarr and Radarr, so queue output paths resolve as-is.
+      media:
+        type: nfs
+        server: nas.rtrox.io
+        path: /mnt/rusty/media
+        globalMounts:
+          - path: /media
+      tmp:
+        type: emptyDir
