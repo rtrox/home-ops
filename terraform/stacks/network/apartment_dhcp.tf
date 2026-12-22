@@ -13,10 +13,17 @@
 # fallback pool overlaps Kea's range for that VLAN (pool-trusted was narrowed
 # during the cutover, then Kea widened over it), so enable one only with Kea
 # stopped and its leases (24 h) expired, or it hands out addresses Kea already
-# leased. `dhcp-local` on bridge-lan is a leftover factory-default server: it
-# is enabled, but bridge-lan has no 192.168.88.0/24 address and there is no
-# network entry for it, so it is not a working break-glass path (follow-up:
-# restore or remove it once a write user exists). Leases (static ones too) are
+# leased. `dhcp-local` on bridge-lan (a leftover factory-default server with
+# its pool `pool-root`) was enabled but not a working break-glass path:
+# bridge-lan has no 192.168.88.0/24 address and there is no network entry for
+# it. Owner decision (Dec 2026): remove it. Batch 1 of the follow-ups (#2555)
+# drops both from the maps below and moves their state to undeclared addresses
+# (the `moved` blocks at the end of this file), so the plan destroys only those
+# two and `prevent_destroy` stays on every other pool and server. (A
+# lifecycle setting is per resource block, not per instance, so dropping the
+# keys alone would trip it.) Checked on the router on 2026-12-17: no leases on
+# dhcp-local, no 192.168.88.x address and no DHCP network for it. Leases (static
+# ones too) are
 # not imported: they carry MACs, and the leftover static leases are deleted
 # later.
 #
@@ -41,10 +48,6 @@ locals {
     }
     pool-guest = {
       ranges = ["172.23.250.2-172.23.252.254"]
-    }
-    pool-root = {
-      ranges  = ["192.168.88.100-192.168.88.200"]
-      comment = "pool-root"
     }
   }
 
@@ -72,14 +75,6 @@ locals {
       pool       = "pool-guest"
       disabled   = true
       lease_time = "1h"
-    }
-    dhcp-local = {
-      interface  = "bridge-lan"
-      pool       = "pool-root"
-      disabled   = false
-      lease_time = "30m"
-      # RouterOS `server-address` (the provider's src_address).
-      src_address = "192.168.88.1"
     }
   }
 
@@ -163,7 +158,6 @@ resource "routeros_ip_dhcp_server" "apartment" {
   disabled                  = each.value.disabled
   lease_time                = each.value.lease_time
   dynamic_lease_identifiers = "client-mac,client-id"
-  src_address               = try(each.value.src_address, null)
 
   lifecycle {
     prevent_destroy = true
@@ -212,4 +206,19 @@ resource "routeros_ip_dhcp_relay" "apartment" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# dhcp-local and pool-root are destroyed on the router by moving their state to
+# addresses no resource declares. The order of the two destroys is not
+# enforced (no graph edge between them): if RouterOS refuses to delete the
+# pool while the server still uses it, the apply errors on the pool and a
+# re-run finishes it. The moved blocks can be deleted after that apply.
+moved {
+  from = routeros_ip_dhcp_server.apartment["dhcp-local"]
+  to   = routeros_ip_dhcp_server.dhcp_local_retired
+}
+
+moved {
+  from = routeros_ip_pool.apartment["pool-root"]
+  to   = routeros_ip_pool.pool_root_retired
 }

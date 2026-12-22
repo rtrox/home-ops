@@ -105,8 +105,9 @@ sites:
     # DHCP options per VLAN (`dns_servers`, `lease_time` in seconds) are what the
     # Mikrotik hands out today (checked 2026-12-08); Kea reads them (issue #2556).
     # The router also adds `<host>.lan` DNS entries for its leases
-    # (add-dns-entries-suffix=lan). Its own bridge's fallback DHCP server stays
-    # on the router and isn't recorded here.
+    # (add-dns-entries-suffix=lan). The router's per-VLAN fallback DHCP servers
+    # (disabled, #2555) stay on it and aren't recorded here; its leftover
+    # factory-default server on the bridge is removed.
     vlans:
       management:
         # VLAN 10 on the Mikrotik (vlan-10-mgmt; owner, 2026-12-15). It was 11
