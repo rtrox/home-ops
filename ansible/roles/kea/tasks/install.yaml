@@ -115,7 +115,7 @@
 # started before the first NTP sync (#2970: 69 s apart, HA terminated on both).
 # The package units are already After=time-sync.target, but that target waits
 # for nothing unless systemd-time-wait-sync is enabled. Enable it, capped at
-# 2 minutes: if NTP is unreachable at boot (a cold start with the internet
+# 5 minutes: if NTP is unreachable at boot (a cold start with the internet
 # still down), the wait fails, time-sync.target is reached anyway and Kea
 # starts unsynced, as before. Also delays the Stork agent and the daily timers
 # ordered after the target; Blocky and Knot don't wait. Takes effect at the
@@ -128,19 +128,18 @@
     group: root
     mode: "0755"
 
-- name: Cap the wait for the first NTP sync at 2 minutes
+- name: Cap the wait for the first NTP sync at 5 minutes
   ansible.builtin.copy:
     dest: /etc/systemd/system/systemd-time-wait-sync.service.d/10-kea.conf
     content: |
       [Service]
-      TimeoutStartSec=2min
+      TimeoutStartSec=5min
     owner: root
     group: root
     mode: "0644"
-  register: kea_time_wait_dropin
 
 - name: Make time-sync.target wait for the first NTP sync at boot
   ansible.builtin.systemd:
     name: systemd-time-wait-sync.service
     enabled: true
-    daemon_reload: "{{ kea_time_wait_dropin is changed }}"
+    daemon_reload: true
