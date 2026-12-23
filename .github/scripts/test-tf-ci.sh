@@ -383,4 +383,69 @@ if grep -qF 'proxmox_virtual_environment_vm.vm["runner"] will be updated' <<<"$v
 
 unset -f terramate rg
 
+# tf_pending_applies: which stacks the drift job treats as pending. The API is
+# stubbed with files, and terramate lists what changed since the base it gets.
+pend=$tmp/pend
+mkdir -p "$pend"
+git init -q "$pend/repo"
+pgit() { git -C "$pend/repo" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
+for i in 1 2 3; do pgit commit -q --allow-empty -m "$i"; declare "sha$i=$(pgit rev-parse HEAD)"; done
+tf_gh_api() {
+  case $1 in
+    actions/workflows/*) cat "$pend/runs.json" 2>/dev/null ;;
+    actions/runs/*) local r=${1#actions/runs/}; cat "$pend/jobs-${r%%/*}.json" 2>/dev/null ;;
+  esac
+}
+terramate() {
+  local a prev="" base="" is_changed=no
+  for a in "$@"; do
+    if [ "$a" = --changed ]; then is_changed=yes; fi
+    if [ "$prev" = --git-change-base ]; then base=$a; fi
+    prev=$a
+  done
+  if [ "$is_changed" = no ]; then return 0; fi
+  echo "$base" >"$pend/base"
+  printf 'stacks/observability\n'
+}
+prun() { # ID STATUS CONCLUSION SHA
+  local c=null
+  if [ -n "$3" ]; then c="\"$3\""; fi
+  printf '{"id":%s,"run_number":%s,"status":"%s","conclusion":%s,"head_sha":"%s"}' "$1" "$1" "$2" "$c" "$4"
+}
+pruns() { local IFS=,; printf '{"workflow_runs":[%s]}' "$*" >"$pend/runs.json"; }
+pjobs() { # ID NAME=STATUS...
+  local id=$1 j out=""
+  shift
+  for j in "$@"; do out+="${out:+,}{\"name\":\"${j%=*}\",\"status\":\"${j##*=}\"}"; done
+  printf '{"jobs":[%s]}' "$out" >"$pend/jobs-$id.json"
+}
+pcase() { # NAME WANT (space separated, or "error")
+  local got
+  rm -f "$pend/base"
+  got=$(cd "$pend/repo" && p=() && if tf_pending_applies p; then echo "${p[*]}"; else echo error; fi)
+  if [ "$got" = "$2" ]; then check "pending: $1" ok; else check "pending: $1 (got '$got')" no; fi
+}
+pruns "$(prun 1 completed success "$sha1")" "$(prun 2 completed failure "$sha2")"
+pcase "nothing active, a failed apply is not pending" ""
+pruns "$(prun 2 waiting "" "$sha2")" "$(prun 1 completed success "$sha1")"
+pjobs 2 "Announce on the PR=completed" "Apply stacks/dns=completed" "Apply stacks/clusters/mini=waiting"
+pcase "only the unfinished apply job's stack" "stacks/clusters/mini"
+pruns "$(prun 3 pending "" "$sha3")" "$(prun 2 waiting "" "$sha2")" "$(prun 1 completed success "$sha1")"
+pjobs 3
+pcase "a queued run adds what changed since the waiting one" "stacks/clusters/mini stacks/observability"
+if [ "$(cat "$pend/base" 2>/dev/null)" = "$sha2" ]; then check "pending: diffs from the run before" ok; else check "pending: diffs from the run before" no; fi
+pruns "$(prun 3 in_progress "" "$sha3")" "$(prun 2 completed cancelled "$sha2")" "$(prun 1 completed success "$sha1")"
+pjobs 3 "Plan changed ci-apply stacks=in_progress"
+pcase "a run still planning" "stacks/observability"
+if [ "$(cat "$pend/base" 2>/dev/null)" = "$sha1" ]; then check "pending: a cancelled run is not the base" ok; else check "pending: a cancelled run is not the base" no; fi
+pruns "$(prun 3 pending "" "$sha3")"
+pcase "no run before it" error
+rm -f "$pend/jobs-3.json"
+pcase "jobs unreadable" error
+echo 'not json' >"$pend/runs.json"
+pcase "runs unreadable" error
+rm -f "$pend/runs.json"
+pcase "API down" error
+unset -f terramate tf_gh_api
+
 exit "$fails"

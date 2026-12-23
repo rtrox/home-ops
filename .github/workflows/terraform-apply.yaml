@@ -81,6 +81,17 @@ name: terraform-apply
 # retries. If the owner cancels the run, `report` does not run and the
 # comment keeps its last text. workflow_dispatch and pushes with no merged PR post nothing.
 #
+# Approval alert. When a stack needs approval, `approval-start` pings the
+# healthchecks.io check tofu-apply-approval's /start, and `approval-done` pings
+# success once every apply job is over: applied, failed, rejected or cancelled.
+# If that takes longer than the check's grace (24 hours), healthchecks.io
+# alerts. It says only that nothing is waiting any more, not that the apply
+# worked: a change that isn't live shows up as drift that night. Runs queued
+# behind a waiting one are covered by its timer. `apply` doesn't depend on
+# either job, so a failed ping turns the run red but holds nothing up. The URL
+# is HEALTHCHECKS_TF_APPROVAL_PING_URL in k8s-at-home/min-ci, written by the
+# observability stack.
+#
 # Credentials. The read-only plan job uses the same tokens as terraform-plan
 # (CI_DOPPLER_TF_READ / CI_DOPPLER_HOSTS_READ, in the runner's environment).
 # The apply jobs and `plan-full` read the Doppler config tf-at-home/ci-apply with a service
@@ -526,6 +537,63 @@ jobs:
       - name: Remove the plan file
         if: ${{ always() }}
         run: rm -rf "$RUNNER_TEMP/apply" "$RUNNER_TEMP"/outcome*.md
+
+  approval-start:
+    name: Start the approval timer
+    needs: [announce]
+    # `gated` is a boolean in the matrix JSON that jq -c wrote.
+    if: ${{ !cancelled() && needs.announce.result == 'success' && contains(needs.announce.outputs.matrix, '"gated":true') }}
+    runs-on: [self-hosted, home-ops, tofu]
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+          install_args: aqua:astral-sh/uv aqua:jqlang/jq
+
+      - name: Ping healthchecks
+        env:
+          MATRIX: ${{ needs.announce.outputs.matrix }}
+        run: |
+          set -uo pipefail
+          source .github/scripts/tf-ci.sh
+          stacks=$(jq -r '[.[] | select(.gated) | .stack] | join(", ")' <<<"$MATRIX") || stacks="unknown stacks"
+          tf_healthchecks_ping "$CI_DOPPLER_TF_READ" HEALTHCHECKS_TF_APPROVAL_PING_URL /start \
+            "Waiting for approval: $stacks"$'\n'"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+  approval-done:
+    name: Stop the approval timer
+    needs: [approval-start, apply]
+    # always(): a rejected or cancelled run is no longer waiting either.
+    if: ${{ always() && needs['approval-start'].result != 'skipped' }}
+    runs-on: [self-hosted, home-ops, tofu]
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+          install_args: aqua:astral-sh/uv aqua:jqlang/jq
+
+      - name: Ping healthchecks
+        env:
+          APPLY_RESULT: ${{ needs.apply.result }}
+        run: |
+          set -uo pipefail
+          source .github/scripts/tf-ci.sh
+          tf_healthchecks_ping "$CI_DOPPLER_TF_READ" HEALTHCHECKS_TF_APPROVAL_PING_URL "" \
+            "No longer waiting (apply jobs: $APPLY_RESULT)"$'\n'"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   report:
     name: Report on the PR
