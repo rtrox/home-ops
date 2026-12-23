@@ -1,6 +1,6 @@
 stack {
   name        = "netbox"
-  description = "NetBox's own configuration: the tags and custom fields the tooling relies on, and one least-privilege user, group, permission and API token per writer (netbox-export, ansible-facts, netbox-discovery, netbox-discovery-cluster, netbox-network, kea, ansible-inventory, network-stack, network-stack-plan, proxmox-stack, proxmox-stack-plan), plus the cloud scaffolding (site, cluster, VM role) the network stack writes the ZTNet droplet into, and the webhooks and event rules that trigger the Kea reservation sync on ns3/ns4 (with their signing secret), with each token and the secret written to Doppler"
+  description = "NetBox's own configuration: the tags and custom fields the tooling relies on, and one least-privilege user, group, permission and API token per writer (netbox-export, ansible-facts, netbox-discovery, netbox-discovery-cluster, netbox-network, kea, ansible-inventory, network-stack, network-stack-plan, proxmox-stack, proxmox-stack-plan, mini-stack, mini-stack-plan), plus the cloud scaffolding (site, cluster, VM role) the network stack writes the ZTNet droplet into, and the webhooks and event rules that trigger the Kea reservation sync on ns3/ns4 (with their signing secret), with each token and the secret written to Doppler"
   id          = "bbecac0f-c3c1-440e-bfad-a7472c29b832"
 
   # Applied from the owner's laptop only: it needs the owner's NetBox admin

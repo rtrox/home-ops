@@ -23,6 +23,11 @@ terraform {
       source  = "registry.terraform.io/arsolitt/garagehq"
       version = "1.3.1"
     }
+    # mini's nodes in NetBox (netbox.tf).
+    netbox = {
+      source  = "e-breuninger/netbox"
+      version = "6.0.1"
+    }
     random = {
       source  = "hashicorp/random"
       version = "3.9.1"

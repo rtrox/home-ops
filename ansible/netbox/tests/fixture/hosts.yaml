@@ -42,6 +42,12 @@ all:
           site: one
           vlan: lan
           address: 10.0.2.30
+        node1:
+          site: one
+          vlan: lan
+          subnet: mini-nodes
+          address: 10.0.2.31
+          dns_name: node1.example.org
         dns-vip:
           site: one
           vlan: lan

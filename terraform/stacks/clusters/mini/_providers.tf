@@ -28,3 +28,6 @@ provider "dns" {
     server = "172.21.99.5"
   }
 }
+provider "netbox" {
+  server_url = "https://netbox.rtrox.io"
+}

@@ -20,7 +20,8 @@ same PR as each migration step.
   copied into it with `task netbox:sync`. The sync is create-only: it adds what's
   missing and never modifies or deletes, so edits made in NetBox survive (see
   `ansible/netbox/README.md`). It skips the Proxmox VMs (the `vms` group): the
-  `proxmox` stack registers those itself (#2917).
+  `proxmox` stack registers those itself (#2917). It skips mini's nodes (the
+  `mini-nodes` subnet) too: the `clusters/mini` stack registers them.
 - **The public repo never holds** MAC addresses, Wi-Fi SSIDs, AP BSSIDs or public
   WAN addresses. They go in NetBox, or are read from the device or Doppler at
   apply time.
@@ -37,8 +38,9 @@ instead.
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | The owner, in NetBox | The owner. Routers, Kea and Terraform read them. |
 | VM (Proxmox) | Terraform (`proxmox` stack, `netbox.tf`, #2917) | **Terraform:** name (the inventory key), cluster `pve`, site, role (the inventory group that lists the host, as the sync derived it; one of the `vms` child groups), host device (the Proxmox node), description, vCPUs, memory, disk (from `vms.tf`), the interface `eth0`, its MAC (assigned by Proxmox, read from the VM) and primary MAC, the IP (the inventory address with its VLAN's prefix length, and `dns_name` where the inventory has one), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `vms.tf` or `inventory/hosts.yaml` instead. A destroy removes the NetBox entry too. **The owner, in NetBox:** status (created `active`, then never changed by the stack), config context and local config context data (host variables), comments, other tags on the VM (`ansible-managed`; the stack keeps them), and tenant, config template, VM type, owner and serial (the stack never sets them and ignores them). **The fact play:** OS and kernel (the stack also leaves the platform and every custom field alone). |
+| mini's nodes (node01-03.mini, physical, managed by topf/Talos) | Terraform (`clusters/mini` stack, `netbox.tf`) | **Terraform:** name (the inventory key; the nodes are the inventory's `mini-nodes` subnet, checked against `topf.yaml`), site, description, the interface `eth0`'s name, the IP (the inventory address with its VLAN's prefix length, `dns_name`, description), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `inventory/hosts.yaml` instead. Removing a node deletes its NetBox device, interface and IP (a gated apply). **The owner, in NetBox:** role, device type, status and interface type (created `unmanaged`, `generic`, `active`, `other`, then never changed by the stack), the local config context (`subnet`, read by the knot role), comments, the MACs, other tags on the device (the stack keeps them), and every other field (the stack ignores all it doesn't set). **The fact play:** serial and platform. **Discovery:** `discovered_last_seen`. |
 | Cloud VM (the ZTNet droplet) | Terraform (`network` stack, from `digitalocean_droplet.ztnet`) | **Terraform:** name, cluster, site, role, status, the tag `managed-by-terraform`, vCPUs, memory, disk, interface, IP and primary IP; a UI edit is reverted on the next apply, except tags, which the stack ignores. **The owner, in NetBox:** the tag `ansible-managed`, the explicit step that puts the host in the Ansible inventory's `ztnet` group and plays (without it the host is in `unmanaged`, which every play and the fact play skip). **The fact play:** platform, OS and kernel, once the host is tagged and active (the play treats any NetBox VM as a VM, not only cluster `pve`). The scaffolding it sits in (site `digitalocean`, cluster `digitalocean-sfo3`, role `ztnet`) is the `netbox` stack's; the network stack's token (`network-stack`) can write only this one VM, its interfaces and their IPs. |
-| Physical host | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
+| Physical host (other than mini's nodes) | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
 | DHCP-only device (IoT, printers) | The owner, in NetBox | **The owner:** everything. **The MAC importer:** fill-only. |
 | DNS names (internal `rtrox.io`) | Derived, by name space | **The `dns` stack:** static host names and their PTRs, from the inventory today and NetBox later. **external-dns:** Kubernetes route hostnames (its `k8s.*` registry). **Kea DDNS:** only names under `apt.rtrox.io` and the PTRs of the DHCP pool ranges, enforced by Knot's `update-owner` (#2556 section D). The name spaces never overlap. |
 | Kea reservations, router config | Derived | Their Terraform stacks and Ansible roles, reading NetBox. |
@@ -51,7 +53,7 @@ permissions there, not in the UI. Constrain a writer to the objects it owns
 wherever NetBox allows (the discovery and network collector tokens do, by tag,
 role, status and device); a device or interface change that is unconstrained
 lets a token alter what the inventory and Kea read.
-- **Terraform:** each stack that creates a machine registers it, with its own token: `proxmox-stack` adds, changes and deletes VMs in cluster `pve` whose role is one of the inventory's `vms` groups, their interfaces, and the IPs and MACs on them; `network-stack` the ZTNet droplet only (terraform/stacks/netbox README). Neither changes roles, devices or config contexts.
+- **Terraform:** each stack that creates a machine registers it, with its own token: `proxmox-stack` adds, changes and deletes VMs in cluster `pve` whose role is one of the inventory's `vms` groups, their interfaces, and the IPs and MACs on them; `network-stack` the ZTNet droplet only; `mini-stack` the devices named like mini's nodes, their interfaces and the IPs on them, no MACs (terraform/stacks/netbox README). None changes roles or config contexts; `mini-stack` could (NetBox can't restrict fields), and the `clusters/mini` stack ignores them.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
 - **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`tf-at-home/prd`). No VM changes, no delete.
 - **Discovery in the cluster** (`netbox-discovery-cluster`, the nightly CronJob `network/netbox-discovery`; its token is the one in `k8s-at-home/min`): the same permissions, except that the device change is constrained to role `discovered` and status `planned`. NetBox re-checks the constraints after the save, so a change that moves a draft out of them (status `active`, another role) is refused with a 403 and rolled back (NetBox 4.7.7: `perform_update` calls `_validate_objects` on the saved instance, `netbox/api/viewsets/__init__.py` and `mixins.py`). This token can't touch a promoted host, so last-seen on promoted devices is written only by laptop runs of `task netbox:discover`.
@@ -442,7 +444,14 @@ hosts NetBox doesn't know.
    sync never deletes. Its next run lists the host under "no longer in the YAML"
    until you do. **A Proxmox VM needs nothing here:** the same `proxmox` apply
    that destroys it deletes its NetBox VM, interface, MAC and IP (the VMs have
-   `prevent_destroy`, so lift that first, in the same PR).
+   `prevent_destroy`, so lift that first, in the same PR). **Nor does a mini
+   node:** remove it from `clusters/mini/talos/topf.yaml` and the inventory in
+   the same PR (the `clusters/mini` stack's precondition wants them to match),
+   and that stack's apply (gated, since it's a destroy) deletes its NetBox
+   device, interface and IP. **Until the follow-up that deletes
+   `terraform/stacks/clusters/mini/netbox_imports.tf`** (right after the first
+   apply), removing a node also needs its entry removed from that file: an
+   import block whose target is no longer in the configuration fails the plan.
 3. **Remove its DHCP reservation first:** delete the device, or at least its
    `dhcp-reservation` IP (or remove the tag), and the reservation sync drops it
    from Kea. Don't just set a reserved device to `decommissioning` or `offline`:
