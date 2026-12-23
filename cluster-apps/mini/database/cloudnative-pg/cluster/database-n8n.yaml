@@ -33,3 +33,20 @@ spec:
   owner: n8n
   cluster:
     name: postgres17
+  # Close the database to PUBLIC (CONNECT and TEMP are granted to PUBLIC by
+  # default); the owner keeps CONNECT as owner. The metrics exporter connects
+  # to every database (pg_extensions, target_databases '*'), so it is granted
+  # back. A new cross-database reader needs its own connect grant here.
+  # Grants come before the revoke, so no reconnect falls in a gap. CNPG
+  # applies this on a spec change, not continuously. Rollback: removing
+  # `permissions` does not restore PUBLIC; set `type: grant` for `public` in
+  # both `connect` and `temporary`.
+  permissions:
+    connect:
+      - name: cnpg_metrics_exporter
+        type: grant
+      - name: public
+        type: revoke
+    temporary:
+      - name: public
+        type: revoke
