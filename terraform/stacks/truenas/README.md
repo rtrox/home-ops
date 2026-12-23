@@ -141,7 +141,7 @@ Kopia's bucket is in `kopia.tf`; mini's buckets are in `clusters/mini`.
   itself with only a host and a token (it makes no API call until a resource
   is read or written), so the provider being configured before Garage exists
   isn't a failure by itself. But on a first apply, or a rebuild after a
-  disaster, `module.garage_kopia` and `module.garage_kopia_v2` need the admin API up, which this
+  disaster, `module.garage_kopia_v2` needs the admin API up, which this
   stack creates, and **a rebuilt Garage has no admin tokens**: its metadata
   is new (or restored from an older snapshot). So: `task tf:apply STACK=truenas
   -- -target=truenas_app.garage`, wait until
@@ -273,7 +273,7 @@ in this app.
   and passed to the container as environment.
   **Losing `repository_password` loses every backup.** The owner keeps a
   Bitwarden copy (first-time setup, step 5).
-  The repository passwords are `prevent_destroy`, so a `-replace` is refused
+  The repository password is `prevent_destroy`, so a `-replace` is refused
   (a new value would not open the existing repository). **Changing the
   repository password means a new repository:** `kopia repository
   change-password` keeps the master key, so it doesn't help after an exposure,
