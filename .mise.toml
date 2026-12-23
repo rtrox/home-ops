@@ -6,7 +6,7 @@ _.python.venv = { path = "{{config_root}}/.venv", create = true }
 "aqua:google/yamlfmt" = ["latest"]
 "aqua:kubernetes-sigs/kustomize" = ["latest"]
 "aqua:fluxcd/flux2" = ["latest"]
-"github:postfinance/topf" = ["0.6.2"]
+"github:postfinance/topf" = ["0.7.0"]
 # topf shells out to sops; post-quantum age keys (age1pq1…) need sops >= 3.12
 # (#2461), so pin it here rather than rely on the system package.
 "aqua:getsops/sops" = ["3.13.3"]
