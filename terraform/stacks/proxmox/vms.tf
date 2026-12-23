@@ -7,8 +7,7 @@
 # would reboot the VM running the apply; apply it from the laptop), and every
 # other apply of this stack waits for the owner's approval in tofu-apply-gated
 # (the ci-apply-gated tag).
-#
-# TODO: back these VMs up with vzdump to the NAS (issue #2135).
+# Their nightly backup is in backups.tf.
 locals {
   inventory_hosts = yamldecode(file("${path.module}/../../../inventory/hosts.yaml"))
   inventory_sites = yamldecode(file("${path.module}/../../../inventory/sites.yaml"))
