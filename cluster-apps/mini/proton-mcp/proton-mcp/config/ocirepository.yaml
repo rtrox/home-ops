@@ -19,3 +19,20 @@ spec:
     matchOIDCIdentity:
       - issuer: ^https://token\.actions\.githubusercontent\.com$
         subject: ^https://github\.com/rtrox/proton-mcp/\.github/workflows/ci\.yaml@refs/heads/main$
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/source.toolkit.fluxcd.io/ocirepository_v1.json
+# The chart the artifact's HelmRelease uses (the admission policy allows no
+# other), pinned here by digest so the artifact can't change it.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: proton-mcp
+spec:
+  interval: 1h
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+  ref:
+    # app-template 5.4.0; Renovate doesn't bump a digest, so update by hand.
+    digest: sha256:40269a78a91c82d942218a170e0f45060623566284e265e03562506287a884c1
+  url: oci://ghcr.io/bjw-s-labs/helm/app-template

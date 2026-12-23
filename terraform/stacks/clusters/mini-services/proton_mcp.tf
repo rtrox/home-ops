@@ -26,8 +26,9 @@ locals {
   # reads the id and secret to enter in the app's connector settings.
   proton_mcp_clients = {
     claude = {
-      name      = "Claude (Proton Mail)"
-      callbacks = ["https://claude.ai/api/mcp/auth_callback"]
+      name = "Claude (Proton Mail)"
+      # Both are Anthropic's documented callbacks for remote MCP connectors.
+      callbacks = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]
     }
   }
 }
@@ -68,6 +69,7 @@ resource "pocketid_client" "proton_mcp" {
   is_public           = false
   client_secret       = random_password.proton_mcp_client[each.key].result
   pkce_enabled        = true
+  device_code_enabled = false # Pocket ID enables it on new clients; not needed here
   allowed_user_groups = [pocketid_group.this["admins"].id]
 }
 
@@ -106,9 +108,21 @@ resource "doppler_secret" "proton_mcp_client" {
   }
 }
 
-# Keys must stay simple: they become Doppler key names and for_each keys.
+# Keys must stay simple (they become Doppler key names and for_each keys),
+# and no infra.yaml app or hand-written client in infra.tf may write the same
+# Doppler key (one named proton-mcp-claude would).
 resource "terraform_data" "proton_mcp_checks" {
   lifecycle {
+    precondition {
+      condition = length(setintersection(
+        [for k in keys(local.proton_mcp_clients) : "PROTON_MCP_${upper(k)}"],
+        setunion(
+          [for app in keys(local.infra_oidc_clients) : upper(replace(app, "-", "_"))],
+          local.infra_hand_written_keys,
+        ),
+      )) == 0
+      error_message = "An infra.yaml app or hand-written client would write the same Doppler key as a proton_mcp_clients entry."
+    }
     precondition {
       condition     = alltrue([for k in keys(local.proton_mcp_clients) : can(regex("^[a-z][a-z0-9]*$", k))])
       error_message = "proton_mcp_clients keys must be lowercase letters and digits."

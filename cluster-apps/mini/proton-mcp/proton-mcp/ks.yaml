@@ -5,7 +5,7 @@
 #
 # - proton-mcp-config, from this repo: what home-ops decides for it. The
 #   Doppler secret, the public route, the signed source of its manifests and
-#   the RBAC that limits them.
+#   the chart, and the RBAC and admission policy that limit them.
 # - proton-mcp, from the repo's signed OCI artifact: the workload (HelmRelease
 #   with Bridge as a sidecar, PVC, network policy, alert). Applied as the
 #   proton-mcp-deployer service account, which can create only those kinds in
@@ -32,7 +32,9 @@ spec:
     namespace: flux-system
   targetNamespace: *namespace
   timeout: 5m
-  wait: true
+  # Not true: PROTON_MCP is filled only after the first Bridge login, in the
+  # pod this unblocks. The policy and RBAC are applied before this is Ready.
+  wait: false
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
 apiVersion: kustomize.toolkit.fluxcd.io/v1

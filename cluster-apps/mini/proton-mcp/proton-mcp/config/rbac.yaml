@@ -2,8 +2,9 @@
 # What the proton-mcp repo's manifests may do, and nothing more. Both
 # accounts are limited to this namespace and to the kinds that repo ships.
 # Neither may touch Secrets' sources (ExternalSecrets read any Doppler key),
-# routes (a route can claim any hostname on the gateways), RBAC, or anything
-# outside proton-mcp. Secrets are allowed only to proton-mcp-helm, because
+# routes (a route can claim any hostname on the gateways), sources, RBAC,
+# or anything outside proton-mcp; admission-policy.yaml limits what the
+# allowed kinds may contain. Secrets are allowed only to proton-mcp-helm, because
 # Helm stores its releases in them.
 apiVersion: v1
 kind: ServiceAccount
@@ -25,9 +26,6 @@ metadata:
 rules:
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
-    verbs: ["*"]
-  - apiGroups: ["source.toolkit.fluxcd.io"]
-    resources: ["ocirepositories"]
     verbs: ["*"]
   - apiGroups: [""]
     resources: ["configmaps", "persistentvolumeclaims"]
@@ -65,6 +63,13 @@ rules:
   - apiGroups: [""]
     resources: ["services", "serviceaccounts", "secrets"]
     verbs: ["*"]
+  # Read-only, for helm-controller's wait on the Deployment.
+  - apiGroups: [""]
+    resources: ["pods", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
