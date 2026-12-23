@@ -33,3 +33,18 @@ spec:
   owner: netbox
   cluster:
     name: postgres17
+  # Close the database to PUBLIC (CONNECT and TEMP are granted to PUBLIC by
+  # default); the owner keeps CONNECT as owner. The metrics exporter connects
+  # to every database (pg_extensions, target_databases '*'), so it is granted
+  # back. A new cross-database reader needs its own connect grant here.
+  # Rollback: removing `permissions` does not restore PUBLIC; set
+  # `type: grant` for `public` instead.
+  permissions:
+    connect:
+      - name: public
+        type: revoke
+      - name: cnpg_metrics_exporter
+        type: grant
+    temporary:
+      - name: public
+        type: revoke
