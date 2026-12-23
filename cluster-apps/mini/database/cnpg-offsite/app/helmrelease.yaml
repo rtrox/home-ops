@@ -26,7 +26,8 @@ spec:
           schedule: "0 2 * * *"
           timeZone: Etc/UTC
           concurrencyPolicy: Forbid
-          startingDeadlineSeconds: 3600
+          # Catch up a run missed in an outage (up to an hour before the next).
+          startingDeadlineSeconds: 82800
           backoffLimit: 1
           # The initial seed can be slow; a normal night takes minutes.
           activeDeadlineSeconds: 7200
