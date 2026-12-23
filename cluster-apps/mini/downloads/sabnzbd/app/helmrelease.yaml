@@ -136,6 +136,12 @@ spec:
           sabnzbd:
             app:
               - path: /config
+      incomplete:
+        existingClaim: sabnzbd-incomplete
+        advancedMounts:
+          sabnzbd:
+            app:
+              - path: /incomplete
       media:
         type: nfs
         server: nas.rtrox.io
