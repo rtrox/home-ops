@@ -358,6 +358,7 @@ class FakeRouter(guard.Router):
                     "disabled": "false",
                     "policy": body["policy"],
                     "on-event": body["on-event"],
+                    "comment": body["comment"],
                 }
             )
             return {".id": "*A"}
@@ -715,6 +716,73 @@ class ArmDisarm(unittest.TestCase):
         r.call = broken
         with self.assertRaisesRegex(guard.GuardError, "THE REVERT WILL FIRE at 2026-12-18 00:05:00"):
             guard.arm_one(r)
+
+    def racing(self, name_taken=True):
+        """A router where another run's entry lands just before our PUT."""
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        theirs = {
+            ".id": "*W",
+            "name": "tf-guard-revert",
+            "next-run": "2026-12-18 00:05:00",
+            "run-count": "0",
+            "disabled": "false",
+            "policy": guard.POLICY,
+            "comment": "network stack apply guard: ... (run 0123456789abcdef)",
+        }
+        orig = r.call
+
+        def call(method, path, body=None, query=None):
+            if method == "PUT" and path == "/system/scheduler":
+                r.sched.append(theirs)
+                if name_taken:
+                    raise guard.GuardError("apartment: PUT /system/scheduler failed: HTTP 400 already have such name")
+            return orig(method, path, body, query)
+
+        r.call = call
+        return r, theirs
+
+    def test_losing_a_race_keeps_the_winners_entry(self):
+        r, theirs = self.racing()
+        with self.assertRaisesRegex(guard.GuardError, "already have such name") as cm:
+            guard.arm_one(r)
+        self.assertEqual(r.sched, [theirs])
+        self.assertNotIn("DELETE", [m for m, _ in r.calls])
+        # Nothing tells the operator to remove the winner's entry.
+        self.assertNotIn("remove", str(cm.exception).lower())
+        # The winner can still disarm.
+        with redirect_stdout(io.StringIO()):
+            guard.disarm_one(r)
+        self.assertEqual(r.sched, [])
+
+    def test_two_entries_remove_only_our_own(self):
+        r, theirs = self.racing(name_taken=False)
+        with self.assertRaisesRegex(guard.GuardError, "expected one .* found 2"):
+            guard.arm_one(r)
+        self.assertEqual(r.sched, [theirs])
+
+    def test_a_put_that_leaves_only_another_runs_entry_is_refused(self):
+        r, theirs = self.racing()
+        inner = r.call
+
+        def silent(method, path, body=None, query=None):
+            try:
+                return inner(method, path, body, query)
+            except guard.GuardError:
+                return None
+
+        r.call = silent
+        with self.assertRaisesRegex(guard.GuardError, "not this run's"):
+            guard.arm_one(r)
+        self.assertEqual(r.sched, [theirs])
+
+    def test_each_arm_has_its_own_run_id(self):
+        seen = set()
+        for _ in range(2):
+            r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+            with redirect_stdout(io.StringIO()):
+                guard.arm_one(r)
+            seen.add(re.search(r"\(run ([0-9a-f]{16})\)$", r.sched[0]["comment"]).group(1))
+        self.assertEqual(len(seen), 2)
 
     def test_arm_returns_a_deadline(self):
         r = FakeRouter()

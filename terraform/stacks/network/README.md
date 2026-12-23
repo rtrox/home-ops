@@ -125,8 +125,10 @@ auto-revert, `.github/scripts/routeros-guard.py` (#2555, phase 6 step 4):
    "armed" refusal never applies), with policy
    `read,write,reboot,sensitive`, whose on-event runs
    `/system/script/run tf-guard-restore`. That script loads the backup, which
-   restores the configuration and **reboots the router**. If arming fails,
-   nothing is applied.
+   restores the configuration and **reboots the router**. The entry's comment
+   ends in this run's id. If arming fails, nothing is applied, and the run
+   removes only an entry with its own id: when two applies overlap, the one
+   that loses must not remove the other's entry (#2951).
 3. **Apply** the saved plan, as `tf-apply`.
 4. **Disarm** (`routeros-guard.py disarm`), only if the apply exited 0: remove
    the entry and check it is gone, and that the router's uptime did not drop

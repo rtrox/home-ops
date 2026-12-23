@@ -52,6 +52,7 @@ import datetime as dt
 import json
 import os
 import re
+import secrets
 import sys
 import http.client
 import time
@@ -306,7 +307,7 @@ class Router:
         got = self.call(
             "GET",
             "/system/scheduler",
-            query={"name": ENTRY, ".proplist": ".id,name,next-run,run-count,disabled,policy"},
+            query={"name": ENTRY, ".proplist": ".id,name,next-run,run-count,disabled,policy,comment"},
         )
         if not isinstance(got, list) or not all(isinstance(x, dict) for x in got):
             raise GuardError(f"{self.site}: the scheduler list has an unexpected shape")
@@ -472,13 +473,19 @@ def load_sites(stack_dir: str) -> list[Router]:
     return routers
 
 
-def remove_entry(r: Router) -> None:
-    """Delete tf-guard-revert (by name) and confirm it's gone; GuardError if not."""
-    for e in r.entries():
+def own_entries(entries: list[dict], run: str) -> list[dict]:
+    """The entries this arm run created: `run` is its id, in the comment."""
+    return [e for e in entries if e.get("name") == ENTRY and f"(run {run})" in str(e.get("comment", ""))]
+
+
+def remove_own_entry(r: Router, run: str) -> None:
+    """Delete the entry this arm run created and confirm it's gone; GuardError
+    if not. Another run's entry stays: it is that apply's only way back (#2951)."""
+    for e in own_entries(r.entries(), run):
         rid = e.get(".id")
-        if e.get("name") == ENTRY and isinstance(rid, str) and rid.startswith("*"):
+        if isinstance(rid, str) and rid.startswith("*"):
             r.call("DELETE", f"/system/scheduler/{rid}")
-    if r.entries():
+    if own_entries(r.entries(), run):
         raise GuardError(f"{r.site}: {ENTRY} is still there after removing it")
 
 
@@ -488,8 +495,9 @@ def arm_one(r: Router) -> float:
     existing = r.entries()
     if existing:
         raise GuardError(
-            f"{r.site}: a scheduler entry {ENTRY} already exists: a previous apply is still armed, or its revert "
-            "already fired and failed. Check the router (its log, uptime and config) before anything else. If the "
+            f"{r.site}: a scheduler entry {ENTRY} already exists: another apply is running, a previous one is still "
+            "armed, or its revert already fired and failed. Make sure no other apply is running, then check the "
+            "router (its log, uptime and config) before anything else. If the "
             f"router is as it should be, remove it by hand (/system/scheduler/remove {ENTRY}) and apply again."
         )
     # Both scripts are checked before anything is saved or scheduled.
@@ -520,8 +528,11 @@ def arm_one(r: Router) -> float:
     date, start = fire_at(r.clock())
     deadline = local_start + DELAY.total_seconds()
     # From here an entry may exist on the router even if a call fails (a PUT
-    # that timed out may still have landed), so a failure removes it by name,
-    # and if that fails too, says loudly that the revert will fire.
+    # that timed out may still have landed), so a failure removes it, and if
+    # that fails too, says loudly that the revert may fire. Two runs that
+    # overlap both get here, and one PUT fails because the name is taken: the
+    # run id keeps the loser from removing the winner's entry (#2951).
+    run = secrets.token_hex(8)
     try:
         # PUT /rest/system/scheduler: a one-shot entry (interval 0s) at the
         # router's now + 10 minutes.
@@ -535,13 +546,16 @@ def arm_one(r: Router) -> float:
                 "interval": "0s",
                 "policy": POLICY,
                 "on-event": revert_script(),
-                "comment": "network stack apply guard: restores tf-guard.backup and reboots unless the apply removes it",
+                "comment": "network stack apply guard: restores tf-guard.backup and reboots unless the apply removes it "
+                f"(run {run})",
             },
         )
         got = r.entries()
         if len(got) != 1:
             raise GuardError(f"{r.site}: expected one {ENTRY} entry after adding it, found {len(got)}")
         e = got[0]
+        if not own_entries(got, run):
+            raise GuardError(f"{r.site}: the {ENTRY} entry on the router is not this run's: another apply is running")
         if str(e.get("disabled", "false")).lower() in ("true", "yes"):
             raise GuardError(f"{r.site}: the {ENTRY} entry was added disabled")
         if not e.get("next-run"):
@@ -551,12 +565,13 @@ def arm_one(r: Router) -> float:
             raise GuardError(f"{r.site}: the {ENTRY} entry did not get the policies {POLICY}")
     except GuardError as first:
         try:
-            remove_entry(r)
+            remove_own_entry(r, run)
         except GuardError as second:
             raise GuardError(
-                f"{first}; and removing {ENTRY} failed ({second}). THE REVERT WILL FIRE at {date} {start} "
-                f"(router time) on {r.site}: the router restores the backup and reboots; remove {ENTRY} there "
-                "by hand now (/system/scheduler/remove)"
+                f"{first}; and removing {ENTRY} failed ({second}). If this run's entry is on {r.site}, THE REVERT "
+                f"WILL FIRE at {date} {start} (router time): the router restores the backup and reboots. Remove "
+                f"{ENTRY} there by hand now (/system/scheduler/remove), but ONLY if its comment ends in "
+                f"(run {run}): any other one guards another apply"
             ) from None
         raise
     print(f"{r.site}: armed: {ENTRY} restores {BACKUP}.backup and reboots at {e.get('next-run')} (router time)")
@@ -715,8 +730,11 @@ def main(argv: list[str]) -> int:
                 deadlines.append(arm_one(r))
             except GuardError as e:
                 print(f"routeros-guard: NOT ARMED: {e}", file=sys.stderr)
-                print("routeros-guard: do not apply. If an earlier site was armed, its revert will fire;"
-                      f" remove {ENTRY} there by hand if nothing was applied.", file=sys.stderr)
+                print("routeros-guard: do not apply.", file=sys.stderr)
+                if deadlines:
+                    armed = ", ".join(x.site for x in routers[: len(deadlines)])
+                    print(f"routeros-guard: {armed} was armed before this, so its revert will fire;"
+                          f" remove {ENTRY} there by hand if nothing was applied.", file=sys.stderr)
                 return 1
         if len(argv) == 4:
             try:
