@@ -125,7 +125,7 @@ These model and effort levels are deliberate; the lead may set them explicitly w
 **Storage Classes:**
 
 - `ceph-block` - Default for persistent data (Rook-Ceph, 3x replication, all 3 nodes' 4TB storage NVMes via `useAllDevices: true`)
-- `openebs-hostpath` - Local cache/temp storage (Volsync operations)
+- `openebs-hostpath` - Local cache/temp storage (Volsync operations, SABnzbd's unfinished downloads). Doesn't enforce PVC sizes, and shares the node's `/var` with etcd and the Ceph mons
 - NFS mounts: `nas.rtrox.io:/mnt/rusty/{media,documents}/*`
 - `cephClusterSpec.security.cephx` is pinned to the `aes` key type (not the v1.20 default `aes256k`), since Talos v1.14.5 still ships kernel 6.18, below the 7.0+ aes256k requires
 - Rook-Ceph chart/image versions are never auto-merged by Renovate (see `.github/renovate/autoMerge.json5`) -- check the Rook/Ceph support matrix before merging one, same rule for every cluster
