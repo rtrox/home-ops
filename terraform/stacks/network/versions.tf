@@ -10,7 +10,7 @@ terraform {
     # The ZTNet droplet and its firewall (token scopes: stack README).
     digitalocean = {
       source  = "digitalocean/digitalocean"
-      version = "2.111.0"
+      version = "2.114.0"
     }
     # The ZTNet droplet's VM in NetBox (ztnet_netbox.tf).
     netbox = {
