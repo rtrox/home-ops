@@ -1,0 +1,130 @@
+---
+# Proxmox tells healthchecks.io how the nightly backup job went: it notifies
+# once per run, with severity "error" when any guest failed. If no
+# notification arrives (the host is off, the job is gone), the check alerts on
+# the silence. Proxmox's own mail to root@pam (default-matcher) is left alone.
+- name: Check PVE_BACKUP_PING_URL
+  assert:
+    that: lookup('env', 'PVE_BACKUP_PING_URL') | trim is match('^https://hc-ping\\.com/[0-9a-f-]{36}$')
+    fail_msg: >-
+      PVE_BACKUP_PING_URL (Doppler ansible/prd, written by the observability
+      stack) is missing or isn't a healthchecks.io ping URL
+    quiet: true
+
+- name: Work out the webhook secret
+  set_fact:
+    proxmox_backup_secret: "{{ lookup('env', 'PVE_BACKUP_PING_URL') | trim | urlsplit('path') | regex_replace('^/', '') | b64encode }}"
+  no_log: true
+
+- name: List webhook endpoints
+  command: pvesh get /cluster/notifications/endpoints/webhook --output-format json
+  register: proxmox_webhooks
+  changed_when: false
+  check_mode: false # read-only
+
+# The API never returns secrets, so compare with the file that holds them.
+- name: Read the stored webhook secrets
+  command: cat /etc/pve/priv/notifications.cfg
+  register: proxmox_webhook_secrets
+  changed_when: false
+  failed_when: false # absent until the first secret is set
+  check_mode: false # read-only
+  no_log: true
+
+- name: Create the webhook endpoints
+  command:
+    argv:
+      - pvesh
+      - create
+      - /cluster/notifications/endpoints/webhook
+      - --name
+      - "{{ item.name }}"
+      - --comment
+      - "{{ item.comment }}"
+      - --method
+      - post
+      - --url
+      - "{{ item.url }}"
+      - --body
+      - "{{ proxmox_backup_webhook_body | b64encode }}"
+      - --secret
+      - "name=uuid,value={{ proxmox_backup_secret }}"
+  when: item.name not in (proxmox_webhooks.stdout | from_json | map(attribute='name') | list)
+  loop: "{{ proxmox_backup_webhooks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: true # the arguments hold the secret
+
+- name: Update the webhook endpoints that differ
+  command:
+    argv:
+      - pvesh
+      - set
+      - "/cluster/notifications/endpoints/webhook/{{ item.name }}"
+      - --comment
+      - "{{ item.comment }}"
+      - --method
+      - post
+      - --url
+      - "{{ item.url }}"
+      - --body
+      - "{{ proxmox_backup_webhook_body | b64encode }}"
+      - --secret
+      - "name=uuid,value={{ proxmox_backup_secret }}"
+  vars:
+    current: "{{ proxmox_webhooks.stdout | from_json | selectattr('name', 'equalto', item.name) | first | default({}) }}"
+    # The endpoint's section of the secrets file: up to the next blank line.
+    stored: "{{ (proxmox_webhook_secrets.stdout | default('', true)).split('\n\n') | select('match', '^\\s*webhook: ' ~ item.name ~ '\\n') | first | default('') }}"
+  when:
+    - current | length > 0
+    - >-
+      current.url | default('') != item.url
+      or current.method | default('') != 'post'
+      or current.comment | default('') != item.comment
+      or current.body | default('') != proxmox_backup_webhook_body | b64encode
+      or 'name=uuid' not in stored
+      or ('value=' ~ proxmox_backup_secret) not in stored
+  loop: "{{ proxmox_backup_webhooks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: true # the arguments hold the secret
+
+- name: List notification matchers
+  command: pvesh get /cluster/notifications/matchers --output-format json
+  register: proxmox_matchers
+  changed_when: false
+  check_mode: false # read-only
+
+- name: Create or update the matchers
+  command:
+    argv: "{{ (['pvesh', 'set', '/cluster/notifications/matchers/' ~ matcher] if current | length > 0 else ['pvesh', 'create', '/cluster/notifications/matchers', '--name', matcher]) + settings }}"
+  vars:
+    # Not the endpoint's name: Proxmox wants names unique across both.
+    matcher: "{{ item.name }}-matcher"
+    current: "{{ proxmox_matchers.stdout | from_json | selectattr('name', 'equalto', matcher) | first | default({}) }}"
+    fields: ["exact:type=vzdump", "exact:job-id={{ proxmox_backup_job_id }}"]
+    settings:
+      - --comment
+      - "{{ item.comment }}"
+      - --mode
+      - all
+      - --match-field
+      - "{{ fields[0] }}"
+      - --match-field
+      - "{{ fields[1] }}"
+      - --match-severity
+      - "{{ item.severity }}"
+      - --target
+      - "{{ item.name }}"
+  when: >-
+    current.comment | default('') != item.comment
+    or current.mode | default('all') != 'all'
+    or current['match-field'] | default([]) | sort != fields | sort
+    or current['match-severity'] | default([]) != [item.severity]
+    or current.target | default([]) != [item.name]
+  loop: "{{ proxmox_backup_webhooks }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true

@@ -312,6 +312,7 @@ Secrets are in Doppler `hosts-at-home/prd` (set by hand) and `ansible/prd` (gene
 | `KEA_SYNC_WEBHOOK_SECRET` (`ansible/prd`, from the `netbox` stack) | `kea`, only with `kea_reservations_from_netbox: true`: the reservation sync's webhook listener checks NetBox's `X-Hook-Signature` with it (root-only copy on the Pis) |
 | `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ`, `CI_DOPPLER_HOSTS_READ` | `github-runner` |
 | `ZTNET` (`ansible/prd`, by hand) | `ztnet`: JSON `{postgres_password, nextauth_secret}` of the droplet's stack |
+| `PVE_BACKUP_PING_URL` (`ansible/prd`, from `observability`) | `proxmox`: healthchecks ping URL for the nightly VM backup, stored as a webhook secret on the host (tag `notifications`) |
 | `ZTNET_BACKUP_BACKBLAZE_BUCKET` (`ansible/prd`, from `foundation`), `ZTNET_BACKUP_PING_URL` (`ansible/prd`, from `observability`) | `ztnet`: the nightly backup's B2 key (list and write under `ztnet/` only) and healthchecks ping URL |
 
 ## Linting

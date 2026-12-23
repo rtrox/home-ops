@@ -54,6 +54,10 @@ ansible:
     what: "Valkey password on ns1 and ns2"
     written_by: "dns"
     read_by: "the valkey and blocky roles"
+  PVE_BACKUP_PING_URL:
+    what: "healthchecks.io ping URL for the Proxmox host's nightly vzdump job (cron 21:00 Pacific, grace 2h): the URL on success, /fail when any VM fails"
+    written_by: "observability"
+    read_by: "the proxmox Ansible role"
   ZTNET:
     what: "JSON {postgres_password, nextauth_secret} of the ZTNet droplet's compose stack (Postgres and ZTNet's session secret); written into the stack's root-only .env"
     written_by: "by hand (copied from the droplet's compose file, Dec 2026)"

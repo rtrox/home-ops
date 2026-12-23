@@ -1,18 +1,16 @@
 # The nightly vzdump job: every VM on the host, to the NAS over NFS.
 #
-# Made by hand in the UI before this stack, so it is imported (delete the
-# import block after the first apply).
+# Its result goes to healthchecks.io (check pve-backup) through Proxmox's
+# notification webhooks, which Ansible sets up and which match this job's id
+# (ansible/roles/proxmox, tasks/notifications.yaml).
+#
+# Made by hand in the UI and imported in Dec 2026, hence the id.
 #
 # Applied from the laptop, never by CI: Proxmox wants Datastore.Allocate on the
 # backup storage to edit a job, and the ci-apply token leaves that out on
 # purpose (ansible/roles/proxmox), because it can also delete backups. CI still
 # plans it; a change here waits in tofu-apply-gated, and the job finds nothing
 # left to do once the laptop apply is in.
-import {
-  to = proxmox_backup_job.nightly
-  id = "backup-b5a48ad7-c4cd"
-}
-
 resource "proxmox_backup_job" "nightly" {
   id       = "backup-b5a48ad7-c4cd"
   comment  = "Nightly VM backups to the NAS, managed by OpenTofu (terraform/stacks/proxmox)."

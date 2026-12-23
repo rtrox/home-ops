@@ -35,6 +35,10 @@ are only on the NAS: its Cloud Sync doesn't include `proxmox-nfs`. The runner
 and knot-primary can be rebuilt from this repo, and the devvm's home has its own
 off-site copy through Kopia.
 
+Each run's result goes to the healthchecks.io check `pve-backup`, which alerts
+(Discord and email) when a VM's backup fails, or when no result arrives by 23:00
+Pacific.
+
 **Test a restore** (on the host, as root). The copy gets a new VM id and new MAC
 addresses, and its network cable stays unplugged, so it can't clash with the
 running VM. Don't leave it there at 21:00, or the job backs it up too.

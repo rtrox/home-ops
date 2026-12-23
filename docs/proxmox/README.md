@@ -30,5 +30,5 @@ fit a second slot; unverified.
 
 ## Still to do
 
-WebAuthn; firewall; remote access; monitoring and alerts (failed backups first); a vzdump restore
-test; drop root key login.
+WebAuthn; firewall; remote access; monitoring and alerts (disks, memory); back up
+the host's own configuration; drop root key login.
