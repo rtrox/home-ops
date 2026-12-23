@@ -2,16 +2,17 @@
 """Refuse edits to inventory/hosts.yaml and inventory/sites.yaml while the
 inventory is frozen (#2920, phase C).
 
-The YAML is frozen once inventory/.frozen exists: NetBox is the source, and
-`task inventory:parity` shows any drift between it and the YAML. A change that
-adds or modifies either file fails. Passes when:
+The YAML is frozen while the BASE tree (what the change starts from: HEAD for a
+commit, the target branch for a PR) has inventory/.frozen: NetBox is the source,
+and `task inventory:parity` shows any drift. Taking "frozen" from the base means
+a change can't lift the freeze by deleting the marker. While the base has it, a
+change passes only if
 
-  - inventory/.frozen is absent in the new tree (so the same change that deletes
-    it, phase E's, may also delete or edit the files), or
-  - the change only deletes the files (phase E), or
-  - neither file changed.
+  (a) hosts.yaml and sites.yaml are both unchanged, or
+  (b) the marker AND both files are deleted (phase E).
 
-inventory/group_vars/ is not covered (phase A2 handles it).
+Deleting the marker alone, or with an edit to either file, fails. A base
+without the marker is not frozen. inventory/group_vars/ is not covered (A2).
 
 Modes (standard library plus git; the git diff is the change set):
   --staged         the index against HEAD (the pre-commit hook, a local commit)
@@ -33,13 +34,15 @@ FROZEN = "inventory/.frozen"
 PROTECTED = ("inventory/hosts.yaml", "inventory/sites.yaml")
 
 
-def violations(changes: dict[str, str], frozen_in_new_tree: bool) -> list[str]:
-    """changes: {path: git status letter (A, M, D, T, ...)} from a diff without
-    rename detection. A protected file that is added or modified (any status but
-    D) while the freeze marker stands is a violation."""
-    if not frozen_in_new_tree:
+def violations(changes: dict[str, str], frozen_in_base: bool) -> list[str]:
+    """changes: {path: git status letter (A, M, D, T, ...)} for the marker and the
+    two files, from a diff without rename detection."""
+    if not frozen_in_base:
         return []
-    return [p for p in PROTECTED if changes.get(p, "D") != "D"]
+    if changes.get(FROZEN) == "D":
+        # Phase E: only if both files go too.
+        return [p for p in PROTECTED if changes.get(p) != "D"]
+    return [p for p in PROTECTED if p in changes]
 
 
 def _git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -68,16 +71,16 @@ def main(argv: list[str] | None = None) -> int:
     if a.pre_commit and os.environ.get("PRE_COMMIT_FROM_REF"):
         base, to = os.environ["PRE_COMMIT_FROM_REF"], os.environ.get("PRE_COMMIT_TO_REF") or "HEAD"
     if base:
-        diff = _git("diff", "--name-status", "--no-renames", f"{base}...{to}", "--", *PROTECTED)
-        frozen = _git("cat-file", "-e", f"{to}:{FROZEN}", check=False).returncode == 0
+        diff = _git("diff", "--name-status", "--no-renames", f"{base}...{to}", "--", *PROTECTED, FROZEN)
+        frozen = _git("cat-file", "-e", f"{base}:{FROZEN}", check=False).returncode == 0
     else:
-        diff = _git("diff", "--cached", "--name-status", "--no-renames", "--", *PROTECTED)
-        frozen = _git("cat-file", "-e", f":{FROZEN}", check=False).returncode == 0
+        diff = _git("diff", "--cached", "--name-status", "--no-renames", "--", *PROTECTED, FROZEN)
+        frozen = _git("cat-file", "-e", f"HEAD:{FROZEN}", check=False).returncode == 0
     bad = violations(parse_name_status(diff.stdout), frozen)
     if bad:
         print(f"refused: {FROZEN} exists, so the YAML is frozen (#2920): {', '.join(bad)} must not change.", file=sys.stderr)
         print("Edit NetBox instead; `task inventory:parity` shows any drift. Only phase E's PR, which deletes "
-              f"{FROZEN} (and the files), may touch them.", file=sys.stderr)
+              f"{FROZEN} and both files together, may touch them.", file=sys.stderr)
         return 1
     return 0
 

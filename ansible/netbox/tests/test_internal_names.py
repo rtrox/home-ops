@@ -89,6 +89,21 @@ class Names(unittest.TestCase):
         self.assertNotIn("draft.rtrox.io", w)
         self.assertNotIn("ztnet.rtrox.io", w)
 
+    def test_planned_and_offline_left_out(self):
+        for status in ("planned", "decommissioning"):
+            d = world()
+            p = ipo("172.21.77.7/16", "later.rtrox.io", on="later.rtrox.io")
+            d["ip_addresses"].append(p)
+            d["devices"].append(dev("later.rtrox.io", p, status=status))
+            self.assertNotIn("later.rtrox.io", n.expected_names(d), status)
+
+    def test_offline_stays_in(self):
+        d = world()
+        p = ipo("172.30.99.3/16", "avahi.rtrox.io", on="avahi.rtrox.io")
+        d["ip_addresses"].append(p)
+        d["devices"].append(dev("avahi.rtrox.io", p, status="offline"))
+        self.assertEqual(n.expected_names(d)["avahi.rtrox.io"], {"172.30.99.3"})
+
     def test_missing_server_fails_closed(self):
         d = world()
         d["devices"] = [x for x in d["devices"] if x["name"] != "ns2.rtrox.io"]

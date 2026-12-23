@@ -8,8 +8,8 @@ without dnspython. Prints nothing itself.
 It replaces the reads of inventory/hosts.yaml and sites.yaml (#2920, phase C1)
 and builds exactly what the YAML version built:
 
-  hosts         every device or VM (not a draft, not decommissioning, not the
-                DigitalOcean droplet) whose
+  hosts         every device or VM (not a draft, not in status decommissioning
+                or planned, not the DigitalOcean droplet) whose
                 primary IP has a dns_name inside the zone: an A record at that
                 address; its BMC (the device's OOB IP) is <first label>-bmc
   knot-primary  the VM's primary address, whatever its dns_name
@@ -34,6 +34,9 @@ ZONE = "rtrox.io"
 DNS_SERVER_HOSTS = ("ns1", "ns2", "ns3", "ns4")  # the default secondaries
 DNS_SERVER_PORT = 8053
 CLOUD_SITE, CLOUD_CLUSTER = "digitalocean", "digitalocean-sfo3"
+# `offline` is not skipped: avahi is offline in NetBox and the dns stack still
+# writes its record (the YAML listed it).
+SKIP_STATUSES = ("decommissioning", "planned")
 NAS_SERVICES = ("kopia", "s3", "garage-admin", "metrics")
 LISTINGS = {
     "prefixes": "ipam/prefixes/",
@@ -99,7 +102,7 @@ def _hosts(data: dict) -> dict[str, dict]:
     decommissioning. A duplicate name is an error (a reader must not guess)."""
     out: dict[str, dict] = {}
     for o in data["devices"] + data["vms"]:
-        if _slug(o.get("role")) == "discovered" or _value(o.get("status")) == "decommissioning":
+        if _slug(o.get("role")) == "discovered" or _value(o.get("status")) in SKIP_STATUSES:
             continue
         # The ZTNet droplet (cloud scaffolding, public address) is not an inventory host.
         if _slug(o.get("site")) == CLOUD_SITE or (o.get("cluster") or {}).get("name") == CLOUD_CLUSTER:

@@ -324,10 +324,6 @@ class Compare(unittest.TestCase):
         self.assertNotIn("dcim/interfaces/", p.LISTINGS.values())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class NetboxYamlTies(unittest.TestCase):
     """PI_ROLES and VM_CLUSTER are copies of inventory/netbox.yaml's group rules."""
 
@@ -347,3 +343,7 @@ class NetboxYamlTies(unittest.TestCase):
         m = re.search(r"cluster\.name \| default\(''\)\) == '([^']+)'", self._rule("vms"))
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), p.VM_CLUSTER)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -63,12 +63,24 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The YAML is frozen while inventory/.frozen exists (#2920): a PR that
-      # edits hosts.yaml or sites.yaml fails unless it also deletes .frozen.
-      # Runs on every PR (not path-filtered); the hook runs it too, this is the
-      # step that can't be skipped.
+      # The YAML is frozen while the target branch has inventory/.frozen
+      # (#2920): a PR that edits hosts.yaml or sites.yaml fails, and deleting the
+      # marker lifts it only together with both files (phase E). Runs on every PR
+      # (not path-filtered); the hook runs it too, this is the step that can't
+      # be skipped. It runs the target branch's copy of the checker, so a PR
+      # can't neuter it by editing it; only when the target doesn't have the
+      # file yet (the PR that adds it) does it fall back to the PR's own copy.
       - name: Refuse edits to the frozen inventory YAML
-        run: python3 inventory/freeze_check.py --base origin/${{ github.event.repository.default_branch }}
+        env:
+          BASE: origin/${{ github.event.repository.default_branch }}
+        run: |
+          if git show "$BASE:inventory/freeze_check.py" > "$RUNNER_TEMP/freeze_check.py" 2>/dev/null; then
+            checker="$RUNNER_TEMP/freeze_check.py"
+          else
+            echo "::notice::$BASE has no freeze_check.py yet; using this PR's copy"
+            checker=inventory/freeze_check.py
+          fi
+          python3 "$checker" --base "$BASE"
 
       - uses: dorny/paths-filter@v4
         id: filter
