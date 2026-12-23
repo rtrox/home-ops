@@ -91,11 +91,13 @@ tasks:
     deps: [_preconditions]
     cmd: "{{.NETBOX_INVENTORY_DOPPLER_RUN}} uv run --no-project --with pyyaml==6.0.4 python -I seed_inventory.py"
 
+  # A one-off: refused once inventory/.frozen exists (phase C's freeze).
+  # Without CONFIRM=yes it prints the change count and writes nothing.
   seed-inventory:
-    desc: "Seed the #2920 inventory fields from inventory/*.yaml (prefix, VLAN, pool and host fields; creates only missing reserved and extra IPs; never deletes)"
+    desc: "Seed the #2920 inventory fields from inventory/*.yaml, once [CONFIRM=yes writes] (prefix, VLAN, pool and host fields; creates only missing reserved and extra IPs; never deletes)"
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions]
-    cmd: "{{.NETBOX_DOPPLER_RUN}} uv run --no-project --with pyyaml==6.0.4 python -I seed_inventory.py --apply"
+    cmd: "{{.NETBOX_DOPPLER_RUN}} uv run --no-project --with pyyaml==6.0.4 python -I seed_inventory.py --apply {{if eq .CONFIRM \"yes\"}}--yes{{end}}"
 
   facts-check:
     desc: Dry-run the fact play, naming the fields it would change on each host (writes nothing)

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Seed the #2920 inventory fields into NetBox from inventory/*.yaml, once.
 
-`task netbox:seed-inventory-check` previews (view-only token, writes nothing);
-`task netbox:seed-inventory` writes (the owner's NETBOX_WRITE_TOKEN, --apply).
+A one-off, before phase C freezes the YAML. `task netbox:seed-inventory-check`
+previews (view-only token, writes nothing); `task netbox:seed-inventory
+CONFIRM=yes` writes (the owner's NETBOX_WRITE_TOKEN, --apply --yes: without
+--yes, --apply prints the change count and writes nothing). --apply refuses
+once inventory/.frozen exists (phase C's freeze check creates it), and while a
+custom field it needs isn't defined in NetBox yet (apply the netbox stack).
 The general sync (sync.yaml) stays create-only; this is the one path that
 changes existing objects, and only these fields:
 
-  prefixes     kea_reservations and purpose on every subnet of sites.yaml (the
-               description is left alone)
+  prefixes     subnet_name, kea_reservations and purpose on every subnet of
+               sites.yaml (the description is left alone)
   VLANs        dhcp_router, dhcp_dns_servers and dhcp_lease_time
   pool         mini's LoadBalancer pool prefix: role loadbalancer, moves_to;
                each reserved address an IP with status reserved, its name as
@@ -21,7 +25,8 @@ changes existing objects, and only these fields:
 
 Objects tagged managed-by-terraform get only fields their stack ignores
 (clusters/mini ignores custom_fields on its devices and their IPs; the proxmox
-stack sets its VM IPs' custom fields, so those are reported, not written), and
+stack neither sets nor ignores its VM IPs' custom fields, so a value written
+there would show up as drift in its plan: those are reported, not written), and
 never a description, status or new IP. A missing prefix or VLAN is reported:
 `task netbox:sync` creates it (create-only). Nothing is deleted.
 
@@ -57,8 +62,12 @@ TF_TAG = parity.TF_TAG
 SYNC_TAG = "inventory-sync"
 # Terraform-owned objects whose custom fields their stack ignores
 # (lifecycle.ignore_changes = [custom_fields]): clusters/mini's devices and
-# their device-interface IPs. The proxmox stack's VM IPs don't ignore them.
+# their device-interface IPs. The proxmox stack's VM IPs don't ignore them
+# (it doesn't set them either), so a value there would be planned away.
 TF_IGNORES_CUSTOM_FIELDS = {("device", None), ("ip", "dcim.interface")}
+# Phase C's freeze check creates it (inventory/.frozen); --apply refuses then.
+FREEZE_MARKER = ".frozen"
+BLOCKED = "blocked: "
 
 
 class Change:
@@ -91,18 +100,24 @@ def plan(model: dict, idx) -> tuple[list[Change], list[str]]:
     """(changes, reports). Pure: reads only the model and the index."""
     changes: list[Change] = []
     reports: list[str] = []
+    undefined: dict[str, set[str]] = {}
 
     def cf_patch(kind: str, path: str, label: str, obj: dict, want: dict, extra: dict | None = None,
                  extra_fields: list | None = None, ip_owner: str | None = None):
         fields, cfs = [], {}
         for k, v in want.items():
+            # NetBox returns every custom field defined for the object type,
+            # set or not: a missing key means the field doesn't exist yet.
+            if k not in (obj.get("custom_fields") or {}):
+                undefined.setdefault(k, set()).add(kind)
+                continue
             have = parity.cf(obj, k)
             if _same(k, have, v):
                 continue
             fields.append((k, have, v))
             cfs[k] = v
         if cfs and _tf(obj) and (kind, ip_owner) not in TF_IGNORES_CUSTOM_FIELDS:
-            reports.append(f"{label}: managed-by-terraform and its stack sets custom fields; not writing {', '.join(cfs)}")
+            reports.append(f"{label}: managed-by-terraform and its stack does not ignore custom fields; not writing {', '.join(cfs)}")
             fields, cfs = [], {}
         body = dict(extra or {})
         fields += extra_fields or []
@@ -119,7 +134,8 @@ def plan(model: dict, idx) -> tuple[list[Change], list[str]]:
             reports.append(f"{label}: {_missing(idx.prefixes.get(s['cidr']))}; run task netbox:sync (create-only) first")
             continue
         cf_patch("prefix", "ipam/prefixes/", label, p,
-                 {"kea_reservations": s["kea_reservations"], "purpose": s["purpose"] or None})
+                 {"subnet_name": s["name"], "kea_reservations": s["kea_reservations"],
+                  "purpose": s["purpose"] or None})
 
     # --- VLANs ---
     for v in model["vlans"]:
@@ -254,7 +270,17 @@ def plan(model: dict, idx) -> tuple[list[Change], list[str]]:
                     "tags": [{"slug": SYNC_TAG}],
                 },
             ))
+    for k in sorted(undefined):
+        reports.append(
+            f"{BLOCKED}custom field {k} is not defined in NetBox on {', '.join(sorted(undefined[k]))} "
+            "objects; apply the netbox stack (inventory_fields.tf) first"
+        )
     return changes, reports
+
+
+def blocked(reports: list[str]) -> bool:
+    """True when the plan can't be written as a whole (a field NetBox lacks)."""
+    return any(r.startswith(BLOCKED) for r in reports)
 
 
 def _same(field: str, have, want) -> bool:
@@ -279,22 +305,32 @@ def apply(nb, changes: list[Change], out=print) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def frozen(inventory: Path) -> bool:
+    return (inventory / FREEZE_MARKER).exists()
+
+
+def main(argv: list[str] | None = None, nb=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--inventory", type=Path, default=parity.INVENTORY)
-    ap.add_argument("--apply", action="store_true", help="write the changes (needs NETBOX_WRITE_TOKEN)")
+    ap.add_argument("--apply", action="store_true", help="write the changes (needs NETBOX_WRITE_TOKEN and --yes)")
+    ap.add_argument("--yes", action="store_true", help="confirm --apply (the task passes it only with CONFIRM=yes)")
     args = ap.parse_args(argv)
-    if args.apply:
-        token = os.environ.get("NETBOX_WRITE_TOKEN")
+    if args.apply and frozen(args.inventory):
+        # Phase C froze the YAML: NetBox is the source now, and seeding from
+        # the frozen files would overwrite the owner's edits.
+        print(f"refused: inventory/{FREEZE_MARKER} exists (the YAML is frozen); the seed is a one-off", file=sys.stderr)
+        return 2
+    if nb is None:  # tests pass a fake
+        if args.apply:
+            token = os.environ.get("NETBOX_WRITE_TOKEN")
+            missing = "--apply needs NETBOX_WRITE_TOKEN (run through task netbox:seed-inventory)"
+        else:
+            token = os.environ.get("NETBOX_INVENTORY_TOKEN") or os.environ.get("NETBOX_WRITE_TOKEN")
+            missing = "no NetBox token in the environment (run through task netbox:seed-inventory-check)"
         if not token:
-            print("--apply needs NETBOX_WRITE_TOKEN (run through task netbox:seed-inventory)", file=sys.stderr)
+            print(missing, file=sys.stderr)
             return 2
-    else:
-        token = os.environ.get("NETBOX_INVENTORY_TOKEN") or os.environ.get("NETBOX_WRITE_TOKEN")
-        if not token:
-            print("no NetBox token in the environment (run through task netbox:seed-inventory-check)", file=sys.stderr)
-            return 2
-    nb = parity.NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token)
+        nb = parity.NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token)
     model = parity.load_yaml_model(args.inventory)
     changes, reports = plan(model, parity.index(parity.fetch(nb)))
     for r in reports:
@@ -305,10 +341,18 @@ def main(argv: list[str] | None = None) -> int:
     creates = sum(c.method == "POST" for c in changes)
     print(f"{len(changes) - creates} object(s) to update, {creates} to create, {len(reports)} report(s)")
     if not args.apply:
-        print("preview only: task netbox:seed-inventory writes it")
+        print("preview only: task netbox:seed-inventory CONFIRM=yes writes it")
         return 0
+    if blocked(reports):
+        print("refused: fix the blocked report(s) above first; nothing was written", file=sys.stderr)
+        return 1
     if not changes:
         return 0
+    if not args.yes:
+        print(f"not written: {len(changes)} change(s) planned; rerun with CONFIRM=yes (--yes) to write them",
+              file=sys.stderr)
+        return 1
+    print(f"writing {len(changes)} change(s)")
     return apply(nb, changes)
 
 

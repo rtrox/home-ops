@@ -17,7 +17,7 @@ task netbox:sync-check  # lists what it would create, changes nothing
 task netbox:sync        # creates the missing objects
 ```
 
-The #2920 inventory fields (prefix, VLAN, pool and host fields on objects that exist) are not the sync's: `task netbox:seed-inventory-check` previews and `task netbox:seed-inventory` writes them (`seed_inventory.py`), and `task inventory:parity` (`inventory_parity.py`, read-only) compares them; see [docs/NETBOX.md](../../docs/NETBOX.md#seeding-the-fields-phase-b).
+The #2920 inventory fields (prefix, VLAN, pool and host fields on objects that exist) are not the sync's: `task netbox:seed-inventory-check` previews and `task netbox:seed-inventory CONFIRM=yes` writes them once (`seed_inventory.py`; refused after the freeze, `inventory/.frozen`), and `task inventory:parity` (`inventory_parity.py`, read-only) compares them; see [docs/NETBOX.md](../../docs/NETBOX.md#seeding-the-fields-phase-b).
 
 Files: `inventory_to_netbox.py` (YAML to desired state), `netbox_keys.py` and `filter_plugins/` (what exists, what is missing, the report), `sync.yaml`, `requirements.*` (the pinned collection and Python packages).
 

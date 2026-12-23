@@ -2,28 +2,38 @@
 """Compare what the readers take from inventory/*.yaml with NetBox (#2920).
 
 `task inventory:parity` runs this with the view-only NETBOX_INVENTORY_TOKEN.
-It reads NetBox (prefixes, VLANs, IP ranges, IP addresses, devices, VMs; never
-interfaces, so never a MAC) and compares, field by field, every value a reader
-uses from sites.yaml and hosts.yaml:
+It reads NetBox (sites, aggregates, prefixes, VLANs, IP ranges, IP addresses,
+devices, VMs; never interfaces, so never a MAC) and compares, field by field,
+every value a reader uses from sites.yaml and hosts.yaml:
 
-  subnet.*   each subnet's cidr, site, VLAN, kea_reservations and purpose; no
-             other prefix may have kea_reservations set
-  vlan.*     each VLAN's id, purpose (description), cidr prefix, router
-             (dhcp_router), dns_servers, lease_time and DHCP pool (IP range)
+  site.*     the supernet (an aggregate), each site's name, status (active or
+             planned), block and HE prefix (container prefixes)
+  subnet.*   each subnet's cidr, name (subnet_name), site, VLAN,
+             kea_reservations and purpose; no other prefix may have
+             kea_reservations or a subnet_name set
+  vlan.*     each VLAN's id, purpose (description), cidr and IPv6 prefixes,
+             router (dhcp_router), dns_servers (a JSON list), lease_time (an
+             integer) and DHCP pool (IP range, both ends' prefix length)
   pool.*     each LoadBalancer pool's prefix (role loadbalancer), moves_to and
              its reserved addresses (status reserved, name as description)
   vip.*      the VIPs: address, role vip, dns_name, unassigned
-  host.*     each host's device or VM: site, role, ansible-managed tag,
-             status, description (purpose), primary address and prefix
-             length, dns_name, VLAN and subnet (from NetBox's prefix tree),
-             bmc_address (the OOB IP), app_address and extra_addresses (on
-             the primary interface), and no other IPv4 on the host
+  host.*     each host's device or VM: site, role, its full group set (as
+             inventory/netbox.yaml builds it, against hosts.yaml's transitive
+             groups), ansible-managed tag, status, description (purpose),
+             primary address and prefix length, dns_name, VLAN, subnet and
+             subnet name (from NetBox's prefix tree), bmc_address (the OOB
+             IP), app_address and extra_addresses (on the primary interface),
+             and no other IPv4 on the host
   moves_to   on the IPs (a host's addresses, the reserved addresses) and the
-             pool prefixes; no other object may carry one
+             pool prefixes; no other object may carry one (a device's
+             moves_to field is unused by design)
+
+Not compared, and printed as out of scope on every run: OUT_OF_SCOPE below.
 
 Exit 1 on any difference, 0 when NetBox matches. Output is object names,
 field names and the two values (addresses, names, numbers), never a MAC.
-`--expect HOST:FIELD` prints a known difference as expected without counting it.
+`--expect OBJECT:FIELD[=VALUE]` prints a known difference as expected without
+counting it (with a VALUE, only while NetBox has that value).
 
 Importable: `yaml_model()`, `index()` and `compare()` are pure, for the seed
 (seed_inventory.py), the tests and phase C's gates. Standard library plus
@@ -66,6 +76,18 @@ _render = _load_sibling("inventory_to_netbox")
 TF_TAG = "managed-by-terraform"
 MANAGED_TAG = "ansible-managed"
 POOL_ROLE = "loadbalancer"
+IMPLICIT_GROUPS = {"all", "ungrouped"}
+# inventory/netbox.yaml's group rules, mirrored for host.groups: the Pi roles
+# (`pis`) and the Proxmox cluster (`vms`).
+PI_ROLES = {"dns", "avahi", "dns_apartment_pis"}
+VM_CLUSTER = "pve"
+# What sites.yaml holds that NetBox can't represent today: not compared, and
+# printed as such on every run, with the phase that takes it over.
+OUT_OF_SCOPE = [
+    "sites.*.clusters (slot, pod_cidr, service_cidr): no NetBox object; phase C5 (inventory:check's NetBox-side replacement)",
+    "sites.*.firewall (the per-VLAN rules): no NetBox object; the house work (phase 8)",
+    "sites.*.status permanent vs temporary (both are NetBox active): the house work (phase 8, the apartment retires)",
+]
 VIP_ROLE = "vip"
 # Masked from every printed line, as a last guard (nothing compared is a MAC).
 MAC_ANY = re.compile(
@@ -87,12 +109,34 @@ def yaml_model(sites: dict, hosts: dict) -> dict:
     (172.21.1.12/16); a reserved LoadBalancer address carries its pool's.
     `moves_to` is per address: {current host address: target host address}.
     """
-    model: dict = {"subnets": [], "vlan_prefixes": [], "vlans": [], "pools": [], "vips": [], "hosts": []}
+    model: dict = {
+        "supernet": sites.get("supernet"),
+        "sites": [],
+        "subnets": [],
+        "vlan_prefixes": [],
+        "vlans": [],
+        "pools": [],
+        "vips": [],
+        "hosts": [],
+    }
     vlan_cidr: dict[tuple[str, str], str] = {}
     for skey, s in (sites.get("sites") or {}).items():
+        model["sites"].append(
+            {
+                "slug": skey,
+                "name": s["name"],
+                # NetBox has active (permanent or temporary) and planned (free);
+                # the permanent/temporary distinction is out of scope (OUT_OF_SCOPE).
+                "status": _render.site_status(s["status"]),
+                "block": s["block"],
+                "he_prefix": (s.get("ipv6") or {}).get("he_prefix"),
+            }
+        )
         for vkey, v in (s.get("vlans") or {}).items():
             vlan_cidr[(skey, vkey)] = v["cidr"]
             model["vlan_prefixes"].append({"site": skey, "vlan": vkey, "cidr": v["cidr"]})
+            if v.get("ipv6"):
+                model["vlan_prefixes"].append({"site": skey, "vlan": vkey, "cidr": v["ipv6"]})
             dhcp = v.get("dhcp")
             model["vlans"].append(
                 {
@@ -160,6 +204,13 @@ def yaml_model(sites: dict, hosts: dict) -> dict:
 
     subnet_cidr = {(s["site"], s["vlan"], s["name"]): s["cidr"] for s in model["subnets"]}
 
+    def groups_of(host: str) -> list[str]:
+        # Every group the host is in, directly or through a child group, as
+        # `ansible-inventory --list` (and inventory_diff.py) sees it.
+        return sorted(
+            g for g in direct if g not in IMPLICIT_GROUPS and host in _render.members(g, direct, children)
+        )
+
     for host, hv in host_vars.items():
         addr = hv.get("address")
         if not addr:
@@ -186,6 +237,8 @@ def yaml_model(sites: dict, hosts: dict) -> dict:
                 "site": site,
                 "vlan": vlan,
                 "subnet": subnet_cidr.get((site, vlan, hv["subnet"])) if hv.get("subnet") else None,
+                "subnet_name": hv.get("subnet"),
+                "groups": groups_of(host),
                 "address": with_len(site, vlan, addr),
                 "dns_name": hv.get("dns_name") or "",
                 "role": role_of(host),
@@ -214,6 +267,8 @@ def load_yaml_model(inventory: Path = INVENTORY) -> dict:
 # --- the NetBox side --------------------------------------------------------
 
 LISTINGS = {
+    "sites": "dcim/sites/",
+    "aggregates": "ipam/aggregates/",
     "prefixes": "ipam/prefixes/",
     "vlans": "ipam/vlans/",
     "ip_ranges": "ipam/ip-ranges/",
@@ -352,15 +407,24 @@ class Index:
                 best = (net, p)
         return self.vlan_key(best[1]["vlan"]) if best else None
 
-    def most_specific_prefix(self, addr: str) -> str | None:
+    def _most_specific(self, addr: str) -> dict | None:
         a = ip.ip_address(host_part(addr))
         best = None
         for net, p in self._v4_prefixes:
-            if p.get("status", {}) and _value(p.get("status")) == "container":
+            if _value(p.get("status")) == "container":
                 continue
-            if a in net and (best is None or net.prefixlen > best.prefixlen):
-                best = net
-        return str(best) if best else None
+            if a in net and (best is None or net.prefixlen > best[0].prefixlen):
+                best = (net, p)
+        return best[1] if best else None
+
+    def most_specific_prefix(self, addr: str) -> str | None:
+        p = self._most_specific(addr)
+        return p["prefix"] if p else None
+
+    def subnet_name_of_address(self, addr: str) -> str | None:
+        """The subnet_name of the most specific prefix holding addr (None for a VLAN's own)."""
+        p = self._most_specific(addr)
+        return (cf(p, "subnet_name") or None) if p else None
 
     def host(self, name: str) -> tuple[str, dict] | None:
         found = self.hosts.get(name) or []
@@ -378,6 +442,25 @@ class Index:
     def primary_ip(self, obj: dict) -> dict | None:
         ref = obj.get("primary_ip4")
         return self.ips_by_id.get(ref["id"]) if ref else None
+
+
+def netbox_groups(kind: str, obj: dict) -> list[str]:
+    """The groups inventory/netbox.yaml puts a host in (its keyed_groups and groups)."""
+    managed = MANAGED_TAG in tags_of(obj)
+    active = _value(obj.get("status")) == "active"
+    role = _slug(obj.get("role"))
+    out = set()
+    if not managed:
+        out.add("unmanaged")
+    elif active and role:
+        out.add(role)
+    if managed and (not active or not role):
+        out.add("offline")
+    if kind == "vm" and (obj.get("cluster") or {}).get("name") == VM_CLUSTER:
+        out.add("vms")
+    if managed and active and role in PI_ROLES:
+        out.add("pis")
+    return sorted(out)
 
 
 def index(data: dict[str, list[dict]]) -> Index:
@@ -422,6 +505,21 @@ def _norm_list(v):
     return [str(x) for x in v] if isinstance(v, list) else v
 
 
+def _strict_list(v):
+    """A JSON list as NetBox returns it; anything else (a string too) is shown as-is so it differs."""
+    if v is None:
+        return None
+    if isinstance(v, list) and all(isinstance(x, str) for x in v):
+        return v
+    return f"not a list of strings: {v!r}"
+
+
+def _strict_int(v):
+    if v is None or (isinstance(v, int) and not isinstance(v, bool)):
+        return v
+    return f"not an integer: {v!r}"
+
+
 def _norm_str(v) -> str:
     return "" if v is None else str(v)
 
@@ -433,16 +531,40 @@ def compare(model: dict, idx: Index) -> list[Diff]:
         if want != have:
             out.append(Diff(field, obj, want, have))
 
+    # --- the supernet and the sites ---
+    if model.get("supernet"):
+        aggs = [a["prefix"] for a in idx.data.get("aggregates", [])]
+        diff("site.supernet", "supernet", model["supernet"], model["supernet"] if model["supernet"] in aggs else None)
+    sites_by_slug = {s.get("slug"): s for s in idx.data.get("sites", [])}
+    for st in model.get("sites", []):
+        ns = sites_by_slug.get(st["slug"])
+        if ns is None:
+            diff("site.exists", st["slug"], "present", None)
+            continue
+        diff("site.name", st["slug"], st["name"], ns.get("name"))
+        diff("site.status", st["slug"], st["status"], _value(ns.get("status")))
+        for field, cidr in (("site.block", st["block"]), ("site.he_prefix", st["he_prefix"])):
+            if not cidr:
+                continue
+            p = idx.prefix(cidr)
+            if p is None:
+                diff(field, st["slug"], cidr, _count_or_missing(idx.prefixes.get(cidr)))
+                continue
+            diff(f"{field}_status", st["slug"], "container", _value(p.get("status")))
+            diff(f"{field}_site", st["slug"], st["slug"], _slug(p.get("scope")))
+
     # --- subnets and VLAN prefixes ---
-    flagged_want = set()
+    flagged_want, named_want = set(), {}
     for s in model["subnets"]:
         name = f"{s['site']}/{s['vlan']}/{s['name']}"
+        named_want[s["cidr"]] = s["name"]
         if s["kea_reservations"]:
             flagged_want.add(s["cidr"])
         p = idx.prefix(s["cidr"])
         if p is None:
             diff("subnet.cidr", name, s["cidr"], _count_or_missing(idx.prefixes.get(s["cidr"])))
             continue
+        diff("subnet.name", name, s["name"], cf(p, "subnet_name") or None)
         diff("subnet.site", name, s["site"], _slug(p.get("scope")))
         diff("subnet.vlan", name, (s["site"], s["vlan"]), idx.vlan_key(p.get("vlan")))
         diff("subnet.kea_reservations", name, s["kea_reservations"], bool(cf(p, "kea_reservations")))
@@ -450,6 +572,10 @@ def compare(model: dict, idx: Index) -> list[Diff]:
     flagged_have = {p["prefix"] for p in idx.data["prefixes"] if cf(p, "kea_reservations")}
     for extra in sorted(flagged_have - flagged_want):
         diff("subnet.kea_reservations", extra, False, True)
+    # A subnet name on a prefix that isn't that subnet would be selected by it.
+    for p in idx.data["prefixes"]:
+        if cf(p, "subnet_name") and p["prefix"] not in named_want:
+            diff("subnet.name", p["prefix"], None, cf(p, "subnet_name"))
 
     for vp in model["vlan_prefixes"]:
         name = f"{vp['site']}/{vp['vlan']}"
@@ -470,9 +596,10 @@ def compare(model: dict, idx: Index) -> list[Diff]:
         diff("vlan.vid", name, v["vid"], nv.get("vid"))
         diff("vlan.purpose", name, v["purpose"], _norm_str(nv.get("description")))
         diff("vlan.dhcp_router", name, v["router"], cf(nv, "dhcp_router") or None)
-        diff("vlan.dhcp_dns_servers", name, v["dns_servers"], _norm_list(cf(nv, "dhcp_dns_servers")))
-        have_lease = cf(nv, "dhcp_lease_time")
-        diff("vlan.dhcp_lease_time", name, v["lease_time"], int(have_lease) if have_lease is not None else None)
+        # Strict: readers get a real JSON list and a real integer, never a
+        # string to parse (the seed writes both typed).
+        diff("vlan.dhcp_dns_servers", name, v["dns_servers"], _strict_list(cf(nv, "dhcp_dns_servers")))
+        diff("vlan.dhcp_lease_time", name, v["lease_time"], _strict_int(cf(nv, "dhcp_lease_time")))
         net = ip.ip_network(v["cidr"])
         ranges = [
             r
@@ -480,10 +607,15 @@ def compare(model: dict, idx: Index) -> list[Diff]:
             if "dhcp" in tags_of(r) and ip.ip_address(host_part(r["start_address"])) in net
         ]
         have = [
-            (host_part(r["start_address"]), host_part(r["end_address"]), _plen(r["start_address"]))
+            (
+                host_part(r["start_address"]),
+                host_part(r["end_address"]),
+                _plen(r["start_address"]),
+                _plen(r["end_address"]),
+            )
             for r in ranges
         ]
-        want = [(v["dhcp"][0], v["dhcp"][1], net.prefixlen)] if v["dhcp"] else []
+        want = [(v["dhcp"][0], v["dhcp"][1], net.prefixlen, net.prefixlen)] if v["dhcp"] else []
         diff("vlan.dhcp_range", name, want or None, sorted(have) or None)
 
     # --- LoadBalancer pools ---
@@ -541,6 +673,7 @@ def compare(model: dict, idx: Index) -> list[Diff]:
         kind, obj = found[0]
         diff("host.site", name, h["site"], _slug(obj.get("site")))
         diff("host.role", name, h["role"], _slug(obj.get("role")))
+        diff("host.groups", name, h["groups"], netbox_groups(kind, obj))
         diff("host.ansible_managed", name, h["ansible_managed"], MANAGED_TAG in tags_of(obj))
         diff("host.status", name, h["status"], _value(obj.get("status")))
         diff("host.description", name, h["purpose"], _norm_str(obj.get("description")))
@@ -554,6 +687,9 @@ def compare(model: dict, idx: Index) -> list[Diff]:
         diff("host.vlan", name, (h["site"], h["vlan"]), idx.vlan_of_address(prim["address"]))
         if h["subnet"]:
             diff("host.subnet", name, h["subnet"], idx.most_specific_prefix(prim["address"]))
+        # Every host: a reader selecting by subnet name (mini-nodes) must pick
+        # the same hosts from NetBox as from the YAML.
+        diff("host.subnet_name", name, h["subnet_name"], idx.subnet_name_of_address(prim["address"]))
         iface = (prim.get("assigned_object_type"), prim.get("assigned_object_id"))
 
         # The OOB IP is the BMC (devices only; NetBox VMs have none).
@@ -597,7 +733,9 @@ def compare(model: dict, idx: Index) -> list[Diff]:
             moves_have[f"ip {host_part(a['address'])}"] = str(cf(a, "moves_to"))
     for d in idx.data["devices"]:
         if cf(d, "moves_to"):
-            # The seed puts moves_to on the IPs (one per address), never on a device.
+            # Unused by design: the seed puts moves_to on the IPs (one per
+            # address, the NAS has three), never on a device, so a value here
+            # is a difference.
             moves_have[f"device {d['name']}"] = str(cf(d, "moves_to"))
     for k in sorted(set(moves_want) | set(moves_have)):
         diff("moves_to", k, moves_want.get(k), moves_have.get(k))
@@ -610,9 +748,31 @@ def _count_or_missing(found) -> str | None:
     return f"{len(found)} objects"
 
 
-def summarize(diffs: list[Diff], expect: set[str]) -> tuple[list[Diff], list[Diff], Counter]:
-    counted = [d for d in diffs if d.key() not in expect]
-    expected = [d for d in diffs if d.key() in expect]
+def parse_expect(specs) -> dict[str, str | None]:
+    """OBJECT:FIELD or OBJECT:FIELD=VALUE -> {OBJECT:FIELD: VALUE or None}.
+
+    With a VALUE, the difference is expected only while NetBox has exactly that
+    value (as printed after `netbox=`); any other value is counted.
+    """
+    out: dict[str, str | None] = {}
+    for spec in specs:
+        key, sep, value = spec.partition("=")
+        out[key] = value if sep else None
+    return out
+
+
+def _expected(d: Diff, expect: dict[str, str | None]) -> bool:
+    if d.key() not in expect:
+        return False
+    value = expect[d.key()]
+    return value is None or _show(d.have) == value
+
+
+def summarize(diffs: list[Diff], expect) -> tuple[list[Diff], list[Diff], Counter]:
+    if not isinstance(expect, dict):
+        expect = parse_expect(expect)
+    counted = [d for d in diffs if not _expected(d, expect)]
+    expected = [d for d in diffs if _expected(d, expect)]
     return counted, expected, Counter(d.field for d in counted)
 
 
@@ -623,8 +783,9 @@ def main(argv: list[str] | None = None) -> int:
         "--expect",
         action="append",
         default=[],
-        metavar="OBJECT:FIELD",
-        help="a known difference, printed as expected and not counted (e.g. nas.rtrox.io:host.role)",
+        metavar="OBJECT:FIELD[=VALUE]",
+        help="a known difference, printed as expected and not counted (e.g. nas.rtrox.io:host.role=truenas; "
+        "with =VALUE only while NetBox has that value)",
     )
     ap.add_argument("--summary", action="store_true", help="counts per field only, no values")
     args = ap.parse_args(argv)
@@ -635,9 +796,9 @@ def main(argv: list[str] | None = None) -> int:
     nb = NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token)
     model = load_yaml_model(args.inventory)
     diffs = compare(model, index(fetch(nb)))
-    expect = set(args.expect)
+    expect = parse_expect(args.expect)
     counted, expected, counts = summarize(diffs, expect)
-    unused = expect - {d.key() for d in diffs}
+    unused = set(expect) - {d.key() for d in expected}
     if not args.summary:
         for d in counted:
             print(d.line())
@@ -645,7 +806,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"expected: {d.line()}" if not args.summary else f"expected: {d.field} {d.obj}")
     for u in sorted(unused):
         # A stale --expect hides nothing, but it should go.
-        print(f"note: --expect {u} matched no difference; drop it")
+        print(f"note: --expect {u} matched no difference (or not its value); drop or update it")
+    for item in OUT_OF_SCOPE:
+        print(f"not compared (out of scope for the gate): {item}")
     print(f"{len(counted)} difference(s), {len(expected)} expected")
     for field, n in sorted(counts.items()):
         print(f"  {field}: {n}")

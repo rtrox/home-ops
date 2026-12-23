@@ -21,14 +21,20 @@ tasks:
         msg: "uv not found on PATH (mise install)"
       - sh: test -n "$(doppler configure get token --plain)"
         msg: "doppler isn't logged in (run: doppler login)"
-    # Known differences, printed as expected and not counted. The NAS and the
-    # backup NAS have role truenas in NetBox (truenas.yaml's group), and the NAS
-    # is tagged ansible-managed there, while hosts.yaml lists both under
-    # `unmanaged` (role unmanaged).
+    # Known differences, printed as expected and not counted, each only while
+    # NetBox has exactly that value:
+    # - the NAS and the backup NAS have role truenas in NetBox (truenas.yaml's
+    #   group), and the NAS is tagged ansible-managed there, while hosts.yaml
+    #   lists both under `unmanaged`;
+    # - avahi (offline) and devvm (untagged): the same group differences
+    #   `task netbox:inventory-diff` expects.
     cmd: >-
       doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
       uv run --no-project --with pyyaml==6.0.4 python -I inventory_parity.py
-      --expect nas.rtrox.io:host.role
-      --expect nas.rtrox.io:host.ansible_managed
-      --expect backup.rtrox.io:host.role
+      --expect nas.rtrox.io:host.role=truenas
+      --expect backup.rtrox.io:host.role=truenas
+      --expect nas.rtrox.io:host.ansible_managed=True
+      --expect 'nas.rtrox.io:host.groups=[truenas]'
+      --expect 'avahi.rtrox.io:host.groups=[offline]'
+      --expect 'devvm.rtrox.io:host.groups=[unmanaged, vms]'
       {{.CLI_ARGS}}

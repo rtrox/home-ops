@@ -77,7 +77,9 @@ SITES = {
             "name": "House",
             "status": "permanent",
             "block": "10.4.0.0/14",
-            "vlans": {"trusted": {"id": 100, "purpose": "Trusted", "cidr": "10.5.0.0/16", "router": "10.5.0.254"}},
+            "ipv6": {"he_prefix": "2001:db8::/48"},
+            "vlans": {"trusted": {"id": 100, "purpose": "Trusted", "cidr": "10.5.0.0/16", "router": "10.5.0.254",
+                                 "ipv6": "2001:db8:0:100::/64"}},
         },
     },
 }
@@ -92,7 +94,7 @@ HOSTS = {
                             "extra_addresses": [{"vlan": "iot", "address": "10.1.99.3"}]},
                 }
             },
-            "offline": {"children": {"dns": None}},
+            "pis": {"children": {"dns": None}},
             "vms": {"children": {"guests": None}},
             "guests": {"hosts": {"vm1": {"site": "one", "vlan": "lan", "subnet": "servers",
                                           "address": "10.0.1.30", "purpose": "A VM"}}},
@@ -150,24 +152,27 @@ def netbox(seeded: bool = True) -> dict:
          "custom_fields": {"dhcp_router": "10.5.0.254" if s else None, "dhcp_dns_servers": None, "dhcp_lease_time": None}},
     ]
 
-    def pfx(i, prefix, site, vlan=None, kea=False, purpose=None, status="active", role=None, moves=None):
+    def pfx(i, prefix, site, vlan=None, kea=False, purpose=None, status="active", role=None, moves=None, name=None):
         return {"id": i, "prefix": prefix, "status": {"value": status}, "scope": _site(site),
                 "vlan": {"id": vlan} if vlan else None, "role": {"slug": role} if role else None,
                 "tags": [{"slug": "inventory-sync"}], "description": "x",
-                "custom_fields": {"kea_reservations": kea, "purpose": purpose, "moves_to": moves}}
+                "custom_fields": {"kea_reservations": kea, "purpose": purpose, "moves_to": moves,
+                                  "subnet_name": name if s else None}}
 
     prefixes = [
         pfx(10, "10.0.0.0/14", "one", status="container"),
         pfx(11, "10.0.0.0/16", "one", 1),
-        pfx(12, "10.0.1.0/24", "one", 1, purpose="Servers" if s else None),
-        pfx(13, "10.0.31.0/24", "one", 1, purpose="Nodes" if s else None),
+        pfx(12, "10.0.1.0/24", "one", 1, purpose="Servers" if s else None, name="servers"),
+        pfx(13, "10.0.31.0/24", "one", 1, purpose="Nodes" if s else None, name="nodes"),
         pfx(14, "10.1.0.0/16", "one", 2),
-        pfx(15, "10.1.13.0/24", "one", 2, kea=s, purpose="TVs" if s else None),
+        pfx(15, "10.1.13.0/24", "one", 2, kea=s, purpose="TVs" if s else None, name="streaming"),
         pfx(16, "10.2.0.0/16", "one", 3),
-        pfx(17, "10.2.1.0/24", "one", 3, purpose="BMCs" if s else None),
+        pfx(17, "10.2.1.0/24", "one", 3, purpose="BMCs" if s else None, name="bmc"),
         pfx(18, "10.9.32.0/24", "one", role="loadbalancer" if s else None, moves="10.5.32.0/24" if s else None),
         pfx(19, "10.4.0.0/14", "house", status="container"),
         pfx(20, "10.5.0.0/16", "house", 4),
+        pfx(21, "2001:db8::/48", "house", status="container"),
+        pfx(22, "2001:db8:0:100::/64", "house", 4),
     ]
     ranges = [{"id": 1, "start_address": "10.0.250.2/16", "end_address": "10.0.252.254/16",
                "tags": [{"slug": "dhcp"}, {"slug": "inventory-sync"}]}]
@@ -195,14 +200,16 @@ def netbox(seeded: bool = True) -> dict:
                 "oob_ip": {"id": oob} if oob else None, "custom_fields": {"moves_to": None}}
 
     devices = [
-        dev(1, "ns1", "dns", 101, tags=("ansible-managed",), status="offline", desc="DNS"),
+        dev(1, "ns1", "dns", 101, tags=("ansible-managed",), desc="DNS"),
         dev(2, "nas", "unmanaged", 104, desc="NAS", oob=106),
         dev(3, "node1", "unmanaged", 107, tags=tf, desc="Kubernetes"),
     ]
     vms = [{"id": 1, "name": "vm1", "site": _site("one"), "role": {"slug": "guests"}, "status": {"value": "active"},
             "description": "A VM", "tags": [{"slug": "ansible-managed"}, {"slug": "managed-by-terraform"}],
-            "primary_ip4": {"id": 103}, "custom_fields": {}}]
-    return {"prefixes": prefixes, "vlans": vlans, "ip_ranges": ranges, "ip_addresses": ips,
+            "primary_ip4": {"id": 103}, "cluster": {"name": "pve"}, "custom_fields": {}}]
+    sites = [{"slug": "one", "name": "One", "status": {"value": "active"}},
+             {"slug": "house", "name": "House", "status": {"value": "active"}}]
+    return {"sites": sites, "aggregates": [{"prefix": "10.0.0.0/8"}], "prefixes": prefixes, "vlans": vlans, "ip_ranges": ranges, "ip_addresses": ips,
             "devices": devices, "vms": vms}
 
 
@@ -215,6 +222,10 @@ class FakeNetBox:
     def __init__(self, data: dict):
         self.data = copy.deepcopy(data)
         self.calls: list[tuple[str, str]] = []
+
+    def list(self, path):
+        kind = next(k for k, v in load("inventory_parity").LISTINGS.items() if v == path)
+        return copy.deepcopy(self.data.get(kind, []))
 
     def request(self, method, path, body=None):
         self.calls.append((method, path))

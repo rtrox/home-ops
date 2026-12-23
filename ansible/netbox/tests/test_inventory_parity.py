@@ -50,9 +50,23 @@ class Model(unittest.TestCase):
     def test_roles_status_and_managed(self):
         h = {x["name"]: x for x in self.m["hosts"]}
         self.assertEqual(h["ns1"]["role"], "dns")
-        self.assertEqual(h["ns1"]["status"], "offline")
+        self.assertEqual(h["ns1"]["status"], "active")
         self.assertTrue(h["ns1"]["ansible_managed"])
         self.assertEqual(h["vm1"]["role"], "guests")
+
+    def test_groups_are_transitive(self):
+        h = {x["name"]: x for x in self.m["hosts"]}
+        self.assertEqual(h["vm1"]["groups"], ["guests", "vms"])
+        self.assertEqual(h["nas"]["groups"], ["unmanaged"])
+        self.assertEqual(h["nas"]["subnet_name"], "servers")
+        self.assertIsNone(h["ns1"]["subnet_name"])
+
+    def test_sites(self):
+        self.assertEqual(self.m["supernet"], "10.0.0.0/8")
+        s = {x["slug"]: x for x in self.m["sites"]}
+        self.assertEqual(s["house"]["status"], "active")
+        self.assertEqual(s["house"]["he_prefix"], "2001:db8::/48")
+        self.assertIn("2001:db8:0:100::/64", [v["cidr"] for v in self.m["vlan_prefixes"]])
 
     def test_vlans_and_pool(self):
         v = {(x["site"], x["name"]): x for x in self.m["vlans"]}
@@ -77,9 +91,52 @@ class Compare(unittest.TestCase):
 
     def test_unseeded_fails_only_on_seed_fields(self):
         got = {d.field for d in run(fx.netbox(seeded=False))}
-        self.assertEqual(got, {"subnet.purpose", "subnet.kea_reservations", "vlan.dhcp_router",
+        self.assertEqual(got, {"subnet.name", "subnet.purpose", "subnet.kea_reservations", "vlan.dhcp_router",
                                "vlan.dhcp_dns_servers", "vlan.dhcp_lease_time", "pool.role", "pool.reserved",
-                               "moves_to"})
+                               "moves_to", "host.subnet_name"})
+
+    def test_subnet_name(self):
+        d = fx.netbox()
+        d["prefixes"][3]["custom_fields"]["subnet_name"] = "mini-nodes"  # 10.0.31.0/24 is `nodes`
+        d["prefixes"][1]["custom_fields"]["subnet_name"] = "lan"  # a VLAN prefix, no subnet
+        self.assertEqual(
+            fields(run(d)),
+            [("host.subnet_name", "node1"), ("host.subnet_name", "ns1"), ("subnet.name", "10.0.0.0/16"),
+             ("subnet.name", "one/lan/nodes")],
+        )
+
+    def test_groups(self):
+        d = fx.netbox()
+        d["vms"][0]["cluster"] = {"name": "other"}
+        d["devices"][0]["status"] = {"value": "offline"}
+        got = run(d)
+        self.assertEqual(fields(got), [("host.groups", "ns1"), ("host.groups", "vm1"), ("host.status", "ns1")])
+        ns1 = next(x for x in got if x.field == "host.groups" and x.obj == "ns1")
+        self.assertEqual((ns1.want, ns1.have), (["dns", "pis"], ["offline"]))
+
+    def test_netbox_groups_rules(self):
+        dev = {"tags": [{"slug": "ansible-managed"}], "status": {"value": "active"}, "role": {"slug": "dns"}}
+        self.assertEqual(p.netbox_groups("device", dev), ["dns", "pis"])
+        self.assertEqual(p.netbox_groups("device", {**dev, "tags": []}), ["unmanaged"])
+        self.assertEqual(p.netbox_groups("device", {**dev, "status": {"value": "planned"}}), ["offline"])
+        vm = {**dev, "role": {"slug": "runners"}, "cluster": {"name": "pve"}}
+        self.assertEqual(p.netbox_groups("vm", vm), ["runners", "vms"])
+
+    def test_sites_and_supernet(self):
+        d = fx.netbox()
+        d["aggregates"] = []
+        d["sites"][1]["name"] = "Home"
+        d["prefixes"] = [x for x in d["prefixes"] if x["prefix"] not in ("2001:db8::/48", "2001:db8:0:100::/64")]
+        self.assertEqual(
+            fields(run(d)),
+            [("site.he_prefix", "house"), ("site.name", "house"), ("site.supernet", "supernet"),
+             ("vlan.cidr", "house/trusted")],
+        )
+
+    def test_site_block_must_be_a_container(self):
+        d = fx.netbox()
+        d["prefixes"][0]["status"] = {"value": "active"}
+        self.assertIn(("site.block_status", "one"), fields(run(d)))
 
     def test_kea_flag_on_another_prefix(self):
         d = fx.netbox()
@@ -111,14 +168,19 @@ class Compare(unittest.TestCase):
              ("vlan.dhcp_router", "one/lan"), ("vlan.purpose", "one/lan"), ("vlan.vid", "one/lan")],
         )
 
-    def test_dns_servers_as_json_string(self):
+    def test_types_are_strict(self):
+        # A JSON string or a numeric string is not what readers get typed.
         d = fx.netbox()
         d["vlans"][0]["custom_fields"]["dhcp_dns_servers"] = '["10.0.99.10", "10.0.99.3"]'
-        self.assertEqual(run(d), [])
+        d["vlans"][0]["custom_fields"]["dhcp_lease_time"] = "86400"
+        self.assertEqual(fields(run(d)), [("vlan.dhcp_dns_servers", "one/lan"), ("vlan.dhcp_lease_time", "one/lan")])
 
     def test_dhcp_range(self):
         d = fx.netbox()
         d["ip_ranges"][0]["end_address"] = "10.0.251.254/16"
+        self.assertEqual(fields(run(d)), [("vlan.dhcp_range", "one/lan")])
+        d = fx.netbox()
+        d["ip_ranges"][0]["end_address"] = "10.0.252.254/24"
         self.assertEqual(fields(run(d)), [("vlan.dhcp_range", "one/lan")])
         d["ip_ranges"] = []
         self.assertEqual(fields(run(d)), [("vlan.dhcp_range", "one/lan")])
@@ -135,12 +197,12 @@ class Compare(unittest.TestCase):
         ns1 = d["devices"][0]
         ns1["site"] = {"slug": "house"}
         ns1["role"] = {"slug": "other"}
-        ns1["status"] = {"value": "active"}
+        ns1["status"] = {"value": "planned"}
         ns1["tags"] = []
         ns1["description"] = ""
         self.assertEqual(
             fields(run(d)),
-            [("host.ansible_managed", "ns1"), ("host.description", "ns1"), ("host.role", "ns1"),
+            [("host.ansible_managed", "ns1"), ("host.description", "ns1"), ("host.groups", "ns1"), ("host.role", "ns1"),
              ("host.site", "ns1"), ("host.status", "ns1")],
         )
 
@@ -232,10 +294,26 @@ class Compare(unittest.TestCase):
         d = fx.netbox()
         d["devices"][0]["role"] = {"slug": "other"}
         diffs = run(d)
-        counted, expected, counts = p.summarize(diffs, {"ns1:host.role"})
-        self.assertEqual((counted, len(expected)), ([], 1))
+        counted, expected, counts = p.summarize(diffs, {"ns1:host.role", "ns1:host.groups"})
+        self.assertEqual((counted, len(expected)), ([], 2))
         counted, _, counts = p.summarize(diffs, set())
-        self.assertEqual(dict(counts), {"host.role": 1})
+        self.assertEqual(dict(counts), {"host.groups": 1, "host.role": 1})
+
+    def test_expect_with_value(self):
+        d = fx.netbox()
+        d["devices"][0]["role"] = {"slug": "other"}
+        diffs = [x for x in run(d) if x.field == "host.role"]
+        counted, expected, _ = p.summarize(diffs, p.parse_expect(["ns1:host.role=other"]))
+        self.assertEqual((counted, len(expected)), ([], 1))
+        # Any other NetBox value is counted.
+        counted, expected, _ = p.summarize(diffs, p.parse_expect(["ns1:host.role=truenas"]))
+        self.assertEqual((len(counted), expected), (1, []))
+        self.assertEqual(p.parse_expect(["a:b=[x, y]", "c:d"]), {"a:b": "[x, y]", "c:d": None})
+
+    def test_out_of_scope_listed(self):
+        text = " ".join(p.OUT_OF_SCOPE)
+        for key in ("clusters", "firewall", "permanent"):
+            self.assertIn(key, text)
 
     def test_lines_have_no_mac(self):
         d = fx.netbox(seeded=False)

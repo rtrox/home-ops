@@ -92,7 +92,7 @@ class Seed(unittest.TestCase):
         vm["moves_to"] = {"10.0.1.30": "10.5.1.30"}
         changes, reports = s.plan(model, p.index(fx.netbox()))
         self.assertEqual(changes, [])
-        self.assertTrue(any("10.0.1.30" in r and "sets custom fields" in r for r in reports))
+        self.assertTrue(any("10.0.1.30" in r and "does not ignore custom fields" in r for r in reports))
 
     def test_terraform_device_ip_custom_fields_written(self):
         # clusters/mini ignores custom_fields on its nodes' IPs.
@@ -158,6 +158,89 @@ class Seed(unittest.TestCase):
         self.assertTrue(any("vlan one/lan" in r and "vid" in r for r in reports))
         self.assertFalse([c for c in changes if c.path == "ipam/vlans/1/"])
 
+    def test_subnet_name_seeded(self):
+        changes, _ = plan(fx.netbox(seeded=False))
+        self.assertIn("prefix 10.0.31.0/24 (one/lan/nodes): subnet_name - -> nodes", lines(changes))
+
+    def test_undefined_field_blocks(self):
+        d = fx.netbox(seeded=False)
+        for x in d["prefixes"]:
+            del x["custom_fields"]["subnet_name"]
+        changes, reports = plan(d)
+        self.assertTrue(s.blocked(reports))
+        self.assertFalse([c for c in changes if "subnet_name" in (c.body.get("custom_fields") or {})])
+        self.assertTrue(any("subnet_name is not defined" in r for r in reports))
+        self.assertFalse(s.blocked(plan(fx.netbox(seeded=False))[1]))
+
+
+class Main(unittest.TestCase):
+    """main() with a fake NetBox and a temporary inventory (the real YAML)."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        for name in ("sites.yaml", "hosts.yaml"):
+            (self.tmp / name).write_text(yaml_text(name))
+        self.nb = fx.FakeNetBox(fx.netbox(seeded=False))
+
+    def run_main(self, *argv):
+        import contextlib
+        import io
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = s.main(["--inventory", str(self.tmp), *argv], nb=self.nb)
+        return rc, out.getvalue() + err.getvalue()
+
+    def writes(self):
+        return [c for c in self.nb.calls if c[0] != "GET"]
+
+    def test_preview_writes_nothing(self):
+        rc, text = self.run_main()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.writes(), [])
+        self.assertIn("would change", text)
+
+    def test_apply_needs_yes(self):
+        rc, text = self.run_main("--apply")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.writes(), [])
+        self.assertRegex(text, r"not written: \d+ change\(s\) planned; rerun with CONFIRM=yes")
+
+    def test_apply_with_yes_writes(self):
+        rc, text = self.run_main("--apply", "--yes")
+        self.assertEqual(rc, 0)
+        self.assertTrue(self.writes())
+        self.assertRegex(text, r"writing \d+ change\(s\)")
+
+    def test_frozen_refuses_apply(self):
+        (self.tmp / ".frozen").write_text("")
+        rc, text = self.run_main("--apply", "--yes")
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.nb.calls, [])
+        self.assertIn("frozen", text)
+        # The preview still runs.
+        self.assertEqual(self.run_main()[0], 0)
+
+    def test_blocked_refuses_apply(self):
+        for x in self.nb.data["prefixes"]:
+            del x["custom_fields"]["subnet_name"]
+        rc, text = self.run_main("--apply", "--yes")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.writes(), [])
+        self.assertIn("refused", text)
+
+
+def yaml_text(name):
+    import yaml
+
+    return yaml.safe_dump(fx.SITES if name == "sites.yaml" else fx.HOSTS)
+
+
+class Output(unittest.TestCase):
     def test_output_has_no_mac(self):
         d = fx.netbox(seeded=False)
         d["devices"][1]["description"] = ""
