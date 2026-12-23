@@ -73,16 +73,16 @@
       - --secret
       - "name=uuid,value={{ proxmox_backup_secret }}"
   vars:
-    now: "{{ proxmox_webhooks.stdout | from_json | selectattr('name', 'equalto', item.name) | first | default({}) }}"
+    current: "{{ proxmox_webhooks.stdout | from_json | selectattr('name', 'equalto', item.name) | first | default({}) }}"
     # The endpoint's section of the secrets file: up to the next blank line.
     stored: "{{ (proxmox_webhook_secrets.stdout | default('', true)).split('\n\n') | select('match', '^\\s*webhook: ' ~ item.name ~ '\\n') | first | default('') }}"
   when:
-    - now | length > 0
+    - current | length > 0
     - >-
-      now.url | default('') != item.url
-      or now.method | default('') != 'post'
-      or now.comment | default('') != item.comment
-      or now.body | default('') != proxmox_backup_webhook_body | b64encode
+      current.url | default('') != item.url
+      or current.method | default('') != 'post'
+      or current.comment | default('') != item.comment
+      or current.body | default('') != proxmox_backup_webhook_body | b64encode
       or 'name=uuid' not in stored
       or ('value=' ~ proxmox_backup_secret) not in stored
   loop: "{{ proxmox_backup_webhooks }}"
@@ -99,11 +99,11 @@
 
 - name: Create or update the matchers
   command:
-    argv: "{{ (['pvesh', 'set', '/cluster/notifications/matchers/' ~ matcher] if now | length > 0 else ['pvesh', 'create', '/cluster/notifications/matchers', '--name', matcher]) + settings }}"
+    argv: "{{ (['pvesh', 'set', '/cluster/notifications/matchers/' ~ matcher] if current | length > 0 else ['pvesh', 'create', '/cluster/notifications/matchers', '--name', matcher]) + settings }}"
   vars:
     # Not the endpoint's name: Proxmox wants names unique across both.
     matcher: "{{ item.name }}-matcher"
-    now: "{{ proxmox_matchers.stdout | from_json | selectattr('name', 'equalto', matcher) | first | default({}) }}"
+    current: "{{ proxmox_matchers.stdout | from_json | selectattr('name', 'equalto', matcher) | first | default({}) }}"
     fields: ["exact:type=vzdump", "exact:job-id={{ proxmox_backup_job_id }}"]
     settings:
       - --comment
@@ -119,11 +119,11 @@
       - --target
       - "{{ item.name }}"
   when: >-
-    now.comment | default('') != item.comment
-    or now.mode | default('all') != 'all'
-    or now['match-field'] | default([]) | sort != fields | sort
-    or now['match-severity'] | default([]) != [item.severity]
-    or now.target | default([]) != [item.name]
+    current.comment | default('') != item.comment
+    or current.mode | default('all') != 'all'
+    or current['match-field'] | default([]) | sort != fields | sort
+    or current['match-severity'] | default([]) != [item.severity]
+    or current.target | default([]) != [item.name]
   loop: "{{ proxmox_backup_webhooks }}"
   loop_control:
     label: "{{ item.name }}"
