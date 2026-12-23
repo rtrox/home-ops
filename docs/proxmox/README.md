@@ -30,5 +30,5 @@ fit a second slot; unverified.
 
 ## Still to do
 
-Trusted certificate (ACME, Cloudflare DNS-01) then WebAuthn; firewall; remote access; monitoring
-and alerts; a vzdump restore test; drop root key login; Terraform stack for VMs.
+WebAuthn; firewall; remote access; monitoring and alerts (failed backups first); a vzdump restore
+test; drop root key login.

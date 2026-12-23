@@ -65,6 +65,8 @@ proxmox_terraform_tokens:
 # terraform/stacks/proxmox that needs it. Datastore.Allocate is deliberately
 # left out: it is what deleting a storage's content (the downloaded image file)
 # takes, so replacing or destroying that file is laptop-applied.
+# Editing a backup job (backups.tf) takes it too, so that is laptop-applied as
+# well; the same privilege could delete the backups.
 proxmox_ci_apply_role:
   name: TerraformCIApply
   privs:

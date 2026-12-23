@@ -29,28 +29,34 @@ The backup job is laptop-applied too: the ci-apply token lacks
 
 ## Backups (`backups.tf`)
 
-vzdump copies every VM except the templates to `truenas-nfs` on the NAS at 21:00
+vzdump copies every VM and template to `truenas-nfs` on the NAS at 21:00
 Pacific and keeps 7 daily, 4 weekly and 3 monthly backups of each. The copies
 are only on the NAS: its Cloud Sync doesn't include `proxmox-nfs`. The runner
 and knot-primary can be rebuilt from this repo, and the devvm's home has its own
 off-site copy through Kopia.
 
-**Restore a copy to test it**, on the host as root. It gets a new VM id and new
-MAC addresses, and its network cable stays unplugged, so it can't clash with the
-running VM:
+**Test a restore** (on the host, as root). The copy gets a new VM id and new MAC
+addresses, and its network cable stays unplugged, so it can't clash with the
+running VM. Don't leave it there at 21:00, or the job backs it up too.
 
-```sh
-pvesm list truenas-nfs --content backup --vmid 121
-qmrestore <volid> 990 --storage local-lvm --unique 1
-qm set 990 --onboot 0 --name restore-test --net0 virtio,bridge=vmbr0,link_down=1
-qm start 990
-qm guest exec 990 -- systemctl is-system-running --wait
-qm stop 990
-qm destroy 990 --purge
-```
+1. `qm status 990` must fail: the id is free. If it doesn't, pick another id for
+   every step.
+2. Pick a backup: `pvesm list truenas-nfs --content backup --vmid 121`.
+3. Restore it and start it (put the backup's name in `BACKUP`):
 
-Check that `990` is free first (`qm list`), and check the id again before
-`qm destroy`.
+   ```sh
+   BACKUP=truenas-nfs:backup/NAME.vma.zst
+   qmrestore "$BACKUP" 990 --storage local-lvm --unique 1 &&
+     qm set 990 --onboot 0 --name restore-test --net0 virtio,bridge=vmbr0,link_down=1 &&
+     qm start 990
+   ```
+
+4. Wait until `qm agent 990 ping` succeeds, then look inside:
+   `qm guest exec 990 --timeout 60 -- systemctl --failed`, and check a file that
+   matters (on knot-primary, the zone's journal in `/var/lib/knot`). Units that
+   need the network fail, as expected with the cable out.
+5. Only if `qm config 990` shows `name: restore-test`:
+   `qm stop 990 && qm destroy 990 --purge`.
 
 ## The VMs in NetBox (`netbox.tf`)
 

@@ -21,26 +21,26 @@ resource "proxmox_backup_job" "nightly" {
   storage  = "truenas-nfs"
 
   # Every guest, so a new VM is backed up without an edit here. The templates
-  # are left out: this stack rebuilds them from pinned images.
+  # (under 1 GB a night) stay in on purpose: Proxmox drops a deleted guest's id
+  # from the job's exclude list, so replacing a template would change the job
+  # behind Terraform's back.
   all = true
-  exclude = [
-    tostring(proxmox_virtual_environment_vm.debian13_template.vm_id),
-    tostring(proxmox_virtual_environment_vm.devvm_template.vm_id),
-  ]
 
   mode           = "snapshot"
   compress       = "zstd"
   notes_template = "{{guestname}}"
 
   # Per VM. Only guests the job still backs up are pruned: a removed VM's
-  # backups stay on the NAS until someone deletes them.
+  # backups stay on the NAS until someone deletes them (and join the new VM's
+  # if its id is reused).
   prune_backups = {
     keep-daily   = "7"
     keep-weekly  = "4"
     keep-monthly = "3"
   }
 
-  # Run a backup missed while the host was off, once it is back up.
+  # A backup missed while the host was off is tried once, soon after it boots.
+  # If the NAS isn't back by then, that try fails and the next is at 21:00.
   repeat_missed = true
 
   fleecing = {
