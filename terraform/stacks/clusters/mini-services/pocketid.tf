@@ -64,6 +64,10 @@ resource "pocketid_client" "this" {
   callback_urls = each.value.callback_urls
   is_public     = each.value.is_public
   pkce_enabled  = true
+  # No client uses the device authorization grant (RFC 8628), and it lets
+  # anyone who knows a public client's ID start a device-code phishing flow.
+  # Pocket ID's global "Sign-in with another device" setting doesn't cover it.
+  device_code_enabled = false
 
   allowed_user_groups = [for g in each.value.groups : pocketid_group.this[g].id]
 
