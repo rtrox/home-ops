@@ -27,9 +27,11 @@ spec:
           schedule: "0 11 * * *"
           timeZone: Etc/UTC
           concurrencyPolicy: Forbid
-          # Catch up a run missed in an outage (23h: up to the next one).
+          # Catch up a run missed in an outage (up to an hour before the next).
           startingDeadlineSeconds: 82800
-          # No retry: --max-delete below then bounds a whole night, not one pod.
+          # No retry: --max-delete below then bounds a whole run, not one pod. After
+          # an outage a catch-up can run close to the next one; unsuspending also
+          # starts a missed run, so check the source first.
           backoffLimit: 0
           # The first run seeds the whole repository (two desktops' first full
           # backups); a normal night takes minutes.
