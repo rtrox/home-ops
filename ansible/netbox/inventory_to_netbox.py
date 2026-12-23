@@ -190,6 +190,20 @@ def render(inventory: Path = INVENTORY) -> dict:
                     "tags": tag_list(),
                 }
             )
+        # LoadBalancer pools (outside the VLAN tree): the bare prefix. Its role
+        # (loadbalancer), moves_to and reserved addresses are seed_inventory.py's
+        # (#2920), which changes existing objects; this stays create-only.
+        for pkey, pool in (s.get("loadbalancer_pools") or {}).items():
+            out["prefixes"].append(
+                {
+                    "prefix": pool["cidr"],
+                    "status": "active",
+                    "site": skey,
+                    "description": f"{pkey} LoadBalancer pool",
+                    "vlan": None,
+                    "tags": tag_list(),
+                }
+            )
         for vkey, v in (s.get("vlans") or {}).items():
             vlan_cidr[(skey, vkey)] = v["cidr"]
             vref = {"name": vkey, "vid": v["id"], "site": skey}

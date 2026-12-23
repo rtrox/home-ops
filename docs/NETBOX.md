@@ -717,6 +717,104 @@ Until then the YAML stays the source.
   prefix (`2001:470:e899::/48`) a container prefix, so no schema was added for
   them.
 
+### Seeding the fields (phase B)
+
+The general sync stays create-only. The seed (`ansible/netbox/seed_inventory.py`)
+is the one path that changes existing objects, and it changes only the fields
+above:
+
+- **Prefixes:** `kea_reservations` and `purpose` on every subnet in `sites.yaml`.
+  It leaves the description alone.
+- **VLANs:** `dhcp_router`, `dhcp_dns_servers` and `dhcp_lease_time`.
+- **The LoadBalancer pool:** role `loadbalancer` and `moves_to` on mini's pool
+  prefix. Each `reserved` address becomes an IP with status `reserved`, its
+  name as the description and its `moves_to`. The seed creates that IP if it's
+  missing. The bare pool prefix is the sync's to create
+  (`inventory_to_netbox.py` renders it).
+- **`moves_to` goes on the IPs, not the device.** Each of a host's addresses
+  carries its own target, because the NAS moves three: its address,
+  `app_address` and the BMC (the OOB IP). `inventory/check.py` already reads
+  `moves_to` per address. The device field `moves_to` stays empty, and the
+  parity check fails if one is set.
+- **Device descriptions:** a host's `purpose` becomes the device description
+  only where that's empty. A different, non-empty description is reported and
+  never overwritten.
+- **`extra_addresses`:** each becomes an IP on the host's primary interface,
+  created if missing and tagged `inventory-sync`, as the sync renders it.
+- **Terraform-owned objects** (`managed-by-terraform`) get only fields their
+  stack ignores. `clusters/mini` ignores custom fields on its nodes and their
+  IPs, so their `moves_to` is written. The `proxmox` stack sets its VM IPs'
+  custom fields, so the seed reports those fields instead of writing them. It
+  never writes a Terraform object's description, and never adds an IP to one.
+- **Missing objects:** a missing prefix or VLAN is reported, not created. Run
+  `task netbox:sync` (create-only) first.
+- **Never:** it deletes nothing and never reads interfaces, so no MAC reaches
+  its output. A second run plans nothing.
+
+The owner's steps, from the laptop:
+
+```sh
+task netbox:sync-check
+task netbox:sync
+task netbox:seed-inventory-check
+task netbox:seed-inventory
+task inventory:parity
+```
+
+- **`sync-check` and `sync`** create what's missing first: the pool prefix, the
+  `nas-bmc` subnet, and the house management gateway.
+- **`seed-inventory-check`** previews with the view-only
+  `NETBOX_INVENTORY_TOKEN` and writes nothing. It prints each object, the field,
+  and `old -> new`, plus the IPs it would create and what it reports instead of
+  writing.
+- **`seed-inventory`** writes with `NETBOX_WRITE_TOKEN`.
+- **`inventory:parity`** should then pass.
+
+### Parity (the gate for phase C)
+
+`task inventory:parity` (`ansible/netbox/inventory_parity.py`) is read-only
+and runs with the view-only `NETBOX_INVENTORY_TOKEN`. It compares every value
+a reader takes from the YAML with NetBox, field by field, and exits 1 on any
+difference:
+
+- **Subnets:** each subnet's cidr, site, VLAN, `kea_reservations` and
+  `purpose`. No other prefix may carry `kea_reservations`.
+- **VLANs:** each VLAN's id, its purpose (the description, which Kea reads),
+  its prefix, `router`, `dns_servers`, `lease_time` and DHCP pool (the
+  `dhcp`-tagged IP range).
+- **The LoadBalancer pool:** the prefix and its role, plus the reserved
+  addresses: status, description, unassigned, and no other reserved IP in the
+  pool.
+- **The VIPs:** address, role `vip`, `dns_name`, unassigned.
+- **Every host's device or VM:**
+  - site, role, the `ansible-managed` tag against `unmanaged` membership,
+    status (`offline`), and the description against `purpose`;
+  - the primary address, its prefix length and `dns_name`;
+  - the VLAN and subnet, derived from NetBox's prefix tree;
+  - `bmc_address` against the OOB IP;
+  - `app_address` and `extra_addresses` on the primary interface, and no other
+    IPv4 on the host.
+- **`moves_to` on every object:** the expected targets, and none anywhere else.
+  It also checks that a host's target lies in its `moves_to` VLAN.
+
+It reads prefixes, VLANs, IP ranges, IPs, devices and VMs, never interfaces,
+so its output (object names, field names, both values) holds no MAC. Some
+differences are known and accepted, and the task passes them as
+`--expect <object>:<field>`:
+
+- the NAS and the backup NAS have role `truenas` in NetBox;
+- the NAS is tagged `ansible-managed` in NetBox;
+- `hosts.yaml` lists both under `unmanaged`.
+
+These are printed as expected and not counted. A stale `--expect` gets a note.
+`-- --summary` prints counts only.
+
+**Parity passing is the gate for each phase C reader switch.** Run it before
+the PR that moves a reader from the YAML to NetBox. The module is importable
+(`yaml_model()`, `index()`, `compare()` are pure), so a later gate can call it
+directly. Its tests and the seed's run in `task inventory:check`
+(`tests/test_inventory_parity.py`, `tests/test_seed_inventory.py`).
+
 ## Backups and break-glass
 
 - **NetBox's database** is backed up by CNPG, like every database in

@@ -12,3 +12,23 @@ tasks:
       - mise exec -- uv run --no-project --with pyyaml==6.0.2 --with jsonschema==4.23.0 python -m unittest discover -s tests
       # The NetBox transform reads the same files (ansible/netbox).
       - task: :netbox:test
+
+  parity:
+    desc: "Compare every value the readers take from inventory/*.yaml with NetBox, field by field (#2920; read-only, view-only token); exits 1 on any difference"
+    dir: "{{.ROOT_DIR}}/ansible/netbox"
+    preconditions:
+      - sh: which uv
+        msg: "uv not found on PATH (mise install)"
+      - sh: test -n "$(doppler configure get token --plain)"
+        msg: "doppler isn't logged in (run: doppler login)"
+    # Known differences, printed as expected and not counted. The NAS and the
+    # backup NAS have role truenas in NetBox (truenas.yaml's group), and the NAS
+    # is tagged ansible-managed there, while hosts.yaml lists both under
+    # `unmanaged` (role unmanaged).
+    cmd: >-
+      doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
+      uv run --no-project --with pyyaml==6.0.4 python -I inventory_parity.py
+      --expect nas.rtrox.io:host.role
+      --expect nas.rtrox.io:host.ansible_managed
+      --expect backup.rtrox.io:host.role
+      {{.CLI_ARGS}}

@@ -81,6 +81,22 @@ tasks:
       ANSIBLE_COLLECTIONS_PATH: "{{.NETBOX_COLLECTIONS}}"
     cmd: "{{.NETBOX_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-playbook -i localhost, sync.yaml {{.CLI_ARGS}}"
 
+  # The #2920 inventory fields (docs/NETBOX.md, "Inventory fields (#2920)"):
+  # the one path that changes existing objects, separate from the create-only
+  # sync. The preview reads with the view-only inventory token; the write uses
+  # the owner's token, like the sync.
+  seed-inventory-check:
+    desc: "Preview the #2920 seed: the inventory fields it would set (old -> new), the IPs it would create, and what it reports instead of writing (writes nothing)"
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_INVENTORY_DOPPLER_RUN}} uv run --no-project --with pyyaml==6.0.4 python -I seed_inventory.py"
+
+  seed-inventory:
+    desc: "Seed the #2920 inventory fields from inventory/*.yaml (prefix, VLAN, pool and host fields; creates only missing reserved and extra IPs; never deletes)"
+    dir: "{{.NETBOX_DIR}}"
+    deps: [_preconditions]
+    cmd: "{{.NETBOX_DOPPLER_RUN}} uv run --no-project --with pyyaml==6.0.4 python -I seed_inventory.py --apply"
+
   facts-check:
     desc: Dry-run the fact play, naming the fields it would change on each host (writes nothing)
     dir: "{{.NETBOX_DIR}}"
