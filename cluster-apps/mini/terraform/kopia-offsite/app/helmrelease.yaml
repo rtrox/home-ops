@@ -58,7 +58,7 @@ spec:
                   case "$val" in ""|*[!a-zA-Z0-9-]*) bad "$v" ;; esac
                 done
                 # A folder in the destination bucket: one repository's copy
-                # (v2/ since Dec 2026; the retired v1 copy is at the root).
+                # (v2/ since Dec 2026).
                 dst="OFFSITE:$DST_BUCKET/$DST_PATH"
                 for v in RCLONE_CONFIG_SRC_ENDPOINT RCLONE_CONFIG_SRC_REGION RCLONE_CONFIG_SRC_ACCESS_KEY_ID \
                   RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY RCLONE_CONFIG_OFFSITE_ACCOUNT \

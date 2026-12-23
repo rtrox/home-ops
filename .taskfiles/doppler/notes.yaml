@@ -518,7 +518,7 @@ hosts-at-home:
     written_by: "by hand (GitHub)"
     read_by: "the github-runner role"
   KOPIA:
-    what: "Kopia server: repository password (losing it loses every backup; Bitwarden copy), the retired v1 repository's password (until #2899), web UI and control API passwords"
+    what: "Kopia server: repository password (losing it loses every backup; Bitwarden copy), web UI and control API passwords"
     written_by: "truenas"
     read_by: "the Kopia app (via its compose); the owner, to create the repository and connect clients"
   KOPIA_LOCAL_BUCKET:
