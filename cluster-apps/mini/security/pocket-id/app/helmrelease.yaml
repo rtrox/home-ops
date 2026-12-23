@@ -46,7 +46,9 @@ spec:
               # entries from the right and takes the first untrusted one, the
               # client Cloudflare or Envoy appended; a forged entry sits left
               # of it and is ignored. networkpolicy.yaml limits port 1411 to
-              # the Envoy pods, so no other pod can send its own header.
+              # the Envoy pods, so only a caller inside the cluster (whose own
+              # pod address is trusted) can choose the IP Pocket ID records for
+              # it; remote clients cannot.
               TRUST_PROXY: "10.244.0.0/16"
               TZ: "America/Los_Angeles"
               UPLOAD_PATH: /app/data/uploads

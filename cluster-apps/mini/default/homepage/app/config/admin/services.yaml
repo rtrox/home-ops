@@ -7,6 +7,8 @@
 # may not answer HEAD. Any status up to 403 counts as up, so a login redirect
 # is fine. qBittorrent's CiliumNetworkPolicy lets this pod reach 8080, which
 # is what its widget already uses.
+# pocket-id is the exception: its CiliumNetworkPolicy admits only Envoy, so
+# its monitor uses https://auth.rtrox.io/healthz through envoy-internal.
 # custom.css colours each group by its position: keep the group order in step
 # with the nth-child rules there.
 - Media & books:
