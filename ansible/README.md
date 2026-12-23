@@ -313,6 +313,7 @@ Secrets are in Doppler `hosts-at-home/prd` (set by hand) and `ansible/prd` (gene
 | `GITHUB_RUNNER_APP`, `CI_DOPPLER_TF_READ`, `CI_DOPPLER_HOSTS_READ` | `github-runner` |
 | `ZTNET` (`ansible/prd`, by hand) | `ztnet`: JSON `{postgres_password, nextauth_secret}` of the droplet's stack |
 | `PVE_BACKUP_PING_URL` (`ansible/prd`, from `observability`) | `proxmox`: healthchecks ping URL for the nightly VM backup, stored as a webhook secret on the host (tag `notifications`) |
+| `PVE_HOST_BACKUP_BACKBLAZE_BUCKET` (`ansible/prd`, from `foundation`), `PVE_HOST_BACKUP_PING_URL` (`ansible/prd`, from `observability`) | `proxmox`: the B2 key (list and write under `pve-host/` only) and healthchecks ping URL for the host's own configuration backup (tag `host-backup`) |
 | `ZTNET_BACKUP_BACKBLAZE_BUCKET` (`ansible/prd`, from `foundation`), `ZTNET_BACKUP_PING_URL` (`ansible/prd`, from `observability`) | `ztnet`: the nightly backup's B2 key (list and write under `ztnet/` only) and healthchecks ping URL |
 
 ## Linting

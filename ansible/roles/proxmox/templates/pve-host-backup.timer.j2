@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/proxmox).
+[Unit]
+Description=Nightly Proxmox host configuration backup
+
+[Timer]
+OnCalendar={{ proxmox_host_backup_oncalendar }}
+RandomizedDelaySec={{ proxmox_host_backup_random_delay }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

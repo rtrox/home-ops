@@ -11,10 +11,10 @@ Playbook: `ansible/ztnet.yaml` (not in `site.yaml`; `task ansible:ztnet-check`, 
 - **The nightly backup**: `ztnet-backup.timer` (10:00 UTC, `Persistent=true`, up to 5 minutes of random delay) runs `ztnet-backup.service` (`PrivateTmp=yes`), which runs `/usr/local/sbin/ztnet-backup`:
   - pings healthchecks `/start`, then the URL on success or `/fail` on any failure (through curl's config on stdin, never argv);
   - `pg_dump -Fc` of the `ztnet` database from the `postgres` container (checked with `pg_restore --list`), a tar of the ZeroTier volume (`identity.secret`, `identity.public`, `authtoken.secret`, `controller.d`, `local.conf`, `planet`, `peers.d`; without the pid, port and metrics files), and copies of `docker-compose.yml` and `.env`;
-  - encrypts each with age to the post-quantum recipients only (`ztnet_age_recipients`, the same three as the netbox-export and doppler-export jobs, so one identity opens all of them), as `<name>.pq.age`; plaintext exists only in a root-only temp directory, removed on exit;
+  - encrypts each with age to the post-quantum recipients only (`age_recipients` in the shared `age` role, the same three as the netbox-export and doppler-export jobs, so one identity opens all of them), as `<name>.pq.age`; plaintext exists only in a root-only temp directory, removed on exit;
   - writes `manifest.txt` (file names, sizes, sha256, the date and the Postgres version: no values);
   - uploads all of it with rclone (S3 API) to `<bucket>/ztnet/<YYYY-MM-DD>/`. The B2 key can only list and write under `ztnet/` (no read, no delete), so the job doesn't read back (`--s3-no-check-bucket`, `--s3-no-head`, and `--no-check-dest` when the installed rclone has it; Debian trixie's 1.60 may not): it lists the upload and compares each file's size. The bucket's Object Lock (compliance, 90 days) holds every object; a lifecycle rule hides them after a year.
-- **age** is the release binary (`ztnet_age_version`, sha256 checked), since Debian trixie's 1.2.1 has no post-quantum recipients. `rclone` is Debian's package.
+- **age** is the release binary (`age_version` in the shared `age` role, sha256 checked), since Debian trixie's 1.2.1 has no post-quantum recipients. `rclone` is Debian's package.
 - **Root login off**, last (`tasks/ssh.yaml`): `PermitRootLogin no` in an sshd drop-in, only on a run connected as the admin user with sudo verified, and checked with `sshd -T` afterwards. `secure-ssh` keeps `mlkem768x25519-sha256` first in `KexAlgorithms` (post-quantum only).
 
 ## Safety checks on a live stack

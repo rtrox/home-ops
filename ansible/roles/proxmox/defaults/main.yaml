@@ -124,3 +124,16 @@ proxmox_backup_webhooks:
     severity: warning,error,unknown
     comment: Nightly backup failed, reported to healthchecks.io (Ansible)
 proxmox_backup_webhook_body: !unsafe "{{ title }}"
+
+# Nightly encrypted backup of the host's own configuration to B2
+# (tasks/host-backup.yaml; restore: docs/proxmox/README.md). The VMs are the
+# vzdump job's. 09:00 UTC: after that job (21:00 Pacific), before
+# netbox-export (09:30). Keep in step with the `pve-host-backup` check
+# (terraform/stacks/observability/checks.tf).
+proxmox_host_backup_dir: /etc/pve-host-backup
+proxmox_host_backup_script: /usr/local/sbin/pve-host-backup
+proxmox_host_backup_oncalendar: "*-*-* 09:00:00 UTC"
+proxmox_host_backup_random_delay: 5min
+# Objects go to <bucket>/<prefix>/<YYYY-MM-DD>/. The key can only list and
+# write under this prefix.
+proxmox_host_backup_prefix: pve-host

@@ -5,6 +5,8 @@
 - name: Configure Proxmox hosts
   hosts: proxmox
   become: true
+  # A later task's failure mustn't drop a pending SSH reload.
+  force_handlers: true
 
   roles:
     - role: proxmox

@@ -85,6 +85,15 @@ locals {
       timezone = "America/Los_Angeles"
       grace    = 7200
     }
+    # The Proxmox host's backup of its own configuration (a systemd timer from
+    # the proxmox Ansible role pings it).
+    pve-host-backup = {
+      name     = "pve-host-backup"
+      desc     = "Proxmox host: nightly encrypted backup of its own configuration to B2"
+      tags     = ["pve", "backup"]
+      schedule = "0 9 * * *"
+      grace    = 7200
+    }
   }
 }
 
