@@ -1,6 +1,7 @@
 """Tests for inventory_parity.py: a small inventory against a fake NetBox. No network."""
 
 import copy
+import pathlib
 import re
 import sys
 import unittest
@@ -325,3 +326,24 @@ class Compare(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetboxYamlTies(unittest.TestCase):
+    """PI_ROLES and VM_CLUSTER are copies of inventory/netbox.yaml's group rules."""
+
+    TEXT = (pathlib.Path(__file__).resolve().parents[3] / "inventory" / "netbox.yaml").read_text()
+
+    def _rule(self, group):
+        m = re.search(rf"^  {group}: (.+)$", self.TEXT, re.M)
+        self.assertIsNotNone(m, f"no `{group}` group rule in netbox.yaml")
+        return m.group(1)
+
+    def test_pi_roles(self):
+        m = re.search(r"role\.slug in \[([^\]]*)\]", self._rule("pis"))
+        self.assertIsNotNone(m)
+        self.assertEqual(set(re.findall(r"'([^']+)'", m.group(1))), p.PI_ROLES)
+
+    def test_vm_cluster(self):
+        m = re.search(r"cluster\.name \| default\(''\)\) == '([^']+)'", self._rule("vms"))
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), p.VM_CLUSTER)

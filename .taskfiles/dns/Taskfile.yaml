@@ -10,13 +10,15 @@ tasks:
       (CLOUDFLARE_DNS_TOKEN in Doppler tf-at-home/ci, GET only) and asks the
       Knot secondaries for each name. Prints one PASS/FAIL/WARN/SKIP line per
       name and type, never a value. Exits non-zero on any FAIL.
-      The default servers, the skip list and the rules are in
+      The default servers (ns1 to ns4, read from NetBox with the view-only
+      inventory token), the skip list and the rules are in
       check-internal-zone.py. SERVER=host:port replaces the defaults (one
       server; run the script with --server repeated for several).
     preconditions:
       - sh: test -n "$(doppler configure get token --plain)"
         msg: "doppler isn't logged in (run: doppler login)"
     cmd: >-
+      doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
       mise exec -- uv run --script {{.TASKFILE_DIR}}/check-internal-zone.py
       {{if .SERVER}}--server {{.SERVER}}{{end}}
 
@@ -26,10 +28,14 @@ tasks:
       The private names are not in the public Cloudflare zone any more, so
       check-internal-zone no longer covers them: a lost internal-only record
       (nas, say) passes that task. This one builds the expected names and
-      addresses from inventory/hosts.yaml and sites.yaml (the same rules as the
-      dns, truenas and clusters/mini stacks' internal records) and asks each
-      server. No Cloudflare token or Doppler login needed. Prints names and
+      addresses from NetBox (read-only, the view-only inventory token; the same
+      rules as the dns, truenas and clusters/mini stacks' internal records) and
+      asks each server. No Cloudflare token needed. Prints names and
       PASS/FAIL, never a value. Exits non-zero on any FAIL.
+    preconditions:
+      - sh: test -n "$(doppler configure get token --plain)"
+        msg: "doppler isn't logged in (run: doppler login)"
     cmd: >-
+      doppler run -p ansible -c prd --only-secrets NETBOX_INVENTORY_TOKEN --
       mise exec -- uv run --script {{.TASKFILE_DIR}}/check-internal-zone.py --inventory
       {{if .SERVER}}--server {{.SERVER}}{{end}}

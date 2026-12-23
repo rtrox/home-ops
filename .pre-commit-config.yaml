@@ -97,7 +97,17 @@ repos:
         language: python
         additional_dependencies: ["pyyaml==6.0.5"]
         entry: python -m unittest discover -s ansible/netbox/tests
-        files: ^(ansible/netbox/.*\.(py|yaml)|cluster-apps/mini/network/netbox-discovery/app/discovery\.py|ansible/roles/truenas/.*\.yaml|inventory/.*\.yaml)$
+        files: ^(ansible/netbox/.*\.(py|yaml)|\.taskfiles/dns/internal_names\.py|cluster-apps/mini/network/netbox-discovery/app/discovery\.py|ansible/roles/truenas/.*\.yaml|inventory/.*\.yaml)$
+        pass_filenames: false
+      # The inventory YAML is frozen (#2920, phase C): NetBox is the source, edit
+      # it there. Fails a change that adds or edits hosts.yaml or sites.yaml while
+      # inventory/.frozen exists; deleting .frozen in the same change (phase E)
+      # or only deleting the files passes. In CI it checks the PR's range.
+      - id: inventory-frozen
+        name: inventory/hosts.yaml and sites.yaml are frozen (edit NetBox)
+        language: system
+        entry: python3 inventory/freeze_check.py --pre-commit
+        files: ^inventory/(hosts\.yaml|sites\.yaml|\.frozen|freeze_check\.py)$
         pass_filenames: false
       # Unit tests for the kea role's filters (reservations, guard, subnets).
       - id: test-kea-filters

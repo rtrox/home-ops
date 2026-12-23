@@ -60,6 +60,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The YAML is frozen while inventory/.frozen exists (#2920): a PR that
+      # edits hosts.yaml or sites.yaml fails unless it also deletes .frozen.
+      # Runs on every PR (not path-filtered); the hook runs it too, this is the
+      # step that can't be skipped.
+      - name: Refuse edits to the frozen inventory YAML
+        run: python3 inventory/freeze_check.py --base origin/${{ github.event.repository.default_branch }}
 
       - uses: dorny/paths-filter@v4
         id: filter
@@ -69,6 +78,7 @@ jobs:
               - "inventory/**"
               - "nix/hosts/**"
               - "ansible/netbox/**"
+              - ".taskfiles/dns/internal_names.py"
               - "ansible/roles/truenas/**"
               - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"
               - ".github/workflows/simple-checks.yaml"

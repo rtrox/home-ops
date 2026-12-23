@@ -1,0 +1,10 @@
+inventory/hosts.yaml and inventory/sites.yaml are frozen (#2920, phase C).
+
+NetBox is the source of truth for hosts, addresses, VLANs, subnets and pools.
+Edit NetBox, not these files; `task inventory:parity` shows any drift between
+the two. The pre-commit hook and the "Validate Inventory" CI job fail a change
+to either file while this file exists, and the one-off seed
+(ansible/netbox/seed_inventory.py --apply) refuses to run.
+
+Only phase E's PR, which deletes this file together with the YAML, may touch
+them. inventory/group_vars/ is not frozen by this (phase A2).

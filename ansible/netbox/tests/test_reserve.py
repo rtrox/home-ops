@@ -13,11 +13,23 @@ sys.modules["reserve"] = r
 spec.loader.exec_module(r)
 
 NET = ipaddress.ip_network("172.22.13.0/24")
-SITES = {"sites": {"apartment": {"vlans": {"iot": {"cidr": "172.22.0.0/16", "subnets": {
-    "streaming": {"cidr": "172.22.13.0/24", "kea_reservations": True},
-    "home-automation": {"cidr": "172.22.10.0/23", "kea_reservations": True},
-    "other": {"cidr": "172.22.99.0/24"},
-}}}}}}
+
+
+def pfx(prefix, vlan=None, name=None, flag=False):
+    return {"prefix": prefix, "vlan": {"id": vlan} if vlan else None,
+            "custom_fields": {"subnet_name": name, "kea_reservations": flag}}
+
+
+# What NetBox holds: the VLAN's /16, the flagged class subnets, an unflagged one,
+# and a flagged-looking name that only partly matches (a loose cf filter would hit it).
+SITES = [
+    pfx("172.22.0.0/16", 7),
+    pfx("172.22.13.0/24", 7, "streaming", True),
+    pfx("172.22.10.0/23", 7, "home-automation", True),
+    pfx("172.22.99.0/24", 7, "other", False),
+    pfx("172.29.0.0/16", 3),
+    pfx("172.29.13.0/24", 3, "streaming-old", False),
+]
 ROLES, HOSTS = {"dns", "proxmox"}, {"nas.rtrox.io"}
 MAC = "02:00:00:00:00:01"
 
@@ -70,14 +82,23 @@ class Classes(unittest.TestCase):
         with self.assertRaises(r.Refuse):
             r.check_class(r.reservation_classes(SITES), "other")
 
-    def test_real_sites_yaml(self):
-        try:
-            import yaml  # noqa: F401
-        except ImportError:
-            self.skipTest("no PyYAML")
-        c = r.reservation_classes(r.load_yaml(r.SITES))
-        for want in ("home-automation", "printers-scanners", "streaming", "printers-3d", "cameras"):
-            self.assertIn(want, c)
+    def test_name_matches_exactly(self):
+        # "streaming" must not pick up the unflagged streaming-old prefix.
+        c = r.reservation_classes(SITES)
+        self.assertEqual(str(c["streaming"][0]), "172.22.13.0/24")
+        self.assertNotIn("streaming-old", c)
+
+    def test_flag_without_name_refused(self):
+        with self.assertRaises(r.Refuse):
+            r.reservation_classes([pfx("172.22.0.0/16", 7), pfx("172.22.50.0/24", 7, None, True)])
+
+    def test_duplicate_class_refused(self):
+        with self.assertRaises(r.Refuse):
+            r.reservation_classes(SITES + [pfx("172.29.14.0/24", 3, "streaming", True)])
+
+    def test_no_vlan_prefix_refused(self):
+        with self.assertRaises(r.Refuse):
+            r.reservation_classes([pfx("172.22.13.0/24", 7, "streaming", True)])
 
     def test_explicit_ip(self):
         self.assertEqual(str(r.check_explicit_ip("172.22.13.40", NET)), "172.22.13.40")

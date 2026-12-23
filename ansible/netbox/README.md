@@ -60,7 +60,7 @@ task netbox:facts         # writes them
 
 ```sh
 task netbox:inventory-test   # the config through the real plugin, against a fake NetBox (no network)
-task netbox:inventory-diff   # NetBox against hosts.yaml: hosts, groups, every host var incl. group_vars; exit 1 on differences
+task netbox:inventory-diff   # NetBox against hosts.yaml: hosts, groups, every host var incl. group_vars; exit 1 on differences (`task inventory:parity` is the gate for the YAML readers; this one stays until phase C5)
 task netbox:inventory-snapshot  # save the inventory for OFFLINE=true runs (inventory/.netbox-snapshot.yaml, 0600, gitignored)
 ```
 
