@@ -2,8 +2,8 @@
 
 The Proxmox VE host `pve.rtrox.io`: its ACME DNS plugin (`acme.tf`), the VM
 templates and the VMs cloned from them (`vms.tf`: the runner, knot-primary,
-devvm), their nightly backup job (`backups.tf`), and the VMs' entries in NetBox
-(`netbox.tf`, #2917).
+devvm), their nightly backup job (`backups.tf`), the VMs' entries in NetBox
+(`netbox.tf`, #2917) and their records in the internal zone (`dns.tf`, #2919).
 
 Tags `ci-apply` and `ci-apply-gated`: CI applies it after merge, and every apply
 waits for the owner's approval in `tofu-apply-gated`. CI never applies a change
@@ -26,6 +26,34 @@ The backup job is laptop-applied too: the ci-apply token lacks
   `proxmox-stack-plan` user's view-only token in `ci`. So CI's PR plans and drift
   plan the NetBox resources too; nothing about them is excluded.
 - `CLOUDFLARE_PVE_ACME_TOKEN` (`secret_vars`): the ACME plugin's DNS-01 token.
+- `hashicorp/dns` 3.6.2: the VMs' records in Knot (`dns.tf`), with the
+  `DNS_UPDATE_KEY*` variables (`provider_env`): the `tf-apply` TSIG key in `prd`
+  and `ci-apply`, `tf-plan` in `ci`, as for the dns stack.
+
+## The VMs' DNS records (`dns.tf`)
+
+The stack that creates a VM writes its names (#2919), as `truenas` and
+`clusters/mini` write theirs: an A record in the internal `rtrox.io` zone for
+every host of the inventory's `vms` groups, and a PTR when its address is in
+one of the apartment's reverse zones. The dns stack leaves those hosts out, so
+each name has one writer. The records were moved here from the dns stack's
+state without touching Knot: that stack forgot them and this one imported them
+in the same merge.
+
+- **A new VM:** apply the Knot role (`task ansible:knot-apply`) before this
+  stack's apply, since its `tf-apply-reverse` ACL lists the PTR names it may
+  write (from the inventory); without it the PTR gets NOTAUTH.
+- **A renumber** changes the records in the same gated apply as the VM.
+- **Knot down:** Knot answers only the runner, so a knot-primary outage fails
+  CI's plans of this stack, the stack that would rebuild it. Plan from the
+  laptop with the excludes below.
+
+### Laptop plans
+
+The laptop isn't in Knot's ACLs, so every laptop plan of this stack (the
+runner's own VM, the backup job, the ACME plugin) needs
+`-exclude=dns_a_record_set.vm -exclude=dns_ptr_record.vm`, or it fails reading
+the records. The records are applied by CI.
 
 ## Backups (`backups.tf`)
 
@@ -112,6 +140,6 @@ NetBox runs in mini (`netbox.rtrox.io` on envoy-internal, which the runner's job
 firewall already allows on 443), so CI plans of this stack fail while it is down.
 To plan or apply the Proxmox side from the laptop without it:
 
-`task tf:plan STACK=proxmox -- -exclude=data.netbox_cluster.pve -exclude=data.netbox_device.pve -exclude=data.netbox_site.vm -exclude=data.netbox_device_role.vm -exclude=data.netbox_virtual_machines.pve -exclude=netbox_virtual_machine.vm -exclude=netbox_virtual_machine_interface.vm -exclude=netbox_mac_address.vm -exclude=netbox_virtual_machine_interface_primary_mac_address.vm -exclude=netbox_ip_address.vm -exclude=netbox_primary_ip.vm -out=<absolute scratchpad path>`
+`task tf:plan STACK=proxmox -- -exclude=data.netbox_cluster.pve -exclude=data.netbox_device.pve -exclude=data.netbox_site.vm -exclude=data.netbox_device_role.vm -exclude=data.netbox_virtual_machines.pve -exclude=netbox_virtual_machine.vm -exclude=netbox_virtual_machine_interface.vm -exclude=netbox_mac_address.vm -exclude=netbox_virtual_machine_interface_primary_mac_address.vm -exclude=netbox_ip_address.vm -exclude=netbox_primary_ip.vm -exclude=dns_a_record_set.vm -exclude=dns_ptr_record.vm -out=<absolute scratchpad path>`
 
 A VM created that way is registered at the next full apply.

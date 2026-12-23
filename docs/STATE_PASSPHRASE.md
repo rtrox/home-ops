@@ -139,6 +139,7 @@ state file is rewritten anyway:
 - `dns`: `-exclude=dns_a_record_set.internal_apex -exclude=dns_a_record_set.internal_host -exclude=dns_cname_record.internal -exclude=dns_mx_record_set.internal -exclude=dns_ptr_record.internal -exclude=dns_txt_record_set.internal`
 - `truenas`: `-exclude=dns_a_record_set.internal_nas`
 - `clusters/mini`: `-exclude=dns_a_record_set.internal_api`
+- `proxmox`: `-exclude=dns_a_record_set.vm -exclude=dns_ptr_record.vm`
 
 ## 5. Check, then remove the old passphrases
 

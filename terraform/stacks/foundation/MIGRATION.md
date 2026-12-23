@@ -55,7 +55,7 @@ write tokens were removed, since nothing used them.
 - **Baseline: both sides plan clean before anything moves.** On
   terraform-record `main`:
   `env -u TF_VAR_doppler_token tofu -chdir=cloudflare plan` must say
-  `No changes.` In home-ops: `task tf:plan STACK=proxmox` must say
+  `No changes.` In home-ops: `task tf:plan STACK=proxmox -- -exclude=dns_a_record_set.vm -exclude=dns_ptr_record.vm` must say
   `No changes.` Anything else: stop and resolve it first, or it gets mixed up
   with the move.
 - **Freeze.** From here to step 7, no applies to terraform-record `cloudflare`
@@ -73,7 +73,7 @@ write tokens were removed, since nothing used them.
 
   ```sh
   git switch main && git pull
-  task tf:apply STACK=proxmox        # expect: No changes; answer yes if asked
+  task tf:apply STACK=proxmox -- -exclude=dns_a_record_set.vm -exclude=dns_ptr_record.vm   # expect: No changes; answer yes if asked
   ```
 
   The apply writes proxmox's state again, without the data sources (they're
@@ -312,7 +312,8 @@ mid-apply doesn't cut the stack off from its own state.
 ## 4. Check every consumer
 
 1. **Laptop R2 (new read-write token):** `task tf:plan STACK=foundation` and
-   `task tf:plan STACK=proxmox` both say `No changes.` Each run reads the new
+   `task tf:plan STACK=proxmox -- -exclude=dns_a_record_set.vm -exclude=dns_ptr_record.vm`
+   both say `No changes.` Each run reads the new
    `R2_STATE_READWRITE` and writes and removes a lock file, so this proves
    read and write.
 2. **CI plans (new read-only R2 token and new CI Cloudflare token in

@@ -126,8 +126,8 @@ knot_secondary_hosts: "{{ groups.get('dns', []) + groups.get('dns_apartment_pis'
 # unset); a zone NOTIFYs only the remotes that carry it. Each secondary's notify
 # ACL allows this host's address (the primary's, 172.21.99.5) and the `transfer`
 # key the remotes carry. Without NOTIFY a secondary polls at the SOA refresh
-# (1h). **Rebuilding the primary: set this to [] until the dns stack has
-# re-applied** (the unixtime serial would otherwise let a near-empty zone
+# (1h). **Rebuilding the primary: set this to [] until the dns stack (and
+# proxmox, for the VMs' names) has re-applied** (the unixtime serial would otherwise let a near-empty zone
 # replace the secondaries' copies).
 knot_notify_remotes: >-
   {% set r = [] %}{% for h in knot_secondary_hosts %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port, 'zones': hostvars[h].knot_secondary_zones | default([knot_zone])}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53, 'zones': knot_mini_secondary_zones}] }}
@@ -161,7 +161,7 @@ knot_reverse_transfer_addresses: >-
 #   - in rtrox.io: names strictly below apt.rtrox.io (A, AAAA, DHCID, TXT);
 #   - in the reverse zones: names strictly below the /24s of the apartment's
 #     DHCP pools and of the subnets flagged kea_reservations (PTR, DHCID, TXT),
-#     never a static host's PTR (those are the dns stack's).
+#     never a static host's PTR (those are the dns and proxmox stacks').
 # ANY is in both type lists because Kea removes a name with an RFC 2136
 # "delete all RRsets" (class ANY, type ANY; nc_remove.cc in Kea 3.0), and Knot
 # checks update-type against every record in the update section; it can only
@@ -193,13 +193,14 @@ knot_kea_ddns_reverse_names: "{{ (knot_kea_ddns_pool_reverse_names + knot_kea_dd
 
 # --- Static PTRs (primary; issue #2615) ---
 # The dns Terraform stack writes the PTRs of the static hosts in the reverse
-# zones (terraform/stacks/dns/internal_reverse.tf). The `tf-apply` key may
+# zones (terraform/stacks/dns/internal_reverse.tf), the proxmox stack those of
+# the VMs (terraform/stacks/proxmox/dns.tf, #2919). The `tf-apply` key may
 # update exactly those names (ACL tf-apply-reverse), PTR only: never a name in
 # a DHCP pool's /24 (Kea's), never any other zone's. The names come from
 # inventory/hosts.yaml, the file the dns stack reads, by the same rule
 # (filter_plugins/knot.py): hosts with an address and an rtrox.io dns_name,
-# plus these by inventory name (the stack's internal_extra_hosts; ztnet has a
-# public address, so it has no PTR here), whose address is in a reverse zone.
+# plus these by inventory name (knot-primary, which has no dns_name; ztnet has
+# a public address, so it has no PTR here), whose address is in a reverse zone.
 # hosts.yaml, not the NetBox inventory: what Terraform reads is what the ACL
 # must allow.
 knot_static_ptr_extra_hosts:

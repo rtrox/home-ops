@@ -63,7 +63,9 @@ ACLs are in `ansible/roles/knot`):
 - **Forward names in `rtrox.io`:**
   - static names (inventory hosts and their BMCs, `<host>-bmc` from `bmc_address`, the apex, mail and verification records;
     later NetBox): the `dns` Terraform stack (key `tf-apply`), plus `truenas`
-    (`*.nas`) and `clusters/mini` (`mini.rtrox.io`);
+    (`*.nas`), `clusters/mini` (`mini.rtrox.io`) and `proxmox` (the VMs:
+    runner, knot-primary, devvm, every host of the inventory's `vms` groups;
+    #2919);
   - route hostnames, `min-int`/`min-ext` and the `k8s.*` registry TXTs:
     `external-dns-internal` (key `external-dns`);
   - dynamic DHCP clients: Kea DHCP-DDNS on ns3/ns4 (key `kea-ddns`, the
@@ -85,8 +87,9 @@ ACLs are in `ansible/roles/knot`):
     `172.2x.250-252.*` today) and of the subnets flagged `kea_reservations:
     true` (the iot device-class subnets, `172.22.10-15.*`): Kea (key
     `kea-ddns`), only names below those /24s, types PTR, DHCID, TXT (and its delete-all of a name);
-  - the static hosts' PTRs (ns3, ns4, mini's nodes, the VMs, pve,
-    the NAS): the `dns` stack (`internal_reverse.tf`, key `tf-apply`), which
+  - the static hosts' PTRs (ns3, ns4, mini's nodes, pve, the NAS): the `dns`
+    stack (`internal_reverse.tf`); the VMs' (runner, knot-primary, devvm): the
+    `proxmox` stack (`dns.tf`, #2919). Both use key `tf-apply`, which
     may update only PTR records at exactly those names (ACL
     `tf-apply-reverse`, `update-owner-match: equal`). The Knot role derives
     the list from `inventory/hosts.yaml`, the file the stack reads, by the
