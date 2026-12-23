@@ -41,7 +41,7 @@
 
 locals {
   # renovate: datasource=docker
-  nas_ingress_traefik_image = "traefik:v3.8.3@sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7"
+  nas_ingress_traefik_image = "traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09"
 
   nas_ingress_garage_s3_hostname    = "s3.nas.rtrox.io"
   nas_ingress_garage_admin_hostname = "garage-admin.nas.rtrox.io"
