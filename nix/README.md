@@ -87,8 +87,15 @@ The `proxmox` stack registers it in NetBox in the same apply that creates it
    the Claude app's Code tab (under Devices) or claude.ai/code's environment
    selector (under Remote Control); each one gets its own git worktree.
    Anyone signed in to your claude.ai account can start sessions here. They
-   start in the `default` permission mode (they ask before risky actions),
-   not Remote Control's usual auto mode.
+   start in auto mode; the repo's `.claude/settings.json` ask rules still
+   prompt for applies and other gated commands.
+   Sessions survive a server restart or a reboot: the restarted server brings
+   back the ones it was serving, within about four hours of the stop. A
+   `nixos-rebuild switch` or the nightly upgrade doesn't restart it; run
+   `systemctl --user restart claude-remote-control` to pick up a new config
+   (it stops with SIGINT, like Ctrl+C; never `kill -9` it). Don't run a
+   second `claude remote-control` in `~/home-ops` by hand: the server's
+   sessions are archived if another one serves the same folder.
    `journalctl --user -u claude-remote-control` shows its log.
 8. **Git and GitHub:** the repo requires signed commits. Generate a dedicated
    SSH key on the VM without a passphrase (sessions started remotely have no

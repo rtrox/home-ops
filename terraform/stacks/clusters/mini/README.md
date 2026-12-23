@@ -5,7 +5,7 @@ records, its Cloudflare Tunnel and the tunnel's credentials, the B2
 buckets for volsync and the CNPG off-site copy (their keys are
 `foundation`'s, see "B2 keys"), and the four Garage buckets
 (below), with the Doppler secrets the cluster's ExternalSecrets read from
-`k8s-at-home/min`. Moved from
+`k8s-at-home/min`, and mini's nodes in NetBox (`netbox.tf`, below). Moved from
 terraform-record's `cloudflare` and `backblaze` stacks in migration P2-3.
 The backups of the root of trust and mini's controller tokens live in
 `foundation`.
@@ -26,6 +26,106 @@ the `dns` stack's.
 - **Laptop:** the laptop isn't in Knot's ACLs, so a full plan or apply from it
   gets NOTAUTH on that record. Add `-exclude=dns_a_record_set.internal_api` to
   any laptop `task tf:plan|apply STACK=clusters/mini -- ...`.
+
+## mini's nodes in NetBox (`netbox.tf`)
+
+Whatever creates or manages a machine registers it in NetBox (the owner's rule,
+2026-12-17; the `proxmox` stack's `netbox.tf` is the same pattern, #2917).
+mini's three MS-A2 nodes are physical machines managed by topf/Talos
+(`clusters/mini/talos/topf.yaml`), and this is mini's stack, so for each node it
+writes the NetBox device, its interface `eth0` (the one that holds the primary
+IP, named as `task netbox:sync` named it), the IP (the inventory address with
+its VLAN's prefix length, `dns_name`, description) and the primary IP.
+`task netbox:sync` no longer creates them; it still creates their role
+(`unmanaged`) and device type (`generic`), which this stack looks up and never
+creates.
+
+- **Which nodes:** the hosts of `inventory/hosts.yaml` in the `mini-nodes`
+  subnet (as the knot role's `knot_mini_nodes` picks them), with site, VLAN,
+  address, `dns_name` and purpose from there. A precondition (on
+  `data.netbox_device_role.node`, which always has one instance) fails if
+  there are none or they aren't exactly `topf.yaml`'s nodes, and one per node
+  if an address differs from topf's `ip`. `stack.tm.hcl` watches `hosts.yaml`,
+  `sites.yaml` and `topf.yaml`, but the terraform workflows' `paths` don't
+  include `topf.yaml`: a topf-only change is planned only alongside an
+  inventory or terraform change, or by the nightly drift run.
+- **What the stack owns:** the device's name, site and description, the
+  interface's name, the IP's address, status, `dns_name`, description and
+  interface, the primary IP, and the tag `managed-by-terraform`. A UI edit of
+  these is reverted on the next apply: change the inventory instead.
+- **Set at creation only** (then `ignore_changes`): role `unmanaged`, device
+  type `generic`, status `active`, interface type `other`, as the sync made
+  them, and the local config context `{"subnet": "mini-nodes"}` (the host var
+  the knot role's `knot_mini_nodes` reads to put a node in Knot's ACLs; the
+  imported nodes already have exactly that, so it shows no diff). After that
+  they're the owner's (or the fact play's).
+- **`ignore_changes`, everything else:** serial and platform (the fact play's),
+  the custom fields (`discovered_last_seen` is discovery's), the local config
+  context (the nodes' `subnet`, which the knot role reads), comments, tenant,
+  asset tag, location, rack, face, position, airflow, coordinates, cluster,
+  config template, owner and virtual chassis on the device; every optional
+  field on the interface; comments, role, tenant, VRF, owner, NAT and custom
+  fields on the IP. The provider sends the whole object on an update, so a
+  field it doesn't set would otherwise be planned back to null and the owner's
+  value lost. One race remains: a value written between the plan's refresh and
+  the apply (say discovery's last-seen stamp) is overwritten with the one the
+  plan read.
+- **Tags:** the stack owns only `managed-by-terraform`. It reads the devices'
+  current tags (`data.netbox_devices.mini`) and keeps the others, and drops the
+  sync's old `inventory-sync`. A tag edit made between a plan and its apply is
+  lost. The interface and IP carry just `managed-by-terraform`.
+- **MACs:** not managed here: Talos doesn't expose them to Terraform, and the
+  owner or `task netbox:import-macs` sets them. The stack never sends one, and
+  the provider's interface update keeps a primary MAC it doesn't manage, so the
+  nodes' existing MACs stay.
+- **Destroy:** removing a node from the inventory and `topf.yaml` deletes its
+  NetBox device, interface and IP, and its MAC addresses (owner-entered;
+  restore from the NetBox export), in the same apply. It's a destroy, so CI's
+  apply waits for the owner's approval in `tofu-apply-gated`.
+- **Token:** `NETBOX_MINI_STACK_TOKEN` (`provider_keys`), written by the
+  `netbox` stack: the `mini-stack` user in `tf-at-home` prd and ci-apply (add,
+  change and delete only on devices named like the nodes, their interfaces and
+  the IPs on them), the view-only `mini-stack-plan` user in `ci`. So PR plans
+  and drift plan the NetBox resources too. A new node needs the `netbox` stack
+  applied first (its device names come from the same inventory subnet), or
+  this stack's apply gets a 403.
+- **Imports** (`netbox_imports.tf`): the nodes' devices, interfaces, IPs and
+  primary IPs were made by `task netbox:sync`; their NetBox ids are literals,
+  read with a view-only token on 2026-12-22. **Delete the file in a follow-up
+  right after the first apply:** an import block whose target leaves the
+  configuration fails the plan, so while it exists, removing a node needs its
+  entry removed too.
+
+### When NetBox is down
+
+NetBox runs in mini (`netbox.rtrox.io` on envoy-internal), so plans of this
+stack fail while it is down, CI's included. To plan the rest from the laptop
+without it (with the internal record's exclude, see "Internal zone"):
+
+`task tf:plan STACK=clusters/mini -- -exclude=dns_a_record_set.internal_api -exclude=data.netbox_site.node -exclude=data.netbox_device_role.node -exclude=data.netbox_device_type.node -exclude=data.netbox_devices.mini -exclude=netbox_device.node -exclude=netbox_device_interface.node -exclude=netbox_ip_address.node -exclude=netbox_primary_ip.node -out=<absolute scratchpad path>`
+
+While `netbox_imports.tf` exists, an excluded import target fails that plan:
+move the file aside for the laptop plan (never commit that), or wait for NetBox.
+
+### Order of the first rollout
+
+1. **The `netbox` stack**, from the laptop, before the merge: it creates the
+   `mini-stack` and `mini-stack-plan` users and writes `NETBOX_MINI_STACK_TOKEN`
+   to `tf-at-home` prd, ci-apply and ci. Until then this stack's plans fail (no
+   key), so the PR's plan is red and the merge's apply would fail.
+2. **Re-run the PR's plan.** Expect 12 imports (3 each of `netbox_device.node`,
+   `netbox_device_interface.node`, `netbox_ip_address.node`,
+   `netbox_primary_ip.node`) and in-place tag updates only (`inventory-sync` to
+   `managed-by-terraform` on the 3 devices, 3 interfaces and 3 IPs); no create,
+   no destroy, and nothing else in the stack changing.
+3. **Merge** (owner's OK). Imports and in-place updates aren't gated, so CI
+   applies them straight after the merge, with no approval.
+4. **Follow-up PR deleting `netbox_imports.tf`** (see "Imports").
+
+From the sync's change until step 3's apply, the sync's drift report
+(`task netbox:sync-check`) lists the nodes' devices, interfaces and IPs as
+tagged `inventory-sync` but no longer in the YAML. That's harmless: the apply
+replaces that tag with `managed-by-terraform`.
 
 ## Garage buckets
 

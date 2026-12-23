@@ -449,8 +449,8 @@ jobs:
           # change on an alias the guard doesn't cover (stop); anything else,
           # a crash included, arms.
           revert_warning() {
-            printf '\n> [!CAUTION]\n> **The router auto-revert is still armed.** Within 10 minutes of arming, the router restores the backup taken before this apply and reboots, undoing it. If the router is reachable and should keep this change, remove `tf-guard-revert` by hand (`/system/scheduler/remove tf-guard-revert`). See the network stack README, "The guard".\n' >> "$summary"
-            echo "::error::$STACK: THE ROUTER AUTO-REVERT IS STILL ARMED: the router restores its pre-apply backup and reboots within 10 minutes of arming unless tf-guard-revert is removed by hand"
+            printf '\n> [!CAUTION]\n> **The router auto-revert is still armed.** Within 10 minutes of arming, the router restores the backup taken before this apply and reboots, undoing it. If the router is reachable and should keep this change, remove `tf-guard-revert` by hand (`/system/scheduler/remove tf-guard-revert`), but only if its comment ends in `(run %s)`: any other one guards another apply. See the network stack README, "The guard".\n' "${ROUTEROS_GUARD_RUN:-unknown}" >> "$summary"
+            echo "::error::$STACK: THE ROUTER AUTO-REVERT IS STILL ARMED: the router restores its pre-apply backup and reboots within 10 minutes of arming unless tf-guard-revert (run ${ROUTEROS_GUARD_RUN:-unknown}) is removed by hand"
           }
 
           guarded=false
@@ -460,7 +460,11 @@ jobs:
             if [ "$guard_rc" -eq 2 ]; then
               stop "the plan changes a router the guard doesn't cover (see the log); nothing applied" refused
             elif [ "$guard_rc" -ne 10 ]; then
-              tf_routeros_guard arm . "$out/guard-deadline" || stop "could not arm the router auto-revert; nothing applied (see the log: a site armed before the failure still reverts and reboots unless tf-guard-revert is removed there)"
+              # Arm and disarm share this id, so neither removes another apply's
+              # entry (#2951).
+              ROUTEROS_GUARD_RUN=$(tf_routeros_guard new-run) || stop "could not make a router guard run id; nothing applied"
+              export ROUTEROS_GUARD_RUN
+              tf_routeros_guard arm . "$out/guard-deadline" || stop "could not arm the router auto-revert; nothing applied (see the log: a site armed before the failure still reverts and reboots unless its tf-guard-revert, run $ROUTEROS_GUARD_RUN, is removed there)"
               guarded=true
               printf '\nRouter auto-revert armed (`tf-guard-revert`, 10 minutes).\n' >> "$summary"
               if ! tf_routeros_deadline_ok "$out/guard-deadline"; then

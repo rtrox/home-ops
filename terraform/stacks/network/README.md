@@ -125,8 +125,11 @@ auto-revert, `.github/scripts/routeros-guard.py` (#2555, phase 6 step 4):
    "armed" refusal never applies), with policy
    `read,write,reboot,sensitive`, whose on-event runs
    `/system/script/run tf-guard-restore`. That script loads the backup, which
-   restores the configuration and **reboots the router**. If arming fails,
-   nothing is applied.
+   restores the configuration and **reboots the router**. The entry's comment
+   ends in `(run <id>)`, the id the apply path made with `new-run` and exports
+   as `ROUTEROS_GUARD_RUN`. Arm and disarm remove only an entry with that id,
+   because when two applies overlap, the other entry is the other apply's way
+   back (#2951). If arming fails, nothing is applied.
 3. **Apply** the saved plan, as `tf-apply`.
 4. **Disarm** (`routeros-guard.py disarm`), only if the apply exited 0: remove
    the entry and check it is gone, and that the router's uptime did not drop
@@ -213,16 +216,17 @@ for this stack accepts only a saved plan
 (`task tf:apply STACK=network -- <plan file>`). An apply that takes longer
 than 10 minutes would be reverted mid-way; keep router changes small. Arm
 records the deadline (local clock) and both apply paths refuse to start
-`tofu apply` with fewer than 7 minutes left (the entry stays armed then:
-remove it by hand if the router is fine).
+`tofu apply` with fewer than 7 minutes left (they disarm it then; if that
+fails, it stays armed: see "Cancel by hand").
 
 Fail-closed rules: `needs-guard` exits 10 only for "no router change"; any
 other code, a crash included, arms. A router change whose provider alias isn't
 a site in `_routeros_guard.json` (a `house` resource before its site is added)
 is refused (exit 2), and so is an apply of a stack that has `_apply_env.json`
 but no `_routeros_guard.json`. If arming fails after the backup was saved, the
-script removes `tf-guard-revert` and checks it is gone; if it can't, it prints
-`THE REVERT WILL FIRE at <time>` for that site (and exits non-zero).
+script removes its own `tf-guard-revert` and checks it is gone; if it can't, it
+prints `THE REVERT WILL FIRE at <time>` for that site (and exits non-zero).
+Without a valid `ROUTEROS_GUARD_RUN`, arm and disarm refuse.
 
 The scheduler entry's start date and time are the router's local clock plus
 10 minutes. A daylight-saving change inside the window would shift the revert
@@ -237,7 +241,9 @@ disabled-entry refusal: as an admin add a disabled `tf-guard-revert` with an
 empty on-event, run `tf-guard-restore` as `tf-plan` (expect HTTP 400 and no
 reboot), then remove the entry. Then, from the laptop with the
 `tf-apply` credentials, run `arm`
-(`ROUTEROS_TF_APPLY` exported as `TF_VAR_routeros_tf_apply`;
+(`ROUTEROS_TF_APPLY` exported as `TF_VAR_routeros_tf_apply`, and
+`ROUTEROS_GUARD_RUN` as the output of
+`python3 -I .github/scripts/routeros-guard.py new-run`, the same for `disarm`;
 `python3 -I .github/scripts/routeros-guard.py arm terraform/stacks/network`),
 do not disarm, and about 10 minutes later confirm the router restored the
 backup, rebooted (uptime reset) and `tf-guard-revert` is gone.
@@ -257,7 +263,9 @@ split between the read-only and write users: that is the owner's decision, not
 the script's, so stop and ask.
 
 **Cancel by hand** (the apply was right and the router is reachable, but the
-disarm failed): as a user with write rights,
+disarm failed): check that the entry's comment ends in the `(run <id>)` the
+apply printed when it armed (another id is another apply's guard: leave it).
+Then, as a user with write rights,
 `/system/scheduler/remove tf-guard-revert`, then check
 `/system/scheduler/print where name=tf-guard-revert` shows nothing. Do it
 within the 10 minutes; the next apply refuses to arm while the entry exists.
@@ -270,17 +278,19 @@ within the 10 minutes; the next apply refuses to arm while the entry exists.
   the diff is the change that was undone. Fix the cause before applying it
   again. The fired entry is gone (the backup predates it).
 - *A failed apply for a reason unrelated to the router* still leaves the
-  guard armed: the router restores the backup and reboots anyway. Remove
-  `tf-guard-revert` by hand within the 10 minutes if the router is fine and the
-  apply only failed elsewhere (a NetBox or DigitalOcean error).
+  guard armed: the router restores the backup and reboots anyway. If the router
+  is fine and the apply only failed elsewhere (a NetBox or DigitalOcean error),
+  remove the entry within the 10 minutes as in "Cancel by hand", checking its
+  run id first.
 - *After a revert, the next push to main* re-plans `network`, which queues the
   same change again in `tofu-apply-gated`. The owner rejects that approval until
   the cause is fixed (or approves it deliberately).
-- *Arming refuses: `tf-guard-revert` already exists*: a previous guard is
-  still armed, or its load failed (missing file, script error: the router's
-  log, topic `script`, says which). Check the router's log, uptime and
-  configuration first; if it is as it should be, remove the entry and apply
-  again.
+- *Arming refuses: `tf-guard-revert` already exists*: another apply is running,
+  a previous guard is still armed, or its load failed (missing file, script
+  error: the router's log, topic `script`, says which). First make sure no
+  other apply is running, in CI or on another machine: the entry is its only
+  way back. Then check the router's log, uptime and configuration; if it is as
+  it should be, remove the entry and apply again.
 - *The router is unreachable after the revert*: the backup was taken right
   before the apply, so it holds the last working configuration; if even that
   doesn't come back, recover on site (Netinstall or the reset button), the

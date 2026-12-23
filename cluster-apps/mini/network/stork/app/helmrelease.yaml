@@ -222,6 +222,13 @@ spec:
                 else
                   echo "WARNING: the role exists but the grants failed (transaction rolled back); the dashboard has no access" >&2
                 fi
+                # Report (never fix) relations in public that grant to PUBLIC
+                # (grantee 0); non-fatal.
+                if pub=$(psql -X -q -t -A -c "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a WHERE n.nspname = 'public' AND a.grantee = 0"); then
+                  [ -z "$pub" ] || echo "WARNING: relations in schema public grant to PUBLIC: $(printf '%s\n' "$pub" | tr '\n' ' ')" >&2
+                else
+                  echo "WARNING: could not check public ACLs" >&2
+                fi
             env:
               PGHOST: postgres17-rw.database.svc.cluster.local
               PGPORT: "5432"
