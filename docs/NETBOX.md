@@ -686,6 +686,37 @@ Later, each a separate change:
 - **Terraform** reads hosts.yaml itself, not through Ansible; it moves in
   step 5.
 
+## Inventory fields (#2920)
+
+Phase A of moving `inventory/hosts.yaml` and `sites.yaml` into NetBox: the
+`netbox` stack defines the fields below (`inventory_fields.tf`, custom field
+group "Inventory"), with no data. The values are seeded in phase B and the
+readers switch one at a time in phase C, each only once a parity check passes.
+Until then the YAML stays the source.
+
+| Field | Object type | Type | Reader that will use it |
+| --- | --- | --- | --- |
+| `kea_reservations` (default false) | prefix | boolean | Kea's reservation guard, Knot's `kea-ddns-reverse` ACL /24s, the `dns` stack's static PTRs, `reserve.py`, the `netbox-reserve` token scope, `inventory/check.py` |
+| `purpose` | prefix | text | humans and the readable export; the description stays free text |
+| `dhcp_dns_servers` | VLAN | JSON (a list of IPs) | the Kea DHCP settings (`dhcp-option` DNS servers) |
+| `dhcp_lease_time` | VLAN | integer (seconds) | the Kea DHCP settings (valid lifetime) |
+| `dhcp_router` | VLAN | text (an IP) | the Kea DHCP settings (routers option) |
+| `moves_to` | device, IP address, prefix | text | the phase 8 move: the `dns` stack, `static-network`, LoadBalancer pool readers (the pool prefix and its reserved addresses) |
+
+- `dhcp_dns_servers` is JSON, not text: the provider and NetBox both support a
+  `json` field, which validates and returns a real list, so no reader splits a
+  comma-separated string.
+- `moves_to` is plain text: an address for a device or IP, a prefix for a
+  prefix. The YAML's host form (`site`, `vlan`, `address`) is a phase B seeding
+  decision.
+- The IPAM role `loadbalancer` (stack-managed) marks mini's LoadBalancer pool
+  prefix, whose reserved addresses become IP objects with status `reserved`.
+- The VIPs (`dns-vip`, `dns-vip-apartment`) use NetBox's built-in IP role `vip`
+  (not created by the stack). Two addresses already carry it.
+- The `supernet` (172.16.0.0/12) is already an aggregate, and the HE tunnel
+  prefix (`2001:470:e899::/48`) a container prefix, so no schema was added for
+  them.
+
 ## Backups and break-glass
 
 - **NetBox's database** is backed up by CNPG, like every database in
