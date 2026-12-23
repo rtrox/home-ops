@@ -133,7 +133,7 @@ resource "b2_application_key" "consumer" {
 locals {
   b2_consumer_doppler_secrets = {
     # Every app's ${APP}-volsync-b2 ExternalSecret (components/volsync). The
-    # restic password isn't here: VOLSYNC_B2_RESTIC_PASSWORD is made by hand
+    # restic password isn't here: VOLSYNC_B2_RESTIC_PASSWORD_V2 is made by hand
     # and never in Terraform.
     "k8s-at-home/min/VOLSYNC_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-volsync-store-2026-12"
     # database/cnpg-offsite (ExternalSecret cnpg-offsite).
