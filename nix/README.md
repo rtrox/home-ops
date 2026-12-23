@@ -93,7 +93,9 @@ The `proxmox` stack registers it in NetBox in the same apply that creates it
    back the ones it was serving, within about four hours of the stop. A
    `nixos-rebuild switch` or the nightly upgrade doesn't restart it; run
    `systemctl --user restart claude-remote-control` to pick up a new config
-   (it stops with SIGINT, like Ctrl+C; never `kill -9` it).
+   (it stops with SIGINT, like Ctrl+C; never `kill -9` it). Don't run a
+   second `claude remote-control` in `~/home-ops` by hand: the server's
+   sessions are archived if another one serves the same folder.
    `journalctl --user -u claude-remote-control` shows its log.
 8. **Git and GitHub:** the repo requires signed commits. Generate a dedicated
    SSH key on the VM without a passphrase (sessions started remotely have no
