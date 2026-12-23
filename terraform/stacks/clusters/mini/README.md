@@ -89,12 +89,9 @@ creates.
   and drift plan the NetBox resources too. A new node needs the `netbox` stack
   applied first (its device names come from the same inventory subnet), or
   this stack's apply gets a 403.
-- **Imports** (`netbox_imports.tf`): the nodes' devices, interfaces, IPs and
-  primary IPs were made by `task netbox:sync`; their NetBox ids are literals,
-  read with a view-only token on 2026-12-22. **Delete the file in a follow-up
-  right after the first apply:** an import block whose target leaves the
-  configuration fails the plan, so while it exists, removing a node needs its
-  entry removed too.
+- **Imports:** the nodes' devices, interfaces, IPs and primary IPs, made earlier
+  by `task netbox:sync`, were imported by the first apply (2026-12-22) and the
+  import blocks then removed.
 
 ### When NetBox is down
 
@@ -103,29 +100,6 @@ stack fail while it is down, CI's included. To plan the rest from the laptop
 without it (with the internal record's exclude, see "Internal zone"):
 
 `task tf:plan STACK=clusters/mini -- -exclude=dns_a_record_set.internal_api -exclude=data.netbox_site.node -exclude=data.netbox_device_role.node -exclude=data.netbox_device_type.node -exclude=data.netbox_devices.mini -exclude=netbox_device.node -exclude=netbox_device_interface.node -exclude=netbox_ip_address.node -exclude=netbox_primary_ip.node -out=<absolute scratchpad path>`
-
-While `netbox_imports.tf` exists, an excluded import target fails that plan:
-move the file aside for the laptop plan (never commit that), or wait for NetBox.
-
-### Order of the first rollout
-
-1. **The `netbox` stack**, from the laptop, before the merge: it creates the
-   `mini-stack` and `mini-stack-plan` users and writes `NETBOX_MINI_STACK_TOKEN`
-   to `tf-at-home` prd, ci-apply and ci. Until then this stack's plans fail (no
-   key), so the PR's plan is red and the merge's apply would fail.
-2. **Re-run the PR's plan.** Expect 12 imports (3 each of `netbox_device.node`,
-   `netbox_device_interface.node`, `netbox_ip_address.node`,
-   `netbox_primary_ip.node`) and in-place tag updates only (`inventory-sync` to
-   `managed-by-terraform` on the 3 devices, 3 interfaces and 3 IPs); no create,
-   no destroy, and nothing else in the stack changing.
-3. **Merge** (owner's OK). Imports and in-place updates aren't gated, so CI
-   applies them straight after the merge, with no approval.
-4. **Follow-up PR deleting `netbox_imports.tf`** (see "Imports").
-
-From the sync's change until step 3's apply, the sync's drift report
-(`task netbox:sync-check`) lists the nodes' devices, interfaces and IPs as
-tagged `inventory-sync` but no longer in the YAML. That's harmless: the apply
-replaces that tag with `managed-by-terraform`.
 
 ## Garage buckets
 
