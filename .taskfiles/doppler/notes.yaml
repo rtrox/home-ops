@@ -349,17 +349,17 @@ tf-at-home:
     written_by: "foundation"
     read_by: "copied by hand to curt's admin Worker (D1_EXPORT_TOKEN, wrangler secret put)"
   DNS_UPDATE_KEYALGORITHM:
-    what: "TSIG algorithm (hmac-sha256) for the dns stack's RFC2136 updates to the internal zone; the hashicorp/dns provider reads it from the environment"
+    what: "TSIG algorithm (hmac-sha256) for the Terraform stacks' RFC2136 updates to the internal zone; the hashicorp/dns provider reads it from the environment"
     written_by: "foundation"
-    read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+    read_by: "the dns, truenas, clusters/mini and proxmox stacks (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DNS_UPDATE_KEYNAME:
-    what: "TSIG key name, with a trailing dot, for the dns stack: tf-apply in prd and ci-apply (update right), tf-plan in ci (query only: signed reads)"
+    what: "TSIG key name, with a trailing dot, for the stacks that write the internal zone: tf-apply in prd and ci-apply (update right), tf-plan in ci (query only: signed reads)"
     written_by: "foundation"
-    read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+    read_by: "the dns, truenas, clusters/mini and proxmox stacks (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DNS_UPDATE_KEYSECRET:
     what: "TSIG secret (base64) of the key named in DNS_UPDATE_KEYNAME; rotate with foundation `-replace` (MIGRATION.md)"
     written_by: "foundation"
-    read_by: "dns (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
+    read_by: "the dns, truenas, clusters/mini and proxmox stacks (prd for the laptop, ci for CI plans, ci-apply for CI applies)"
   DIGITALOCEAN_TOKEN:
     what: "DigitalOcean API token for the network stack's ZTNet droplet and its firewall: in ci a read-scope token (plans, drift); in ci-apply and prd a custom-scoped write token with an expiry (scopes in the network stack README)"
     written_by: "the owner, by hand (DigitalOcean API settings)"

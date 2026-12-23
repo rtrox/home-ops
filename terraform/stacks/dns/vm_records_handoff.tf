@@ -5,8 +5,10 @@
 # removed with destroy = false. The plan shows 6 to forget and nothing to
 # destroy (a forget waits for the owner's approval in tofu-apply-gated).
 #
-# Delete this file once that apply is done; the proxmox stack's import blocks
-# go in the same follow-up.
+# Delete this file, with the proxmox stack's import blocks, only once both
+# stacks plan "No changes" on main: deleted before this stack's forget has
+# applied (a rejected approval, a skipped run), it would plan 6 destroys of
+# records the proxmox stack now owns.
 
 moved {
   from = dns_a_record_set.internal_host["runner.rtrox.io"]

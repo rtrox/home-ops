@@ -34,7 +34,8 @@ nix build ./nix#devvm-image
 from it (`devvm`, 130: 4 vCPU, 16 GiB, 120 GiB, no cloud-init). Moving
 `local.devvm_image` to a newer release replaces the download and the
 template; the VM keeps its disk until it's recreated on purpose. Apply that
-bump from the laptop (`task tf:plan`/`tf:apply STACK=proxmox`): deleting the
+bump from the laptop (`task tf:plan`/`tf:apply STACK=proxmox`, with the
+DNS excludes from the proxmox README's "Laptop plans"): deleting the
 old image needs a privilege CI's apply role doesn't have. Its inventory entry
 (`devvms` in `inventory/hosts.yaml`) gives it a DNS name, and
 `task inventory:check` fails if the address there differs from the flake's.

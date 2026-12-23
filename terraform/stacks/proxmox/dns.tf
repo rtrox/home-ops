@@ -8,16 +8,20 @@
 # would merge their addresses.
 #
 # Which VMs: every host of the inventory's vms group (inventory_vm_hosts in
-# vms.tf), keyed by its inventory name, so a VM gets its records from its
-# inventory entry, as it got them from the dns stack before.
+# vms.tf) with an address, keyed by its rtrox.io dns_name, or by its inventory
+# name when it has none (knot-primary), by the same rule as the dns stack used
+# and the Knot role's filter still uses (knot_static_ptr_extra_hosts lists
+# knot-primary), so the PTR names agree with the tf-apply-reverse ACL.
 #
 # PTRs: for a VM whose address lies in one of the apartment's reverse zones
 # (one per VLAN /16 in sites.yaml, as the dns stack derives them). Knot lets
 # tf-apply write a PTR only at the names the knot role lists (ACL
 # tf-apply-reverse, from inventory/hosts.yaml by filter_plugins/knot.py), so
 # apply the Knot role before a new VM's first apply here, or its PTR gets
-# NOTAUTH. `task inventory:check` keeps static hosts out of the /24s Kea
-# writes PTRs for.
+# NOTAUTH. Unlike the dns stack, this doesn't skip the /24s Kea writes PTRs for:
+# `task inventory:check` refuses a static address there, and the ACL lacks such
+# a name, so a VM there would fail its apply loudly rather than collide with
+# Kea.
 #
 # Knot answers only the runner, so every plan of this stack now reads Knot: an
 # outage of knot-primary fails CI's plans of the stack that rebuilds it. From
@@ -27,8 +31,8 @@ locals {
   dns_ttl  = 300 # the zone's default, as the dns stack's records
 
   vm_dns_records = {
-    for fqdn, h in local.inventory_vm_hosts : fqdn => h.address
-    if endswith(fqdn, ".rtrox.io") && try(h.address != null, false)
+    for name, h in local.inventory_vm_hosts : coalesce(try(h.dns_name, null), name) => h.address
+    if endswith(coalesce(try(h.dns_name, null), name), ".rtrox.io") && try(h.address != null, false)
   }
 
   dns_reverse_zones = toset([
@@ -69,7 +73,8 @@ resource "dns_ptr_record" "vm" {
 # One-off: the records the dns stack wrote until #2919 (it forgets them in the
 # same merge, dns/vm_records_handoff.tf). Import IDs are the records' fully
 # qualified names. Listed by name, not for_each over the locals, so a new VM is
-# created, never imported. Delete these blocks after the apply.
+# created, never imported. Delete them together with dns/vm_records_handoff.tf,
+# and only once both stacks plan "No changes" on main.
 import {
   to = dns_a_record_set.vm["runner.rtrox.io"]
   id = "runner.rtrox.io."
