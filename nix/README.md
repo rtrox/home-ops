@@ -87,8 +87,8 @@ The `proxmox` stack registers it in NetBox in the same apply that creates it
    the Claude app's Code tab (under Devices) or claude.ai/code's environment
    selector (under Remote Control); each one gets its own git worktree.
    Anyone signed in to your claude.ai account can start sessions here. They
-   start in the `default` permission mode (they ask before risky actions),
-   not Remote Control's usual auto mode.
+   start in auto mode; the repo's `.claude/settings.json` ask rules still
+   prompt for applies and other gated commands.
    `journalctl --user -u claude-remote-control` shows its log.
 8. **Git and GitHub:** the repo requires signed commits. Generate a dedicated
    SSH key on the VM without a passphrase (sessions started remotely have no
