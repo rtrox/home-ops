@@ -9,8 +9,8 @@ same PR as each migration step.
 
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
-| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` | Terraform stacks, Ansible, `task inventory:check` |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); keep hosts.yaml in step until Terraform moves. |
+| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, Ansible, `task inventory:check` |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -866,7 +866,56 @@ These are printed as expected and not counted. A stale `--expect` gets a note.
 the PR that moves a reader from the YAML to NetBox. The module is importable
 (`yaml_model()`, `index()`, `compare()` are pure), so a later gate can call it
 directly. Its tests and the seed's run in `task inventory:check`
-(`tests/test_inventory_parity.py`, `tests/test_seed_inventory.py`).
+(`tests/test_inventory_parity.py`, `tests/test_seed_inventory.py`). One test
+reads `inventory/netbox.yaml` and fails if parity's `PI_ROLES` or `VM_CLUSTER`
+(copied from its group rules) drift from it.
+
+`inventory:parity` is the gate, and it supersedes `task netbox:inventory-diff`
+for what the readers use. `inventory-diff` stays for now: it also compares
+the groups and every host var Ansible resolves, group_vars included, and the
+review asked that check to stay until phase C5. Phase C5 retires it.
+
+### The YAML is frozen (phase C)
+
+`inventory/.frozen` exists (phase C0): **`inventory/hosts.yaml` and
+`inventory/sites.yaml` are frozen. Edit NetBox; `task inventory:parity` shows
+any drift between the two.** Three things enforce it:
+
+- a pre-commit hook (`inventory-frozen`, `inventory/freeze_check.py`) fails a
+  commit that adds or modifies either file while `.frozen` exists in the tree
+  the change starts from (HEAD, or the target branch for a PR);
+- the same check runs as the first step of the "Validate Inventory" CI job on
+  every PR, against the PR's range, so a skipped hook doesn't get through. CI
+  runs the target branch's copy of the checker, so a PR can't edit it away (the
+  PR that added it, before the target had one, used its own);
+- the seed (`seed_inventory.py --apply`) refuses to run.
+
+The one way past it is phase E's PR: it deletes `.frozen` **and both files**
+together. Deleting the marker alone, deleting it while editing a file, or
+deleting only the files all fail, because "frozen" comes from the base tree.
+`inventory/group_vars/` is not covered (phase A2).
+
+Laptop readers already on NetBox (phase C1): `task dns:check-internal-zone`
+and `check-internal-names` read the default secondaries and the expected names
+with the view-only inventory token, and `task netbox:reserve` reads the
+reservation classes from the prefixes (`kea_reservations` true, the class is
+`subnet_name`, matched exactly: NetBox's custom-field filter is a partial
+match, so the readers compare client-side).
+
+- **Description markers `internal_names.py` relies on** (until a field
+  replaces them in a later phase): the NAS's app address is the IP on
+  `nas.rtrox.io` whose description is `nas.rtrox.io app address`, and the apex
+  is the one reserved IP described `envoy-external` inside a prefix with role
+  `loadbalancer`. Editing either description makes `check-internal-names` fail
+  loudly (it expects exactly one match) rather than check the wrong address.
+- **Which hosts it reads:** devices and VMs with a primary IP, skipping role
+  `discovered` drafts and statuses `decommissioning` and `planned` (not `offline`:
+  avahi is offline in NetBox and the `dns` stack still writes its record),
+  plus the DigitalOcean cloud scaffolding (the ZTNet droplet).
+- **`users.tf`** (the `netbox` stack) still derives its `reserve_subnets`, which
+  scope the `netbox-reserve` token, from the frozen `sites.yaml`. A class newly
+  flagged `kea_reservations` only in NetBox gets a 403 from `task
+  netbox:reserve` until that stack reads NetBox (phase C4).
 
 ## Backups and break-glass
 

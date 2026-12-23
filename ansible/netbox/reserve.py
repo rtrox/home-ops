@@ -3,8 +3,8 @@
 
 Usage: reserve.py DEVICE CLASS [--ip ADDR] [--interface NAME] [--replace] [--apply]
 
-For an active device, in the device-class subnet CLASS (a subnet flagged
-`kea_reservations: true` in inventory/sites.yaml, e.g. `streaming`):
+For an active device, in the device-class subnet CLASS (a NetBox prefix with the custom field
+`kea_reservations` true, named by its `subnet_name`, e.g. `streaming`):
 
   1. adds an IP on the device's interface (the one with a primary MAC): status
      active, tag dhcp-reservation, the VLAN's prefix length (172.22.13.11/16);
@@ -23,7 +23,7 @@ any prefix length. Auto-pick: the lowest free host address from .11 upward
 
 Output is device, interface and address names and statuses, never a MAC.
 Environment: NETBOX_RESERVE_TOKEN, NETBOX_URL (default https://netbox.rtrox.io).
-inventory/sites.yaml and the Kea role's defaults are read with PyYAML (the task
+The class prefixes come from NetBox; the Kea role's defaults are read with PyYAML (the task
 runs this through uv); the rest is the standard library.
 """
 
@@ -41,7 +41,6 @@ import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SITES = ROOT / "inventory" / "sites.yaml"
 KEA_DEFAULTS = ROOT / "ansible" / "roles" / "kea" / "defaults" / "main.yaml"
 KEA_FILTER = ROOT / "ansible" / "roles" / "kea" / "filter_plugins" / "kea.py"
 
@@ -77,19 +76,35 @@ def _kea_filter():
 # --- pure logic ---------------------------------------------------------
 
 
-def reservation_classes(sites: dict) -> dict:
-    """{class name: (subnet, VLAN prefix length)} for every subnet flagged
-    kea_reservations in sites.yaml. NetBox addresses carry the VLAN's length."""
+def _cf(prefix: dict, name: str):
+    return (prefix.get("custom_fields") or {}).get(name)
+
+
+def reservation_classes(prefixes: list) -> dict:
+    """{class name: (subnet, VLAN prefix length)} for every NetBox prefix whose
+    kea_reservations custom field is true; the class is its subnet_name, taken
+    exactly (a `cf_subnet_name=` filter is a partial match, so nothing filters
+    server-side). NetBox addresses carry the VLAN's length: that of the most
+    specific wider prefix on the same VLAN with no subnet_name (the VLAN's own)."""
+    nets = [(ipaddress.ip_network(p["prefix"]), p) for p in prefixes]
     out: dict = {}
-    for sname, site in (sites.get("sites") or {}).items():
-        for vname, v in (site.get("vlans") or {}).items():
-            vlan_len = ipaddress.ip_network(v["cidr"], strict=False).prefixlen
-            for cname, s in (v.get("subnets") or {}).items():
-                if not s.get("kea_reservations"):
-                    continue
-                if cname in out:
-                    raise Refuse(f"class {cname} is flagged in more than one VLAN of sites.yaml")
-                out[cname] = (ipaddress.ip_network(s["cidr"], strict=False), vlan_len)
+    for net, p in nets:
+        if _cf(p, "kea_reservations") is not True:
+            continue
+        cname = _cf(p, "subnet_name")
+        if not cname or not isinstance(cname, str):
+            raise Refuse(f"prefix {net} has kea_reservations but no subnet_name in NetBox")
+        if cname in out:
+            raise Refuse(f"class {cname} is flagged on more than one prefix in NetBox")
+        vlan = (p.get("vlan") or {}).get("id")
+        parents = [
+            n for n, q in nets
+            if vlan and (q.get("vlan") or {}).get("id") == vlan and not _cf(q, "subnet_name")
+            and n.version == net.version and n.prefixlen < net.prefixlen and net.subnet_of(n)
+        ]
+        if not parents:
+            raise Refuse(f"prefix {net} (class {cname}) has no VLAN prefix in NetBox to take the address length from")
+        out[cname] = (net, max(parents, key=lambda n: n.prefixlen).prefixlen)
     return out
 
 
@@ -268,9 +283,9 @@ def load_yaml(path: pathlib.Path):
     return yaml.safe_load(path.read_text())
 
 
-def run(args, nb: NetBox, sites: dict, kea_defaults: dict, out=print) -> int:
+def run(args, nb: NetBox, prefixes: list, kea_defaults: dict, out=print) -> int:
     try:
-        classes = reservation_classes(sites)
+        classes = reservation_classes(prefixes)
         network, vlan_len = check_class(classes, args.klass)
         found = nb.list("dcim/devices/", name=args.device)
         if not found:
@@ -351,7 +366,7 @@ def main(argv=None) -> int:
     if not token:
         raise SystemExit("NETBOX_RESERVE_TOKEN is empty: run through task netbox:reserve")
     nb = NetBox(os.environ.get("NETBOX_URL", "https://netbox.rtrox.io"), token)
-    rc = run(args, nb, load_yaml(SITES), load_yaml(KEA_DEFAULTS))
+    rc = run(args, nb, nb.list("ipam/prefixes/"), load_yaml(KEA_DEFAULTS))
     if rc == 0 and not args.apply:
         print(NEXT_STEP)
     return rc
