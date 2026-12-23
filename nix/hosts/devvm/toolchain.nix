@@ -113,15 +113,26 @@ in
     # The system's tools plus the user's own (~/.local/bin, mise shims).
     # systemd expands %h in Environment=.
     environment.PATH = lib.mkForce "%h/.local/bin:%h/.local/share/mise/shims:/run/wrappers/bin:/etc/profiles/per-user/${user}/bin:/run/current-system/sw/bin";
+    # A switch or the nightly auto-upgrade doesn't restart it, so a running
+    # session isn't cut off mid-turn; a new config takes effect at the next
+    # reboot or `systemctl --user restart claude-remote-control`.
+    restartIfChanged = false;
     serviceConfig = {
       WorkingDirectory = "%h/home-ops";
-      # --no-create-session-in-dir: every session is one you start, in its own
-      # worktree; without it each (re)start opens one in the main checkout.
+      # No --no-create-session-in-dir: with it, stopping the server archives
+      # its sessions, so none came back after a restart. Without it, a
+      # restarted server brings back every session it was serving (within
+      # about four hours of the stop), and each start also opens one session
+      # in the main checkout.
       # --permission-mode auto: the owner's choice (Dec 2026, replacing
       # default). The repo's .claude/settings.json ask rules (applies, kubectl
       # and flux mutations, Doppler writes, gh workflow run) still prompt in
       # every mode, and its deny rules still hold.
-      ExecStart = "%h/.local/bin/claude remote-control --name devvm --spawn worktree --no-create-session-in-dir --permission-mode auto";
+      ExecStart = "%h/.local/bin/claude remote-control --name devvm --spawn worktree --permission-mode auto";
+      # Stop it the documented way (Ctrl+C). After a SIGKILL the folder stays
+      # marked as served for a couple of minutes, and restarts fail until then.
+      KillSignal = "SIGINT";
+      TimeoutStopSec = 60;
       Restart = "always";
       RestartSec = 30;
     };
