@@ -53,6 +53,12 @@ ci-apply (the owner's decision): the read-only key can't see ping URLs or
 channels. So a PR plan job holds a key that can write checks, unlike the other
 `ci` credentials. Accepted gap; the key only reaches this one project.
 
+## If `tofu-apply-approval` stays down
+
+It goes up again when the waiting run ends. If it's down with nothing waiting,
+the success ping failed: ping the check by hand in the UI. While it is down, a
+new wait can't alert.
+
 ## Adding a check
 
 1. Add an entry to `local.checks` in `checks.tf`: `timeout` for a simple

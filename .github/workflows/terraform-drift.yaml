@@ -14,7 +14,7 @@ name: terraform-drift
 # terraform-apply run is waiting for approval, queued or running) differs by
 # design. Its diff is reported as "pending apply" and doesn't fail the job
 # (tf_pending_applies); the tofu-apply-approval check alerts when an approval
-# waits over 24 hours. The gap: a manual change to such a stack isn't noticed
+# waits over 24 hours, and after 48 hours it counts as drift here too. The gap: a manual change to such a stack isn't noticed
 # until the apply is done. If the pending stacks can't be read, every diff is
 # drift.
 #
@@ -100,6 +100,7 @@ jobs:
             echo "::warning::could not read the pending applies; every diff counts as drift"
             pending=()
           fi
+          unset GITHUB_TOKEN # not for tofu and its providers
           echo "Pending applies:"
           printf '%s\n' "${pending[@]:-none}"
           {

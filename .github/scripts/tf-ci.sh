@@ -306,7 +306,8 @@ tf_gh_api() {
 # The drift job doesn't call those drift (the tofu-apply-approval check covers
 # a long wait). Run from terraform/, in a full clone. For each unfinished run:
 #   - planned already (announce finished): the stacks whose apply job hasn't
-#     finished, and no others.
+#     finished, and no others. Only for 48 hours: past that it counts as drift
+#     again, the backstop if the tofu-apply-approval check never got its /start.
 #   - not planned yet (queued behind another run): the stacks changed since the
 #     run before it. Cancelled runs are skipped when looking for that one:
 #     GitHub cancels a queued run when a newer one replaces it, so its changes
@@ -325,7 +326,8 @@ tf_pending_applies() {
     jobs=$(tf_gh_api "actions/runs/$id/jobs?per_page=100" | jq -ce '.jobs | arrays' 2>/dev/null) || return 1
     planned=$(jq -r 'any(.[]; .name == "Announce on the PR" and .status == "completed")' <<<"$jobs") || return 1
     if [ "$planned" = true ]; then
-      mapfile -t -O "${#found[@]}" found < <(jq -r '.[] | select(.status != "completed") | .name
+      mapfile -t -O "${#found[@]}" found < <(jq -r '.[]
+        | select(.status != "completed" and (.created_at | fromdateiso8601) > (now - 172800)) | .name
         | capture("^Apply (?<s>stacks/[A-Za-z0-9_/-]+)$").s' <<<"$jobs")
     elif [ -z "$base" ]; then
       # The oldest unplanned run: its diff up to HEAD covers the later ones.

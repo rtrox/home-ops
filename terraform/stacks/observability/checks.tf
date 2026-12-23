@@ -66,7 +66,8 @@ locals {
       tags    = ["ci", "terraform"]
       timeout = 86400
       # GitHub starts the scheduled run 4 to 21 hours late, so the gap between
-      # two pings reached 30 hours in Dec 2026.
+      # two pings reached 30 hours in Dec 2026. 36 hours in all is a compromise:
+      # a very late or skipped night can still alert.
       grace = 43200
     }
     # Armed only while an apply waits: terraform-apply pings /start when a stack

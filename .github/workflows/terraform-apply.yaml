@@ -88,7 +88,8 @@ name: terraform-apply
 # alerts. It says only that nothing is waiting any more, not that the apply
 # worked: a change that isn't live shows up as drift that night. Runs queued
 # behind a waiting one are covered by its timer. `apply` doesn't depend on
-# either job, so a failed ping turns the run red but holds nothing up. The URL
+# either job, so a failed ping holds nothing up. It isn't visible until the run
+# ends, so drift stops excusing a waiting stack after 48 hours. The URL
 # is HEALTHCHECKS_TF_APPROVAL_PING_URL in k8s-at-home/min-ci, written by the
 # observability stack.
 #

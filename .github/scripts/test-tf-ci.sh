@@ -414,9 +414,9 @@ prun() { # ID STATUS CONCLUSION SHA
 }
 pruns() { local IFS=,; printf '{"workflow_runs":[%s]}' "$*" >"$pend/runs.json"; }
 pjobs() { # ID NAME=STATUS...
-  local id=$1 j out=""
+  local id=$1 j out="" at=${PJOBS_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
   shift
-  for j in "$@"; do out+="${out:+,}{\"name\":\"${j%=*}\",\"status\":\"${j##*=}\"}"; done
+  for j in "$@"; do out+="${out:+,}{\"name\":\"${j%=*}\",\"status\":\"${j##*=}\",\"created_at\":\"$at\"}"; done
   printf '{"jobs":[%s]}' "$out" >"$pend/jobs-$id.json"
 }
 pcase() { # NAME WANT (space separated, or "error")
@@ -430,6 +430,9 @@ pcase "nothing active, a failed apply is not pending" ""
 pruns "$(prun 2 waiting "" "$sha2")" "$(prun 1 completed success "$sha1")"
 pjobs 2 "Announce on the PR=completed" "Apply stacks/dns=completed" "Apply stacks/clusters/mini=waiting"
 pcase "only the unfinished apply job's stack" "stacks/clusters/mini"
+PJOBS_AT=2026-01-01T00:00:00Z pjobs 2 "Announce on the PR=completed" "Apply stacks/clusters/mini=waiting"
+pcase "a wait over 48 hours is drift again" ""
+pjobs 2 "Announce on the PR=completed" "Apply stacks/dns=completed" "Apply stacks/clusters/mini=waiting"
 pruns "$(prun 3 pending "" "$sha3")" "$(prun 2 waiting "" "$sha2")" "$(prun 1 completed success "$sha1")"
 pjobs 3
 pcase "a queued run adds what changed since the waiting one" "stacks/clusters/mini stacks/observability"
