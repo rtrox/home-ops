@@ -24,17 +24,17 @@ globals {
 
   # The NAS ingress Traefik's DNS-01 token (nas_ingress.tf; Kopia's name is
   # historical), made by foundation (kopia_acme_token.tf) and written to
-  # tf-at-home prd, ci and ci-apply, the real token in all three: it's part of
+  # terraform prd, ci and ci-apply, the real token in all three: it's part of
   # the app's compose, so plans must see the applied value.
   #
   # The two B2 keys this stack hands on, made by foundation (b2_keys.tf; no
   # stack CI applies creates B2 keys), as JSON {application_key_id,
-  # application_key} in tf-at-home prd, ci and ci-apply: the kopia-offsite
+  # application_key} in terraform prd, ci and ci-apply: the kopia-offsite
   # job's (written into KOPIA_OFFSITE; real in all three) and the Cloud Sync
   # key (written to TrueNAS; ci holds the real key ID and a placeholder key).
   secret_vars = {
-    kopia_acme_cloudflare_token = { project = "tf-at-home", key = "CLOUDFLARE_KOPIA_ACME_TOKEN" }
-    kopia_offsite_b2_key        = { project = "tf-at-home", key = "KOPIA_OFFSITE_B2_KEY" }
-    truenas_backup_b2_key       = { project = "tf-at-home", key = "TRUENAS_BACKUP_B2_KEY" }
+    kopia_acme_cloudflare_token = { project = "terraform", key = "CLOUDFLARE_KOPIA_ACME_TOKEN" }
+    kopia_offsite_b2_key        = { project = "terraform", key = "KOPIA_OFFSITE_B2_KEY" }
+    truenas_backup_b2_key       = { project = "terraform", key = "TRUENAS_BACKUP_B2_KEY" }
   }
 }

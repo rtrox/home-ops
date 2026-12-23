@@ -26,11 +26,11 @@ globals {
 
   # Its own Cloudflare token (foundation's dns_token.tf): Zone Read/Write,
   # DNS Write, Zone WAF Write and Zone Settings Write on the account's zones, nothing else. In
-  # tf-at-home/ci the same key holds the read-only CI token.
+  # terraform/ci the same key holds the read-only CI token.
   provider_keys = { cloudflare = "CLOUDFLARE_DNS_TOKEN" }
 
   # The generated passwords (passwords.tf): the Ansible plays' in ansible/prd,
-  # The read-only tokens in tf-at-home/ci plan; ci-apply and prd hold the
+  # The read-only tokens in terraform/ci plan; ci-apply and prd hold the
   # read/write ones.
   doppler_writes = ["ansible/prd"]
 }

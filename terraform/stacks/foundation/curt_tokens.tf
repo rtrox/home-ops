@@ -5,7 +5,7 @@
 #                   Zone Read on curt's zones (the account lookup and attaching
 #                   domains), and Workers Scripts Write, which attaching a
 #                   domain needs. That last one
-#                   can deploy Workers (see below). In tf-at-home/prd and,
+#                   can deploy Workers (see below). In terraform/prd and,
 #                   since Dec 2026 (owner's call), ci-apply for CI's applies;
 #                   ci gets the read-only CI token.
 # - curt_analytics: the admin Worker's, read-only. Copied by hand into a Worker
@@ -99,7 +99,7 @@ check "curt_token_expiry" {
 
 # The curt stack reads this key (provider_keys in its stack.tm.hcl).
 resource "doppler_secret" "curt_token_prd" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "CLOUDFLARE_CURT_TOKEN"
   value   = cloudflare_api_token.curt.value
@@ -108,8 +108,8 @@ resource "doppler_secret" "curt_token_prd" {
 # CI's copy, for applies (owner's call, Dec 2026: the curt stack applies from
 # CI). Plans use the read-only token in ci (ci_readonly.tf).
 resource "doppler_secret" "curt_token_ci_apply" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = "CLOUDFLARE_CURT_TOKEN"
   value   = cloudflare_api_token.curt.value
 }
@@ -137,7 +137,7 @@ resource "cloudflare_api_token" "curt_analytics" {
 }
 
 resource "doppler_secret" "curt_analytics_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "CURT_ANALYTICS_CLOUDFLARE_TOKEN"
   value   = cloudflare_api_token.curt_analytics.value

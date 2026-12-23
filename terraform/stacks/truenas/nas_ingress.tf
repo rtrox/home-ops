@@ -195,7 +195,7 @@ resource "truenas_app" "nas_ingress" {
     precondition {
       # nonsensitive on the boolean only, never the token.
       condition     = nonsensitive(length(trimspace(var.kopia_acme_cloudflare_token)) > 0)
-      error_message = "kopia_acme_cloudflare_token is empty: apply foundation first (CLOUDFLARE_KOPIA_ACME_TOKEN in tf-at-home)."
+      error_message = "kopia_acme_cloudflare_token is empty: apply foundation first (CLOUDFLARE_KOPIA_ACME_TOKEN in terraform)."
     }
   }
 

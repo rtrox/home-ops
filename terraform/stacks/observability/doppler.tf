@@ -22,7 +22,7 @@ resource "doppler_secret" "healthchecks" {
   }))
 }
 
-# The terraform-drift workflow reads it through the min-ci token in tf-at-home/ci.
+# The terraform-drift workflow reads it through the min-ci token in terraform/ci.
 resource "doppler_secret" "tf_drift_ping_url" {
   provider = doppler.k8s_at_home_min_ci
 

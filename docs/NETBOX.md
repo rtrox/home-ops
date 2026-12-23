@@ -55,7 +55,7 @@ role, status and device); a device or interface change that is unconstrained
 lets a token alter what the inventory and Kea read.
 - **Terraform:** each stack that creates a machine registers it, with its own token: `proxmox-stack` adds, changes and deletes VMs in cluster `pve` whose role is one of the inventory's `vms` groups, their interfaces, and the IPs and MACs on them; `network-stack` the ZTNet droplet only; `mini-stack` the devices named like mini's nodes, their interfaces and the IPs on them, no MACs (terraform/stacks/netbox README). None changes roles or config contexts; `mini-stack` could (NetBox can't restrict fields), and the `clusters/mini` stack ignores them.
 - **The fact play:** views dcim, ipam and virtualization models; changes devices, VMs and interfaces; adds MACs (on dcim interfaces only), platforms, manufacturers and device types. It can only view IPs.
-- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`tf-at-home/prd`). No VM changes, no delete.
+- **Discovery** (`netbox-discovery`): views dcim, ipam and virtualization models; adds a device, interface, IP and MAC only as a draft (permission constraints: device status `planned` and role `discovered`; interface, IP and MAC only on a device with role `discovered`, so it can't add an address to a real host, create an active or ansible-managed device or a Kea reservation); changes draft interfaces and devices (last-seen). **Gap:** the device change is unconstrained (last-seen on promoted devices needs it), so the token could change any device's role, tags, status or primary IP, like the fact play's; it is laptop-only (`terraform/prd`). No VM changes, no delete.
 - **Discovery in the cluster** (`netbox-discovery-cluster`, the nightly CronJob `network/netbox-discovery`; its token is the one in `k8s-at-home/min`): the same permissions, except that the device change is constrained to role `discovered` and status `planned`. NetBox re-checks the constraints after the save, so a change that moves a draft out of them (status `active`, another role) is refused with a 403 and rolled back (NetBox 4.7.7: `perform_update` calls `_validate_objects` on the saved instance, `netbox/api/viewsets/__init__.py` and `mixins.py`). This token can't touch a promoted host, so last-seen on promoted devices is written only by laptop runs of `task netbox:discover`.
 - **Reservations** (`netbox-reserve`): adds and changes IP addresses only in the `kea_reservations` subnets, deletes only there (tagged `dhcp-reservation`) or `dhcp`-status ones, changes active `unmanaged` devices whose primary IPv4 is empty, `dhcp` or inside those subnets (any field of them, not only the primary IP; laptop only); see [Reservations](#reservations).
 - **Network collector** (`netbox-network`): views dcim, ipam, virtualization, tags, cables and custom fields; changes devices only when they carry the tag `network-collector` and a role `unmanaged` or `discovered`; adds platforms, manufacturers and device types; adds and changes interfaces only on those same devices (never a host's); adds, changes and deletes only cables tagged `discovered-cable`. Laptop-only. See "Network collector".
@@ -226,7 +226,7 @@ it previews and writes nothing; output never has a MAC.
 Options: `IP=<addr>` instead of the lowest free address from `.11` up (`.1`-`.10`
 stay free), `INTERFACE=<name>` when more than one interface has a primary MAC,
 `REPLACE=true` to retire the device's existing reservation (it is refused
-otherwise). It uses `NETBOX_RESERVE_TOKEN` (`tf-at-home/prd`, laptop only; the
+otherwise). It uses `NETBOX_RESERVE_TOKEN` (`terraform/prd`, laptop only; the
 `netbox-reserve` writer).
 
 It refuses before writing: a missing, non-`active` (planned draft) or VM device;
@@ -266,7 +266,7 @@ The play writes no MAC on VMs (Terraform owns those).
 
 `task netbox:facts-check` (`--check --diff`, writes nothing) and `task netbox:facts`
 run `ansible/netbox/facts.yaml` against every host except `offline` and
-`unmanaged`, with the `ansible-facts` token (Doppler `tf-at-home/prd`
+`unmanaged`, with the `ansible-facts` token (Doppler `terraform/prd`
 `NETBOX_FACTS_TOKEN`, laptop only). Hosts only gather facts; the NetBox calls run on the
 laptop. Each host is found by its inventory name, and its own interface by the
 primary IPv4's address, never by interface name.
@@ -289,7 +289,7 @@ read the routers' DHCP leases and ARP table (RouterOS 7 REST, read-only user
 `netbox-ro`) and compare them with NetBox. Both print counts and device names,
 never MACs or IPs. Setup: `NETBOX_DISCOVERY_TOKEN`, `ROUTEROS_NETBOX_RO` and
 `ROUTEROS_TLS_FINGERPRINT` (the router certificate's SHA-256) in Doppler
-`tf-at-home/prd`, read by the tasks; all three must exist there (the tasks stop
+`terraform/prd`, read by the tasks; all three must exist there (the tasks stop
 if `ROUTEROS_TLS_FINGERPRINT` is missing, since `--only-secrets` requires it).
 
 - **Nightly run:** the CronJob `network/netbox-discovery` runs `discovery.py`
@@ -347,7 +347,7 @@ serials or addresses. A nightly CronJob in mini comes later.
 
 **Setup.** `NETBOX_NETWORK_TOKEN` (made by the `netbox` stack),
 `ROUTEROS_NETBOX_RO`, `ROUTEROS_TLS_FINGERPRINTS` and `SWOS_SNMP_COMMUNITY` in
-Doppler `tf-at-home/prd`; the last three are the owner's. The pins are
+Doppler `terraform/prd`; the last three are the owner's. The pins are
 `host=sha256,host=sha256`, one per RouterOS device (each has its own self-signed
 certificate); `ROUTEROS_TLS_FINGERPRINT` (as discovery) still pins the router,
 172.20.254.1, when the map has no entry. A RouterOS host with no pin fails
@@ -427,7 +427,7 @@ role slug that no play targets for them; it can't change a host's interface (so
 no primary MAC or reservation), a VM, an IP address or a config context; it can't
 touch the owner's cables. **Gap:** within the tagged devices it could still set
 `ansible-managed`, a status or a primary IP; the collector never sends those
-fields. The token is in `tf-at-home/prd`, which only the laptop reads.
+fields. The token is in `terraform/prd`, which only the laptop reads.
 
 **Not done:** Kea or DHCP data, VLAN views (SwOS has none), and anything for
 hosts NetBox doesn't know.

@@ -1,9 +1,9 @@
 # The weekly Doppler export's tokens (cluster-apps/mini/security/doppler-export):
-# one read token per config, all in one JSON secret in tf-at-home/export.
+# one read token per config, all in one JSON secret in terraform/export.
 # A new config joins the export by existing in doppler.tf (hosts-at-home/ci-apply
 # did with #2469).
 #
-# They read tf-at-home/prd, which holds this stack's credentials, so they get a
+# They read terraform/prd, which holds this stack's credentials, so they get a
 # config of their own that no CI token reads, and its store token is never kept
 # in a config CI reads. The job's own ClusterSecretStore reads it with a token
 # the cluster bootstrap task makes.
@@ -11,7 +11,7 @@
 # A config with no secrets yet must be in the job's ALLOW_EMPTY_CONFIGS, which
 # treats any other empty config as wiped.
 locals {
-  doppler_export_config = "tf-at-home/export"
+  doppler_export_config = "terraform/export"
 
   # Every config except the export's own, which this file regenerates.
   doppler_exported_configs = setsubtract(local.doppler_config_keys, [local.doppler_export_config])

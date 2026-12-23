@@ -41,7 +41,7 @@ resource "cloudflare_api_token" "curt_d1_export" {
 }
 
 resource "doppler_secret" "curt_d1_export_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "CURT_D1_EXPORT_TOKEN"
   value   = cloudflare_api_token.curt_d1_export.value
@@ -128,7 +128,7 @@ resource "cloudflare_api_token" "curt_builds" {
 }
 
 resource "doppler_secret" "curt_builds_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "CURT_BUILDS_TOKEN"
   value   = cloudflare_api_token.curt_builds.value

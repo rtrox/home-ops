@@ -313,7 +313,7 @@ never upgrade RouterOS between arming and the revert (an apply never does).
 - `e-breuninger/netbox` 6.0.1: reads `NETBOX_API_TOKEN` itself; the stack's
   `provider_keys` points it at `NETBOX_NETWORK_STACK_TOKEN` (below).
 
-Doppler keys (`tf-at-home`, in `prd`, `ci` and `ci-apply` unless noted; notes
+Doppler keys (`terraform`, in `prd`, `ci` and `ci-apply` unless noted; notes
 in `.taskfiles/doppler/notes.yaml`):
 
 - `ROUTEROS_TF_PLAN`: JSON `{"apartment": "<password>", "house": "<password>"}`,
@@ -368,7 +368,7 @@ passphrase, so no key) and committing it. Never `insecure = true`.
 
 Tagged `ci-apply` and `ci-apply-gated` (every change waits for the owner's
 approval in `tofu-apply-gated`). `ci-skip` is dropped: `ROUTEROS_TF_PLAN` and
-`DIGITALOCEAN_TOKEN` exist in `tf-at-home` `ci` and `ci-apply`, so CI plans the
+`DIGITALOCEAN_TOKEN` exist in `terraform` `ci` and `ci-apply`, so CI plans the
 stack on PRs and drift-checks it nightly. The apartment router's
 resources make every plan contact it, so the runner's firewall
 (`github_runner_allowed_lan` in

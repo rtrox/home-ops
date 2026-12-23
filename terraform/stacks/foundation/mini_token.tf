@@ -7,7 +7,7 @@
 # permission: the tokens mini's controllers use are made here
 # (mini_cluster_tokens.tf), so this one can't mint others.
 #
-# In tf-at-home/prd, in ci-apply (mini_ci_apply.tf) and, as the read-only CI
+# In terraform/prd, in ci-apply (mini_ci_apply.tf) and, as the read-only CI
 # token's value, in ci (ci_readonly.tf).
 locals {
   mini_token_permissions = {
@@ -73,7 +73,7 @@ check "mini_token_expiry" {
 
 # The clusters/mini stack reads this key (provider_keys in its stack.tm.hcl).
 resource "doppler_secret" "mini_token_prd" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "CLOUDFLARE_MINI_TOKEN"
   value   = cloudflare_api_token.mini.value

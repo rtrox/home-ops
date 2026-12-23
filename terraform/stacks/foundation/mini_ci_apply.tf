@@ -13,8 +13,8 @@ locals {
 }
 
 resource "doppler_secret" "mini_token_ci_apply" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = "CLOUDFLARE_MINI_TOKEN"
   value   = cloudflare_api_token.mini.value
 }
@@ -31,7 +31,7 @@ resource "doppler_service_token" "min_plan" {
 }
 
 resource "doppler_secret" "ci_min_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = local.mini_doppler_token_key
   value   = doppler_service_token.min_plan.key
@@ -49,8 +49,8 @@ resource "doppler_service_token" "min_apply" {
 }
 
 resource "doppler_secret" "ci_apply_min_token" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = local.mini_doppler_token_key
   value   = doppler_service_token.min_apply.key
 }

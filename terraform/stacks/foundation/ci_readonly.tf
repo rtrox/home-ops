@@ -1,13 +1,13 @@
 # Read-only credentials for home-ops' PR plan jobs (the self-hosted runner).
-# They live in their own Doppler root config, tf-at-home/ci, which CI's service
-# token reads; tf-at-home/prd (write tokens, R2 read-write, the stacks'
+# They live in their own Doppler root config, terraform/ci, which CI's service
+# token reads; terraform/prd (write tokens, R2 read-write, the stacks'
 # Cloudflare token) is out of its reach.
 locals {
   # The owner's Cloudflare user ID, for the user-scoped "API Tokens Read" (plans
   # refresh API tokens, e.g. the proxmox stack's ACME token). Kept out of this
   # public repo, and not looked up with data "cloudflare_user", which would put
   # the user's name, email and phone in state unmarked. It comes from the
-  # Doppler key tf-at-home/prd CLOUDFLARE_USER_ID (set by hand, MIGRATION.md
+  # Doppler key terraform/prd CLOUDFLARE_USER_ID (set by hand, MIGRATION.md
   # step 0) as the generated sensitive var.cloudflare_user_id (secret_vars in
   # stack.tm.hcl; task tf:* exports TF_VAR_cloudflare_user_id).
   cloudflare_user_id = var.cloudflare_user_id
@@ -77,7 +77,7 @@ resource "cloudflare_api_token" "ci_readonly" {
     precondition {
       # Never issue a user-scoped policy without a user in it.
       condition     = can(regex("^[0-9a-f]{32}$", local.cloudflare_user_id))
-      error_message = "tf-at-home/prd CLOUDFLARE_USER_ID is missing or isn't a 32-character hex Cloudflare user ID (MIGRATION.md step 0)."
+      error_message = "terraform/prd CLOUDFLARE_USER_ID is missing or isn't a 32-character hex Cloudflare user ID (MIGRATION.md step 0)."
     }
   }
 }
@@ -93,14 +93,14 @@ check "ci_readonly_token_expiry" {
 # CI with it (provider_keys). The real tokens go to ci-apply (mini_ci_apply.tf,
 # curt_tokens.tf).
 resource "doppler_secret" "mini_token_ci" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = "CLOUDFLARE_MINI_TOKEN"
   value   = cloudflare_api_token.ci_readonly.value
 }
 
 resource "doppler_secret" "curt_token_ci" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = "CLOUDFLARE_CURT_TOKEN"
   value   = cloudflare_api_token.ci_readonly.value
@@ -109,7 +109,7 @@ resource "doppler_secret" "curt_token_ci" {
 # The R2 state bucket's read-only credentials (r2_state.tf), which CI's plan
 # and drift jobs read.
 resource "doppler_secret" "ci_r2_state_readonly" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = "R2_STATE_READONLY"
   value   = local.r2_state_credentials["readonly"]

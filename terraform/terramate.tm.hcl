@@ -125,7 +125,7 @@ globals {
   doppler_writes_retiring = []
 
   # Extra secrets a stack reads, as sensitive variables. Name -> where it lives:
-  #   secret_vars = { cloudflare_user_id = { project = "tf-at-home", key = "CLOUDFLARE_USER_ID" } }
+  #   secret_vars = { cloudflare_user_id = { project = "terraform", key = "CLOUDFLARE_USER_ID" } }
   # generates `variable "cloudflare_user_id"` and exports TF_VAR_cloudflare_user_id.
   # Only the keys named here are read. Unless the stack is laptop-only, CI
   # needs them in its `ci` (and `ci-apply`) config.
@@ -138,25 +138,24 @@ globals {
   # Only `key` is replaced; env and project stay, and a provider with several
   # provider_env rows gets the same key on each. Every name must be in the
   # stack's `providers` (asserted below), or it would silently fall back to the
-  # shared key. The key must exist in tf-at-home/prd, tf-at-home/ci (a
+  # shared key. The key must exist in terraform/prd, terraform/ci (a
   # read-only token; not needed for laptop-only stacks) and, for a ci-apply
-  # stack, tf-at-home/ci-apply. Foundation creates these tokens.
+  # stack, terraform/ci-apply. Foundation creates these tokens.
   provider_keys = {}
 
   # Only the foundation stack sets this: it gets _doppler_write_tokens.tf.
   manages_doppler_write_tokens = false
 
-  # Doppler config -> the tf-at-home secret holding its write token. (Renamed
-  # with the Doppler projects after phase 4.)
+  # Doppler config -> the terraform secret holding its write token.
   #
   # The foundation stack creates one read/write service token per entry and
-  # writes it to that secret (in tf-at-home/prd), so a config Terraform writes
-  # to is one line here. None for tf-at-home: only laptop-only stacks (foundation,
+  # writes it to that secret (in terraform/prd), so a config Terraform writes
+  # to is one line here. None for terraform: only laptop-only stacks (foundation,
   # netbox) write there, with the owner's token. terraform-record's MinIO stack reads the same secret names
   # until phase 4 removes it.
   #
   # NOTE for CI: a stack with doppler_writes needs these same key names in
-  # tf-at-home/ci (and ci-apply), holding tokens it can use; the proxmox stack
+  # terraform/ci (and ci-apply), holding tokens it can use; the proxmox stack
   # has none.
   doppler_write_tokens = {
     "hosts-at-home/prd"  = "DOPPLER_TRUENAS_WRITE_TOKEN"
@@ -177,25 +176,25 @@ globals {
     # keys. Its two rows mean provider_keys can't give a stack its own B2 key
     # yet (it would put the same Doppler key in both variables).
     backblaze = [
-      { env = "B2_APPLICATION_KEY_ID", project = "tf-at-home", key = "BACKBLAZE_APPLICATION_KEY_ID" },
-      { env = "B2_APPLICATION_KEY", project = "tf-at-home", key = "BACKBLAZE_APPLICATION_KEY" },
+      { env = "B2_APPLICATION_KEY_ID", project = "terraform", key = "BACKBLAZE_APPLICATION_KEY_ID" },
+      { env = "B2_APPLICATION_KEY", project = "terraform", key = "BACKBLAZE_APPLICATION_KEY" },
     ]
     # default key is prd-only (foundation); CI-planned stacks must set provider_keys
     cloudflare = [
-      { env = "CLOUDFLARE_API_TOKEN", project = "tf-at-home", key = "CLOUDFLARE_TERRAFORM_TOKEN" },
+      { env = "CLOUDFLARE_API_TOKEN", project = "terraform", key = "CLOUDFLARE_TERRAFORM_TOKEN" },
     ]
     # A fine-grained PAT limited to home-ops (foundation only; laptop-only).
     github = [
-      { env = "GITHUB_TOKEN", project = "tf-at-home", key = "GITHUB_TERRAFORM_TOKEN" },
+      { env = "GITHUB_TOKEN", project = "terraform", key = "GITHUB_TERRAFORM_TOKEN" },
     ]
     # A pocket-id API key, made by hand in pocket-id's account settings (API
-    # Keys). prd (the laptop) holds a full-scope key; tf-at-home/ci read
+    # Keys). prd (the laptop) holds a full-scope key; terraform/ci read
     # scopes only (users, groups, clients, claim mappings, APIs, configuration,
     # audit log) and ci-apply read and write on users, groups, clients, claim
     # mappings and configuration, so CI can plan and apply
     # clusters/mini-services. Neither has admin-access:write or account:*.
     pocketid = [
-      { env = "POCKETID_API_TOKEN", project = "tf-at-home", key = "POCKETID_API_TOKEN" },
+      { env = "POCKETID_API_TOKEN", project = "terraform", key = "POCKETID_API_TOKEN" },
     ]
     # TrueNAS API keys, made by hand (Credentials > Users > Add API Key): the
     # user terraform (Local Administrator) in prd and ci-apply, terraform-ro
@@ -203,8 +202,8 @@ globals {
     # TRUENAS_USERNAME is the key's owner (terraform / terraform-ro; ci-apply
     # references prd's): provider 3.x logs in with both.
     truenas = [
-      { env = "TRUENAS_API_KEY", project = "tf-at-home", key = "TRUENAS_API_KEY" },
-      { env = "TRUENAS_USERNAME", project = "tf-at-home", key = "TRUENAS_USERNAME" },
+      { env = "TRUENAS_API_KEY", project = "terraform", key = "TRUENAS_API_KEY" },
+      { env = "TRUENAS_USERNAME", project = "terraform", key = "TRUENAS_USERNAME" },
     ]
     # The internal zone's TSIG key (hashicorp/dns reads these three itself),
     # generated by foundation (tsig_keys.tf): the `tf-apply.` key (update, from
@@ -212,9 +211,9 @@ globals {
     # The key name is an FQDN, so it ends in a dot. The server isn't secret and
     # is set in the generated provider block (dns_primary_address).
     dns = [
-      { env = "DNS_UPDATE_KEYNAME", project = "tf-at-home", key = "DNS_UPDATE_KEYNAME" },
-      { env = "DNS_UPDATE_KEYALGORITHM", project = "tf-at-home", key = "DNS_UPDATE_KEYALGORITHM" },
-      { env = "DNS_UPDATE_KEYSECRET", project = "tf-at-home", key = "DNS_UPDATE_KEYSECRET" },
+      { env = "DNS_UPDATE_KEYNAME", project = "terraform", key = "DNS_UPDATE_KEYNAME" },
+      { env = "DNS_UPDATE_KEYALGORITHM", project = "terraform", key = "DNS_UPDATE_KEYALGORITHM" },
+      { env = "DNS_UPDATE_KEYSECRET", project = "terraform", key = "DNS_UPDATE_KEYSECRET" },
     ]
     # The Garage admin token, made by hand with `garage admin-token create`
     # (truenas README): the full-scope token in prd (ci-apply references it),
@@ -223,30 +222,30 @@ globals {
     # `token` attribute, so it goes in as the sensitive variable
     # garage_admin_token (declared in the generated _providers.tf).
     garage = [
-      { env = "TF_VAR_garage_admin_token", project = "tf-at-home", key = "GARAGE_ADMIN_TOKEN" },
+      { env = "TF_VAR_garage_admin_token", project = "terraform", key = "GARAGE_ADMIN_TOKEN" },
     ]
     # NetBox (e-breuninger/netbox) reads NETBOX_API_TOKEN itself. The default key
     # is the owner's admin token in prd (made by hand in the NetBox UI), used by
     # the laptop-only netbox stack, which has no ci copy. A CI-planned stack sets
     # provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }: that key exists in
-    # tf-at-home prd and ci-apply (write, network-stack user) and ci (view only,
+    # terraform prd and ci-apply (write, network-stack user) and ci (view only,
     # network-stack-plan user), all written by the netbox stack, so no extra row
     # is needed.
     netbox = [
-      { env = "NETBOX_API_TOKEN", project = "tf-at-home", key = "NETBOX_WRITE_TOKEN" },
+      { env = "NETBOX_API_TOKEN", project = "terraform", key = "NETBOX_WRITE_TOKEN" },
     ]
     # The DigitalOcean provider reads DIGITALOCEAN_TOKEN itself: a read-scope
     # token in ci; in ci-apply and prd a custom-scoped write token (network
     # stack README).
     digitalocean = [
-      { env = "DIGITALOCEAN_TOKEN", project = "tf-at-home", key = "DIGITALOCEAN_TOKEN" },
+      { env = "DIGITALOCEAN_TOKEN", project = "terraform", key = "DIGITALOCEAN_TOKEN" },
     ]
     # RouterOS has no environment variable per router, so ROUTEROS_TF_PLAN (JSON
     # {"apartment": "<password>", "house": "<password>"}, the read-only
     # `tf-plan` user on each router) goes in as the sensitive variable
     # routeros_tf_plan (declared in the generated _providers.tf).
     routeros = [
-      { env = "TF_VAR_routeros_tf_plan", project = "tf-at-home", key = "ROUTEROS_TF_PLAN" },
+      { env = "TF_VAR_routeros_tf_plan", project = "terraform", key = "ROUTEROS_TF_PLAN" },
     ]
     # The healthchecksio provider (kristofferahl/healthchecksio) reads
     # HEALTHCHECKSIO_API_KEY itself. A read-write key in prd, ci and ci-apply
@@ -254,7 +253,7 @@ globals {
     # CI's plan job, which runs on PRs, holds a key that can also write checks
     # (observability README, "The ci key").
     healthchecksio = [
-      { env = "HEALTHCHECKSIO_API_KEY", project = "tf-at-home", key = "HEALTHCHECKSIO_API_KEY" },
+      { env = "HEALTHCHECKSIO_API_KEY", project = "terraform", key = "HEALTHCHECKSIO_API_KEY" },
     ]
     # The token is written to hosts-at-home by the Ansible proxmox role.
     proxmox = [
@@ -266,15 +265,15 @@ globals {
   # provider_env, generated into _apply_env.json (a stack with no such provider
   # gets no file). Plans never read them: tf-ci.sh's tf_export_apply_env and
   # `task tf:apply` export them just before `tofu apply`, so a plan (PRs,
-  # drift, `task tf:plan`) never needs the key, and tf-at-home/ci never holds it.
+  # drift, `task tf:plan`) never needs the key, and terraform/ci never holds it.
   # The variables they feed are ephemeral, so a saved plan (made with the plan
   # credentials) doesn't carry them and the apply reads them fresh.
   provider_apply_env = {
     # ROUTEROS_TF_APPLY: JSON {"apartment": "<password>"}, the `tf-apply` write
-    # user on each router, in tf-at-home prd and ci-apply only. Router applies
+    # user on each router, in terraform prd and ci-apply only. Router applies
     # are guarded (network README, "The guard").
     routeros = [
-      { env = "TF_VAR_routeros_tf_apply", project = "tf-at-home", key = "ROUTEROS_TF_APPLY" },
+      { env = "TF_VAR_routeros_tf_apply", project = "terraform", key = "ROUTEROS_TF_APPLY" },
     ]
   }
 
@@ -327,7 +326,7 @@ generate_file "_provider_env.json" {
     ]]),
     [for d in tm_concat(global.doppler_writes, global.doppler_writes_retiring) : {
       env     = "TF_VAR_doppler_write_token_${tm_replace(tm_replace(d, "-", "_"), "/", "_")}"
-      project = "tf-at-home"
+      project = "terraform"
       key     = global.doppler_write_tokens[d]
     }],
     [for n, v in global.secret_vars : {

@@ -32,7 +32,7 @@
 # plan shows a replace, so a ci-apply run waits for approval.
 #
 # The key is foundation's (b2_keys.tf; no stack CI applies creates B2 keys),
-# read here from Doppler tf-at-home TRUENAS_BACKUP_B2_KEY as the sensitive
+# read here from Doppler terraform TRUENAS_BACKUP_B2_KEY as the sensitive
 # variable truenas_backup_b2_key ({application_key_id, application_key}; secret_vars
 # in stack.tm.hcl). prd and ci-apply hold the real key; ci holds the real key
 # ID and a placeholder key, which is enough to plan: only the ID is compared,

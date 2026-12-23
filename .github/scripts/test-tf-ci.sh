@@ -77,7 +77,7 @@ tf_doppler_secrets() { # stub: the config each token is scoped to
   esac
 }
 mkdir "$tmp/stack"
-printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"},{"env":"H_ENV","project":"hosts-at-home","key":"H_KEY"}]\n' >"$tmp/stack/_provider_env.json"
+printf '[{"env":"A_ENV","project":"terraform","key":"A_KEY"},{"env":"H_ENV","project":"hosts-at-home","key":"H_KEY"}]\n' >"$tmp/stack/_provider_env.json"
 (
   cd "$tmp/stack" || exit 1
   export DOPPLER_TOKEN=tf-tok TF_CI_HOSTS_TOKEN=hosts-tok
@@ -87,24 +87,24 @@ printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"},{"env":"H_ENV","pr
   printf '[]\n' >_provider_env.json
   tf_export_provider_env >/dev/null
   [ -z "${A_ENV:-}" ] || exit 3
-  printf '[{"env":"X","project":"tf-at-home","key":"MISSING"}]\n' >_provider_env.json
+  printf '[{"env":"X","project":"terraform","key":"MISSING"}]\n' >_provider_env.json
   ! tf_export_provider_env >/dev/null || exit 4
   # An empty or whitespace-only value fails like a missing one, naming the key
   # but never printing a value.
   tf_doppler_secrets() { echo '{"E_KEY":"","W_KEY":"  ","N_KEY":5,"S_KEY":"  a b  "}'; }
   for k in E_KEY W_KEY N_KEY; do
-    printf '[{"env":"X","project":"tf-at-home","key":"%s"}]\n' "$k" >_provider_env.json
+    printf '[{"env":"X","project":"terraform","key":"%s"}]\n' "$k" >_provider_env.json
     ! tf_export_provider_env >"$tmp/empty.out" || exit 10
     grep -q "$k" "$tmp/empty.out" || exit 11
     ! grep -q add-mask "$tmp/empty.out" || exit 13
   done
   [ -z "${X:-}" ] || exit 12
   # A valid value with surrounding spaces is exported as is, not trimmed.
-  printf '[{"env":"S","project":"tf-at-home","key":"S_KEY"}]\n' >_provider_env.json
+  printf '[{"env":"S","project":"terraform","key":"S_KEY"}]\n' >_provider_env.json
   tf_export_provider_env >/dev/null || exit 14
   [ "$S" = "  a b  " ] || exit 15
   # A key with jq metacharacters is looked up literally, not spliced in.
-  printf '[{"env":"Q","project":"tf-at-home","key":"A_KEY\\"] | error"}]\n' >_provider_env.json
+  printf '[{"env":"Q","project":"terraform","key":"A_KEY\\"] | error"}]\n' >_provider_env.json
   ! tf_export_provider_env >/dev/null || exit 5
   # Malformed mapping: fail closed, export nothing.
   printf 'not json' >_provider_env.json
@@ -113,7 +113,7 @@ printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"},{"env":"H_ENV","pr
   ! tf_export_provider_env >/dev/null || exit 7
   # Every line of a multi-line value is masked.
   tf_doppler_secrets() { echo '{"ML":"line1\nline2"}'; }
-  printf '[{"env":"M","project":"tf-at-home","key":"ML"}]\n' >_provider_env.json
+  printf '[{"env":"M","project":"terraform","key":"ML"}]\n' >_provider_env.json
   tf_export_provider_env >"$tmp/mask2.out" || exit 8
   grep -q '::add-mask::line1' "$tmp/mask2.out" && grep -q '::add-mask::line2' "$tmp/mask2.out" || exit 9
 )
@@ -126,19 +126,19 @@ mkdir "$tmp/apply"
 (
   cd "$tmp/apply" || exit 1
   export DOPPLER_TOKEN=tf-tok TF_CI_HOSTS_TOKEN=hosts-tok
-  printf '[{"env":"A_ENV","project":"tf-at-home","key":"A_KEY"}]\n' >_provider_env.json
+  printf '[{"env":"A_ENV","project":"terraform","key":"A_KEY"}]\n' >_provider_env.json
   tf_export_provider_env >/dev/null || exit 1
   tf_export_apply_env >/dev/null || exit 2
   [ -z "${W_ENV:-}" ] || exit 3
   tf_doppler_secrets() { echo '{"A_KEY":"aval","W_KEY":"wval-long-enough"}'; }
-  printf '[{"env":"W_ENV","project":"tf-at-home","key":"W_KEY"}]\n' >_apply_env.json
+  printf '[{"env":"W_ENV","project":"terraform","key":"W_KEY"}]\n' >_apply_env.json
   tf_export_apply_env >"$tmp/apply.out" || exit 4
   [ "$W_ENV" = wval-long-enough ] && [ "$A_ENV" = aval ] || exit 5
   grep -q '::add-mask::wval-long-enough' "$tmp/apply.out" || exit 6
   rm _apply_env.json
   tf_export_provider_env >/dev/null || exit 7
   [ -z "${W_ENV:-}" ] || exit 8
-  printf '[{"env":"W_ENV","project":"tf-at-home","key":"MISSING"}]\n' >_apply_env.json
+  printf '[{"env":"W_ENV","project":"terraform","key":"MISSING"}]\n' >_apply_env.json
   ! tf_export_apply_env >/dev/null || exit 9
 )
 rc=$?
@@ -317,9 +317,9 @@ printf 'stack { tags = ["ci-apply"] }\n' >"$gr/terraform/stacks/proxmox/stack.tm
 rg add -A && rg commit -qm untagged
 untagged_sha=$(git -C "$gr" rev-parse HEAD)
 mkdir -p "$gr/terraform/stacks/hosts" "$gr/terraform/stacks/new" "$gr/terraform/stacks/broken"
-printf '[{"env":"A","project":"tf-at-home","key":"K"}]' >"$gr/terraform/stacks/proxmox/_provider_env.json"
-printf '[{"env":"A","project":"tf-at-home","key":"K"}]' >"$gr/terraform/stacks/dns/_provider_env.json"
-printf '[{"env":"A","project":"tf-at-home","key":"K"},{"env":"B","project":"hosts-at-home","key":"L"}]' >"$gr/terraform/stacks/hosts/_provider_env.json"
+printf '[{"env":"A","project":"terraform","key":"K"}]' >"$gr/terraform/stacks/proxmox/_provider_env.json"
+printf '[{"env":"A","project":"terraform","key":"K"}]' >"$gr/terraform/stacks/dns/_provider_env.json"
+printf '[{"env":"A","project":"terraform","key":"K"},{"env":"B","project":"hosts-at-home","key":"L"}]' >"$gr/terraform/stacks/hosts/_provider_env.json"
 printf '[]' >"$gr/terraform/stacks/new/_provider_env.json"
 printf 'not json' >"$gr/terraform/stacks/broken/_provider_env.json"
 gate_case() { # NAME EXPECTED-RC STACK BEFORE

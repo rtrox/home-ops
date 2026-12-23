@@ -31,7 +31,7 @@ tf_doppler_secrets() {
 
 # tf_read_credentials TF_TOKEN R2_KEY [HOSTS_TOKEN | -KEY]
 #
-# Reads the tf-at-home config that TF_TOKEN is scoped to (ci, or ci-apply) and
+# Reads the terraform config that TF_TOKEN is scoped to (ci, or ci-apply) and
 # exports the backend credentials to later steps (GITHUB_ENV):
 #   R2_KEY                  JSON secret {access_key_id, secret_access_key,
 #                           endpoint}: R2_STATE_READONLY (ci) or
@@ -43,7 +43,7 @@ tf_doppler_secrets() {
 # loop calls tf_export_provider_env. For that, DOPPLER_TOKEN (TF_TOKEN) and
 # TF_CI_HOSTS_TOKEN are exported. The third argument is the hosts-at-home
 # token itself, or, when it starts with "-", the name of an OPTIONAL key in the
-# tf-at-home config that holds it (ci-apply keeps it there, since an
+# terraform config that holds it (ci-apply keeps it there, since an
 # Environment has only the one secret).
 tf_read_credentials() {
   local tf_token=$1 r2_key=$2 hosts=${3:-}
@@ -134,7 +134,7 @@ tf_mask_value() {
 # tf_export_provider_env: run in a stack's directory. Reads the stack's
 # generated _provider_env.json ([{env, project, key}]) and exports each named
 # variable into THIS shell (not GITHUB_ENV). Each value comes from the config
-# its project's token is scoped to (tf-at-home: DOPPLER_TOKEN, hosts-at-home:
+# its project's token is scoped to (terraform: DOPPLER_TOKEN, hosts-at-home:
 # TF_CI_HOSTS_TOKEN) and is masked first. Variables set for a previous stack
 # are unset. Only the listed keys reach the environment; nothing is printed,
 # and a failure is a generic message and return 1.
@@ -152,7 +152,7 @@ tf_export_provider_env() {
 # generated _apply_env.json (same shape; provider_apply_env in
 # terramate.tm.hcl) on top of the provider ones. A stack without the file has
 # none (returns 0). Plans never call it, so a plan never needs those keys and
-# tf-at-home/ci doesn't hold them.
+# terraform/ci doesn't hold them.
 tf_export_apply_env() {
   [ -f _apply_env.json ] || return 0
   _tf_export_env_file _apply_env.json
@@ -170,7 +170,7 @@ _tf_export_env_file() {
   while IFS=$'\t' read -r name project key; do
     [ -n "$name" ] || continue
     case $project in
-      tf-at-home) token=${DOPPLER_TOKEN:-} ;;
+      terraform) token=${DOPPLER_TOKEN:-} ;;
       hosts-at-home) token=${TF_CI_HOSTS_TOKEN:-} ;;
       *) echo "::error::unknown Doppler project in $file"; return 1 ;;
     esac

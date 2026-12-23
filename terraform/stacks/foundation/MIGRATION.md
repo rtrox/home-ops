@@ -16,15 +16,15 @@ create service tokens on the free plan. It never runs in CI.
 | --- | --- |
 | `cloudflare_r2_bucket.tofu_state` (`prevent_destroy`) | import |
 | R2 tokens `tofu-state-readonly`/`-readwrite` | rotate: new `tofu-state-ci-plan-readonly` and `tofu-state-laptop-readwrite` here; the old ones stay in terraform-record until step 6 |
-| `tf-at-home/prd` `R2_STATE_READONLY`, `R2_STATE_READWRITE` | import, pointed at the new R2 tokens |
+| `terraform/prd` `R2_STATE_READONLY`, `R2_STATE_READWRITE` | import, pointed at the new R2 tokens |
 | CI token `ci-plan-readonly-<date>` | rotate: new `home-ops-ci-plan-readonly-<date>` here, same 90-day rotation and expiry check; the old one stays until step 6 |
-| `tf-at-home/ci` `CLOUDFLARE_TERRAFORM_TOKEN`, `R2_STATE_READONLY` | import, pointed at the new tokens (history: the `CLOUDFLARE_TERRAFORM_TOKEN` copy in `ci` was removed later, #727: nothing in CI read it) |
+| `terraform/ci` `CLOUDFLARE_TERRAFORM_TOKEN`, `R2_STATE_READONLY` | import, pointed at the new tokens (history: the `CLOUDFLARE_TERRAFORM_TOKEN` copy in `ci` was removed later, #727: nothing in CI read it) |
 | Doppler projects (4), environments (7), configs (10) | import (all hand-made); `prevent_destroy` on every one |
-| Environment `tf-at-home/ci-apply` | create (empty; a later task fills it) |
-| Root config `tf-at-home/ci-apply` | import: Doppler creates it with the environment, and the provider's create is refused on the free plan (#2202) |
-| Write tokens: one `tf-stacks-write` service token per config Terraform writes to (`hosts-at-home/prd`, `k8s-at-home/min`, `tf-at-home/prd`, `tf-at-home/ci`, `tf-at-home/ci-apply`) | create |
-| `tf-at-home/prd` `DOPPLER_TRUENAS_WRITE_TOKEN`, `DOPPLER_MINI_WRITE_TOKEN`, `DOPPLER_TF_WRITE_TOKEN`, `DOPPLER_TF_CI_WRITE_TOKEN` | import, pointed at the new write tokens. terraform-record's stacks read these names, so they pick the new tokens up unchanged. (History: none of these keys exists any more, Dec 2026 audit, #727.) |
-| `tf-at-home/prd` `DOPPLER_TF_CI_APPLY_WRITE_TOKEN` | create (history: no longer exists) |
+| Environment `terraform/ci-apply` | create (empty; a later task fills it) |
+| Root config `terraform/ci-apply` | import: Doppler creates it with the environment, and the provider's create is refused on the free plan (#2202) |
+| Write tokens: one `tf-stacks-write` service token per config Terraform writes to (`hosts-at-home/prd`, `k8s-at-home/min`, `terraform/prd`, `terraform/ci`, `terraform/ci-apply`) | create |
+| `terraform/prd` `DOPPLER_TRUENAS_WRITE_TOKEN`, `DOPPLER_MINI_WRITE_TOKEN`, `DOPPLER_TF_WRITE_TOKEN`, `DOPPLER_TF_CI_WRITE_TOKEN` | import, pointed at the new write tokens. terraform-record's stacks read these names, so they pick the new tokens up unchanged. (History: none of these keys exists any more, Dec 2026 audit, #727.) |
+| `terraform/prd` `DOPPLER_TF_CI_APPLY_WRITE_TOKEN` | create (history: no longer exists) |
 
 Not moving: the nightly copy's token `tofu-state-copy` and `TOFU_STATE_R2_SOURCE`
 (they stay in terraform-record, untouched), the break-glass R2 token, the
@@ -32,7 +32,7 @@ state passphrase, and the read-only service tokens (`doppler-eso`,
 `doppler-export`, `ci-runner-plan`, `tfc-remote-runs`), which stayed hand-made.
 
 Since then (Nov 25, 2026): the `doppler-export` tokens were replaced by the
-generated `export-read` ones (`doppler_export.tf`), and the three `tf-at-home`
+generated `export-read` ones (`doppler_export.tf`), and the three `terraform`
 write tokens were removed, since nothing used them.
 
 ## 0. Preconditions
@@ -64,8 +64,8 @@ write tokens were removed, since nothing used them.
   don't apply them during step 3, and they're unaffected otherwise, since the
   old tokens stay valid until step 6.
 - **proxmox's state has no Doppler data source left, before any new
-  `tf-at-home/prd` key is created.** Before #2201, proxmox read the whole of
-  `tf-at-home/prd` through `data "doppler_secrets"`, which is stored in
+  `terraform/prd` key is created.** Before #2201, proxmox read the whole of
+  `terraform/prd` through `data "doppler_secrets"`, which is stored in
   proxmox's state, and CI can decrypt that state with the shared passphrase.
   Any key added to `prd` while that data source is still in state lands there
   on proxmox's next refresh. So, once, since #2201 merged and **before** the
@@ -84,11 +84,11 @@ write tokens were removed, since nothing used them.
   ```sh
   (
     set -euo pipefail
-    r2=$(doppler secrets get -p tf-at-home -c prd --plain R2_STATE_READWRITE)
+    r2=$(doppler secrets get -p terraform -c prd --plain R2_STATE_READWRITE)
     AWS_ACCESS_KEY_ID=$(jq -er .access_key_id <<<"$r2")
     AWS_SECRET_ACCESS_KEY=$(jq -er .secret_access_key <<<"$r2")
     AWS_ENDPOINT_URL_S3=$(jq -er .endpoint <<<"$r2")
-    TF_VAR_state_passphrase=$(doppler secrets get -p tf-at-home -c prd --plain TOFU_STATE_PASSPHRASE)
+    TF_VAR_state_passphrase=$(doppler secrets get -p terraform -c prd --plain TOFU_STATE_PASSPHRASE)
     export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 TF_VAR_state_passphrase
     unset r2
     mise exec -- tofu -chdir=terraform/stacks/proxmox state list > /tmp/proxmox-state-list
@@ -100,7 +100,7 @@ write tokens were removed, since nothing used them.
   Expect `doppler_data_sources=0` and a nonzero `resources=`. Anything else:
   stop, and don't create the two keys below. (The
   addresses alone aren't secret, but the file is removed anyway.)
-- **`TOFU_STATE_PASSPHRASE_LAPTOP` in `tf-at-home/prd`.** This stack is
+- **`TOFU_STATE_PASSPHRASE_LAPTOP` in `terraform/prd`.** This stack is
   `laptop-only`, so `task tf:*` encrypts its state with this passphrase, never
   the shared `TOFU_STATE_PASSPHRASE`. CI holds the shared one and a read-only
   R2 token that reads every key in the bucket, so it could download this state
@@ -109,7 +109,7 @@ write tokens were removed, since nothing used them.
 
   ```sh
   openssl rand -base64 32 | tr -d '\n' \
-    | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP -p tf-at-home -c prd --silent >/dev/null
+    | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP -p terraform -c prd --silent >/dev/null
   ```
 
   Then **save a copy in Bitwarden** (copy it from the Doppler dashboard into
@@ -121,20 +121,20 @@ write tokens were removed, since nothing used them.
   it in place: a new passphrase needs a migration with the old one configured
   as a `fallback`. Without the key, `task tf:*` on this stack stops with an
   error; it never falls back to the shared passphrase.
-- **`CLOUDFLARE_USER_ID` in `tf-at-home/prd`.** The CI token's user-scoped
+- **`CLOUDFLARE_USER_ID` in `terraform/prd`.** The CI token's user-scoped
   policy needs your Cloudflare user ID, which stays out of this public repo.
   `task tf:*` exports it as `TF_VAR_cloudflare_user_id` (the stack's
   `secret_vars`), a sensitive variable. It's laptop-only, so it stays out of
-  `tf-at-home/ci` and `ci-apply`.
+  `terraform/ci` and `ci-apply`.
   Copy it from terraform-record's `cloudflare/ci_readonly.tf`, where it's still
   a literal, without printing it:
 
   ```sh
   grep -o 'com\.cloudflare\.api\.user\.[0-9a-f]\{32\}' ~/terraform-record/cloudflare/ci_readonly.tf \
     | head -1 | cut -d. -f5 | tr -d '\n' \
-    | doppler secrets set CLOUDFLARE_USER_ID -p tf-at-home -c prd >/dev/null
+    | doppler secrets set CLOUDFLARE_USER_ID -p terraform -c prd >/dev/null
   # Check the shape only: prints 1.
-  doppler secrets get CLOUDFLARE_USER_ID -p tf-at-home -c prd --plain | grep -cE '^[0-9a-f]{32}$'
+  doppler secrets get CLOUDFLARE_USER_ID -p terraform -c prd --plain | grep -cE '^[0-9a-f]{32}$'
   ```
 
   (`doppler secrets set` reads a piped value from stdin and prints the secret
@@ -150,12 +150,12 @@ write tokens were removed, since nothing used them.
   # Decrypting with keys.txt opens backups made with either.
   AGE_PQ_KEY="$(dirname "$AGE_KEY")/pq.txt"
   STAMP=$(date +%Y%m%dT%H%M%S)
-  doppler secrets download -p tf-at-home -c prd --no-file --format json \
+  doppler secrets download -p terraform -c prd --no-file --format json \
     | jq '{R2_STATE_READONLY, R2_STATE_READWRITE, DOPPLER_TRUENAS_WRITE_TOKEN,
            DOPPLER_MINI_WRITE_TOKEN, DOPPLER_TF_WRITE_TOKEN, DOPPLER_TF_CI_WRITE_TOKEN}' \
     | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-prd-$STAMP.json.age"
   # Historical: ci's CLOUDFLARE_TERRAFORM_TOKEN was removed in #2904.
-  doppler secrets download -p tf-at-home -c ci --no-file --format json \
+  doppler secrets download -p terraform -c ci --no-file --format json \
     | jq '{CLOUDFLARE_TERRAFORM_TOKEN, R2_STATE_READONLY}' \
     | age --encrypt -i "$AGE_PQ_KEY" -o "$BACKUP_DIR/foundation-ci-$STAMP.json.age"
   # Check: key names only, and none null.
@@ -231,21 +231,21 @@ Plan: 31 to import, 11 to add, 8 to change, 0 to destroy.
 
 - **31 imports**: `cloudflare_r2_bucket.tofu_state`; `doppler_project.this`
   ×4; `doppler_environment.this` ×7; `doppler_config.this` ×11 (including
-  `tf-at-home/ci-apply`, which Doppler creates with its environment); and 8
+  `terraform/ci-apply`, which Doppler creates with its environment); and 8
   `doppler_secret`s (below). The bucket, projects, environments and configs
   are imported **with no change**: each shows `will be imported` and nothing
   else.
 - **11 creates**: `cloudflare_api_token.r2_state["readonly"]` and
   `["readwrite"]`, `cloudflare_api_token.ci_readonly`,
   `time_rotating.ci_readonly_token`,
-  `doppler_environment.this["tf-at-home/ci-apply"]`, `doppler_service_token.write`
+  `doppler_environment.this["terraform/ci-apply"]`, `doppler_service_token.write`
   ×5 (one per config above), and
-  `doppler_secret.write_token["tf-at-home/ci-apply"]`.
+  `doppler_secret.write_token["terraform/ci-apply"]`.
 - **8 updates**, each also imported: `doppler_secret.r2_state["readonly"]`,
   `["readwrite"]`, `doppler_secret.ci_cloudflare_token`,
   `doppler_secret.ci_r2_state_readonly`, and `doppler_secret.write_token` for
-  `hosts-at-home/prd`, `k8s-at-home/min`, `tf-at-home/prd` and
-  `tf-at-home/ci`. Each changes `value` only (shown as `(sensitive value)`):
+  `hosts-at-home/prd`, `k8s-at-home/min`, `terraform/prd` and
+  `terraform/ci`. Each changes `value` only (shown as `(sensitive value)`):
   that's the rotation onto the new tokens.
 
 ### If the plan shows anything else
@@ -264,7 +264,7 @@ Don't apply. A plan with imports changes nothing, so the fix is in code.
 | `cloudflare_api_token.r2_state` **must be replaced** (`prevent_destroy` error) | a change that forces a new token | Not part of this move: fix the code. Rotating these is its own procedure (below) |
 | **anything destroyed** | not intended | Stop |
 
-A slug or environment-count problem with `tf-at-home/ci-apply` only shows at
+A slug or environment-count problem with `terraform/ci-apply` only shows at
 apply time, not in the plan; step 3 applies that part first, on its own.
 
 ## 3. Merge, then apply
@@ -273,7 +273,7 @@ Merge the home-ops PR once step 2 matches, then apply from `main`, in two
 parts.
 
 **3a. The new `ci-apply` environment and config, alone.** Doppler may reject
-the hyphenated slug `ci-apply` or a third `tf-at-home` environment (free plan),
+the hyphenated slug `ci-apply` or a third `terraform` environment (free plan),
 and the plan can't tell. Only the apply finds out, so it goes first, before
 any credential changes. Targeting all of `doppler_config.this` avoids quoting
 an index through `task`; the other configs, their environments and projects
@@ -285,11 +285,11 @@ task tf:apply STACK=foundation -- -target=doppler_config.this
 ```
 
 Expect `Plan: 22 to import, 1 to add, 0 to change, 0 to destroy.` The one add
-is `doppler_environment.this["tf-at-home/ci-apply"]`; its root config, which
+is `doppler_environment.this["terraform/ci-apply"]`; its root config, which
 Doppler creates with it, is one of the 22 imports. (On Nov 22 the first run
 created the environment and then failed creating the config, before #2202; its
 re-run is `1 to import, 0 to add`. Before re-running, check
-`doppler_config.this["tf-at-home/ci-apply"]` isn't in the state.) The targeting warning is expected.
+`doppler_config.this["terraform/ci-apply"]` isn't in the state.) The targeting warning is expected.
 If the environment create fails, **stop and report**: nothing but imports has
 happened (state only), and the `ci-apply` name is used by
 `.github/workflows/terraform-apply.yaml`, so a different name is a design
@@ -316,12 +316,12 @@ mid-apply doesn't cut the stack off from its own state.
    `R2_STATE_READWRITE` and writes and removes a lock file, so this proves
    read and write.
 2. **CI plans (new read-only R2 token and new CI Cloudflare token in
-   `tf-at-home/ci`):** re-run the latest `terraform-plan` run of a PR that
+   `terraform/ci`):** re-run the latest `terraform-plan` run of a PR that
    planned `stacks/proxmox` only: `gh run list --workflow terraform-plan.yaml`,
    then `gh run rerun <id>`. The proxmox plan must succeed. (CI never plans
    `stacks/foundation`: it skips `laptop-only` stacks, and a PR touching one
    only says to plan it from the laptop.)
-3. **Nightly `terraform-drift` (reads `tf-at-home/ci` too):** start it now
+3. **Nightly `terraform-drift` (reads `terraform/ci` too):** start it now
    with `gh workflow run terraform-drift.yaml`, and check that the run passes
    and its healthchecks.io check got a success ping. The next scheduled run
    (11:30 UTC) must pass too.
@@ -355,7 +355,7 @@ consumer that reads at a different time also shows it's healthy. Until step
 slugs only) and revoke the old write token by slug:
 
 ```sh
-for pc in hosts-at-home/prd k8s-at-home/min tf-at-home/prd tf-at-home/ci; do
+for pc in hosts-at-home/prd k8s-at-home/min terraform/prd terraform/ci; do
   doppler configs tokens -p "${pc%/*}" -c "${pc#*/}" --json | jq -r --arg pc "$pc" '.[] | "\($pc) \(.slug) \(.name) \(.access)"'
 done
 ```
@@ -364,8 +364,8 @@ done
 | --- | --- | --- |
 | `hosts-at-home/prd` | `Terraform` (read/write) | `tf-stacks-write` |
 | `k8s-at-home/min` | `Terraform` (read/write) | `tf-stacks-write`, `doppler-eso` |
-| `tf-at-home/prd` | `terraform-cloudflare-tf-write` | `tf-stacks-write` |
-| `tf-at-home/ci` | `terraform-cloudflare-ci-write` | `tf-stacks-write`, `ci-runner-plan` |
+| `terraform/prd` | `terraform-cloudflare-tf-write` | `tf-stacks-write` |
+| `terraform/ci` | `terraform-cloudflare-ci-write` | `tf-stacks-write`, `ci-runner-plan` |
 
 The hand-made `doppler-export` tokens this table once kept were revoked on
 Nov 25, 2026 (replaced by foundation's `export-read` tokens), and
@@ -421,8 +421,8 @@ Delete the step 0 backups once the gate has held for a week.
   in Cloudflare or Doppler changed. Don't apply this stack. Revert the
   terraform-record PR and adopt the five objects back with `import` blocks in
   `cloudflare/` (bucket `<account_id>/tofu-state/default`; secrets
-  `tf-at-home.prd.R2_STATE_READONLY`, `...R2_STATE_READWRITE`,
-  `tf-at-home.ci.CLOUDFLARE_TERRAFORM_TOKEN`, `tf-at-home.ci.R2_STATE_READONLY`);
+  `terraform.prd.R2_STATE_READONLY`, `...R2_STATE_READWRITE`,
+  `terraform.ci.CLOUDFLARE_TERRAFORM_TOKEN`, `terraform.ci.R2_STATE_READONLY`);
   that plan must be imports only.
 - **Step 3 fails partway:** what it imported and created is in this stack's
   state, and the old credentials are still valid, so consumers keep working
@@ -436,7 +436,7 @@ Delete the step 0 backups once the gate has held for a week.
   ```sh
   age -d -i "$AGE_KEY" "$BACKUP_DIR/foundation-prd-$STAMP.json.age" \
     | jq -r .R2_STATE_READWRITE \
-    | doppler secrets set R2_STATE_READWRITE -p tf-at-home -c prd >/dev/null
+    | doppler secrets set R2_STATE_READWRITE -p terraform -c prd >/dev/null
   ```
 
   (`doppler secrets set` reads a piped value from stdin, and prints the
@@ -453,7 +453,7 @@ Delete the step 0 backups once the gate has held for a week.
   for c in prd ci; do
     age -d -i "$AGE_KEY" "$BACKUP_DIR/foundation-$c-$STAMP.json.age" \
       | jq -r .R2_STATE_READONLY \
-      | doppler secrets set R2_STATE_READONLY -p tf-at-home -c "$c" >/dev/null
+      | doppler secrets set R2_STATE_READONLY -p terraform -c "$c" >/dev/null
   done
   ```
 
@@ -488,7 +488,7 @@ unsaved state). So rotate deliberately, logged in as the break-glass key:
    `TOFU_STATE_PASSPHRASE_LAPTOP` (this stack's own, not the shared one),
    `DOPPLER_TOKEN` as `task tf:*` sets it, and every variable in this stack's
    `_provider_env.json` (`CLOUDFLARE_API_TOKEN`, `TF_VAR_cloudflare_user_id`)
-   from `tf-at-home/prd`. Run `mise exec -- tofu` in this directory directly:
+   from `terraform/prd`. Run `mise exec -- tofu` in this directory directly:
    `task` would overwrite `AWS_*` from Doppler.
 3. Temporarily remove `prevent_destroy` from `cloudflare_api_token.r2_state`
    (a local, uncommitted edit). A name change alone updates a token in place
@@ -514,12 +514,12 @@ What it makes:
 | Object | Method |
 | --- | --- |
 | R2 token `tofu-state-ci-apply-readwrite-<date>` (read/write on the `tofu-state` bucket), reissued every 90 days like the CI read-only token, with an expiry check | create, with `time_rotating.r2_state_ci_apply`; its own token, so it is revoked alone |
-| `tf-at-home/ci-apply` `R2_STATE_READWRITE` (same JSON shape as in `prd`) | create |
-| Service token `ci-apply-read` (read-only, `tf-at-home/ci-apply`) | create |
+| `terraform/ci-apply` `R2_STATE_READWRITE` (same JSON shape as in `prd`) | create |
+| Service token `ci-apply-read` (read-only, `terraform/ci-apply`) | create |
 | Environments `tofu-apply-gated` (reviewer `rtrox`, `main` only) and `tofu-apply` (no reviewers, `main` only) of `rtrox/home-ops` | import, no change |
 | Their branch policies (`main`) | import, no change |
 | Environment secret `CI_DOPPLER_TF_APPLY` on **both** Environments, holding `ci-apply-read`'s key | create |
-| `tf-at-home/ci-apply` `TOFU_STATE_PASSPHRASE` | **by hand**: a Doppler reference (step 1) |
+| `terraform/ci-apply` `TOFU_STATE_PASSPHRASE` | **by hand**: a Doppler reference (step 1) |
 
 Not here, on purpose: provider tokens per stack (added to `ci-apply` when a
 stack opts in to `ci-apply`); `hosts-at-home/ci-apply` and
@@ -540,7 +540,7 @@ GitHub (phase 7).
   printing it:
 
   ```sh
-  doppler secrets set GITHUB_TERRAFORM_TOKEN -p tf-at-home -c prd   # paste at the prompt
+  doppler secrets set GITHUB_TERRAFORM_TOKEN -p terraform -c prd   # paste at the prompt
   ```
 
   Until it exists, `task tf:*` for `foundation` fails reading the provider
@@ -557,7 +557,7 @@ this one secret is made with the CLI, not in code. `ci-apply` gets a reference
 to `prd`'s value, not a copy:
 
 ```sh
-doppler secrets set TOFU_STATE_PASSPHRASE '${prd.TOFU_STATE_PASSPHRASE}' -p tf-at-home -c ci-apply >/dev/null
+doppler secrets set TOFU_STATE_PASSPHRASE '${prd.TOFU_STATE_PASSPHRASE}' -p terraform -c ci-apply >/dev/null
 ```
 
 Single quotes, so the shell doesn't expand it. `${prd.X}` is Doppler's syntax
@@ -628,17 +628,17 @@ The Environment secrets are written last, once the service token exists.
    ```sh
    (
      set -euo pipefail
-     tok=$(doppler configs tokens create tmp-check -p tf-at-home -c ci-apply --max-age 10m --plain)
+     tok=$(doppler configs tokens create tmp-check -p terraform -c ci-apply --max-age 10m --plain)
      secrets=$(curl -fsS -K - "https://api.doppler.com/v3/configs/config/secrets/download?format=json" \
        <<<"header = \"Authorization: Bearer $tok\"")
      jq -r 'keys[]' <<<"$secrets"
      jq -e '.R2_STATE_READWRITE | fromjson | has("access_key_id") and has("secret_access_key") and has("endpoint")' <<<"$secrets" >/dev/null && echo "R2_STATE_READWRITE shape ok"
      a=$(jq -j .TOFU_STATE_PASSPHRASE <<<"$secrets" | sha256sum)
-     b=$(doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --plain | tr -d '\n' | sha256sum)
+     b=$(doppler secrets get TOFU_STATE_PASSPHRASE -p terraform -c prd --plain | tr -d '\n' | sha256sum)
      [ "$a" = "$b" ] && echo "passphrase matches prd: yes" || echo "passphrase matches prd: NO"
    )
-   doppler configs tokens -p tf-at-home -c ci-apply --json | jq -r '.[] | "\(.slug) \(.name) \(.access)"'
-   doppler configs tokens revoke <slug of tmp-check> -p tf-at-home -c ci-apply
+   doppler configs tokens -p terraform -c ci-apply --json | jq -r '.[] | "\(.slug) \(.name) \(.access)"'
+   doppler configs tokens revoke <slug of tmp-check> -p terraform -c ci-apply
    ```
 
    Expect the key names `R2_STATE_READWRITE` and `TOFU_STATE_PASSPHRASE`,
@@ -677,15 +677,15 @@ cluster only read them. CI apply jobs can also write `ansible/prd` and `min-ci`
 | --- | --- | --- | --- |
 | `external-dns` | update + transfer | `k8s-at-home/min-ci`: `EXTERNAL_DNS_TSIG`; `ansible/prd`: in `KNOT_TSIG` | Knot (the role on the primary); external-dns (RFC2136, `--rfc2136-axfr`) |
 | `transfer` | transfer only | `ansible/prd`: in `KNOT_TSIG` and `KNOT_TRANSFER_TSIG`; `k8s-at-home/min-ci`: `KNOT_TRANSFER_TSIG` | Knot secondaries (in mini from min-ci; Ansible on ns1, ns2, ns3, ns4; dns-a1 retired #2847) |
-| `tf-apply` | update | `tf-at-home/prd` and `tf-at-home/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's CI applies (the laptop only if added to Knot's ACL) |
-| `tf-plan` | query only: a signed query is allowed by ANY ACL entry whose key and address match (Knot skips the action check for queries) and gets NOTAUTH when none does; the provider signs its reads (not AXFR), so `tf-plan` needs its own entry `key: tf-plan, action: query` (from the runner) | `tf-at-home/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
+| `tf-apply` | update | `terraform/prd` and `terraform/ci-apply`: `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM`, `DNS_UPDATE_KEYSECRET` | the `dns` stack's CI applies (the laptop only if added to Knot's ACL) |
+| `tf-plan` | query only: a signed query is allowed by ANY ACL entry whose key and address match (Knot skips the action check for queries) and gets NOTAUTH when none does; the provider signs its reads (not AXFR), so `tf-plan` needs its own entry `key: tf-plan, action: query` (from the runner) | `terraform/ci`: the same three `DNS_UPDATE_*` names | the `dns` stack's CI plans |
 | `kea-ddns` | update only: A/AAAA/DHCID/TXT (and ANY deletes) under `apt.rtrox.io`, PTR/DHCID/TXT (and ANY deletes) under the reverse /24s of the apartment's DHCP pools (`update-owner`, `update-type`), from ns3/ns4 | `ansible/prd`: in `KNOT_TSIG` and `KEA_DDNS_TSIG` | Knot (the role on the primary); Kea DHCP-DDNS on ns3/ns4 (a later role, issue #2556) |
 
 - Shapes: `KNOT_TSIG` (`ansible/prd`) is one JSON object keyed by Knot name, each
   `{name, algorithm, secret}`; `EXTERNAL_DNS_TSIG` and `KNOT_TRANSFER_TSIG` (in
   both `ansible/prd` and `min-ci`) are
   one `{name, algorithm, secret}` object (the house one-JSON-secret-per-consumer
-  pattern; ESO reads them with `dataFrom.extract`). The `tf-at-home` keys are
+  pattern; ESO reads them with `dataFrom.extract`). The `terraform` keys are
   plain strings because the provider reads environment variables.
 - `min-ci` and `ansible/prd` are readable by CI plan jobs (an accepted gap), and
   `KNOT_TSIG` (`ansible/prd`) holds all four keys, so a PR plan job can read the

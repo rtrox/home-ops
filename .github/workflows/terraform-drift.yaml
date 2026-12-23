@@ -11,7 +11,7 @@ name: terraform-drift
 #
 # The check's ping URL is HEALTHCHECKS_TF_DRIFT_PING_URL in k8s-at-home/min-ci,
 # written by the observability stack. This job reads it with the read-only
-# min-ci token that tf-at-home/ci holds (key DOPPLER_MINI_CI_WRITE_TOKEN).
+# min-ci token that terraform/ci holds (key DOPPLER_MINI_CI_WRITE_TOKEN).
 # Stacks with ci-plan-exclude.txt (proxmox) are planned
 # partially, as in PRs, because this job's token is read-only; only plan-full
 # and the apply job (ci-apply token) plan them in full, so drift in an excluded resource is

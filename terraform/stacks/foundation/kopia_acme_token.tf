@@ -9,7 +9,7 @@
 # stack reads CLOUDFLARE_KOPIA_ACME_TOKEN as the sensitive variable
 # kopia_acme_cloudflare_token (its stack.tm.hcl `secret_vars`) and puts it in
 # the Kopia app's compose. So it's written where that stack's runs read
-# tf-at-home: prd (the laptop), ci-apply (CI's applies) and ci (CI's plans and
+# terraform: prd (the laptop), ci-apply (CI's applies) and ci (CI's plans and
 # drift checks).
 #
 # ci holds the real token, not a read-only stand-in: the value is part of the
@@ -47,12 +47,12 @@ locals {
   # The token (a key above) written to Doppler.
   kopia_acme_token = "kopia-1"
 
-  # tf-at-home configs holding CLOUDFLARE_KOPIA_ACME_TOKEN: every config the
+  # terraform configs holding CLOUDFLARE_KOPIA_ACME_TOKEN: every config the
   # truenas stack's runs read.
   kopia_acme_token_configs = {
     "prd"      = "prd"
     "ci"       = "ci"
-    "ci-apply" = doppler_config.this["tf-at-home/ci-apply"].name
+    "ci-apply" = doppler_config.this["terraform/ci-apply"].name
   }
 }
 
@@ -86,7 +86,7 @@ resource "cloudflare_api_token" "kopia_acme" {
 resource "doppler_secret" "kopia_acme_token" {
   for_each = local.kopia_acme_token_configs
 
-  project = "tf-at-home"
+  project = "terraform"
   config  = each.value
   name    = "CLOUDFLARE_KOPIA_ACME_TOKEN"
   value   = cloudflare_api_token.kopia_acme[local.kopia_acme_token].value

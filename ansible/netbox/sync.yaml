@@ -18,7 +18,7 @@
 #   clusters/mini Terraform stack registers their devices, interfaces, IPs and
 #   primary IPs. The sync still creates their role and device type.
 # - The token comes from the environment (NETBOX_TOKEN, or NETBOX_WRITE_TOKEN
-#   from Doppler tf-at-home/prd through the task).
+#   from Doppler terraform/prd through the task).
 - name: Seed NetBox from the inventory
   hosts: localhost
   connection: local

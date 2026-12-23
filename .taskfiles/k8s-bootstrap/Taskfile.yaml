@@ -29,7 +29,7 @@ tasks:
       - talosctl kubeconfig --nodes {{.TALOS_CONTROLLER}} --force --force-context-name "${CLUSTER_NAME}" "${KUBECONFIG}"
 
   doppler-export-token:
-    desc: Make the doppler-export store's token (read-only, tf-at-home/export)
+    desc: Make the doppler-export store's token (read-only, terraform/export)
     requires: *default-requires
     preconditions:
       - which kubectl doppler
@@ -41,7 +41,7 @@ tasks:
       # makes a new token: revoke the older mini-export-store ones afterwards.
       - cmd: |
           set -eu
-          token=$(doppler configs tokens create --project tf-at-home --config export mini-export-store --plain)
+          token=$(doppler configs tokens create --project terraform --config export mini-export-store --plain)
           test -n "$token"
           printf %s "$token" | kubectl -n external-secrets create secret generic doppler-export-token --from-file=dopplerToken=/dev/stdin --dry-run=client -o yaml | kubectl --context {{.CLUSTER_NAME}} apply -f -
 

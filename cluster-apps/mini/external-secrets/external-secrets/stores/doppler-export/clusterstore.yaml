@@ -1,6 +1,6 @@
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/external-secrets.io/clustersecretstore_v1.json
-# Reads tf-at-home/export: the weekly export's tokens, which read every Doppler
+# Reads terraform/export: the weekly export's tokens, which read every Doppler
 # config (terraform/stacks/foundation/doppler_export.tf). Its own token is never
 # kept in Doppler: `task k8s-bootstrap:doppler-export-token` makes it.
 apiVersion: external-secrets.io/v1

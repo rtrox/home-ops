@@ -60,15 +60,15 @@ check "dns_token_expiry" {
 # The dns stack reads this key (provider_keys in its stack.tm.hcl): the laptop
 # from prd, CI's applies from ci-apply.
 resource "doppler_secret" "dns_token_prd" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "CLOUDFLARE_DNS_TOKEN"
   value   = cloudflare_api_token.dns.value
 }
 
 resource "doppler_secret" "dns_token_ci_apply" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = "CLOUDFLARE_DNS_TOKEN"
   value   = cloudflare_api_token.dns.value
 }
@@ -76,7 +76,7 @@ resource "doppler_secret" "dns_token_ci_apply" {
 # CI's plans and drift runs read the same key name from ci, but hold the
 # read-only token's value: they never get a write token.
 resource "doppler_secret" "dns_token_ci" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = "CLOUDFLARE_DNS_TOKEN"
   value   = cloudflare_api_token.ci_readonly.value

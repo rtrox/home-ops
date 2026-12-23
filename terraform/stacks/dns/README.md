@@ -25,7 +25,7 @@ foundation's (`tsig_keys.tf`).
   falls back to its environment variables for every other field of that block
   (checked in its source, v3.6.2), so the key never enters the configuration.
 - `provider_env` exports `DNS_UPDATE_KEYNAME`, `DNS_UPDATE_KEYALGORITHM` and
-  `DNS_UPDATE_KEYSECRET` from Doppler `tf-at-home`: the `tf-apply.` key in
+  `DNS_UPDATE_KEYSECRET` from Doppler `terraform`: the `tf-apply.` key in
   `prd` and `ci-apply`, the `tf-plan.` key in `ci`. The key name is an FQDN, so
   it ends in a dot.
 - Knot's ACLs (the Ansible role) decide what each key may do, and from where:
