@@ -150,7 +150,7 @@ tasks:
         --expect-group-diff devvm.rtrox.io
 
   inventory-snapshot:
-    desc: Save the NetBox inventory to inventory/.netbox-snapshot.yaml (0600, gitignored, serials and asset tags stripped) for OFFLINE=true runs; ansible:check/apply/upgrade refresh it
+    desc: Save the NetBox inventory to inventory/.netbox-snapshot.yaml and its IPAM listings to .netbox-snapshot-ipam.json (0600, gitignored, serials and asset tags stripped) for OFFLINE=true runs; ansible:check/apply/upgrade refresh them
     dir: "{{.NETBOX_DIR}}"
     deps: [_preconditions, _collections]
     env:
@@ -159,11 +159,15 @@ tasks:
       ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED: "true"
     # Plain pipe under pipefail: a failed listing fails the task, and the writer
     # refuses an empty inventory, so a good snapshot is never replaced by a bad one.
+    # Then the IPAM listings the netbox_ipam lookup reads (VLANs, prefixes, IP
+    # ranges, reserved IPs; #2920) go to inventory/.netbox-snapshot-ipam.json
+    # (0600, gitignored), which the lookup reads when the inventory is the snapshot.
     cmd: |
       set -euo pipefail
       {{.NETBOX_INVENTORY_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} ansible-inventory -i ../../inventory/netbox.yaml --list --yaml --export \
         | {{.NETBOX_UV_RUN}} python inventory_snapshot.py {{.ROOT_DIR}}/inventory/.netbox-snapshot.yaml
       echo "snapshot written: inventory/.netbox-snapshot.yaml"
+      {{.NETBOX_INVENTORY_DOPPLER_RUN}} {{.NETBOX_UV_RUN}} python netbox_ipam.py --snapshot {{.ROOT_DIR}}/inventory/.netbox-snapshot-ipam.json
 
   import-macs:
     desc: Fill empty interface MACs from a MikroTik lease export [FILE=required, absolute path outside the repo; APPLY=true writes, otherwise a preview]. Never replaces, moves or deletes; prints no MACs

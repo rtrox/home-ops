@@ -66,6 +66,13 @@ tasks:
           if not os.path.isfile(p):
               sys.exit("OFFLINE: no snapshot at inventory/.netbox-snapshot.yaml (run task netbox:inventory-snapshot while NetBox is up)")
           print(f"OFFLINE: using the NetBox snapshot, {int((time.time() - os.stat(p).st_mtime) / 60)} minutes old")
+          # The netbox_ipam lookup's listings (#2920): without them, any task
+          # that reads a VLAN or a LoadBalancer reservation fails (closed).
+          q = os.path.join(os.path.dirname(p), ".netbox-snapshot-ipam.json")
+          if os.path.isfile(q):
+              print(f"OFFLINE: using the NetBox IPAM snapshot, {int((time.time() - os.stat(q).st_mtime) / 60)} minutes old")
+          else:
+              print("OFFLINE: no IPAM snapshot (inventory/.netbox-snapshot-ipam.json): tasks that read VLANs or LoadBalancer addresses will fail")
           PY
         silent: true
         if: '{{has .OFFLINE_NORM (list "true" "1" "yes")}}'

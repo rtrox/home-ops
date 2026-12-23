@@ -9,11 +9,11 @@
 # gateways'), which must never reach a log: every task that holds it is
 # no_log, and only the fields named in truenas_bmc_cur are kept and printed.
 
-# inventory_dir is the repo's inventory/ directory for both inventory/netbox.yaml
-# and the offline snapshot (group_vars/all.yaml reads sites.yaml the same way).
+# From NetBox, or with OFFLINE=true from the IPAM snapshot taken with the
+# inventory snapshot (the netbox_ipam lookup; it fails closed, never falls back).
 - name: Find the site's management VLAN
   ansible.builtin.set_fact:
-    truenas_bmc_vlan: "{{ ((lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[site].vlans.management) }}"
+    truenas_bmc_vlan: "{{ lookup('netbox_ipam', 'vlan', site=site, name='management') }}"
 
 - name: Fail if the BMC address or gateway is unusable
   ansible.builtin.assert:

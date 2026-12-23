@@ -34,10 +34,11 @@
 # touches the VIP. (A static profile also ends DHCP lease renewals, the other
 # time NetworkManager rewrites addresses.)
 
+# The VLAN from NetBox (offline: the IPAM snapshot); the lookup fails closed on
+# a missing or ambiguous VLAN, prefix or router.
 - name: Static network - Look up this host's address data in the inventory
   vars:
-    static_network_sites: "{{ lookup('file', static_network_sites_file) | from_yaml }}"
-    static_network_vlan: "{{ static_network_sites.sites[site].vlans[vlan] }}"
+    static_network_vlan: "{{ lookup('netbox_ipam', 'vlan', site=site, name=vlan) }}"
   ansible.builtin.set_fact:
     static_network_address: "{{ address }}"
     static_network_prefix: "{{ static_network_vlan.cidr.split('/')[1] }}"
@@ -51,8 +52,8 @@
       - static_network_gateway is regex('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
       - static_network_prefix | int > 0
     fail_msg: >-
-      {{ inventory_hostname }}: need `address`, and a VLAN `router` and `cidr`
-      in inventory/sites.yaml (`task inventory:check` checks the host is inside the VLAN).
+      {{ inventory_hostname }}: need `address`, and the VLAN's IPv4 prefix and
+      dhcp_router in NetBox.
     quiet: true
 
 # The MAC stays on the host and out of every message: no_log, and nothing

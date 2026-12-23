@@ -46,8 +46,9 @@ github_runner_allowed_lan:
     address: "{{ hostvars[groups['proxmox'][0]].address }}"
     port: 8006
   - name: mini envoy-internal (pocket-id)
-    # At the move, change the site key to house, as for loki_lan_address.
-    address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['envoy-internal'].address }}"
+    # envoy-internal's reserved address in NetBox (the netbox_ipam lookup).
+    # At the move, change the site to house, as for loki_lan_address.
+    address: "{{ lookup('netbox_ipam', 'reserved', site='apartment', name='envoy-internal') }}"
     port: 443
   - name: nas.rtrox.io API (truenas stack)
     address: "{{ hostvars['nas.rtrox.io'].address }}"
@@ -64,10 +65,11 @@ github_runner_allowed_lan:
     port: 53
   - name: Apartment router REST API (network stack, read-only tf-plan user, #2555)
     # The management router address, the one the network stack's provider uses
-    # (routeros_apartment_host in terraform/terramate.tm.hcl). The house
+    # (routeros_apartment_host in terraform/terramate.tm.hcl): the apartment
+    # management VLAN's dhcp_router in NetBox (the netbox_ipam lookup). The house
     # router comes with its own import (#2555 step 5); at the move, this entry
     # goes with the apartment.
-    address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.vlans.management.router }}"
+    address: "{{ lookup('netbox_ipam', 'vlan', site='apartment', name='management').router }}"
     port: 443
 
 # The resolvers the VM's cloud-init hands it (vm_dns_internal in

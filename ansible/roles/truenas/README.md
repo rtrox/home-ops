@@ -31,7 +31,7 @@ only on a difference (check mode reads, then reports "would change" lines and ca
 - **BMC** (`tasks/bmc.yaml`, tag `bmc`): the Supermicro BMC's LAN settings through `ipmi.lan.query`
   and `ipmi.lan.update` (the middleware drives `ipmitool lan` in-band, so no BMC password). It pins
   the BMC static at the NAS device's **OOB IP in NetBox** (host var `oob_address`), with the netmask
-  from its prefix and the gateway from the **management VLAN's router** in `inventory/sites.yaml`
+  from its prefix and the gateway from the **management VLAN's router** in NetBox (`dhcp_router`, through the `netbox_ipam` lookup)
   (the host's `site`; `truenas_bmc_gateway` can override it). The play fails unless the OOB IP is in
   that VLAN's network with the same prefix length and is not the router, the network or broadcast
   address or inside the VLAN's DHCP range. It updates only on a difference (check mode prints
