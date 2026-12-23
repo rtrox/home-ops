@@ -38,3 +38,7 @@
 - name: Let's Encrypt account
   import_tasks: acme.yaml
   tags: [acme]
+
+- name: Backup notifications
+  import_tasks: notifications.yaml
+  tags: [notifications]

@@ -160,6 +160,7 @@ resource "pocketid_client" "infra" {
   client_secret       = each.value.public ? null : random_password.infra_client[each.key].result
   pkce_enabled        = true
   allowed_user_groups = [for g in each.value.groups : pocketid_group.this[g].id]
+  device_code_enabled = false # as in pocketid.tf
 
   # No prevent_destroy on purpose: deleting infra.yaml removes the client, and
   # CI's destroy gate holds that apply for approval.

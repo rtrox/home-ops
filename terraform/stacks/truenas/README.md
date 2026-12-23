@@ -141,7 +141,7 @@ Kopia's bucket is in `kopia.tf`; mini's buckets are in `clusters/mini`.
   itself with only a host and a token (it makes no API call until a resource
   is read or written), so the provider being configured before Garage exists
   isn't a failure by itself. But on a first apply, or a rebuild after a
-  disaster, `module.garage_kopia` and `module.garage_kopia_v2` need the admin API up, which this
+  disaster, `module.garage_kopia_v2` needs the admin API up, which this
   stack creates, and **a rebuilt Garage has no admin tokens**: its metadata
   is new (or restored from an older snapshot). So: `task tf:apply STACK=truenas
   -- -target=truenas_app.garage`, wait until
@@ -269,13 +269,11 @@ in this app.
   bind mount. The backups themselves are in Garage. (`zippy/kopia-traefik`
   is the ingress app's now.)
 - **Secrets:** `hosts-at-home/prd` `KOPIA` = `{repository_password,
-  repository_password_v1, server_username, server_password,
-  server_control_password}`, generated here and passed to the container as
-  environment (`repository_password_v1` opens the retired v1 repository, until
-  #2899).
+  server_username, server_password, server_control_password}`, generated here
+  and passed to the container as environment.
   **Losing `repository_password` loses every backup.** The owner keeps a
   Bitwarden copy (first-time setup, step 5).
-  The repository passwords are `prevent_destroy`, so a `-replace` is refused
+  The repository password is `prevent_destroy`, so a `-replace` is refused
   (a new value would not open the existing repository). **Changing the
   repository password means a new repository:** `kopia repository
   change-password` keeps the master key, so it doesn't help after an exposure,
@@ -402,8 +400,7 @@ another bucket. Steps:
    client") and set its policies again: schedules and VSS are stored in the
    repository, so they didn't carry over.
 
-The v1 bucket, its password (`repository_password_v1`) and its off-site copy
-stay until #2899 removes them.
+The v1 bucket, its password and its off-site copy were removed in #2899.
 
 ### Connecting a client
 

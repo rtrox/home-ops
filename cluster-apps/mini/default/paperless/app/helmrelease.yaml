@@ -94,7 +94,7 @@ spec:
           bridge:
             image:
               repository: ghcr.io/rtrox/protonmail-bridge
-              tag: 3.27.2@sha256:36ffe3b0d4e0a6fe6219b7832d8a44125c491eeb287eaf0063d8ac7624b450e8
+              tag: 3.27.3@sha256:6f400f2ef2eb9532dc86b39e5909defae0f8678a97a58a262e10e72b58e51da3
             env:
               TZ: America/Los_Angeles
             securityContext:
@@ -116,7 +116,7 @@ spec:
           bridge-perms:
             image:
               repository: ghcr.io/rtrox/protonmail-bridge
-              tag: 3.27.2@sha256:36ffe3b0d4e0a6fe6219b7832d8a44125c491eeb287eaf0063d8ac7624b450e8
+              tag: 3.27.3@sha256:6f400f2ef2eb9532dc86b39e5909defae0f8678a97a58a262e10e72b58e51da3
             command: ["/bin/sh", "-c", "chown 568:568 /config"]
             securityContext:
               runAsUser: 0

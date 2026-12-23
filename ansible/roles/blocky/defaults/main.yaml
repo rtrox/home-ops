@@ -15,7 +15,7 @@ blocky_system_resolvers:
   - 1.0.0.1
 # Pinned by digest; Renovate bumps tag and digest together (.github/renovate/ansibleImages.json5).
 # renovate: datasource=docker
-blocky_image: "spx01/blocky:v0.38.0@sha256:04a5467be7b950b04e0070a50bf6d5e8b701f60ca58dc5753f514390dc884092"
+blocky_image: "spx01/blocky:v0.39.0@sha256:2cf3aef8dded3d5d834685641ed87858abdca5057d54e138a397a67897bfbdd2"
 # dhclient.conf supersede (Pis). Off where dhclient isn't in use.
 blocky_dhclient_supersede: true
 # Keep a site's own upstreams instead of the shared DoH ones (see

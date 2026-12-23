@@ -41,3 +41,13 @@ resource "doppler_secret" "ztnet_backup_ping_url" {
   name    = "ZTNET_BACKUP_PING_URL"
   value   = sensitive(healthchecksio_check.check["ztnet-backup"].ping_url)
 }
+
+# Read by the proxmox role (Ansible), which gives it to the host's webhooks.
+resource "doppler_secret" "pve_backup_ping_url" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "PVE_BACKUP_PING_URL"
+  value   = sensitive(healthchecksio_check.check["pve-backup"].ping_url)
+}

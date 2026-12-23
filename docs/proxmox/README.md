@@ -16,7 +16,7 @@ fit a second slot; unverified.
 | Install | Proxmox VE 9.x on Debian 13, `no-subscription` repo, standalone node |
 | Disk | LVM-thin on the NVMe: `root` 96 GB, `data` thin pool (VM disks), swap 8 GB |
 | VM disks | `local-lvm` (local NVMe, independent of the NAS) |
-| Backups | vzdump to NFS (`truenas-nfs` = `nas.rtrox.io:/mnt/rusty/proxmox-nfs`) |
+| Backups | Nightly vzdump to NFS (`truenas-nfs` = `nas.rtrox.io:/mnt/rusty/proxmox-nfs`), in Terraform (`terraform/stacks/proxmox/backups.tf`) |
 | NFS export | allowed host `172.21.1.21`, mapall to a dedicated `proxmox` user |
 | Removed | TrueNAS iSCSI plugin and apt repo, enterprise repos, the old `restreamer` VM |
 | DNS on the host | The apartment Pis: the keepalived VIP, then ns3 and ns4 (Ansible `proxmox` role, `dns` tag); never a VM on this host (dns-a1 was one, retired 2026-12-17). Was `1.1.1.1` |
@@ -30,5 +30,5 @@ fit a second slot; unverified.
 
 ## Still to do
 
-Trusted certificate (ACME, Cloudflare DNS-01) then WebAuthn; firewall; remote access; monitoring
-and alerts; vzdump jobs and a restore test; drop root key login; Terraform stack for VMs.
+WebAuthn; firewall; remote access; monitoring and alerts (disks, memory); back up
+the host's own configuration; drop root key login.
