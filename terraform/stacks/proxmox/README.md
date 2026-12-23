@@ -2,11 +2,14 @@
 
 The Proxmox VE host `pve.rtrox.io`: its ACME DNS plugin (`acme.tf`), the VM
 templates and the VMs cloned from them (`vms.tf`: the runner, knot-primary,
-devvm), and the VMs' entries in NetBox (`netbox.tf`, #2917).
+devvm), their nightly backup job (`backups.tf`), and the VMs' entries in NetBox
+(`netbox.tf`, #2917).
 
 Tags `ci-apply` and `ci-apply-gated`: CI applies it after merge, and every apply
 waits for the owner's approval in `tofu-apply-gated`. CI never applies a change
 to the runner's own VM (the apply job refuses it): apply that from the laptop.
+The backup job is laptop-applied too: the ci-apply token lacks
+`Datastore.Allocate`, which Proxmox needs to edit one (see `backups.tf`).
 
 ## Providers and credentials
 
@@ -23,6 +26,37 @@ to the runner's own VM (the apply job refuses it): apply that from the laptop.
   `proxmox-stack-plan` user's view-only token in `ci`. So CI's PR plans and drift
   plan the NetBox resources too; nothing about them is excluded.
 - `CLOUDFLARE_PVE_ACME_TOKEN` (`secret_vars`): the ACME plugin's DNS-01 token.
+
+## Backups (`backups.tf`)
+
+vzdump copies every VM and template to `truenas-nfs` on the NAS at 21:00
+Pacific and keeps 7 daily, 4 weekly and 3 monthly backups of each. The copies
+are only on the NAS: its Cloud Sync doesn't include `proxmox-nfs`. The runner
+and knot-primary can be rebuilt from this repo, and the devvm's home has its own
+off-site copy through Kopia.
+
+**Test a restore** (on the host, as root). The copy gets a new VM id and new MAC
+addresses, and its network cable stays unplugged, so it can't clash with the
+running VM. Don't leave it there at 21:00, or the job backs it up too.
+
+1. `qm status 990` must fail: the id is free. If it doesn't, pick another id for
+   every step.
+2. Pick a backup: `pvesm list truenas-nfs --content backup --vmid 121`.
+3. Restore it and start it (put the backup's name in `BACKUP`):
+
+   ```sh
+   BACKUP=truenas-nfs:backup/NAME.vma.zst
+   qmrestore "$BACKUP" 990 --storage local-lvm --unique 1 &&
+     qm set 990 --onboot 0 --name restore-test --net0 virtio,bridge=vmbr0,link_down=1 &&
+     qm start 990
+   ```
+
+4. Wait until `qm agent 990 ping` succeeds, then look inside:
+   `qm guest exec 990 --timeout 60 -- systemctl --failed`, and check a file that
+   matters (on knot-primary, the zone's journal in `/var/lib/knot`). Units that
+   need the network fail, as expected with the cable out.
+5. Only if `qm config 990` shows `name: restore-test`:
+   `qm stop 990 && qm destroy 990 --purge`.
 
 ## The VMs in NetBox (`netbox.tf`)
 
