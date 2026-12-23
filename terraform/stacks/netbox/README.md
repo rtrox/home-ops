@@ -2,8 +2,9 @@
 
 NetBox's own configuration, as code (#2573): what the tooling around NetBox
 relies on, and who may write to it. Not the inventory itself (devices, addresses
-and so on belong to the owner in the UI, to `task netbox:sync`, or to the
-`proxmox` and `network` stacks for the VMs they create, see
+and so on belong to the owner in the UI, to `task netbox:sync`, to the
+`proxmox` and `network` stacks for the VMs they create, or to the
+`clusters/mini` stack for mini's nodes, see
 [docs/NETBOX.md](../../../docs/NETBOX.md)).
 
 **Laptop-only** (`laptop-only` tag): CI never plans or applies it, its state has
@@ -37,6 +38,8 @@ task tf:apply STACK=netbox -- <same path>
 | `network-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_NETWORK_STACK_TOKEN` (same key name, so the stack's `provider_keys` finds it in every config) |
 | `proxmox-stack` | the `proxmox` stack's apply (#2917): view on the 13 types its provider reads (sites, clusters and cluster types, device roles, platforms, devices (the pve node), VMs, VM interfaces, MAC addresses, IP addresses, tags, tenants, custom field definitions); add, change and delete on VMs in cluster `pve` whose role is one of the inventory's `vms` child groups (`pve_vm_roles`, read from `inventory/hosts.yaml`: `devvms`, `dns_primary`, `runners`), on those VMs' interfaces, and on IP and MAC addresses assigned to those interfaces. Setting the primary IP is a change to the VM, the primary MAC a change to the interface. Nothing else: no devices, roles, clusters or scaffolding. A VM in a new `vms` group needs this stack applied first, or the proxmox apply gets a 403. **Limit:** like `network-stack`, it can set `dns_name`, tags and status on those IPs | `tf-at-home/prd` and `tf-at-home/ci-apply` `NETBOX_PROXMOX_STACK_TOKEN` |
 | `proxmox-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_PROXMOX_STACK_TOKEN` (same key name) |
+| `mini-stack` | the `clusters/mini` stack's apply (its `netbox.tf`, mini's nodes): view on the 11 types its provider reads (sites, device roles, device types, manufacturers, platforms, devices, interfaces, IP addresses, tags, tenants, custom field definitions); add, change and delete on devices whose name is one of mini's nodes (`mini_node_names`: the hosts of `inventory/hosts.yaml` in the `mini-nodes` subnet, node01-03.mini.rtrox.io, as that stack picks them), on those devices' interfaces, and on IP addresses assigned to those interfaces. Setting the primary IP is a change to the device. Nothing else: no MACs, roles, device types or scaffolding. A new node needs this stack applied first, or the mini apply gets a 403. **Limit:** NetBox can't restrict fields, so it can change any field of those three devices (role, status, the local config context the knot role reads), and `dns_name`, tags and status on their IPs; the `clusters/mini` stack ignores the fields it doesn't own | `tf-at-home/prd` and `tf-at-home/ci-apply` `NETBOX_MINI_STACK_TOKEN` |
+| `mini-stack-plan` | the same view permissions, nothing else | `tf-at-home/ci` `NETBOX_MINI_STACK_TOKEN` (same key name) |
 | `kea` | view on the sites, devices, interfaces, MACs, VLANs, prefixes, ranges, IP addresses, VMs, VM interfaces and tags reservations come from | `ansible/prd` `NETBOX_KEA_TOKEN` |
 | `kea-sync` | the Kea reservation sync on the Pis (#2886): view on IP addresses, interfaces, MAC addresses, devices, VMs, VM interfaces and tags, nothing else (no prefixes, ranges, VLANs or sites). The Kea role copies it to ns3/ns4 root-only, so the Pis hold this narrower token, not `NETBOX_KEA_TOKEN`. It needs no view on clusters or device roles: the sync reads a VM's `cluster.name` and a device's `role.slug` from the nested objects, which NetBox renders from the parent without a permission check (NetBox 4.7.7 `netbox/api/serializers/base.py`: only input, `to_internal_value`, is restricted by user; the viewset restricts the top-level queryset). If a later NetBox hides them, the sync fails closed (a VM with no cluster is a problem; an unknown role passes only the role check, and the tag and name checks still apply) | `ansible/prd` `NETBOX_KEA_SYNC_TOKEN` |
 | `ansible-inventory` | view on the inventory models, tags and config contexts | `ansible/prd` `NETBOX_INVENTORY_TOKEN` |
@@ -56,6 +59,9 @@ and on change (`_validate_objects` after `perform_create` and `perform_update`,
 NetBox v4.7.7 `netbox/api/viewsets/mixins.py`). The IP and MAC constraints'
 `vminterface` is the related_query_name of `VMInterface.ip_addresses` and
 `VMInterface.mac_addresses` (v4.7.7 `virtualization/models/virtualmachines.py`).
+The `mini-stack` constraints work the same way; its IP constraint's `interface`
+is the related_query_name of `Interface.ip_addresses` (v4.7.7
+`dcim/models/device_components.py`).
 
 ## Provider
 

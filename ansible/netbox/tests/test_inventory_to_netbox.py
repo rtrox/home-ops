@@ -121,6 +121,20 @@ class Fixture(unittest.TestCase):
         self.assertIn("guests", {r["slug"] for r in self.d["device_roles"]})
         self.assertEqual(self.by("clusters", "name", "pve")["cluster_type"], "proxmox")
 
+    def test_mini_nodes_left_to_terraform(self):
+        # The clusters/mini stack registers mini's nodes (the mini-nodes
+        # subnet): no device, interface, IP or primary IP for them, but their
+        # role and the generic device type stay. node1's group k8snodes has
+        # no other host, so the role is there because of node1.
+        self.assertNotIn("node1", [x["name"] for x in self.d["devices"]])
+        self.assertNotIn("node1", [x["device"] for x in self.d["interfaces"]])
+        self.assertNotIn("10.0.2.31/16", [x["address"] for x in self.d["ip_addresses"]])
+        self.assertNotIn("node1", [p["name"] for p in self.d["primary_ips"]])
+        self.assertIn("k8snodes", {r["slug"] for r in self.d["device_roles"]})
+        self.assertIn("generic", {x["slug"] for x in self.d["device_types"]})
+        # Another unmanaged host is still synced.
+        self.assertEqual(self.by("devices", "name", "thing")["role"], "unmanaged")
+
     def test_vip_and_skips(self):
         vip = self.by("ip_addresses", "address", "10.0.2.40/16")
         self.assertEqual(vip["role"], "VIP")
@@ -175,6 +189,14 @@ class RealInventory(unittest.TestCase):
         self.assertLessEqual(
             {"runners", "dns_primary", "devvms"}, {r["slug"] for r in d["device_roles"]}
         )
+        # mini's nodes are the clusters/mini stack's: no device, IP or primary
+        # IP; their role stays (the NAS has it too).
+        for n in ("node01", "node02", "node03"):
+            fqdn = f"{n}.mini.rtrox.io"
+            self.assertNotIn(fqdn, names)
+            self.assertNotIn(fqdn, [p["name"] for p in d["primary_ips"]])
+            self.assertNotIn(fqdn, [x["dns_name"] for x in d["ip_addresses"]])
+        self.assertIn("unmanaged", {r["slug"] for r in d["device_roles"]})
         for kind, key in (
             ("prefixes", "prefix"),
             ("ip_addresses", "address"),

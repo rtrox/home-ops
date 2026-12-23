@@ -55,6 +55,14 @@ locals {
       description   = "The proxmox stack's CI plan: reads what the stack manages (read only)"
       write_enabled = false
     }
+    mini-stack = {
+      description   = "The clusters/mini stack's apply (CI or laptop): writes mini's node devices, their interfaces and IPs only"
+      write_enabled = true
+    }
+    mini-stack-plan = {
+      description   = "The clusters/mini stack's CI plan: reads what the stack manages (read only)"
+      write_enabled = false
+    }
   }
 
   # The 15 object types the export reads (cluster-apps/mini/network/netbox-export).
@@ -188,6 +196,29 @@ locals {
   pve_vm_roles = sort(try(keys(
     yamldecode(file("${path.module}/../../../inventory/hosts.yaml")).all.children.vms.children
   ), []))
+
+  # What the clusters/mini stack's provider reads for its 4 resources and 4
+  # data sources (sites, the device role and type, the nodes' devices; the
+  # devices, their interfaces, IPs and primary IPs), no more: the device's
+  # platform (the fact play sets it) and tenant, and tags.
+  mini_stack_read_types = [
+    "dcim.site", "dcim.devicerole", "dcim.devicetype", "dcim.manufacturer",
+    "dcim.platform", "dcim.device", "dcim.interface", "ipam.ipaddress",
+    "extras.tag", "tenancy.tenant",
+    # Definitions only, never values: the provider lists them to type the
+    # device's custom fields on every update (discovery writes one).
+    "extras.customfield",
+  ]
+
+  # The devices the clusters/mini stack's token may write: mini's nodes, the
+  # inventory hosts in the mini-nodes subnet (as that stack's netbox.tf picks
+  # them). A new node needs this stack applied first, or its apply gets a 403.
+  mini_node_names = sort([
+    for name, h in merge([
+      for g in values(yamldecode(file("${path.module}/../../../inventory/hosts.yaml")).all.children) :
+      g.hosts if try(g.hosts, null) != null
+    ]...) : name if try(h.subnet, null) == "mini-nodes"
+  ])
 
   # permission key -> writer, actions and object types. The fact play gets no
   # change or add on ipam: an address is the owner's (or Terraform's) to edit.
@@ -533,6 +564,44 @@ locals {
         vminterface__virtual_machine__role__slug__in = local.pve_vm_roles
       })
     }
+    # The clusters/mini stack (terraform/stacks/clusters/mini, netbox.tf):
+    # mini's node devices by name, their interfaces and the IPs on those
+    # interfaces (add, change and delete: a destroy removes the NetBox entry
+    # too). Constrained the same way as proxmox-stack (NetBox checks the new
+    # object on add and the saved one on change), chained through the device's
+    # name. The primary IP is a change to the device. The IP is created
+    # already assigned to the interface, in the same request, so the filter
+    # matches; `interface` is the related_query_name of Interface.ip_addresses
+    # (NetBox v4.7.7 dcim/models/device_components.py). No MACs: the stack
+    # doesn't manage them.
+    mini-stack-view = {
+      writer  = "mini-stack"
+      actions = ["view"]
+      types   = local.mini_stack_read_types
+    }
+    mini-stack-plan-view = {
+      writer  = "mini-stack-plan"
+      actions = ["view"]
+      types   = local.mini_stack_read_types
+    }
+    mini-stack-device = {
+      writer      = "mini-stack"
+      actions     = ["add", "change", "delete"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ name__in = local.mini_node_names })
+    }
+    mini-stack-interface = {
+      writer      = "mini-stack"
+      actions     = ["add", "change", "delete"]
+      types       = ["dcim.interface"]
+      constraints = jsonencode({ device__name__in = local.mini_node_names })
+    }
+    mini-stack-ip = {
+      writer      = "mini-stack"
+      actions     = ["add", "change", "delete"]
+      types       = ["ipam.ipaddress"]
+      constraints = jsonencode({ interface__device__name__in = local.mini_node_names })
+    }
     kea-view = {
       writer  = "kea"
       actions = ["view"]
@@ -614,6 +683,10 @@ resource "netbox_permission" "writer" {
     precondition {
       condition     = !startswith(each.key, "proxmox-stack") || length(local.pve_vm_roles) > 0
       error_message = "${each.key}: inventory/hosts.yaml has no vms child groups, so the VM roles it may write would be empty"
+    }
+    precondition {
+      condition     = !startswith(each.key, "mini-stack") || length(local.mini_node_names) > 0
+      error_message = "${each.key}: inventory/hosts.yaml has no host in the mini-nodes subnet, so the device names it may write would be empty"
     }
   }
 }
@@ -778,4 +851,29 @@ resource "doppler_secret" "proxmox_stack_token_plan" {
   config  = "ci"
   name    = "NETBOX_PROXMOX_STACK_TOKEN"
   value   = local.token_value["proxmox-stack-plan"]
+}
+
+# The clusters/mini stack's token, the same way: one key name in three
+# configs, so its `provider_keys = { netbox = "NETBOX_MINI_STACK_TOKEN" }`
+# finds it wherever it runs: write in prd (laptop) and ci-apply (apply job),
+# view only in ci (PR plans and drift).
+resource "doppler_secret" "mini_stack_token_prd" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_MINI_STACK_TOKEN"
+  value   = local.token_value["mini-stack"]
+}
+
+resource "doppler_secret" "mini_stack_token_apply" {
+  project = "tf-at-home"
+  config  = "ci-apply"
+  name    = "NETBOX_MINI_STACK_TOKEN"
+  value   = local.token_value["mini-stack"]
+}
+
+resource "doppler_secret" "mini_stack_token_plan" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "NETBOX_MINI_STACK_TOKEN"
+  value   = local.token_value["mini-stack-plan"]
 }

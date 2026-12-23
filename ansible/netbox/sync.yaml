@@ -14,6 +14,9 @@
 #   proxmox Terraform stack's, which registers each with its interface, MAC,
 #   IP and primary IP (#2917). The sync still creates their roles and the
 #   `pve` cluster, which that stack looks up.
+# - Never creates mini's nodes (the hosts in the `mini-nodes` subnet): the
+#   clusters/mini Terraform stack registers their devices, interfaces, IPs and
+#   primary IPs. The sync still creates their role and device type.
 # - The token comes from the environment (NETBOX_TOKEN, or NETBOX_WRITE_TOKEN
 #   from Doppler tf-at-home/prd through the task).
 - name: Seed NetBox from the inventory

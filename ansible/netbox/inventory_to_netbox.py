@@ -7,7 +7,10 @@ address, an SSID or a WAN address: the inventory holds none, and NetBox's
 MACAddress objects are entered by hand in the NetBox UI.
 
 Proxmox VMs (the `vms` group) are not emitted: the proxmox Terraform stack
-registers them (#2917). Their roles and the `pve` cluster still are.
+registers them (#2917). Their roles and the `pve` cluster still are. Nor are
+mini's nodes (the hosts in the `mini-nodes` subnet): the clusters/mini
+Terraform stack registers their devices, interfaces, IPs and primary IPs.
+Their role (`unmanaged`) and the `generic` device type still are.
 
 Needs only the standard library and PyYAML.
 """
@@ -38,6 +41,10 @@ VM_GROUP = "vms"
 VM_CLUSTER = "pve"
 VM_CLUSTER_TYPE = "proxmox"
 VM_CLUSTER_SITE = "apartment"
+# Hosts in these subnets are Terraform's: the clusters/mini stack registers
+# mini's nodes (netbox.tf, picking them by the same subnet), so the sync
+# creates no device, interface, IP or primary IP for them, only their role.
+TERRAFORM_DEVICE_SUBNETS = {"mini-nodes"}
 
 TAGS = {
     SYNC_TAG: ("Synced from inventory/*.yaml; never edit by hand", "9e9e9e"),
@@ -342,6 +349,9 @@ def render(inventory: Path = INVENTORY) -> dict:
         # interface, MAC, IP and primary IP itself. The sync only makes sure
         # the role (and the cluster, above) the stack looks up exists.
         if host in vm_hosts:
+            continue
+        # mini's nodes are the clusters/mini stack's, the same way.
+        if hv.get("subnet") in TERRAFORM_DEVICE_SUBNETS:
             continue
         iface = iface_of(host, hv)
 

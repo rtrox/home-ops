@@ -448,6 +448,10 @@ tf-at-home:
     what: "NetBox API token (a plain string, v2 `nbt_...`) the proxmox stack's netbox provider uses to register its VMs (#2917). prd and ci-apply: the proxmox-stack user, view on the models it reads and add, change and delete only on VMs in cluster pve with a role from the inventory's vms groups, their interfaces, and the IP and MAC addresses on them. ci: the proxmox-stack-plan user, view only"
     written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["proxmox-stack"] or ["proxmox-stack-plan"])'
     read_by: "the proxmox stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
+  NETBOX_MINI_STACK_TOKEN:
+    what: "NetBox API token (a plain string, v2 `nbt_...`) the clusters/mini stack's netbox provider uses to register mini's nodes. prd and ci-apply: the mini-stack user, view on the models it reads and add, change and delete only on the devices named like mini's nodes (the inventory's mini-nodes subnet), their interfaces, and the IP addresses on them. ci: the mini-stack-plan user, view only"
+    written_by: 'netbox (laptop-only; rotate with -replace=netbox_token.writer["mini-stack"] or ["mini-stack-plan"])'
+    read_by: "the clusters/mini stack (provider_keys netbox), by `task tf:*` (prd) and CI (plan from ci, apply from ci-apply)"
   NETBOX_WRITE_TOKEN:
     what: "NetBox API token with write access, for the one-way sync of inventory/*.yaml into NetBox. prd only (laptop); CI never reads it. Must belong to a superuser (the netbox stack creates users, permissions and tokens with it)"
     written_by: "by hand (the owner creates the token in the NetBox UI)"
