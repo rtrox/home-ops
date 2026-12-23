@@ -18,6 +18,10 @@ guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 
 ROS = "registry.opentofu.org/terraform-routeros/routeros"
+RUN = "00000000deadbeef"
+MINE = f"network stack apply guard: ... (run {RUN})"
+THEIR_RUN = "0123456789abcdef"
+THEIRS = f"network stack apply guard: ... (run {THEIR_RUN})"
 NB = "registry.opentofu.org/e-breuninger/netbox"
 DO = "registry.opentofu.org/digitalocean/digitalocean"
 
@@ -358,6 +362,7 @@ class FakeRouter(guard.Router):
                     "disabled": "false",
                     "policy": body["policy"],
                     "on-event": body["on-event"],
+                    "comment": body["comment"],
                 }
             )
             return {".id": "*A"}
@@ -383,7 +388,7 @@ class ArmDisarm(unittest.TestCase):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
         out = io.StringIO()
         with redirect_stdout(out):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         e = r.sched[0]
         self.assertEqual(e["name"], "tf-guard-revert")
         self.assertEqual(e["next-run"], "2026-12-18 00:05:00")
@@ -394,19 +399,19 @@ class ArmDisarm(unittest.TestCase):
         # Nothing printed carries a script's source.
         self.assertNotIn("backup/load", out.getvalue())
         with redirect_stdout(io.StringIO()):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
         self.assertEqual(r.sched, [])
 
     def test_arm_refuses_an_existing_entry(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE}])
         with self.assertRaisesRegex(guard.GuardError, "already exists"):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         self.assertNotIn(("POST", "/system/script/run"), r.calls)
 
     def refused(self, scripts, pattern):
         r = FakeRouter(scripts=scripts, backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
         with self.assertRaisesRegex(guard.GuardError, pattern) as cm:
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         # Nothing saved, nothing scheduled, no source in the message.
         self.assertNotIn(("POST", "/system/script/run"), r.calls)
         self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
@@ -456,7 +461,7 @@ class ArmDisarm(unittest.TestCase):
         sc[0]["policy"] = "sensitive,test,policy,write,read,reboot,ftp"
         r = FakeRouter(scripts=sc)
         with redirect_stdout(io.StringIO()):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
 
     def test_policy_with_spaces_fails_closed(self):
         sc = good_scripts()
@@ -469,7 +474,7 @@ class ArmDisarm(unittest.TestCase):
             sc[0]["dont-require-permissions"] = flag
             sc[1]["dont-require-permissions"] = flag
             with redirect_stdout(io.StringIO()):
-                guard.arm_one(FakeRouter(scripts=sc))
+                guard.arm_one(FakeRouter(scripts=sc), RUN)
 
     def test_flag_forms_that_fail(self):
         for flag in ("no", "false", False, None, ""):
@@ -486,7 +491,7 @@ class ArmDisarm(unittest.TestCase):
         sc = good_scripts()
         sc[0]["owner"] = sc[1]["owner"] = "someone-else"
         with redirect_stdout(io.StringIO()):
-            guard.arm_one(FakeRouter(scripts=sc))
+            guard.arm_one(FakeRouter(scripts=sc), RUN)
         sc = good_scripts()
         sc[0]["owner"] = "someone-else"
         sc[0]["dont-require-permissions"] = "false"
@@ -504,7 +509,7 @@ class ArmDisarm(unittest.TestCase):
 
             r.call = odd
             with self.assertRaisesRegex(guard.GuardError, "unexpected shape"):
-                guard.arm_one(r)
+                guard.arm_one(r, RUN)
             self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
 
     def test_a_refused_backup_run_aborts_before_the_entry(self):
@@ -518,7 +523,7 @@ class ArmDisarm(unittest.TestCase):
 
         r.call = refuse
         with self.assertRaisesRegex(guard.GuardError, "HTTP 400"):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
         self.assertEqual(r.sched, [])
 
@@ -526,7 +531,7 @@ class ArmDisarm(unittest.TestCase):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
         r.others = ["old-config.backup", "notes.txt"]
         with self.assertRaisesRegex(guard.GuardError, "1 other backup file") as cm:
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         self.assertNotIn("old-config", str(cm.exception))
         self.assertNotIn(("POST", "/system/script/run"), r.calls)
         self.assertNotIn(("PUT", "/system/scheduler"), r.calls)
@@ -543,7 +548,7 @@ class ArmDisarm(unittest.TestCase):
 
             r.call = files
             with self.assertRaisesRegex(guard.GuardError, "1 other backup.*auto-before-reset"):
-                guard.arm_one(r)
+                guard.arm_one(r, RUN)
             self.assertNotIn(("POST", "/system/script/run"), r.calls)
 
     def test_after_record_without_timestamps_fails_closed(self):
@@ -559,14 +564,14 @@ class ArmDisarm(unittest.TestCase):
 
             r.call = save
             with self.assertRaisesRegex(guard.GuardError, "no timestamp"):
-                guard.arm_one(r)
+                guard.arm_one(r, RUN)
             self.assertEqual(r.sched, [])
 
     def test_other_non_backup_files_are_fine(self):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
         r.others = ["notes.txt", "x.rsc"]
         with redirect_stdout(io.StringIO()):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
 
     def test_file_list_that_is_not_a_list(self):
         r = FakeRouter()
@@ -579,12 +584,12 @@ class ArmDisarm(unittest.TestCase):
 
         r.call = odd
         with self.assertRaisesRegex(guard.GuardError, "unexpected shape"):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
 
     def test_a_before_record_without_timestamps_fails_closed(self):
         r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup"})
         with self.assertRaisesRegex(guard.GuardError, "did not change"):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         self.assertEqual(r.sched, [])
 
     def test_arm_refuses_an_invalid_script(self):
@@ -602,48 +607,48 @@ class ArmDisarm(unittest.TestCase):
 
         r.call = save_noop
         with self.assertRaisesRegex(guard.GuardError, "did not change"):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         self.assertEqual(r.sched, [])
 
     def test_disarm_when_entry_missing_fails(self):
         r = FakeRouter()
         with self.assertRaisesRegex(guard.GuardError, "not on the router"):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
 
     def test_disarm_when_already_fired_fails(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "1"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "1", "comment": MINE}])
         with self.assertRaisesRegex(guard.GuardError, "already run"):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
         self.assertNotIn("DELETE", [m for m, _ in r.calls])
 
     def test_disarm_survives_a_lost_delete_reply(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE}])
         r.fail_delete = 1
         with redirect_stdout(io.StringIO()):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
         self.assertEqual(r.sched, [])
 
     def test_disarm_fails_loudly_when_the_router_rebooted(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE}])
         r.up = [5000, 20]  # uptime at start, then after the revert's reboot
         with self.assertRaisesRegex(guard.GuardError, "THE REVERT FIRED"):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
 
     def test_disarm_near_the_fire_time_waits_and_rechecks(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-17 23:55:30"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE, "next-run": "2026-12-17 23:55:30"}])
         r.up = [5000, 20]
         with self.assertRaisesRegex(guard.GuardError, "THE REVERT FIRED"):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
         self.assertTrue(self.slept and self.slept[-1] >= 90)
 
     def test_disarm_far_from_the_fire_time_does_not_wait(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-18 00:05:00"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE, "next-run": "2026-12-18 00:05:00"}])
         with redirect_stdout(io.StringIO()):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
         self.assertEqual(self.slept, [])
 
     def test_disarm_near_fire_time_unreachable_says_may_have_fired(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "next-run": "2026-12-17 23:55:10"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE, "next-run": "2026-12-17 23:55:10"}])
         orig = r.call
         state = {"up": 0}
 
@@ -656,7 +661,7 @@ class ArmDisarm(unittest.TestCase):
 
         r.call = down
         with self.assertRaisesRegex(guard.GuardError, "may have fired"):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
 
     def test_uptime_forms(self):
         self.assertEqual(guard.parse_uptime("1w2d3h4m5s"), 604800 + 2 * 86400 + 3 * 3600 + 245)
@@ -666,7 +671,7 @@ class ArmDisarm(unittest.TestCase):
                 guard.parse_uptime(bad)
 
     def test_disarm_only_deletes_the_entry_by_name(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "other", "run-count": "0"}, {".id": "*2", "name": "tf-guard-revert", "run-count": "0"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "other", "run-count": "0"}, {".id": "*2", "name": "tf-guard-revert", "run-count": "0", "comment": MINE}])
         orig = r.call
 
         def listing(method, path, body=None, query=None):
@@ -677,7 +682,7 @@ class ArmDisarm(unittest.TestCase):
         r.call = listing
         with redirect_stdout(io.StringIO()):
             try:
-                guard.disarm_one(r)
+                guard.disarm_one(r, RUN)
             except guard.GuardError:
                 pass
         self.assertEqual([m for m in r.calls if m[0] == "DELETE"], [("DELETE", "/system/scheduler/*2")])
@@ -696,7 +701,7 @@ class ArmDisarm(unittest.TestCase):
 
         r.call = flaky
         with self.assertRaisesRegex(guard.GuardError, "timed out") as cm:
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
         self.assertNotIn("WILL FIRE", str(cm.exception))
         self.assertEqual(r.sched, [])
 
@@ -714,12 +719,143 @@ class ArmDisarm(unittest.TestCase):
 
         r.call = broken
         with self.assertRaisesRegex(guard.GuardError, "THE REVERT WILL FIRE at 2026-12-18 00:05:00"):
-            guard.arm_one(r)
+            guard.arm_one(r, RUN)
+
+    def racing(self, name_taken=True):
+        """A router where another run's entry lands just before our PUT."""
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        theirs = {
+            ".id": "*W",
+            "name": "tf-guard-revert",
+            "next-run": "2026-12-18 00:05:00",
+            "run-count": "0",
+            "disabled": "false",
+            "policy": guard.POLICY,
+            "comment": THEIRS,
+        }
+        orig = r.call
+
+        def call(method, path, body=None, query=None):
+            if method == "PUT" and path == "/system/scheduler":
+                r.sched.append(theirs)
+                if name_taken:
+                    raise guard.GuardError("apartment: PUT /system/scheduler failed: HTTP 400 already have such name")
+            return orig(method, path, body, query)
+
+        r.call = call
+        return r, theirs
+
+    def test_losing_a_race_keeps_the_winners_entry(self):
+        r, theirs = self.racing()
+        with self.assertRaisesRegex(guard.GuardError, "already have such name") as cm:
+            guard.arm_one(r, RUN)
+        self.assertEqual(r.sched, [theirs])
+        self.assertNotIn("DELETE", [m for m, _ in r.calls])
+        # Nothing tells the operator to remove the winner's entry.
+        self.assertNotIn("remove", str(cm.exception).lower())
+        # The winner can still disarm.
+        with redirect_stdout(io.StringIO()):
+            guard.disarm_one(r, THEIR_RUN)
+        self.assertEqual(r.sched, [])
+
+    def test_two_entries_remove_only_our_own(self):
+        r, theirs = self.racing(name_taken=False)
+        with self.assertRaisesRegex(guard.GuardError, "expected one .* found 2"):
+            guard.arm_one(r, RUN)
+        self.assertEqual(r.sched, [theirs])
+
+    def test_a_put_that_leaves_only_another_runs_entry_is_refused(self):
+        r, theirs = self.racing()
+        inner = r.call
+
+        def silent(method, path, body=None, query=None):
+            try:
+                return inner(method, path, body, query)
+            except guard.GuardError:
+                return None
+
+        r.call = silent
+        with self.assertRaisesRegex(guard.GuardError, "not this run's"):
+            guard.arm_one(r, RUN)
+        self.assertEqual(r.sched, [theirs])
+
+    def test_the_entry_carries_the_run_id(self):
+        r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            guard.arm_one(r, RUN)
+        self.assertTrue(r.sched[0]["comment"].endswith(f"(run {RUN})"))
+        self.assertIn(f"(run {RUN})", out.getvalue())
+
+    def test_a_lost_comment_is_refused_and_cleaned_up(self):
+        for comment in (None, "network stack apply guard: cut sho"):
+            r = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+            orig = r.call
+
+            def drop(method, path, body=None, query=None, _o=orig, _r=r, _c=comment):
+                got = _o(method, path, body, query)
+                if method == "PUT":
+                    del _r.sched[0]["comment"]
+                    if _c:
+                        _r.sched[0]["comment"] = _c
+                return got
+
+            r.call = drop
+            with self.assertRaisesRegex(guard.GuardError, "did not keep its comment"):
+                guard.arm_one(r, RUN)
+            self.assertEqual(r.sched, [])
+
+    def test_an_unanswered_put_with_no_entry_warns_it_may_land(self):
+        r = FakeRouter()
+        orig = r.call
+
+        def lost(method, path, body=None, query=None):
+            if method == "PUT":
+                raise guard.NoAnswer("apartment: PUT failed: timed out")
+            return orig(method, path, body, query)
+
+        r.call = lost
+        with self.assertRaisesRegex(guard.GuardError, rf"may still land.*\(run {RUN}\)"):
+            guard.arm_one(r, RUN)
+
+    def disarm_race(self, lost_reply):
+        """Another run arms right after our DELETE lands."""
+        mine = {".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE, "next-run": "2026-12-18 00:05:00"}
+        theirs = {**mine, ".id": "*W", "comment": THEIRS}
+        r = FakeRouter(entries=[mine])
+        r.fail_delete = 1 if lost_reply else 0
+        orig = r.call
+
+        def call(method, path, body=None, query=None):
+            try:
+                return orig(method, path, body, query)
+            finally:
+                if method == "DELETE" and theirs not in r.sched:
+                    r.sched.append(theirs)
+
+        r.call = call
+        return r, theirs
+
+    def test_disarm_never_removes_an_entry_armed_since(self):
+        for lost_reply in (True, False):
+            with self.subTest(lost_reply=lost_reply):
+                r, theirs = self.disarm_race(lost_reply)
+                with redirect_stdout(io.StringIO()):
+                    guard.disarm_one(r, RUN)
+                self.assertEqual(r.sched, [theirs])
+                self.assertEqual([c for c in r.calls if c[0] == "DELETE"], [("DELETE", "/system/scheduler/*1")])
+
+    def test_disarm_with_only_another_runs_entry_fails(self):
+        theirs = {".id": "*W", "name": "tf-guard-revert", "run-count": "0", "comment": THEIRS}
+        r = FakeRouter(entries=[theirs])
+        with self.assertRaisesRegex(guard.GuardError, "not on the router"):
+            guard.disarm_one(r, RUN)
+        self.assertEqual(r.sched, [theirs])
 
     def test_arm_returns_a_deadline(self):
         r = FakeRouter()
         with redirect_stdout(io.StringIO()):
-            d = guard.arm_one(r)
+            d = guard.arm_one(r, RUN)
         self.assertGreater(d, __import__("time").time() + 590)
 
     def test_delete_non_2xx_is_an_error(self):
@@ -745,8 +881,21 @@ class ArmDisarm(unittest.TestCase):
         finally:
             guard.urllib.request.urlopen = orig
 
+    def test_a_timeout_is_no_answer(self):
+        r = guard.Router.__new__(guard.Router)
+        r.site, r.base, r.auth, r.redact, r.ctx = "apartment", "https://x/rest", "Basic x", [], None
+
+        def timeout(*a, **k):
+            raise TimeoutError("timed out")
+
+        orig = guard.urllib.request.urlopen
+        guard.urllib.request.urlopen = timeout
+        self.addCleanup(setattr, guard.urllib.request, "urlopen", orig)
+        with self.assertRaises(guard.NoAnswer):
+            r.call("PUT", "/system/scheduler", body={})
+
     def test_disarm_gives_up_when_the_entry_stays(self):
-        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0"}])
+        r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE}])
 
         def stuck(method, path, body=None, query=None, _orig=r.call):
             if method == "DELETE":
@@ -755,11 +904,51 @@ class ArmDisarm(unittest.TestCase):
 
         r.call = stuck
         with self.assertRaisesRegex(guard.GuardError, "not enough permissions"):
-            guard.disarm_one(r)
+            guard.disarm_one(r, RUN)
         self.assertEqual(len(r.sched), 1)
 
 
 class Sites(unittest.TestCase):
+    def setUp(self):
+        os.environ[guard.RUN_ENV] = RUN
+        self.addCleanup(os.environ.pop, guard.RUN_ENV, None)
+
+    def test_arm_and_disarm_need_a_run_id(self):
+        for bad in (None, "", "short", "DEADBEEFDEADBEEF", RUN + "\n"):
+            os.environ.pop(guard.RUN_ENV, None)
+            if bad is not None:
+                os.environ[guard.RUN_ENV] = bad
+            for cmd in ("arm", "disarm"):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(guard.main(["x", cmd, "/nonexistent"]), 2)
+                self.assertIn(guard.RUN_ENV, err.getvalue())
+
+    def test_a_later_sites_failure_names_only_the_armed_site(self):
+        first = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        second = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": THEIRS}])
+        second.site = "house"
+        orig = guard.load_sites
+        guard.load_sites = lambda _: [first, second]
+        self.addCleanup(setattr, guard, "load_sites", orig)
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            self.assertEqual(guard.main(["x", "arm", "d"]), 1)
+        self.assertIn("apartment was armed before this", err.getvalue())
+        self.assertIn(f"remove tf-guard-revert (run {RUN}) there", err.getvalue())
+        self.assertNotIn("house was armed", err.getvalue())
+
+    def test_new_run(self):
+        seen = set()
+        for _ in range(2):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(guard.main(["x", "new-run"]), 0)
+            seen.add(out.getvalue().strip())
+        self.assertEqual(len(seen), 2)
+        for run in seen:
+            self.assertRegex(run, r"^[0-9a-f]{16}$")
+
     def write(self, d, conf):
         Path(d, "_routeros_guard.json").write_text(json.dumps(conf))
 
