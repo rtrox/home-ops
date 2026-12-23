@@ -207,18 +207,3 @@ resource "routeros_ip_dhcp_relay" "apartment" {
     prevent_destroy = true
   }
 }
-
-# dhcp-local and pool-root are destroyed on the router by moving their state to
-# addresses no resource declares. The order of the two destroys is not
-# enforced (no graph edge between them): if RouterOS refuses to delete the
-# pool while the server still uses it, the apply errors on the pool and a
-# re-run finishes it. The moved blocks can be deleted after that apply.
-moved {
-  from = routeros_ip_dhcp_server.apartment["dhcp-local"]
-  to   = routeros_ip_dhcp_server.dhcp_local_retired
-}
-
-moved {
-  from = routeros_ip_pool.apartment["pool-root"]
-  to   = routeros_ip_pool.pool_root_retired
-}

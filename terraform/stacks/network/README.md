@@ -77,22 +77,16 @@ under the auto-revert guard (#2890), whose fire drill (#2902) passed):**
   Delete turns remote requests off.
 - The fallback DHCP networks are unchanged: they hand out the router as DNS
   (owner decision, 2026-12-17).
-- `dhcp-local` and its pool `pool-root` are removed (a destroy on the router;
-  neither a network entry nor a 192.168.88.x address was ever in the stack).
-  `moved` blocks send only those two to undeclared addresses, so
-  `prevent_destroy` stays on everything else; delete the `moved` blocks after
-  the apply.
+- `dhcp-local` and its pool `pool-root` are gone from the router (destroyed by
+  #2918's apply; neither a network entry nor a 192.168.88.x address was ever in
+  the stack). To destroy one instance of a `prevent_destroy` resource again,
+  send only it to an undeclared address with a `moved` block, as #2918 did.
 - MAC Telnet and MAC WinBox are limited to the `mgmt` interface list
   (`ether8-mgmt` and `vlan-10-mgmt`). Neighbor discovery is deferred: the
   NetBox network collector builds the router's cables from LLDP.
 - Filter rule order is enforced with `routeros_move_items` (IPv4 and IPv6,
-  input and forward). `routeros_move_items` has no read, so for the first
-  apply a precondition compares the live rules of each chain (a
-  `routeros_ip_firewall` / `routeros_ipv6_firewall` data source) with the
-  recorded order and fails the plan on a difference; delete that precondition
-  and the data sources right after the first apply, and before the next rule
-  add or reorder (a new rule's id is unknown at plan, so the apply would fail
-  after creating the rule; #2921). Another precondition fails the
+  input and forward). It has no read, so a reorder made by hand on the router
+  doesn't show in a plan or the nightly drift check. A precondition fails the
   plan if a rule is in the map but not the `_order` list or the reverse. To
   add a rule, add its entry to the chain's map and its key to the chain's
   `_order` list at the position it must have; one apply creates it (at the end
