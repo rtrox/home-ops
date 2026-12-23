@@ -1,0 +1,19 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.bjw-s.dev/core/persistentvolumeclaim_v1.json
+# Scratch space for unfinished downloads (SABnzbd's "Temporary Download Folder").
+# On the NAS, the many small job files made adding a large job take minutes, so
+# Radarr timed out and grabbed the same release again from another client.
+# Not backed up: a lost job is downloaded again. It ties the pod to one node.
+# Hostpath doesn't enforce the size and shares the node's /var, so SABnzbd's
+# "Minimum Free Space for Temporary Download Folder" must stay set (500G).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sabnzbd-incomplete
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Ti
+  storageClassName: openebs-hostpath
