@@ -1,0 +1,30 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/gateway.networking.k8s.io/httproute_v1.json
+# Public: Claude's servers call the MCP endpoint from the internet. Only the
+# endpoint and its OAuth metadata (RFC 9728) are routed; the server checks
+# the bearer token and the Host header itself. Probes are on another port
+# and never routed. Unlabelled, so the name is also in the internal zone.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: proton-mcp
+  annotations:
+    external-dns.kubernetes.io/cloudflare-proxied: "true"
+spec:
+  hostnames:
+    - mail-mcp.rtrox.io
+  parentRefs:
+    - name: envoy-external
+      namespace: network
+      sectionName: https
+  rules:
+    - backendRefs:
+        - name: proton-mcp
+          port: 8080
+      matches:
+        - path:
+            type: Exact
+            value: /mcp
+        - path:
+            type: PathPrefix
+            value: /.well-known/oauth-protected-resource

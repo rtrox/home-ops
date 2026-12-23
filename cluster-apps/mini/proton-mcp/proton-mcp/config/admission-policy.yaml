@@ -1,0 +1,118 @@
+---
+# What proton-mcp's artifact may create, enforced by the API server, so it
+# holds whatever the artifact or a pod in this namespace tries. RBAC
+# (rbac.yaml) limits the kinds; this limits their contents:
+# - HelmReleases install only as proton-mcp-helm, only the app-template
+#   source below, only into this namespace. Without this, a HelmRelease with
+#   no serviceAccountName (made by a pod, say) would install as
+#   helm-controller's cluster-wide account.
+# - Pods get no service-account token, so no pod can call the API as the
+#   deployer or helm accounts, and use only volume kinds that stay in the
+#   namespace (Pod Security baseline would allow inline NFS, which reaches
+#   the NAS).
+# - No service-account token Secrets, and PVCs only from ceph-block, never
+#   bound to an existing volume by name (only the PV controller binds them).
+# - Services are ClusterIP only, with no external IPs and no external-dns or
+#   Cilium annotations, so they can't claim a hostname or an address.
+# - Alerts carry namespace proton-mcp and severity warning or info only.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: proton-mcp-artifact
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["helm.toolkit.fluxcd.io"]
+        apiVersions: ["*"]
+        resources: ["helmreleases"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods", "secrets", "services", "persistentvolumeclaims"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["monitoring.coreos.com"]
+        apiVersions: ["*"]
+        resources: ["prometheusrules"]
+        operations: ["CREATE", "UPDATE"]
+  validations:
+    # HelmReleases
+    - expression: >-
+        request.kind.kind != 'HelmRelease' ||
+        (has(object.spec.serviceAccountName) && object.spec.serviceAccountName == 'proton-mcp-helm')
+      message: HelmReleases here must set serviceAccountName proton-mcp-helm
+    - expression: >-
+        request.kind.kind != 'HelmRelease' ||
+        (!has(object.spec.kubeConfig) && !has(object.spec.chart) && has(object.spec.chartRef) &&
+        object.spec.chartRef.kind == 'OCIRepository' && object.spec.chartRef.name == 'proton-mcp' &&
+        (!has(object.spec.chartRef.namespace) || object.spec.chartRef.namespace == 'proton-mcp'))
+      message: HelmReleases here may only use the OCIRepository proton-mcp in this namespace, with no kubeConfig
+    - expression: >-
+        request.kind.kind != 'HelmRelease' ||
+        ((!has(object.spec.targetNamespace) || object.spec.targetNamespace == 'proton-mcp') &&
+        (!has(object.spec.storageNamespace) || object.spec.storageNamespace == 'proton-mcp'))
+      message: HelmReleases here may only install into proton-mcp
+    # Pods
+    - expression: >-
+        request.kind.kind != 'Pod' ||
+        (has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false &&
+        (!has(object.spec.serviceAccountName) ||
+        !(object.spec.serviceAccountName in ['proton-mcp-deployer', 'proton-mcp-helm'])))
+      message: pods here must set automountServiceAccountToken false and not use the deployer or helm accounts
+    - expression: >-
+        request.kind.kind != 'Pod' || !has(object.spec.volumes) ||
+        object.spec.volumes.all(v,
+          has(v.persistentVolumeClaim) || has(v.configMap) || has(v.secret) || has(v.emptyDir) ||
+          has(v.downwardAPI) ||
+          (has(v.projected) && (!has(v.projected.sources) ||
+            v.projected.sources.all(s, !has(s.serviceAccountToken)))))
+      message: pods here may only use PVC, ConfigMap, Secret, emptyDir, downwardAPI and projected volumes without service-account tokens
+    # Secrets
+    - expression: >-
+        request.kind.kind != 'Secret' ||
+        !has(object.type) || object.type != 'kubernetes.io/service-account-token'
+      message: no service-account token Secrets here
+    # PVCs
+    - expression: >-
+        request.kind.kind != 'PersistentVolumeClaim' ||
+        (object.spec.?volumeName.orValue('') == '' ||
+        (request.operation == 'UPDATE' &&
+        (oldObject.spec.?volumeName.orValue('') == object.spec.volumeName ||
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:persistent-volume-binder']))) &&
+        has(object.spec.storageClassName) && object.spec.storageClassName == 'ceph-block' &&
+        !has(object.spec.dataSource) && !has(object.spec.dataSourceRef)
+      message: PVCs here must use ceph-block, without volumeName or a data source
+    # Alerts: a rule's own labels override what its query returns, so these
+    # can't be spoofed (no critical pages, no other namespace's inhibits).
+    - expression: >-
+        request.kind.kind != 'PrometheusRule' || !has(object.spec.groups) ||
+        object.spec.groups.all(g, !has(g.rules) || g.rules.all(r, !has(r.alert) ||
+          (has(r.labels) && r.labels.?namespace.orValue('') == 'proton-mcp' &&
+          r.labels.?severity.orValue('') in ['warning', 'info'])))
+      message: alerts here must set labels namespace proton-mcp and severity warning or info
+    - expression: >-
+        request.kind.kind != 'PrometheusRule' || !has(object.spec.groups) ||
+        object.spec.groups.all(g, !has(g.rules) || g.rules.all(r, has(r.alert)))
+      message: no recording rules here
+    # Services
+    - expression: >-
+        request.kind.kind != 'Service' ||
+        ((!has(object.spec.type) || object.spec.type == 'ClusterIP') &&
+        (!has(object.spec.externalIPs) || size(object.spec.externalIPs) == 0) &&
+        (!has(object.metadata.annotations) || object.metadata.annotations.all(k,
+          !k.startsWith('external-dns.') && !k.startsWith('lbipam.cilium.io') &&
+          !k.startsWith('io.cilium') && !k.startsWith('service.cilium.io'))))
+      message: Services here must be ClusterIP, without external IPs or external-dns and Cilium annotations
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: proton-mcp-artifact
+spec:
+  policyName: proton-mcp-artifact
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: proton-mcp

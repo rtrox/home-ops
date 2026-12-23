@@ -207,6 +207,10 @@ k8s-at-home:
     what: "pocket-id's encryption key"
     written_by: "by hand"
     read_by: "security/pocket-id"
+  PROTON_MCP:
+    what: "proton-mcp's settings ({bridge_username, bridge_password, from_address, oauth_subjects}): Proton Mail Bridge's local IMAP login (not the Proton password), the From address for drafts, and the Pocket ID user id(s) allowed in"
+    written_by: "by hand (bridge_*: `info` in the Bridge CLI after the first login, kubectl exec into the bridge container; oauth_subjects: the user's id in Pocket ID)"
+    read_by: "proton-mcp/proton-mcp"
   PROWLARR:
     what: "Prowlarr API key"
     written_by: "by hand"
