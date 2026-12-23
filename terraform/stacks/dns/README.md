@@ -121,8 +121,10 @@ retire) unless house reverse zones are added first.
   those stacks, each name by one writer: the truenas stack's `metrics.nas`,
   `kopia.nas`, `s3.nas` and `garage-admin.nas` (`truenas/internal_records.tf`)
   and `mini.rtrox.io`
-  (3 A records, `clusters/mini/internal_records.tf`). Proxmox's `pve` and VM
-  names are inventory hosts, so this stack writes them. Curt's custom domains
+  (3 A records, `clusters/mini/internal_records.tf`), and the proxmox stack's
+  VM names and their PTRs (runner, knot-primary, devvm: every host of the
+  inventory's `vms` groups, `proxmox/dns.tf`, #2919; this stack skips them).
+  Proxmox's own `pve` is an inventory host, so this stack writes it. Curt's custom domains
   are other zones. These names must be in Knot before any resolver forwards
   `rtrox.io` to it.
 - At the move to the house, the host A sets follow the inventory (its

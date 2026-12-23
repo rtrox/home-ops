@@ -2,6 +2,11 @@
 # The generated _providers.tf configures them; _backend.tf sets required_version.
 terraform {
   required_providers {
+    # The VMs' internal records (dns.tf).
+    dns = {
+      source  = "hashicorp/dns"
+      version = "3.6.2"
+    }
     doppler = {
       source  = "DopplerHQ/doppler"
       version = "1.25.0"

@@ -23,7 +23,8 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers = ["netbox", "proxmox"]
+  # dns: the VMs' internal records (dns.tf), over RFC 2136.
+  providers = ["dns", "netbox", "proxmox"]
 
   # NetBox (netbox.tf): the proxmox-stack token (write in prd and ci-apply,
   # view only in ci), not the owner's admin token the netbox stack uses.

@@ -2,8 +2,10 @@
 
 knot_static_ptr_names: the PTR owner names the `tf-apply` key may update in the
 apartment's reverse zones (ACL tf-apply-reverse). They are the names the dns
-Terraform stack writes (terraform/stacks/dns/internal_reverse.tf), derived from
-the same file (inventory/hosts.yaml) by the same rule, so the two agree:
+and proxmox Terraform stacks write between them (terraform/stacks/dns/
+internal_reverse.tf for the hosts, terraform/stacks/proxmox/dns.tf for the
+VMs, #2919), derived from the same file (inventory/hosts.yaml) by the same
+rule, so they agree:
 
   - every inventory host with an `address` and a `dns_name` in the forward zone
     (`<label>.rtrox.io`, never the apex), plus the hosts named in `extra_hosts`
@@ -53,7 +55,7 @@ def knot_static_ptr_names(hosts_doc, reverse_zones, pool_reverse_names, extra_ho
     reverse zones (dns_apartment_reverse_zones, with or without the trailing
     dot). pool_reverse_names: the DHCP pools' /24 reverse names
     (knot_kea_ddns_reverse_names). extra_hosts: inventory names added without a
-    dns_name (as the dns stack's internal_extra_hosts).
+    dns_name (knot-primary, a VM: the proxmox stack writes its PTR).
     """
     zones = {_fqdn(z).lower() for z in reverse_zones or []}
     pools = {_fqdn(p).lower() for p in pool_reverse_names or []}
