@@ -216,8 +216,8 @@ for this stack accepts only a saved plan
 (`task tf:apply STACK=network -- <plan file>`). An apply that takes longer
 than 10 minutes would be reverted mid-way; keep router changes small. Arm
 records the deadline (local clock) and both apply paths refuse to start
-`tofu apply` with fewer than 7 minutes left (the entry stays armed then:
-remove it by hand if the router is fine).
+`tofu apply` with fewer than 7 minutes left (they disarm it then; if that
+fails, it stays armed: see "Cancel by hand").
 
 Fail-closed rules: `needs-guard` exits 10 only for "no router change"; any
 other code, a crash included, arms. A router change whose provider alias isn't
@@ -278,17 +278,19 @@ within the 10 minutes; the next apply refuses to arm while the entry exists.
   the diff is the change that was undone. Fix the cause before applying it
   again. The fired entry is gone (the backup predates it).
 - *A failed apply for a reason unrelated to the router* still leaves the
-  guard armed: the router restores the backup and reboots anyway. Remove
-  `tf-guard-revert` by hand within the 10 minutes if the router is fine and the
-  apply only failed elsewhere (a NetBox or DigitalOcean error).
+  guard armed: the router restores the backup and reboots anyway. If the router
+  is fine and the apply only failed elsewhere (a NetBox or DigitalOcean error),
+  remove the entry within the 10 minutes as in "Cancel by hand", checking its
+  run id first.
 - *After a revert, the next push to main* re-plans `network`, which queues the
   same change again in `tofu-apply-gated`. The owner rejects that approval until
   the cause is fixed (or approves it deliberately).
-- *Arming refuses: `tf-guard-revert` already exists*: a previous guard is
-  still armed, or its load failed (missing file, script error: the router's
-  log, topic `script`, says which). Check the router's log, uptime and
-  configuration first; if it is as it should be, remove the entry and apply
-  again.
+- *Arming refuses: `tf-guard-revert` already exists*: another apply is running,
+  a previous guard is still armed, or its load failed (missing file, script
+  error: the router's log, topic `script`, says which). First make sure no
+  other apply is running, in CI or on another machine: the entry is its only
+  way back. Then check the router's log, uptime and configuration; if it is as
+  it should be, remove the entry and apply again.
 - *The router is unreachable after the revert*: the backup was taken right
   before the apply, so it holds the last working configuration; if even that
   doesn't come back, recover on site (Netinstall or the reset button), the

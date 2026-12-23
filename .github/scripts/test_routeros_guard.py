@@ -881,6 +881,19 @@ class ArmDisarm(unittest.TestCase):
         finally:
             guard.urllib.request.urlopen = orig
 
+    def test_a_timeout_is_no_answer(self):
+        r = guard.Router.__new__(guard.Router)
+        r.site, r.base, r.auth, r.redact, r.ctx = "apartment", "https://x/rest", "Basic x", [], None
+
+        def timeout(*a, **k):
+            raise TimeoutError("timed out")
+
+        orig = guard.urllib.request.urlopen
+        guard.urllib.request.urlopen = timeout
+        self.addCleanup(setattr, guard.urllib.request, "urlopen", orig)
+        with self.assertRaises(guard.NoAnswer):
+            r.call("PUT", "/system/scheduler", body={})
+
     def test_disarm_gives_up_when_the_entry_stays(self):
         r = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": MINE}])
 
@@ -910,6 +923,20 @@ class Sites(unittest.TestCase):
                 with redirect_stderr(err):
                     self.assertEqual(guard.main(["x", cmd, "/nonexistent"]), 2)
                 self.assertIn(guard.RUN_ENV, err.getvalue())
+
+    def test_a_later_sites_failure_names_only_the_armed_site(self):
+        first = FakeRouter(backup={".id": "*9", "name": "tf-guard.backup", "last-modified": "old"})
+        second = FakeRouter(entries=[{".id": "*1", "name": "tf-guard-revert", "run-count": "0", "comment": THEIRS}])
+        second.site = "house"
+        orig = guard.load_sites
+        guard.load_sites = lambda _: [first, second]
+        self.addCleanup(setattr, guard, "load_sites", orig)
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            self.assertEqual(guard.main(["x", "arm", "d"]), 1)
+        self.assertIn("apartment was armed before this", err.getvalue())
+        self.assertIn(f"remove tf-guard-revert (run {RUN}) there", err.getvalue())
+        self.assertNotIn("house was armed", err.getvalue())
 
     def test_new_run(self):
         seen = set()

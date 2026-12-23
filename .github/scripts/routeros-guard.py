@@ -779,7 +779,7 @@ def main(argv: list[str]) -> int:
                 if deadlines:
                     armed = ", ".join(x.site for x in routers[: len(deadlines)])
                     print(f"routeros-guard: {armed} was armed before this, so its revert will fire;"
-                          f" remove {ENTRY} there by hand if nothing was applied.", file=sys.stderr)
+                          f" remove {ENTRY} (run {run}) there by hand if nothing was applied.", file=sys.stderr)
                 return 1
         if len(argv) == 4:
             try:
@@ -787,7 +787,7 @@ def main(argv: list[str]) -> int:
                     f.write(f"{int(min(deadlines))}\n")
             except OSError:
                 print("routeros-guard: could not write the deadline file; do not apply."
-                      f" The revert is armed: remove {ENTRY} by hand if nothing was applied.", file=sys.stderr)
+                      f" The revert is armed: remove {ENTRY} (run {run}) by hand if nothing was applied.", file=sys.stderr)
                 return 1
         return 0
     failed = []
