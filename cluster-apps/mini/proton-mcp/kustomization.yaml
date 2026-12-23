@@ -1,0 +1,25 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: proton-mcp
+resources:
+  - ./proton-mcp/ks.yaml
+components:
+  - ../../components/namespace
+  - ../../components/flux/alerts
+patches:
+  # Baseline enforced (the Bridge init container chowns as root), restricted
+  # reported, so a manifest from the proton-mcp repo can't run privileged.
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: add
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce
+        value: baseline
+      - op: add
+        path: /metadata/labels/pod-security.kubernetes.io~1warn
+        value: restricted
+      - op: add
+        path: /metadata/labels/pod-security.kubernetes.io~1audit
+        value: restricted

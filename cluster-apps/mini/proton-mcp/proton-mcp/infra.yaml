@@ -1,0 +1,9 @@
+# pocket-id client for the Claude connector, made by the clusters/mini-services
+# stack (its README). Writes PROTON_MCP_POCKETID_CLIENT to Doppler
+# k8s-at-home/min-ci; the owner enters its id and secret in Claude's connector
+# settings. Its access to the proton-mcp API (the token audience, ML-DSA-65)
+# is in that stack's proton_mcp.tf, which allows no other client.
+oidc:
+  callback: https://claude.ai/api/mcp/auth_callback
+  groups: [admins]
+  name: Claude (Proton Mail)

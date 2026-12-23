@@ -1,0 +1,80 @@
+---
+# What the proton-mcp repo's manifests may do, and nothing more. Both
+# accounts are limited to this namespace and to the kinds that repo ships.
+# Neither may touch Secrets' sources (ExternalSecrets read any Doppler key),
+# routes (a route can claim any hostname on the gateways), RBAC, or anything
+# outside proton-mcp. Secrets are allowed only to proton-mcp-helm, because
+# Helm stores its releases in them.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: proton-mcp-deployer
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: proton-mcp-helm
+automountServiceAccountToken: false
+---
+# Impersonated by kustomize-controller for the artifact (ks.yaml).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: proton-mcp-deployer
+rules:
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["*"]
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["ocirepositories"]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: ["configmaps", "persistentvolumeclaims"]
+    verbs: ["*"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["*"]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["prometheusrules"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: proton-mcp-deployer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: proton-mcp-deployer
+subjects:
+  - kind: ServiceAccount
+    name: proton-mcp-deployer
+    namespace: proton-mcp
+---
+# Impersonated by helm-controller for the artifact's HelmReleases (forced
+# by the patch in ks.yaml). What app-template renders, plus Helm's storage.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: proton-mcp-helm
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: ["services", "serviceaccounts", "secrets"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: proton-mcp-helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: proton-mcp-helm
+subjects:
+  - kind: ServiceAccount
+    name: proton-mcp-helm
+    namespace: proton-mcp

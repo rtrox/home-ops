@@ -478,6 +478,15 @@ components:
   - ../../../../components/volsync        # PVC + backup
 ```
 
+### Apps deployed from their own repo (`proton-mcp`)
+
+`proton-mcp` (Claude's Proton Mail access, private repo `rtrox/proton-mcp`) keeps its workload manifests in its own repo, so it follows a different pattern; reuse it for any app whose manifests live elsewhere:
+
+- **Signed source:** the repo's CI publishes `deploy/` as an OCI artifact (`ghcr.io/rtrox/proton-mcp:deploy-main`, with the image digest it just built) and signs it with Sigstore keyless signing. The OCIRepository (`cluster-apps/mini/proton-mcp/proton-mcp/config/ocirepository.yaml`) accepts only that repo's `ci.yaml` on `main` (`verify.matchOIDCIdentity`); no credential is stored.
+- **What stays in home-ops:** the ExternalSecret (the `doppler` store serves any key to any namespace), the HTTPRoute (a route can claim any hostname on the gateways), `infra.yaml` and the Terraform (`clusters/mini-services/proton_mcp.tf`: the Pocket ID API with ML-DSA-65 access tokens, and access for the Claude client only, which is how the client is pinned).
+- **Limited apply:** the artifact's Kustomization impersonates `proton-mcp-deployer`, and a patch forces its HelmReleases onto `proton-mcp-helm` (`config/rbac.yaml`). Both are namespace Roles with only the kinds the repo ships: never ExternalSecrets, routes or RBAC. The namespace enforces Pod Security `baseline`.
+- **Images** are pinned by the artifact (CI writes the digest), so Renovate has nothing to bump in home-ops for it.
+
 ### CloudNativePG & Valkey (`database` namespace)
 
 Shared, cluster-wide database infra for apps that need Postgres or a Redis-compatible cache, in `cluster-apps/mini/database/`. Rebuilt from Chongus's git history (see the note in Overview), adjusted for Mini's Doppler and Garage conventions.

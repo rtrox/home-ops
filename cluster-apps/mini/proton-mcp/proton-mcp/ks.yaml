@@ -1,0 +1,73 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+# proton-mcp: an MCP server for Claude to read and organize Proton Mail
+# (github.com/rtrox/proton-mcp, private). Two parts:
+#
+# - proton-mcp-config, from this repo: what home-ops decides for it. The
+#   Doppler secret, the public route, the signed source of its manifests and
+#   the RBAC that limits them.
+# - proton-mcp, from the repo's signed OCI artifact: the workload (HelmRelease
+#   with Bridge as a sidecar, PVC, network policy, alert). Applied as the
+#   proton-mcp-deployer service account, which can create only those kinds in
+#   this namespace; never secrets, ExternalSecrets, routes or RBAC.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app proton-mcp-config
+  namespace: &namespace proton-mcp
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: proton-mcp
+  dependsOn:
+    - name: external-secrets-store-doppler
+      namespace: external-secrets
+  interval: 1h
+  path: ./cluster-apps/mini/proton-mcp/proton-mcp/config
+  prune: true
+  retryInterval: 2m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: *namespace
+  timeout: 5m
+  wait: true
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app proton-mcp
+  namespace: &namespace proton-mcp
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: proton-mcp-config
+      namespace: proton-mcp
+    - name: rook-ceph-cluster
+      namespace: rook-ceph
+  interval: 1h
+  path: ./
+  prune: true
+  retryInterval: 2m
+  # Impersonated for everything in the artifact (config/rbac.yaml).
+  serviceAccountName: proton-mcp-deployer
+  sourceRef:
+    kind: OCIRepository
+    name: proton-mcp-deploy
+    namespace: proton-mcp
+  targetNamespace: *namespace
+  timeout: 5m
+  wait: false
+  patches:
+    # Whatever the artifact says, its HelmReleases install as proton-mcp-helm
+    # (namespace-limited), not as helm-controller's cluster-wide account.
+    - target:
+        kind: HelmRelease
+      patch: |-
+        - op: add
+          path: /spec/serviceAccountName
+          value: proton-mcp-helm
