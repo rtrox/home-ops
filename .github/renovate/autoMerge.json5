@@ -129,6 +129,21 @@
       allowedVersions: "<9",
     },
     {
+      // Pocket ID is public through an allowlist route
+      // (cluster-apps/mini/security/pocket-id/app/httproute-public.yaml) built
+      // from its routes: a new release can add a call on the sign-in path
+      // (public sign-in breaks) or a route under an allowed prefix (newly
+      // public), and signs in every app here. Has to stay after "Auto merge
+      // all patches".
+      description: "Never Automerge Pocket ID",
+      matchDatasources: ["docker"],
+      automerge: false,
+      matchPackageNames: ["ghcr.io/pocket-id/pocket-id"],
+      prBodyNotes: [
+        ":warning: **Public allowlist**: Check the release's new or moved routes against `cluster-apps/mini/security/pocket-id/app/httproute-public.yaml` before merging, and test a sign-in from outside the network after.",
+      ],
+    },
+    {
       description: "Never Automerge qbittorrent",
       matchDatasources: ["docker"],
       automerge: false,

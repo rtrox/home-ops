@@ -1,0 +1,192 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/gateway.networking.k8s.io/httproute_v1.json
+# The public route: an ALLOWLIST of the sign-in flow only (an OIDC client
+# sends the browser to /authorize, the user signs in with a passkey on the
+# /interaction page, consents, and is sent back; plus sign-out and the
+# client's back-channel calls). Anything not matched here gets Envoy's 404:
+# the admin API and Pocket ID's own MCP server (/api/admin/), the admin and
+# account pages, account self-service (/api/users/me/*, passkey enrolment),
+# device login, signups, login codes, health and telemetry. The internal
+# route (helmrelease.yaml, envoy-internal) keeps everything; Terraform's CI
+# uses the admin API through it.
+#
+# Exact matches on purpose: /api/users/, /api/webauthn/, /api/oidc/,
+# /api/sessions/ and /.well-known/ as prefixes would each expose more than
+# sign-in. Paths are from Pocket ID v3.3.0's source; re-check them when
+# upgrading (a new page or API call on the sign-in path shows up as a 404).
+#
+# dns.rtrox.io/zone: public keeps this route out of the internal zone, where
+# auth.rtrox.io stays on envoy-internal (CLAUDE.md, "Public vs internal zone").
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: pocket-id-public
+  labels:
+    dns.rtrox.io/zone: public
+  annotations:
+    external-dns.kubernetes.io/cloudflare-proxied: "true"
+spec:
+  hostnames:
+    - auth.rtrox.io
+  parentRefs:
+    - name: envoy-external
+      namespace: network
+      sectionName: https
+  rules:
+    - backendRefs:
+        - name: pocket-id
+          port: 1411
+      matches:
+        # SPA pages (each serves index.html)
+        - method: GET
+          path:
+            type: Exact
+            value: /
+        - method: GET
+          path:
+            type: Exact
+            value: /interaction
+        - method: GET
+          path:
+            type: Exact
+            value: /interaction/error
+        - method: GET
+          path:
+            type: Exact
+            value: /login
+        - method: GET
+          path:
+            type: Exact
+            value: /logout
+        - method: GET
+          path:
+            type: Exact
+            value: /end-session
+        # Static files and public images
+        - method: GET
+          path:
+            type: PathPrefix
+            value: /_app/
+        - method: GET
+          path:
+            type: PathPrefix
+            value: /img/
+        - method: GET
+          path:
+            type: Exact
+            value: /app.webmanifest
+        - method: GET
+          path:
+            type: PathPrefix
+            value: /api/application-assets/
+        # Only the client logo GET lives here; admin client routes are /api/admin/clients
+        - method: GET
+          path:
+            type: PathPrefix
+            value: /api/clients/
+        - method: GET
+          path:
+            type: RegularExpression
+            value: "^/api/users/[^/]+/profile-picture[.]png$"
+        # Every page load
+        - method: GET
+          path:
+            type: Exact
+            value: /api/application-configuration
+        - method: GET
+          path:
+            type: Exact
+            value: /api/users/me
+        # OAuth/OIDC protocol
+        - method: GET
+          path:
+            type: Exact
+            value: /authorize
+        - method: POST
+          path:
+            type: Exact
+            value: /authorize
+        - method: GET
+          path:
+            type: Exact
+            value: /.well-known/openid-configuration
+        - method: GET
+          path:
+            type: Exact
+            value: /.well-known/oauth-authorization-server
+        - method: GET
+          path:
+            type: Exact
+            value: /.well-known/jwks.json
+        - method: POST
+          path:
+            type: Exact
+            value: /api/oidc/token
+        - method: GET
+          path:
+            type: Exact
+            value: /api/oidc/userinfo
+        - method: POST
+          path:
+            type: Exact
+            value: /api/oidc/userinfo
+        - method: POST
+          path:
+            type: Exact
+            value: /api/oidc/par
+        - method: GET
+          path:
+            type: Exact
+            value: /api/oidc/end-session
+        - method: POST
+          path:
+            type: Exact
+            value: /api/oidc/end-session
+        - method: GET
+          path:
+            type: Exact
+            value: /api/oidc/end-session/request
+        - method: POST
+          path:
+            type: Exact
+            value: /api/oidc/end-session/confirm
+        # The sign-in interaction
+        - method: GET
+          path:
+            type: RegularExpression
+            value: "^/api/oidc/interactions/[^/]+$"
+        - method: POST
+          path:
+            type: RegularExpression
+            value: "^/api/oidc/interactions/[^/]+/complete$"
+        - method: GET
+          path:
+            type: Exact
+            value: /api/webauthn/login/start
+        - method: POST
+          path:
+            type: Exact
+            value: /api/webauthn/login/finish
+        - method: POST
+          path:
+            type: Exact
+            value: /api/webauthn/reauthenticate
+        - method: POST
+          path:
+            type: Exact
+            value: /api/webauthn/logout
+        - method: POST
+          path:
+            type: Exact
+            value: /api/sessions/current/remember
+        # Chrome's device-bound session credentials: allow both or neither. A
+        # session bound on the internal route breaks within ~10 minutes if
+        # its refresh is blocked here.
+        - method: POST
+          path:
+            type: Exact
+            value: /api/sessions/current/binding
+        - method: POST
+          path:
+            type: Exact
+            value: /api/sessions/binding/refresh
