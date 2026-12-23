@@ -4,8 +4,8 @@
 # the old checks' slugs while both exist. Harmless: consumers use the ping URL
 # (it carries the check's UUID) and healthchecks.io allows duplicate slugs.
 #
-# A cron check sets schedule (+ timezone); a simple one sets timeout. Both in
-# seconds, grace included. Add a check here, then to the Doppler secret in
+# A cron check sets schedule (UTC unless it sets timezone); a simple one sets
+# timeout. Both in seconds, grace included. Add a check here, then to the Doppler secret in
 # doppler.tf (README, "Adding a check").
 locals {
   checks = {
@@ -74,6 +74,17 @@ locals {
       schedule = "0 10 * * *"
       grace    = 7200
     }
+    # The Proxmox host's nightly vzdump job. Proxmox itself pings it through
+    # its notification webhooks (ansible/roles/proxmox, notifications.yaml).
+    # The job runs on the host's clock, so the schedule follows Pacific time.
+    pve-backup = {
+      name     = "pve-backup"
+      desc     = "Proxmox host: nightly vzdump of every VM to the NAS; pings /fail if any VM fails"
+      tags     = ["pve", "backup"]
+      schedule = "0 21 * * *"
+      timezone = "America/Los_Angeles"
+      grace    = 7200
+    }
   }
 }
 
@@ -87,7 +98,7 @@ resource "healthchecksio_check" "check" {
 
   timeout  = try(each.value.timeout, null)
   schedule = try(each.value.schedule, null)
-  timezone = try(each.value.schedule, null) == null ? null : "UTC"
+  timezone = try(each.value.schedule, null) == null ? null : try(each.value.timezone, "UTC")
   grace    = each.value.grace
 
   lifecycle {

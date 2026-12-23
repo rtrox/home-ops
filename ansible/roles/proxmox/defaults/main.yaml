@@ -65,6 +65,8 @@ proxmox_terraform_tokens:
 # terraform/stacks/proxmox that needs it. Datastore.Allocate is deliberately
 # left out: it is what deleting a storage's content (the downloaded image file)
 # takes, so replacing or destroying that file is laptop-applied.
+# Editing a backup job (backups.tf) takes it too, so that is laptop-applied as
+# well; the same privilege could delete the backups.
 proxmox_ci_apply_role:
   name: TerraformCIApply
   privs:
@@ -104,3 +106,21 @@ proxmox_ci_apply_role:
 proxmox_acme_account_name: letsencrypt
 proxmox_acme_directory: https://acme-v02.api.letsencrypt.org/directory
 proxmox_acme_email_secret: PVE_ACME_EMAIL
+
+# Report the nightly backup job to healthchecks.io (tasks/notifications.yaml):
+# a webhook endpoint and a matcher each for success and failure. The job is
+# terraform/stacks/proxmox/backups.tf. The check's UUID comes from
+# PVE_BACKUP_PING_URL (Doppler ansible/prd, written by the observability stack)
+# and is stored as the endpoints' secret, in /etc/pve/priv. `{{ secrets.uuid }}`
+# and `{{ title }}` are Proxmox's templates, hence !unsafe.
+proxmox_backup_job_id: backup-b5a48ad7-c4cd
+proxmox_backup_webhooks:
+  - name: backup-ok
+    url: !unsafe "https://hc-ping.com/{{ secrets.uuid }}"
+    severity: info,notice
+    comment: Nightly backup finished, reported to healthchecks.io (Ansible)
+  - name: backup-failed
+    url: !unsafe "https://hc-ping.com/{{ secrets.uuid }}/fail"
+    severity: warning,error,unknown
+    comment: Nightly backup failed, reported to healthchecks.io (Ansible)
+proxmox_backup_webhook_body: !unsafe "{{ title }}"

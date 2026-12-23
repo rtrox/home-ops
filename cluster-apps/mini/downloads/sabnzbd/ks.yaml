@@ -17,6 +17,8 @@ spec:
       namespace: rook-ceph
     - name: external-secrets-store-doppler
       namespace: external-secrets
+    - name: openebs
+      namespace: openebs
   path: ./cluster-apps/mini/downloads/sabnzbd/app
   prune: true
   sourceRef:

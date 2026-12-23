@@ -212,6 +212,26 @@ spec:
           annotations:
             summary: |-
               curt click counts are estimates, because Analytics Engine sampled the data
+        # The admin Worker copies D1 to R2 once a day (BACKUP_HOUR_UTC). The
+        # gauge is 0 when there is no copy from the last three days, and the
+        # series is missing if the Worker has no BACKUPS bucket bound. A
+        # missing series only counts while the scrape works; otherwise
+        # CurtScrapeFailing covers it.
+        - alert: CurtBackupStale
+          expr: |-
+            time() - max(curt_backup_last_success_timestamp_seconds) > 2 * 86400
+            or (
+              absent(curt_backup_last_success_timestamp_seconds)
+              and on () up{job="scrapeConfig/observability/curt"} == 1
+            )
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              curt has made no copy of its D1 database in two days
+            description: |-
+              Look for "maintenance step failed: backup" in the curt-admin Worker's logs. Usual causes: an expired or revoked D1_EXPORT_TOKEN (Doppler CURT_D1_EXPORT_TOKEN), a deleted curt-backups bucket, or the BACKUPS binding missing from the deploy.
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
 apiVersion: monitoring.coreos.com/v1

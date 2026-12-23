@@ -8,7 +8,7 @@ stack {
   # plan job) has read scopes only: users, groups, clients, claim mappings,
   # APIs, configuration and audit log, so it can read users' names and emails.
   # The one in tf-at-home/ci-apply has read and write on users, groups,
-  # clients, claim mappings and configuration. Neither has admin-access:write
+  # clients, claim mappings, APIs (proton_mcp.tf) and configuration. Neither has admin-access:write
   # or account:*. The Doppler token for min-ci is read-only in CI plans.
   # Client secrets are written to k8s-at-home/min-ci, so they end up in this
   # stack's state too.

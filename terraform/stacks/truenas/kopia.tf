@@ -17,7 +17,7 @@
 # v2 (Dec 2026) is a new repository with a new password: the first one's
 # password was in state copies encrypted with an exposed passphrase
 # (HCSEC-2026-64), and Kopia never changes a repository's master key. The v1
-# bucket, key and password stay, unused, until they're cleaned out (#2899).
+# bucket, key and password were removed (#2899).
 # The container only ever CONNECTS to it, never creates it: the owner creates
 # it once by hand (README.md). Creating on a failed connect could start a
 # second, empty repository over a transient Garage error.
@@ -42,10 +42,7 @@ locals {
 
   kopia_hostname = "kopia.nas.rtrox.io"
   kopia_bucket   = "kopia-v2"
-  # The retired first repository (see the header); its bucket stays until it's
-  # cleaned out.
-  kopia_bucket_v1 = "kopia"
-  kopia_region    = "garage"
+  kopia_region   = "garage"
   # The server reaches Garage over Docker networking (it joins garage.tf's
   # compose network), never over the LAN: Kopia takes host:port plus
   # --disable-tls, not a URL, and the traffic stays on the NAS's bridge.
@@ -173,18 +170,6 @@ resource "truenas_dataset" "kopia" {
   }
 }
 
-# The retired v1 repository's bucket and key, unused; kept until it's cleaned
-# out.
-module "garage_kopia" {
-  source = "../../modules/garage-store"
-
-  endpoint = local.kopia_s3_endpoint
-  name     = local.kopia_bucket_v1
-  keys     = { (local.kopia_bucket_v1) = {} }
-
-  depends_on = [truenas_app.garage]
-}
-
 # The repository's bucket and its key (read and write on it only).
 module "garage_kopia_v2" {
   source = "../../modules/garage-store"
@@ -202,17 +187,6 @@ module "garage_kopia_v2" {
 # means a new repository (README.md, "Kopia"). No symbols in any of
 # these: Compose would treat a `$` as interpolation.
 resource "random_password" "kopia_repository_v2" {
-  length  = 48
-  special = false
-
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-
-# The retired v1 repository's password, kept (in Doppler as
-# repository_password_v1) until that repository is cleaned out.
-resource "random_password" "kopia_repository" {
   length  = 48
   special = false
 
@@ -257,9 +231,8 @@ resource "truenas_app" "kopia" {
 }
 
 
-# {repository_password, repository_password_v1, server_username,
-# server_password, server_control_password}. The repository password is the one
-# to keep safe; repository_password_v1 opens the retired v1 repository.
+# {repository_password, server_username, server_password,
+# server_control_password}. The repository password is the one to keep safe.
 resource "doppler_secret" "kopia" {
   provider = doppler.hosts_at_home_prd
 
@@ -268,7 +241,6 @@ resource "doppler_secret" "kopia" {
   name    = "KOPIA"
   value = jsonencode({
     repository_password     = random_password.kopia_repository_v2.result
-    repository_password_v1  = random_password.kopia_repository.result
     server_username         = local.kopia_ui_username
     server_password         = random_password.kopia_server.result
     server_control_password = random_password.kopia_server_control.result
