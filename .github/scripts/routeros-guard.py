@@ -13,7 +13,13 @@ apply cuts the management path, fails, or the job dies, nothing disarms and
 the router goes back to the backup. See terraform/stacks/network/README.md,
 "The guard".
 
+arm and disarm need the same run id in $ROUTEROS_GUARD_RUN (make one with
+`new-run`). arm writes it in the entry's comment, and both only ever remove an
+entry with that id: another one is another apply's way back (#2951).
+
 Subcommands (exit 0 on success):
+
+  new-run                 Print a fresh run id.
 
   needs-guard PLAN_JSON [GUARD_FILE]
                           PLAN_JSON is `tofu show -json` of the saved plan, or
@@ -61,6 +67,7 @@ import urllib.parse
 import urllib.request
 
 ENTRY = "tf-guard-revert"
+RUN_ENV = "ROUTEROS_GUARD_RUN"
 BACKUP = "tf-guard"
 # The two helper scripts, made by hand by an admin (network README, "The
 # guard"). Their sources are checked exactly before every arm.
@@ -108,6 +115,10 @@ KNOWN_ACTIONS = {"no-op", "create", "read", "update", "delete", "forget"}
 
 class GuardError(Exception):
     """A failure whose message is safe to print."""
+
+
+class NoAnswer(GuardError):
+    """The router sent no answer, so the call may or may not have worked."""
 
 
 # --- the plan check ------------------------------------------------------
@@ -293,7 +304,7 @@ class Router:
             raise GuardError(f"{self.site}: {what} failed: HTTP {e.code} {self._clean(detail)}".rstrip()) from None
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             reason = getattr(e, "reason", e)
-            raise GuardError(f"{self.site}: {what} failed: {self._clean(str(reason))}") from None
+            raise NoAnswer(f"{self.site}: {what} failed: {self._clean(str(reason))}") from None
         if not raw:
             return None
         try:
@@ -473,23 +484,38 @@ def load_sites(stack_dir: str) -> list[Router]:
     return routers
 
 
-def own_entries(entries: list[dict], run: str) -> list[dict]:
-    """The entries this arm run created: `run` is its id, in the comment."""
-    return [e for e in entries if e.get("name") == ENTRY and f"(run {run})" in str(e.get("comment", ""))]
+def run_id() -> str:
+    """The run id shared by this apply's arm and disarm."""
+    run = os.environ.get(RUN_ENV, "")
+    if not re.fullmatch(r"[0-9a-f]{16}", run):
+        raise GuardError(f"${RUN_ENV} is missing or not a run id (make one: routeros-guard.py new-run)")
+    return run
 
 
-def remove_own_entry(r: Router, run: str) -> None:
+def has_run(e: dict, run: str) -> bool:
+    return str(e.get("comment", "")).endswith(f"(run {run})")
+
+
+def own_entries(entries: list[dict], run: str, made: str | None = None) -> list[dict]:
+    """The entries of this run: by its id in the comment, or by the `.id` the
+    router gave when it made the entry (`made`)."""
+    return [
+        e for e in entries if e.get("name") == ENTRY and (has_run(e, run) or (made is not None and e.get(".id") == made))
+    ]
+
+
+def remove_own_entry(r: Router, run: str, made: str | None) -> None:
     """Delete the entry this arm run created and confirm it's gone; GuardError
     if not. Another run's entry stays: it is that apply's only way back (#2951)."""
-    for e in own_entries(r.entries(), run):
+    for e in own_entries(r.entries(), run, made):
         rid = e.get(".id")
         if isinstance(rid, str) and rid.startswith("*"):
             r.call("DELETE", f"/system/scheduler/{rid}")
-    if own_entries(r.entries(), run):
+    if own_entries(r.entries(), run, made):
         raise GuardError(f"{r.site}: {ENTRY} is still there after removing it")
 
 
-def arm_one(r: Router) -> float:
+def arm_one(r: Router, run: str) -> float:
     """Arm one router; returns the local epoch second by which its revert fires
     at the earliest (taken before the clock read, so it errs early)."""
     existing = r.entries()
@@ -532,11 +558,11 @@ def arm_one(r: Router) -> float:
     # that fails too, says loudly that the revert may fire. Two runs that
     # overlap both get here, and one PUT fails because the name is taken: the
     # run id keeps the loser from removing the winner's entry (#2951).
-    run = secrets.token_hex(8)
+    made: str | None = None
     try:
         # PUT /rest/system/scheduler: a one-shot entry (interval 0s) at the
         # router's now + 10 minutes.
-        r.call(
+        added = r.call(
             "PUT",
             "/system/scheduler",
             body={
@@ -550,12 +576,17 @@ def arm_one(r: Router) -> float:
                 f"(run {run})",
             },
         )
+        if isinstance(added, dict) and isinstance(added.get(".id"), str):
+            made = added[".id"]
         got = r.entries()
         if len(got) != 1:
             raise GuardError(f"{r.site}: expected one {ENTRY} entry after adding it, found {len(got)}")
         e = got[0]
-        if not own_entries(got, run):
+        if not own_entries(got, run, made):
             raise GuardError(f"{r.site}: the {ENTRY} entry on the router is not this run's: another apply is running")
+        # disarm finds the entry by the run id alone, so it must be there.
+        if not has_run(e, run):
+            raise GuardError(f"{r.site}: the {ENTRY} entry did not keep its comment, so disarm could not find it")
         if str(e.get("disabled", "false")).lower() in ("true", "yes"):
             raise GuardError(f"{r.site}: the {ENTRY} entry was added disabled")
         if not e.get("next-run"):
@@ -565,7 +596,7 @@ def arm_one(r: Router) -> float:
             raise GuardError(f"{r.site}: the {ENTRY} entry did not get the policies {POLICY}")
     except GuardError as first:
         try:
-            remove_own_entry(r, run)
+            remove_own_entry(r, run, made)
         except GuardError as second:
             raise GuardError(
                 f"{first}; and removing {ENTRY} failed ({second}). If this run's entry is on {r.site}, THE REVERT "
@@ -573,8 +604,16 @@ def arm_one(r: Router) -> float:
                 f"{ENTRY} there by hand now (/system/scheduler/remove), but ONLY if its comment ends in "
                 f"(run {run}): any other one guards another apply"
             ) from None
+        if made is None and isinstance(first, NoAnswer):
+            raise GuardError(
+                f"{first}. No entry of this run is on {r.site} now, but the request may still land: if {ENTRY} "
+                f"appears there with a comment ending in (run {run}), remove it by hand, or the router restores "
+                f"the backup and reboots at {date} {start} (router time)"
+            ) from None
         raise
-    print(f"{r.site}: armed: {ENTRY} restores {BACKUP}.backup and reboots at {e.get('next-run')} (router time)")
+    print(
+        f"{r.site}: armed: {ENTRY} (run {run}) restores {BACKUP}.backup and reboots at {e.get('next-run')} (router time)"
+    )
     return deadline
 
 
@@ -627,7 +666,10 @@ def check_not_rebooted(r: Router, before: int) -> None:
         )
 
 
-def disarm_one(r: Router) -> None:
+def disarm_one(r: Router, run: str) -> None:
+    """Remove this run's entry and prove it didn't fire. An entry of another
+    run is never touched, and never counts as ours still being there: a retry
+    after a lost reply may find that another apply has armed since (#2951)."""
     last: GuardError | None = None
     uptime: int | None = None  # a drop below this later means the router rebooted
     # A DELETE was sent (its reply may have been lost). The uptime check, not
@@ -640,14 +682,14 @@ def disarm_one(r: Router) -> None:
         try:
             if uptime is None:
                 uptime = r.uptime()
-            got = r.entries()
+            got = own_entries(r.entries(), run)
             if not got and deleted:
                 settle(r, uptime, fire_mono)
                 print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
                 return
             if not got:
                 raise GuardError(
-                    f"{r.site}: {ENTRY} is not on the router. Either someone removed it, or the revert already "
+                    f"{r.site}: {ENTRY} (run {run}) is not on the router. Either someone removed it, or the revert already "
                     "fired and the router restored the backup and rebooted, undoing the apply: check the router's "
                     "log and uptime, and plan again (the state may not match the router)."
                 )
@@ -658,8 +700,6 @@ def disarm_one(r: Router) -> None:
                     "undoing the apply. Plan again once it is back (the state may not match the router)."
                 )
             for e in got:
-                if e.get("name") != ENTRY:
-                    continue
                 rid = e.get(".id")
                 if not isinstance(rid, str) or not rid.startswith("*"):
                     raise GuardError(f"{r.site}: the {ENTRY} entry has no usable .id")
@@ -669,7 +709,7 @@ def disarm_one(r: Router) -> None:
                 deleted = True  # before the call: a lost reply may still have deleted it
                 # DELETE /rest/system/scheduler/<id>
                 r.call("DELETE", f"/system/scheduler/{rid}")
-            if r.entries():
+            if own_entries(r.entries(), run):
                 raise GuardError(f"{r.site}: {ENTRY} is still there after removing it")
             settle(r, uptime, fire_mono)
             print(f"{r.site}: disarmed: {ENTRY} removed and confirmed gone")
@@ -686,12 +726,16 @@ def disarm_one(r: Router) -> None:
 LOUD = (
     "THE REVERT WILL FIRE: within 10 minutes of arming, {sites} restore(s) the backup taken before this apply "
     "and reboot(s), undoing it. If the router is reachable and the apply was right, remove the entry by hand "
-    "now (/system/scheduler/remove " + ENTRY + "), as a user with write rights."
+    "now (/system/scheduler/remove " + ENTRY + "), as a user with write rights, but only if its comment ends in "
+    "(run {run}): any other one guards another apply."
 )
 
 
 def main(argv: list[str]) -> int:
     cmds = {"needs-guard": (3, 4), "arm": (3, 4), "disarm": (3, 3)}
+    if argv[1:] == ["new-run"]:
+        print(secrets.token_hex(8))
+        return 0
     if len(argv) < 2 or argv[1] not in cmds or not cmds[argv[1]][0] <= len(argv) <= cmds[argv[1]][1]:
         print(__doc__, file=sys.stderr)
         return 64
@@ -719,6 +763,7 @@ def main(argv: list[str]) -> int:
             print(f"routeros-guard: guard: needs-guard failed ({type(e).__name__}); guarding")
             return EXIT_GUARD
     try:
+        run = run_id()
         routers = load_sites(arg)
     except GuardError as e:
         print(f"routeros-guard: {e}", file=sys.stderr)
@@ -727,7 +772,7 @@ def main(argv: list[str]) -> int:
         deadlines = []
         for r in routers:
             try:
-                deadlines.append(arm_one(r))
+                deadlines.append(arm_one(r, run))
             except GuardError as e:
                 print(f"routeros-guard: NOT ARMED: {e}", file=sys.stderr)
                 print("routeros-guard: do not apply.", file=sys.stderr)
@@ -748,12 +793,12 @@ def main(argv: list[str]) -> int:
     failed = []
     for r in routers:
         try:
-            disarm_one(r)
+            disarm_one(r, run)
         except GuardError as e:
             print(f"routeros-guard: NOT DISARMED: {e}", file=sys.stderr)
             failed.append(r.site)
     if failed:
-        print("routeros-guard: " + LOUD.format(sites=", ".join(failed)), file=sys.stderr)
+        print("routeros-guard: " + LOUD.format(sites=", ".join(failed), run=run), file=sys.stderr)
         return 1
     return 0
 

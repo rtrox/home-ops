@@ -190,8 +190,10 @@ _tf_export_env_file() {
   return 0
 }
 
-# tf_routeros_guard needs-guard JSON GUARD_FILE | arm DIR [DEADLINE_FILE] |
-# disarm DIR: runs routeros-guard.py (next to this file) with `python3 -I`.
+# tf_routeros_guard needs-guard JSON GUARD_FILE | new-run |
+# arm DIR [DEADLINE_FILE] | disarm DIR: runs routeros-guard.py (next to this
+# file) with `python3 -I`. arm and disarm need ROUTEROS_GUARD_RUN exported (an
+# id from new-run, the same for both).
 # Returns the script's exit code. For needs-guard that is 10 ONLY for a plan
 # with provably no router change ("skip"), 2 for a refusal (a router change on
 # an alias the guard file doesn't list: stop), and anything else is "guard":
