@@ -117,10 +117,11 @@ in
       WorkingDirectory = "%h/home-ops";
       # --no-create-session-in-dir: every session is one you start, in its own
       # worktree; without it each (re)start opens one in the main checkout.
-      # --permission-mode default: remote sessions ask before risky actions
-      # (Remote Control otherwise starts them in auto mode); the owner's choice,
-      # since this VM has passwordless sudo and the owner's credentials.
-      ExecStart = "%h/.local/bin/claude remote-control --name devvm --spawn worktree --no-create-session-in-dir --permission-mode default";
+      # --permission-mode auto: the owner's choice (Dec 2026, replacing
+      # default). The repo's .claude/settings.json ask rules (applies, kubectl
+      # and flux mutations, Doppler writes, gh workflow run) still prompt in
+      # every mode, and its deny rules still hold.
+      ExecStart = "%h/.local/bin/claude remote-control --name devvm --spawn worktree --no-create-session-in-dir --permission-mode auto";
       Restart = "always";
       RestartSec = 30;
     };
