@@ -11,9 +11,10 @@
 #   namespace (Pod Security baseline would allow inline NFS, which reaches
 #   the NAS).
 # - No service-account token Secrets, and PVCs only from ceph-block, never
-#   bound to an existing volume by name.
+#   bound to an existing volume by name (only the PV controller binds them).
 # - Services are ClusterIP only, with no external IPs and no external-dns or
 #   Cilium annotations, so they can't claim a hostname or an address.
+# - Alerts carry namespace proton-mcp and severity warning or info only.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -29,6 +30,10 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         resources: ["pods", "secrets", "services", "persistentvolumeclaims"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["monitoring.coreos.com"]
+        apiVersions: ["*"]
+        resources: ["prometheusrules"]
         operations: ["CREATE", "UPDATE"]
   validations:
     # HelmReleases
@@ -70,10 +75,26 @@ spec:
     # PVCs
     - expression: >-
         request.kind.kind != 'PersistentVolumeClaim' ||
-        (!has(object.spec.volumeName) || object.spec.volumeName == '' || request.operation == 'UPDATE') &&
+        (object.spec.?volumeName.orValue('') == '' ||
+        (request.operation == 'UPDATE' &&
+        (oldObject.spec.?volumeName.orValue('') == object.spec.volumeName ||
+        request.userInfo.username in ['system:kube-controller-manager',
+          'system:serviceaccount:kube-system:persistent-volume-binder']))) &&
         has(object.spec.storageClassName) && object.spec.storageClassName == 'ceph-block' &&
         !has(object.spec.dataSource) && !has(object.spec.dataSourceRef)
       message: PVCs here must use ceph-block, without volumeName or a data source
+    # Alerts: a rule's own labels override what its query returns, so these
+    # can't be spoofed (no critical pages, no other namespace's inhibits).
+    - expression: >-
+        request.kind.kind != 'PrometheusRule' || !has(object.spec.groups) ||
+        object.spec.groups.all(g, !has(g.rules) || g.rules.all(r, !has(r.alert) ||
+          (has(r.labels) && r.labels.?namespace.orValue('') == 'proton-mcp' &&
+          r.labels.?severity.orValue('') in ['warning', 'info'])))
+      message: alerts here must set labels namespace proton-mcp and severity warning or info
+    - expression: >-
+        request.kind.kind != 'PrometheusRule' || !has(object.spec.groups) ||
+        object.spec.groups.all(g, !has(g.rules) || g.rules.all(r, has(r.alert)))
+      message: no recording rules here
     # Services
     - expression: >-
         request.kind.kind != 'Service' ||
