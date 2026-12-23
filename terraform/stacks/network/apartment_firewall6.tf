@@ -12,8 +12,8 @@
 # (after the final drop), then moved: add its map entry AND its key in the
 # right place of the chain's `_order` list (a precondition on the move fails
 # the plan if a rule is in only one), and the same apply creates and moves it.
-# The move has no read: a reorder made by hand on the router doesn't show in a
-# plan.
+# Give the new entry no `id`. A reorder made by hand on the router shows as a
+# change to the move's `sequence`; see apartment_firewall.tf.
 #
 # Rules are imported by RouterOS `.id` (comments are missing or repeat). The id
 # is only an import handle and matters only until the first apply; see
@@ -79,8 +79,10 @@ locals {
   ]
 }
 
+# Only the rules imported in #2555 have an `id`; one added in code has none and
+# is created.
 import {
-  for_each = merge(local.apartment_filter6_input, local.apartment_filter6_forward)
+  for_each = { for k, v in merge(local.apartment_filter6_input, local.apartment_filter6_forward) : k => v if can(v.id) }
   to       = routeros_ipv6_firewall_filter.apartment[each.key]
   id       = each.value.id
 }

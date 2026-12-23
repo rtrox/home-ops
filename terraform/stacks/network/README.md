@@ -85,13 +85,15 @@ under the auto-revert guard (#2890), whose fire drill (#2902) passed):**
   (`ether8-mgmt` and `vlan-10-mgmt`). Neighbor discovery is deferred: the
   NetBox network collector builds the router's cables from LLDP.
 - Filter rule order is enforced with `routeros_move_items` (IPv4 and IPv6,
-  input and forward). It has no read, so a reorder made by hand on the router
-  doesn't show in a plan or the nightly drift check. A precondition fails the
-  plan if a rule is in the map but not the `_order` list or the reverse. To
-  add a rule, add its entry to the chain's map and its key to the chain's
-  `_order` list at the position it must have; one apply creates it (at the end
-  of the table) and moves it. NAT and raw have no order lists (one rule, and
-  two disabled rules).
+  input and forward). A refresh reads the live order of the listed rules, so a
+  reorder made by hand on the router shows in a plan and the nightly drift
+  check as a change to `sequence`, and an apply restores the order. A rule the
+  list doesn't name is ignored: one added by hand on the router doesn't show at
+  all. A precondition fails the plan if a rule is in the map but not the
+  `_order` list or the reverse. To add a rule, add its entry (no `id`) to the
+  chain's map and its key to the chain's `_order` list at the position it must
+  have; one apply creates it (at the end of the table) and moves it. NAT and
+  raw have no order lists (one rule, and two disabled rules).
 - Still by hand under the guard: turning off plain `www` (80) in
   `/ip/service`, which the provider can't import.
 

@@ -14,10 +14,12 @@
 # table (after the final drop), then moved: to add one, put its map entry in
 # `apartment_filter_input` or `_forward` AND its key in the right place of the
 # chain's `_order` list (a precondition on the move fails the plan if a rule
-# is in only one), and the same apply creates it and moves it. The move has no
-# read: a reorder made by hand on the router doesn't show in a plan. The NAT
-# table has one rule and the raw table two (both disabled), so neither has an
-# order list.
+# is in only one), and the same apply creates it and moves it. Give the new
+# entry no `id`: only entries with one are imported. A refresh reads the live
+# order of the listed rules, so a reorder made by hand on the router shows as a
+# change to the move's `sequence`, and an apply restores the order; rules the
+# list doesn't name are ignored. The NAT table has one rule and the raw table
+# two (both disabled), so neither has an order list.
 #
 # Rules are imported by RouterOS `.id` (comments are missing or repeat, and no
 # other field is unique). The id is only an import handle (the state keeps the
@@ -152,8 +154,10 @@ resource "routeros_ip_firewall_addr_list" "apartment" {
   }
 }
 
+# Only the rules imported in #2555 have an `id`; one added in code has none and
+# is created.
 import {
-  for_each = merge(local.apartment_filter_input, local.apartment_filter_forward)
+  for_each = { for k, v in merge(local.apartment_filter_input, local.apartment_filter_forward) : k => v if can(v.id) }
   to       = routeros_ip_firewall_filter.apartment[each.key]
   id       = each.value.id
 }
