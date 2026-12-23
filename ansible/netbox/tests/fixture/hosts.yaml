@@ -36,18 +36,22 @@ all:
           vlan: lan
           address: 10.0.2.20
           static_network_interface: ens18
-    unmanaged:
+    # A mini node in a group of its own, so its role is emitted only
+    # because of it.
+    k8snodes:
       hosts:
-        thing:
-          site: one
-          vlan: lan
-          address: 10.0.2.30
         node1:
           site: one
           vlan: lan
           subnet: mini-nodes
           address: 10.0.2.31
           dns_name: node1.example.org
+    unmanaged:
+      hosts:
+        thing:
+          site: one
+          vlan: lan
+          address: 10.0.2.30
         dns-vip:
           site: one
           vlan: lan

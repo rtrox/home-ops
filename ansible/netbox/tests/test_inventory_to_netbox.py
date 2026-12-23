@@ -124,12 +124,13 @@ class Fixture(unittest.TestCase):
     def test_mini_nodes_left_to_terraform(self):
         # The clusters/mini stack registers mini's nodes (the mini-nodes
         # subnet): no device, interface, IP or primary IP for them, but their
-        # role (unmanaged) and the generic device type stay.
+        # role and the generic device type stay. node1's group k8snodes has
+        # no other host, so the role is there because of node1.
         self.assertNotIn("node1", [x["name"] for x in self.d["devices"]])
         self.assertNotIn("node1", [x["device"] for x in self.d["interfaces"]])
         self.assertNotIn("10.0.2.31/16", [x["address"] for x in self.d["ip_addresses"]])
         self.assertNotIn("node1", [p["name"] for p in self.d["primary_ips"]])
-        self.assertIn("unmanaged", {r["slug"] for r in self.d["device_roles"]})
+        self.assertIn("k8snodes", {r["slug"] for r in self.d["device_roles"]})
         self.assertIn("generic", {x["slug"] for x in self.d["device_types"]})
         # Another unmanaged host is still synced.
         self.assertEqual(self.by("devices", "name", "thing")["role"], "unmanaged")

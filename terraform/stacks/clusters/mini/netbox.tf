@@ -64,6 +64,17 @@ data "netbox_site" "node" {
 
 data "netbox_device_role" "node" {
   slug = local.netbox_node_role
+
+  lifecycle {
+    # topf.yaml is what manages these machines: the inventory's node list must
+    # match it. Checked here, on a data source with exactly one instance, so
+    # it also fails when no host is in the mini-nodes subnet (an empty
+    # for_each would otherwise plan every node's NetBox entry away unchecked).
+    precondition {
+      condition     = length(local.netbox_node_inventory) > 0 && toset(keys(local.netbox_node_inventory)) == toset(keys(local.topf_nodes))
+      error_message = "The inventory's mini-nodes hosts (${join(", ", sort(keys(local.netbox_node_inventory)))}) are not topf.yaml's nodes (${join(", ", sort(keys(local.topf_nodes)))})."
+    }
+  }
 }
 
 data "netbox_device_type" "node" {
@@ -87,11 +98,14 @@ resource "netbox_device" "node" {
   role_id        = data.netbox_device_role.node.id
   device_type_id = data.netbox_device_type.node.id
   status         = "active"
+  # The host var the knot role's knot_mini_nodes reads (config_context.subnet)
+  # to put the node in Knot's ACLs, as the existing nodes have it.
+  local_context_data = jsonencode({ subnet = each.value.subnet })
 
   lifecycle {
-    # The owner's, or another writer's: the role, device type and status
-    # (created unmanaged, generic, active), the local config context (the
-    # nodes' `subnet` host var today), comments, and every other optional
+    # The owner's, or another writer's: the role, device type, status and
+    # local config context (created unmanaged, generic, active, the `subnet`
+    # host var), comments, and every other optional
     # field the stack doesn't set. The provider sends the whole device on an
     # update, so an owner's value would otherwise be planned back to null.
     # The fact play owns serial and platform, discovery the custom field
@@ -105,12 +119,8 @@ resource "netbox_device" "node" {
       virtual_chassis_id, virtual_chassis_position, virtual_chassis_priority,
     ]
 
-    # topf.yaml is what manages these machines: the inventory's node list and
-    # addresses must match it.
-    precondition {
-      condition     = toset(keys(local.netbox_node_inventory)) == toset(keys(local.topf_nodes))
-      error_message = "The inventory's mini-nodes hosts (${join(", ", sort(keys(local.netbox_node_inventory)))}) are not topf.yaml's nodes (${join(", ", sort(keys(local.topf_nodes)))})."
-    }
+    # Each node's address must be its ip in topf.yaml (the node list itself is
+    # checked on data.netbox_device_role.node).
     precondition {
       condition     = try(local.topf_nodes[each.key].ip, null) == each.value.address
       error_message = "${each.key}'s inventory address is not its ip in clusters/mini/talos/topf.yaml."

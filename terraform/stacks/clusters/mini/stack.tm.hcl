@@ -9,7 +9,10 @@ stack {
   tags = ["ci-apply"]
 
   # internal_records.tf and netbox.tf read these; a change must re-plan the
-  # stack. topf.yaml is the node list netbox.tf checks the inventory against.
+  # stack. topf.yaml is the node list netbox.tf checks the inventory against,
+  # but the terraform workflows' `paths` don't include it, so a topf-only
+  # change is planned only alongside an inventory or terraform change, or by
+  # the nightly drift run.
   watch = [
     "/inventory/hosts.yaml",
     "/inventory/sites.yaml",

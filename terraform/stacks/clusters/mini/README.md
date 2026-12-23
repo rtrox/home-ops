@@ -42,16 +42,23 @@ creates.
 
 - **Which nodes:** the hosts of `inventory/hosts.yaml` in the `mini-nodes`
   subnet (as the knot role's `knot_mini_nodes` picks them), with site, VLAN,
-  address, `dns_name` and purpose from there. A precondition fails if they
-  aren't exactly `topf.yaml`'s nodes, or if an address differs from topf's
-  `ip`. `stack.tm.hcl` watches `hosts.yaml`, `sites.yaml` and `topf.yaml`.
+  address, `dns_name` and purpose from there. A precondition (on
+  `data.netbox_device_role.node`, which always has one instance) fails if
+  there are none or they aren't exactly `topf.yaml`'s nodes, and one per node
+  if an address differs from topf's `ip`. `stack.tm.hcl` watches `hosts.yaml`,
+  `sites.yaml` and `topf.yaml`, but the terraform workflows' `paths` don't
+  include `topf.yaml`: a topf-only change is planned only alongside an
+  inventory or terraform change, or by the nightly drift run.
 - **What the stack owns:** the device's name, site and description, the
   interface's name, the IP's address, status, `dns_name`, description and
   interface, the primary IP, and the tag `managed-by-terraform`. A UI edit of
   these is reverted on the next apply: change the inventory instead.
 - **Set at creation only** (then `ignore_changes`): role `unmanaged`, device
   type `generic`, status `active`, interface type `other`, as the sync made
-  them. After that they're the owner's (or the fact play's).
+  them, and the local config context `{"subnet": "mini-nodes"}` (the host var
+  the knot role's `knot_mini_nodes` reads to put a node in Knot's ACLs; the
+  imported nodes already have exactly that, so it shows no diff). After that
+  they're the owner's (or the fact play's).
 - **`ignore_changes`, everything else:** serial and platform (the fact play's),
   the custom fields (`discovered_last_seen` is discovery's), the local config
   context (the nodes' `subnet`, which the knot role reads), comments, tenant,
@@ -72,7 +79,8 @@ creates.
   the provider's interface update keeps a primary MAC it doesn't manage, so the
   nodes' existing MACs stay.
 - **Destroy:** removing a node from the inventory and `topf.yaml` deletes its
-  NetBox device, interface and IP in the same apply. It's a destroy, so CI's
+  NetBox device, interface and IP, and its MAC addresses (owner-entered;
+  restore from the NetBox export), in the same apply. It's a destroy, so CI's
   apply waits for the owner's approval in `tofu-apply-gated`.
 - **Token:** `NETBOX_MINI_STACK_TOKEN` (`provider_keys`), written by the
   `netbox` stack: the `mini-stack` user in `tf-at-home` prd and ci-apply (add,
