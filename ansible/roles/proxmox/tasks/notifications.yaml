@@ -99,13 +99,13 @@
 
 - name: Create or update the matchers
   command:
-    argv: "{{ (['pvesh', 'set', '/cluster/notifications/matchers/' ~ matcher] if now | length > 0 else ['pvesh', 'create', '/cluster/notifications/matchers', '--name', matcher]) + args }}"
+    argv: "{{ (['pvesh', 'set', '/cluster/notifications/matchers/' ~ matcher] if now | length > 0 else ['pvesh', 'create', '/cluster/notifications/matchers', '--name', matcher]) + settings }}"
   vars:
     # Not the endpoint's name: Proxmox wants names unique across both.
     matcher: "{{ item.name }}-matcher"
     now: "{{ proxmox_matchers.stdout | from_json | selectattr('name', 'equalto', matcher) | first | default({}) }}"
     fields: ["exact:type=vzdump", "exact:job-id={{ proxmox_backup_job_id }}"]
-    args:
+    settings:
       - --comment
       - "{{ item.comment }}"
       - --mode
