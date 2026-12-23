@@ -16,16 +16,12 @@
 # leased. `dhcp-local` on bridge-lan (a leftover factory-default server with
 # its pool `pool-root`) was enabled but not a working break-glass path:
 # bridge-lan has no 192.168.88.0/24 address and there is no network entry for
-# it. Owner decision (Dec 2026): remove it. Batch 1 of the follow-ups (#2555)
-# drops both from the maps below and moves their state to undeclared addresses
-# (the `moved` blocks at the end of this file), so the plan destroys only those
-# two and `prevent_destroy` stays on every other pool and server. (A
-# lifecycle setting is per resource block, not per instance, so dropping the
-# keys alone would trip it.) Checked on the router on 2026-12-17: no leases on
-# dhcp-local, no 192.168.88.x address and no DHCP network for it. Leases (static
-# ones too) are
-# not imported: they carry MACs, and the leftover static leases are deleted
-# later.
+# it. Both were removed in #2918 (owner decision, Dec 2026), by dropping them
+# from the maps below and moving their state to undeclared addresses with
+# `moved` blocks, since deleted, so only those two were destroyed. (A lifecycle
+# setting is per resource block, not per instance, so dropping the keys alone
+# would trip `prevent_destroy`.) Leases (static ones too) are not imported:
+# they carry MACs, and the leftover static leases are deleted later.
 #
 # Import IDs are the objects' names (the provider looks up a non-`*` id by
 # name, or by `field=value`), not RouterOS `.id`s, which change if an object is
@@ -206,19 +202,4 @@ resource "routeros_ip_dhcp_relay" "apartment" {
   lifecycle {
     prevent_destroy = true
   }
-}
-
-# dhcp-local and pool-root are destroyed on the router by moving their state to
-# addresses no resource declares. The order of the two destroys is not
-# enforced (no graph edge between them): if RouterOS refuses to delete the
-# pool while the server still uses it, the apply errors on the pool and a
-# re-run finishes it. The moved blocks can be deleted after that apply.
-moved {
-  from = routeros_ip_dhcp_server.apartment["dhcp-local"]
-  to   = routeros_ip_dhcp_server.dhcp_local_retired
-}
-
-moved {
-  from = routeros_ip_pool.apartment["pool-root"]
-  to   = routeros_ip_pool.pool_root_retired
 }
