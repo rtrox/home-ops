@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["dnspython>=2.7", "pyyaml>=6"]
+# dependencies = ["dnspython>=2.7"]
 # ///
 """Completeness gate for the internal rtrox.io zone (migration phase 5).
 
@@ -16,15 +16,16 @@ Read-only: GETs the Cloudflare API with the read-only CI token (Doppler
 tf-at-home/ci, key CLOUDFLARE_DNS_TOKEN) and sends unsigned queries to Knot.
 Prints names and types only, never record values or the token.
 
---inventory is a second, separate check (no Cloudflare token): since the public
+--inventory is a second, separate check (no Cloudflare token, but NetBox): since the public
 cleanup (#2531) the public zone holds no private names, so the comparison above
 no longer covers them. It builds the names the Terraform stacks write into Knot
-from inventory/hosts.yaml and sites.yaml and requires every server to answer each
+from NetBox (read-only, NETBOX_INVENTORY_TOKEN; the rules are in
+internal_names.py) and requires every server to answer each
 name with exactly that address set: the hosts' dns_name A records and
 knot-primary (dns stack), the apex (envoy-external's address), the NAS service
 names (kopia, s3, garage-admin, metrics .nas, all at nas.rtrox.io's app_address;
 truenas stack) and mini (the three control-plane nodes; clusters/mini stack).
-Keep the lists in this function in step with those stacks' internal_*.tf files.
+Keep the rules in internal_names.expected_names in step with those stacks' internal_*.tf files.
 Names a stack builds from outside the inventory (ztnet, the mail records,
 Kubernetes route hostnames) are not covered.
 
@@ -55,8 +56,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import yaml
-
 import dns.flags
 import dns.message
 import dns.query
@@ -64,20 +63,15 @@ import dns.rcode
 import dns.rdatatype
 
 ZONE = "rtrox.io"
-REPO = __import__("pathlib").Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+import internal_names  # noqa: E402  (sibling module: the NetBox reads)
 TOKEN_PROJECT, TOKEN_CONFIG, TOKEN_KEY = "tf-at-home", "ci", "CLOUDFLARE_DNS_TOKEN"
 
-# Default secondaries (addresses from inventory/hosts.yaml): ns1, ns2, ns3,
-# ns4.
+# Default secondaries: ns1, ns2, ns3 and ns4 on :8053, their addresses read from
+# NetBox (internal_names.default_servers).
 # Mini's knot-secondary (172.19.32.203:53) is left out: its
 # loadBalancerSourceRanges block the laptop. Add it with --server from a host
 # it allows.
-DEFAULT_SERVERS = [
-    "172.30.99.1:8053",
-    "172.30.99.2:8053",
-    "172.21.99.3:8053",
-    "172.21.99.4:8053",
-]
 PRIMARY = ("172.21.99.5", 53)
 
 # Explicit skips: (reason, predicate(name, type, [contents])). Printed as SKIP.
@@ -293,41 +287,8 @@ def check_record(server, name, rtype, recs):
     return "PASS", "; ".join(notes)
 
 
-def expected_names():
-    """{name: set(addresses)} the Terraform stacks write into Knot, from the
-    inventory. Mirrors dns/internal_zone.tf, truenas/internal_records.tf and
-    clusters/mini/internal_records.tf."""
-    hosts_doc = yaml.safe_load((REPO / "inventory/hosts.yaml").read_text())
-    sites_doc = yaml.safe_load((REPO / "inventory/sites.yaml").read_text())
-    hosts = {}
-    for group in hosts_doc["all"]["children"].values():
-        hosts.update(group.get("hosts") or {})
-    want = {}
-    # dns stack: every host with an rtrox.io dns_name and an address, plus
-    # knot-primary (no dns_name; looked up by its inventory name).
-    for h in hosts.values():
-        h = h or {}
-        n = h.get("dns_name")
-        if n and n.endswith("." + ZONE) and h.get("address"):
-            want.setdefault(n, set()).add(h["address"])
-        # A host's BMC: <first label of dns_name>-bmc, at its bmc_address.
-        if n and n.endswith("." + ZONE) and n != ZONE and h.get("bmc_address"):
-            want.setdefault(f"{n.split('.')[0]}-bmc.{ZONE}", set()).add(h["bmc_address"])
-    want.setdefault(f"knot-primary.{ZONE}", set()).add(hosts[f"knot-primary.{ZONE}"]["address"])
-    # dns stack: the apex A record at envoy-external.
-    pools = sites_doc["sites"]["apartment"]["loadbalancer_pools"]
-    want[ZONE] = {pools["mini"]["reserved"]["envoy-external"]["address"]}
-    # truenas stack: the NAS's service names, at nas.rtrox.io's app_address.
-    app = hosts[f"nas.{ZONE}"]["app_address"]
-    for n in ("kopia", "s3", "garage-admin", "metrics"):
-        want[f"{n}.nas.{ZONE}"] = {app}
-    # clusters/mini stack: mini.rtrox.io, one A per control-plane node.
-    want[f"mini.{ZONE}"] = {hosts[f"node0{i}.mini.{ZONE}"]["address"] for i in (1, 2, 3)}
-    return want
-
-
 def check_inventory(servers, label, emit):
-    want = expected_names()
+    want = internal_names.expected_names(internal_names.fetch(internal_names.connect()))
     for name, addrs in sorted(want.items()):
         worst, notes = "PASS", []
         for sv in servers:
@@ -352,7 +313,11 @@ def main():
     ap.add_argument("--server", action="append", metavar="HOST[:PORT]",
                     help="repeatable; replaces the defaults")
     a = ap.parse_args()
-    servers = [split_server(s) for s in (a.server or DEFAULT_SERVERS)]
+    if a.server:
+        names = a.server
+    else:
+        names = internal_names.default_servers(internal_names.fetch(internal_names.connect()))
+    servers = [split_server(s) for s in names]
 
     def label(sv):
         return f"{sv[0]}:{sv[1]}"

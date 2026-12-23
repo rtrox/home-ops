@@ -9,8 +9,8 @@ same PR as each migration step.
 
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
-| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` | Terraform stacks, Ansible, `task inventory:check` |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); keep hosts.yaml in step until Terraform moves. |
+| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, Ansible, `task inventory:check` |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -698,6 +698,7 @@ Until then the YAML stays the source.
 | --- | --- | --- | --- |
 | `kea_reservations` (default false) | prefix | boolean | Kea's reservation guard, Knot's `kea-ddns-reverse` ACL /24s, the `dns` stack's static PTRs, `reserve.py`, the `netbox-reserve` token scope, `inventory/check.py` |
 | `purpose` | prefix | text | humans and the readable export; the description stays free text |
+| `subnet_name` (added in phase B) | prefix | text | the subnet's key in `sites.yaml` (`mini-nodes`, `streaming`, ...): Kea's guard (`kea_guard_subnets`), `reserve.py`'s classes, the `subnet == mini-nodes` selections (knot role, `clusters/mini`, the `netbox` stack's token scopes) |
 | `dhcp_dns_servers` | VLAN | JSON (a list of IPs) | the Kea DHCP settings (`dhcp-option` DNS servers) |
 | `dhcp_lease_time` | VLAN | integer (seconds) | the Kea DHCP settings (valid lifetime) |
 | `dhcp_router` | VLAN | text (an IP) | the Kea DHCP settings (routers option) |
@@ -706,9 +707,12 @@ Until then the YAML stays the source.
 - `dhcp_dns_servers` is JSON, not text: the provider and NetBox both support a
   `json` field, which validates and returns a real list, so no reader splits a
   comma-separated string.
-- `moves_to` is plain text: an address for a device or IP, a prefix for a
-  prefix. The YAML's host form (`site`, `vlan`, `address`) is a phase B seeding
-  decision.
+- `subnet_name` was added after phase A's first apply: NetBox had the name only
+  inside the description (`"<name>: <purpose>"`). It needs one more laptop
+  apply of the `netbox` stack before the seed can write it.
+- `moves_to` is plain text: an address for an IP, a prefix for a prefix. On
+  devices it's unused by design: the seed puts it on each IP (below), and
+  parity fails if a device carries one.
 - The IPAM role `loadbalancer` (stack-managed) marks mini's LoadBalancer pool
   prefix, whose reserved addresses become IP objects with status `reserved`.
 - The VIPs (`dns-vip`, `dns-vip-apartment`) use NetBox's built-in IP role `vip`
@@ -716,6 +720,202 @@ Until then the YAML stays the source.
 - The `supernet` (172.16.0.0/12) is already an aggregate, and the HE tunnel
   prefix (`2001:470:e899::/48`) a container prefix, so no schema was added for
   them.
+
+### Seeding the fields (phase B)
+
+**The seed is a one-off**, run once before phase C freezes the YAML. The
+general sync stays create-only. The seed (`ansible/netbox/seed_inventory.py`)
+is the one path that changes existing objects, and it changes only the fields
+above:
+
+- **Prefixes:** `subnet_name`, `kea_reservations` and `purpose` on every subnet
+  in `sites.yaml`. It leaves the description alone.
+- **VLANs:** `dhcp_router`, `dhcp_dns_servers` (a JSON list) and
+  `dhcp_lease_time` (an integer).
+- **The LoadBalancer pool:** role `loadbalancer` and `moves_to` on mini's pool
+  prefix. Each `reserved` address becomes an IP with status `reserved`, its
+  name as the description and its `moves_to`. The seed creates that IP if it's
+  missing. The bare pool prefix is the sync's to create
+  (`inventory_to_netbox.py` renders it).
+- **`moves_to` goes on the IPs, not the device.** Each of a host's addresses
+  carries its own target, because the NAS moves three: its address,
+  `app_address` and the BMC (the OOB IP). `inventory/check.py` already reads
+  `moves_to` per address. The device field `moves_to` stays empty by design,
+  and the parity check fails if one is set.
+- **Device descriptions:** a host's `purpose` becomes the device description
+  only where that's empty. A different, non-empty description is reported and
+  never overwritten.
+- **`extra_addresses`:** each becomes an IP on the host's primary interface,
+  created if missing and tagged `inventory-sync`, as the sync renders it.
+- **Terraform-owned objects** (`managed-by-terraform`) get only fields their
+  stack ignores. `clusters/mini` ignores custom fields on its nodes and their
+  IPs, so their `moves_to` is written. The `proxmox` stack neither sets nor
+  ignores its VM IPs' custom fields, so a value written there would show as
+  drift in its plan: the seed reports those fields instead of writing them. It
+  never writes a Terraform object's description, and never adds an IP to one.
+- **Missing objects:** a missing prefix or VLAN is reported, not created. Run
+  `task netbox:sync` (create-only) first.
+- **A custom field NetBox doesn't define yet** (for example `subnet_name`
+  before the `netbox` stack is applied) is reported as `blocked`, and `--apply`
+  then refuses to write anything, so the seed never lands half-done.
+- **After the freeze:** `--apply` refuses once `inventory/.frozen` exists.
+  Phase C's freeze check (the pre-commit and CI check that refuses edits to
+  `inventory/*.yaml`) creates that marker. The preview still runs.
+- **Confirmation:** `--apply` alone prints the change count and writes
+  nothing. It writes only with `--yes`, which the task passes only with
+  `CONFIRM=yes`.
+- **Never:** it deletes nothing and never reads interfaces, so no MAC reaches
+  its output. A second run plans nothing.
+
+The owner's steps, from the laptop:
+
+```sh
+task tf:plan STACK=netbox
+task tf:apply STACK=netbox
+task netbox:sync-check
+task netbox:sync
+task netbox:seed-inventory-check
+task netbox:seed-inventory
+task netbox:seed-inventory CONFIRM=yes
+task inventory:parity
+```
+
+- **The `netbox` stack apply** creates `subnet_name` (the plan should show
+  exactly one create, `netbox_custom_field.inventory["subnet_name"]`). Use the
+  `-out` recipe in the stack's README.
+- **`sync-check` and `sync`** create what's missing first: the pool prefix, the
+  `nas-bmc` subnet, and the house management gateway.
+- **`seed-inventory-check`** previews with the view-only
+  `NETBOX_INVENTORY_TOKEN` and writes nothing. It prints each object, the field,
+  and `old -> new`, plus the IPs it would create and what it reports instead of
+  writing.
+- **`seed-inventory`** without `CONFIRM=yes` prints the change count with the
+  write token and stops; with it, it writes.
+- **`inventory:parity`** should then pass.
+
+### Parity (the gate for phase C)
+
+`task inventory:parity` (`ansible/netbox/inventory_parity.py`) is read-only
+and runs with the view-only `NETBOX_INVENTORY_TOKEN`. It compares every value
+a reader takes from the YAML with NetBox, field by field, and exits 1 on any
+difference:
+
+- **The supernet and the sites:** the supernet as an aggregate; each site's
+  name, status (`active` or `planned`), block and HE prefix (container
+  prefixes, scoped to the site).
+- **Subnets:** each subnet's cidr, name (`subnet_name`), site, VLAN,
+  `kea_reservations` and `purpose`. No other prefix may carry
+  `kea_reservations` or a `subnet_name`.
+- **VLANs:** each VLAN's id, its purpose (the description, which Kea reads),
+  its IPv4 and IPv6 prefixes, `router`, `dns_servers`, `lease_time` and DHCP
+  pool (the `dhcp`-tagged IP range, both ends' prefix lengths). The types are
+  strict: `dhcp_dns_servers` must be a real list and `dhcp_lease_time` a real
+  integer, not strings.
+- **The LoadBalancer pool:** the prefix and its role, plus the reserved
+  addresses: status, description, unassigned, and no other reserved IP in the
+  pool.
+- **The VIPs:** address, role `vip`, `dns_name`, unassigned.
+- **Every host's device or VM:**
+  - site, role, the `ansible-managed` tag against `unmanaged` membership,
+    status (`offline`), and the description against `purpose`;
+  - the full group set, the way `inventory_diff.py` compares it: the host's
+    transitive groups in `hosts.yaml` against the groups
+    `inventory/netbox.yaml` builds (role group, `unmanaged`, `offline`, `vms`,
+    `pis`). The Terramate `dns_primary` global, `kea_webhooks.tf`
+    (`dns_apartment_pis`) and `users.tf` (`vms` children) read groups;
+  - the primary address, its prefix length and `dns_name`;
+  - the VLAN, subnet and subnet name, derived from NetBox's prefix tree. The
+    subnet name is checked on every host, so a selection by name
+    (`mini-nodes`) picks the same hosts from either source;
+  - `bmc_address` against the OOB IP;
+  - `app_address` and `extra_addresses` on the primary interface, and no other
+    IPv4 on the host.
+- **`moves_to` on every object:** the expected targets, and none anywhere else
+  (devices included). It also checks that a host's target lies in its
+  `moves_to` VLAN.
+
+**Out of scope for the gate.** `sites.yaml` holds three things NetBox can't
+represent today. Parity doesn't compare them, and every run prints them as
+such:
+
+- the `clusters` block (`slot`, `pod_cidr`, `service_cidr`): phase C5, the
+  NetBox-side replacement of `inventory:check`;
+- the `firewall` rules: the house work (phase 8);
+- a site's `permanent` versus `temporary` status, both NetBox `active`: the
+  house work (phase 8), when the apartment retires.
+
+IPv6 prefixes that exist only in NetBox (the apartment's ULA) aren't compared,
+since no reader takes IPv6 from the YAML.
+
+It reads sites, aggregates, prefixes, VLANs, IP ranges, IPs, devices and VMs,
+never interfaces, so its output (object names, field names, both values) holds
+no MAC. Some differences are known and accepted. The task passes them as
+`--expect <object>:<field>=<value>`, which holds only while NetBox has exactly
+that value (as printed after `netbox=`); any other value counts again:
+
+- the NAS and the backup NAS have role `truenas` in NetBox, and the NAS is
+  tagged `ansible-managed` there (group `truenas`), while `hosts.yaml` lists
+  both under `unmanaged`;
+- avahi (offline) and devvm (untagged) have the group differences
+  `task netbox:inventory-diff` also expects.
+
+These are printed as expected and not counted. A stale `--expect` gets a note.
+`-- --summary` prints counts only.
+
+**Parity passing is the gate for each phase C reader switch.** Run it before
+the PR that moves a reader from the YAML to NetBox. The module is importable
+(`yaml_model()`, `index()`, `compare()` are pure), so a later gate can call it
+directly. Its tests and the seed's run in `task inventory:check`
+(`tests/test_inventory_parity.py`, `tests/test_seed_inventory.py`). One test
+reads `inventory/netbox.yaml` and fails if parity's `PI_ROLES` or `VM_CLUSTER`
+(copied from its group rules) drift from it.
+
+`inventory:parity` is the gate, and it supersedes `task netbox:inventory-diff`
+for what the readers use. `inventory-diff` stays for now: it also compares
+the groups and every host var Ansible resolves, group_vars included, and the
+review asked that check to stay until phase C5. Phase C5 retires it.
+
+### The YAML is frozen (phase C)
+
+`inventory/.frozen` exists (phase C0): **`inventory/hosts.yaml` and
+`inventory/sites.yaml` are frozen. Edit NetBox; `task inventory:parity` shows
+any drift between the two.** Three things enforce it:
+
+- a pre-commit hook (`inventory-frozen`, `inventory/freeze_check.py`) fails a
+  commit that adds or modifies either file while `.frozen` exists in the tree
+  the change starts from (HEAD, or the target branch for a PR);
+- the same check runs as the first step of the "Validate Inventory" CI job on
+  every PR, against the PR's range, so a skipped hook doesn't get through. CI
+  runs the target branch's copy of the checker, so a PR can't edit it away (the
+  PR that added it, before the target had one, used its own);
+- the seed (`seed_inventory.py --apply`) refuses to run.
+
+The one way past it is phase E's PR: it deletes `.frozen` **and both files**
+together. Deleting the marker alone, deleting it while editing a file, or
+deleting only the files all fail, because "frozen" comes from the base tree.
+`inventory/group_vars/` is not covered (phase A2).
+
+Laptop readers already on NetBox (phase C1): `task dns:check-internal-zone`
+and `check-internal-names` read the default secondaries and the expected names
+with the view-only inventory token, and `task netbox:reserve` reads the
+reservation classes from the prefixes (`kea_reservations` true, the class is
+`subnet_name`, matched exactly: NetBox's custom-field filter is a partial
+match, so the readers compare client-side).
+
+- **Description markers `internal_names.py` relies on** (until a field
+  replaces them in a later phase): the NAS's app address is the IP on
+  `nas.rtrox.io` whose description is `nas.rtrox.io app address`, and the apex
+  is the one reserved IP described `envoy-external` inside a prefix with role
+  `loadbalancer`. Editing either description makes `check-internal-names` fail
+  loudly (it expects exactly one match) rather than check the wrong address.
+- **Which hosts it reads:** devices and VMs with a primary IP, skipping role
+  `discovered` drafts and statuses `decommissioning` and `planned` (not `offline`:
+  avahi is offline in NetBox and the `dns` stack still writes its record),
+  plus the DigitalOcean cloud scaffolding (the ZTNet droplet).
+- **`users.tf`** (the `netbox` stack) still derives its `reserve_subnets`, which
+  scope the `netbox-reserve` token, from the frozen `sites.yaml`. A class newly
+  flagged `kea_reservations` only in NetBox gets a 403 from `task
+  netbox:reserve` until that stack reads NetBox (phase C4).
 
 ## Backups and break-glass
 

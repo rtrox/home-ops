@@ -88,6 +88,13 @@ locals {
       capabilities = ["listBuckets", "listFiles", "writeFiles"]
       name_prefix  = "ztnet/"
     }
+    # The Proxmox host's nightly backup of its own configuration (Ansible
+    # `proxmox` role, #2135): the same limits, under `pve-host/`.
+    "k8s-mini-rtrox-io-pve-host-backup-2026-12" = {
+      bucket       = "k8s-mini-rtrox-io-secrets-backup"
+      capabilities = ["listBuckets", "listFiles", "writeFiles"]
+      name_prefix  = "pve-host/"
+    }
     # The main TrueNAS's Cloud Sync task (the truenas stack's cloud_sync.tf):
     # uploads and hides, never delete or bypass the lock. legacy_api: TrueNAS's
     # rclone (1.70.2 on 25.10.8) logs in with B2's v1 API, which refuses a v4
@@ -146,6 +153,8 @@ locals {
     "k8s-at-home/min/NETBOX_EXPORT_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-netbox-export-2026-12"
     # The ztnet Ansible role's backup job on the droplet.
     "ansible/prd/ZTNET_BACKUP_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-ztnet-backup-2026-12"
+    # The proxmox Ansible role's host backup job on pve.
+    "ansible/prd/PVE_HOST_BACKUP_BACKBLAZE_BUCKET" = "k8s-mini-rtrox-io-pve-host-backup-2026-12"
     # A copy for the owner: the truenas stack writes the key to TrueNAS itself,
     # from TRUENAS_BACKUP_B2_KEY below.
     "hosts-at-home/prd/TRUENAS_BACKUP_BUCKET" = "nas-rtrox-io-truenas-backup-locked-2026-12"

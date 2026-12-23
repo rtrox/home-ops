@@ -219,6 +219,18 @@ class RealInventory(unittest.TestCase):
         self.assertEqual(len(vips), 2)
 
 
+class LoadBalancerPool(unittest.TestCase):
+    def test_pool_prefix_rendered_bare(self):
+        # The sync creates the bare prefix; its role, moves_to and reserved
+        # addresses are seed_inventory.py's (#2920).
+        d = t.render()
+        pool = next(x for x in d["prefixes"] if x["prefix"] == "172.19.32.0/24")
+        self.assertIsNone(pool["vlan"])
+        self.assertEqual(pool["site"], "apartment")
+        self.assertNotIn("role", pool)
+        self.assertNotIn("172.19.32.1/24", [x["address"] for x in d["ip_addresses"]])
+
+
 class Keys(unittest.TestCase):
     def test_tags_and_device_types_keyed_by_slug(self):
         self.assertEqual(

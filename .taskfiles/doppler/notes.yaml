@@ -58,6 +58,14 @@ ansible:
     what: "healthchecks.io ping URL for the Proxmox host's nightly vzdump job (cron 21:00 Pacific, grace 2h): the URL on success, /fail when any VM fails"
     written_by: "observability"
     read_by: "the proxmox Ansible role"
+  PVE_HOST_BACKUP_BACKBLAZE_BUCKET:
+    what: "B2 key (application_key_id, application_key, endpoint, bucket) for the Proxmox host's nightly configuration backup: the pve-host/ prefix of the secrets-backup bucket only, list and write, no read or delete"
+    written_by: "foundation"
+    read_by: "the proxmox Ansible role"
+  PVE_HOST_BACKUP_PING_URL:
+    what: "healthchecks.io ping URL for the Proxmox host's nightly configuration backup (cron 09:00, grace 2h): /start when it begins, the URL on success, /fail on failure"
+    written_by: "observability"
+    read_by: "the proxmox Ansible role"
   ZTNET:
     what: "JSON {postgres_password, nextauth_secret} of the ZTNet droplet's compose stack (Postgres and ZTNet's session secret); written into the stack's root-only .env"
     written_by: "by hand (copied from the droplet's compose file, Dec 2026)"

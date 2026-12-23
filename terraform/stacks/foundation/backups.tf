@@ -156,6 +156,14 @@ module "mini_secrets_backup" {
       days_from_hiding_to_deleting                           = 30
       days_from_starting_to_canceling_unfinished_large_files = 7
     },
+    # Nightly backups of the Proxmox host's configuration (#2135): password
+    # hashes, SSH host keys and API token secrets.
+    {
+      file_name_prefix                                       = "pve-host/"
+      days_from_uploading_to_hiding                          = 365
+      days_from_hiding_to_deleting                           = 30
+      days_from_starting_to_canceling_unfinished_large_files = 7
+    },
   ]
 
   keys = {

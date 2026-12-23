@@ -51,3 +51,13 @@ resource "doppler_secret" "pve_backup_ping_url" {
   name    = "PVE_BACKUP_PING_URL"
   value   = sensitive(healthchecksio_check.check["pve-backup"].ping_url)
 }
+
+# Read by the proxmox role (Ansible) for the host's configuration backup job.
+resource "doppler_secret" "pve_host_backup_ping_url" {
+  provider = doppler.ansible_prd
+
+  project = "ansible"
+  config  = "prd"
+  name    = "PVE_HOST_BACKUP_PING_URL"
+  value   = sensitive(healthchecksio_check.check["pve-host-backup"].ping_url)
+}

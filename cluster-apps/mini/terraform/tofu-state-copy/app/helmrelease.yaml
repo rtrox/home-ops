@@ -26,7 +26,8 @@ spec:
           schedule: "0 4 * * *"
           timeZone: Etc/UTC
           concurrencyPolicy: Forbid
-          startingDeadlineSeconds: 3600
+          # Catch up a run missed in an outage (up to an hour before the next).
+          startingDeadlineSeconds: 82800
           backoffLimit: 1
           activeDeadlineSeconds: 3600
           ttlSecondsAfterFinished: 86400

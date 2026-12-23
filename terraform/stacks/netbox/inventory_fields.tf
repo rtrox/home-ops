@@ -15,6 +15,16 @@ locals {
       description  = "What the subnet is for (the inventory's purpose)"
       object_types = ["ipam.prefix"]
     }
+    # Added in phase B (after the first apply of this file): the subnet's key in
+    # sites.yaml (mini-nodes, streaming, ...), which Kea's guard
+    # (kea_guard_subnets), reserve.py's classes and the mini-nodes selections
+    # key on. NetBox otherwise has it only inside the description.
+    subnet_name = {
+      type         = "text"
+      label        = "Subnet name"
+      description  = "The subnet's name in the inventory (e.g. mini-nodes); readers select subnets by it"
+      object_types = ["ipam.prefix"]
+    }
     # JSON, not text: a typed list of address strings that NetBox validates as
     # JSON, so readers don't split a comma-separated string.
     dhcp_dns_servers = {

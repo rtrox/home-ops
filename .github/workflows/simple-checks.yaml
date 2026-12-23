@@ -60,6 +60,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The YAML is frozen while the target branch has inventory/.frozen
+      # (#2920): a PR that edits hosts.yaml or sites.yaml fails, and deleting the
+      # marker lifts it only together with both files (phase E). Runs on every PR
+      # (not path-filtered); the hook runs it too, this is the step that can't
+      # be skipped. It runs the target branch's copy of the checker, so a PR
+      # can't neuter it by editing it; only when the target doesn't have the
+      # file yet (the PR that adds it) does it fall back to the PR's own copy.
+      - name: Refuse edits to the frozen inventory YAML
+        env:
+          BASE: origin/${{ github.event.repository.default_branch }}
+        run: |
+          if git show "$BASE:inventory/freeze_check.py" > "$RUNNER_TEMP/freeze_check.py" 2>/dev/null; then
+            checker="$RUNNER_TEMP/freeze_check.py"
+          else
+            echo "::notice::$BASE has no freeze_check.py yet; using this PR's copy"
+            checker=inventory/freeze_check.py
+          fi
+          python3 "$checker" --base "$BASE"
 
       - uses: dorny/paths-filter@v4
         id: filter
@@ -69,6 +90,7 @@ jobs:
               - "inventory/**"
               - "nix/hosts/**"
               - "ansible/netbox/**"
+              - ".taskfiles/dns/internal_names.py"
               - "ansible/roles/truenas/**"
               - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"
               - ".github/workflows/simple-checks.yaml"
@@ -160,7 +182,7 @@ jobs:
     # the check runs the same Renovate version as the real thing (pinned and
     # bumped by Renovate itself) instead of whatever an action bundles.
     container:
-      image: ghcr.io/renovatebot/renovate:45.49.5@sha256:cd9a8a3b2861a6688f5928a51aa738db8c176af8b16143d30d5c4b35b4b79c20
+      image: ghcr.io/renovatebot/renovate:45.49.10@sha256:74575559cd052a6cf244ec2fe5e09720ed3934b86e289fbf18880feeddc6efe2
       # The image runs as an unprivileged user that cannot write the workspace.
       options: --user root
     steps:

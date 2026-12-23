@@ -1,0 +1,147 @@
+#!/bin/bash
+# Managed by Ansible (roles/proxmox). The nightly backup of the Proxmox host's
+# own configuration, run by pve-host-backup.service with
+# /etc/pve-host-backup/backup.env in the environment. The VMs are not in it
+# (vzdump saves those).
+#
+# Pings healthchecks.io (/start, then the URL, or /fail on any failure), saves
+# the files below, age-encrypts each to the post-quantum recipients only,
+# writes a manifest (file names, sizes and sha256, no values) and uploads all
+# of it to <bucket>/<prefix>/<YYYY-MM-DD>/ in B2:
+#   config.db         Proxmox's database, everything in /etc/pve
+#   host-files.tar.gz /etc (with /etc/pve as plain files) and /root/.ssh
+#   system.txt        disk layout, LVM, versions, packages
+# Plaintext lives only in a root-only temp directory (private to the unit's
+# PrivateTmp) that is removed on exit. Nothing here prints a secret.
+set -euo pipefail
+umask 077
+
+# The URL is a secret: it goes through curl's config on stdin, never argv.
+ping() {
+  curl -fsS -m 15 --retry 3 -o /dev/null -K - <<<"url = \"${HC_PING_URL}$1\"" >/dev/null 2>&1 || true
+}
+
+# Input checks print the variable's name, never its value.
+bad() {
+  echo "FAILED: invalid input $1" >&2
+  exit 1
+}
+
+case "${HC_PING_URL:-}" in https://hc-ping.com/*) ;; *) bad HC_PING_URL ;; esac
+
+tmp=""
+cleanup() {
+  rc=$?
+  trap - EXIT
+  if [ -n "$tmp" ]; then rm -rf -- "${tmp:?}"; fi
+  if [ "$rc" -ne 0 ]; then ping /fail; fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT
+
+die() {
+  echo "FAILED: $1" >&2
+  exit 1
+}
+
+ping /start
+
+# ---- Inputs -------------------------------------------------------------
+case "${B2_BUCKET:-}" in "" | *[!a-zA-Z0-9-]*) bad B2_BUCKET ;; esac
+case "${B2_PREFIX:-}" in "" | *[!a-zA-Z0-9_-]*) bad B2_PREFIX ;; esac
+for v in RCLONE_CONFIG_PVEB2_ENDPOINT RCLONE_CONFIG_PVEB2_REGION RCLONE_CONFIG_PVEB2_ACCESS_KEY_ID RCLONE_CONFIG_PVEB2_SECRET_ACCESS_KEY; do
+  case "${!v:-}" in "" | "{"* | *[[:space:]]*) bad "$v" ;; esac
+done
+# Post-quantum recipients only (#2461).
+pqargs=()
+for r in ${AGE_PQ_RECIPIENTS:-}; do
+  case "$r" in age1pq1*[!a-z0-9]* | age1pq1) bad AGE_PQ_RECIPIENTS ;; age1pq1*) ;; *) bad AGE_PQ_RECIPIENTS ;; esac
+  pqargs+=(-r "$r")
+done
+[ "${#pqargs[@]}" -gt 0 ] || bad AGE_PQ_RECIPIENTS
+age_bin=/usr/local/bin/age
+[ -x "$age_bin" ] || bad TOOLS
+for c in rclone sqlite3 pveversion; do command -v "$c" >/dev/null 2>&1 || bad TOOLS; done
+
+date=$(date -u +%Y-%m-%d)
+tmp=$(mktemp -d /tmp/pve-host-backup.XXXXXX) || die "cannot create the temp directory"
+work="$tmp/plain"
+out="$tmp/enc"
+mkdir "$work" "$out"
+
+# ---- 1. Proxmox's configuration database --------------------------------
+# sqlite's own backup: a plain copy of a live database can be torn.
+sqlite3 -readonly -cmd ".timeout 30000" /var/lib/pve-cluster/config.db ".backup '$work/config.db'" \
+  || die "the config.db backup failed"
+[ "$(sqlite3 "$work/config.db" 'PRAGMA integrity_check;')" = ok ] || die "the config.db copy is corrupt"
+[ "$(sqlite3 "$work/config.db" "SELECT count(*) FROM tree WHERE name = 'storage.cfg';")" -ge 1 ] \
+  || die "the config.db copy has no storage.cfg"
+
+# ---- 2. Host files ------------------------------------------------------
+# /etc/pve is a FUSE mount of config.db; if it isn't mounted the check below
+# fails. This job's own B2 key stays out. tar exits 1 when a file changed while
+# it was read: the archive is still written. Anything above 1 is a failure.
+set +e
+tar -C / --exclude=etc/pve-host-backup -czf "$work/host-files.tar.gz" etc root/.ssh
+rc=$?
+set -e
+[ "$rc" -le 1 ] || die "tar of the host files failed"
+members=$(tar -tzf "$work/host-files.tar.gz") || die "the host files archive is unreadable"
+for f in etc/pve/storage.cfg etc/pve/user.cfg etc/network/interfaces etc/fstab etc/hosts etc/shadow; do
+  grep -qxF "$f" <<<"$members" || die "the host files archive lacks $f"
+done
+
+# ---- 3. System facts, then encrypt and write the manifest ---------------
+# Each command is best effort: a missing one is noted, not fatal.
+fact() {
+  echo "### $*"
+  "$@" 2>&1 || echo "(failed: $?)"
+  echo
+}
+{
+  fact pveversion -v
+  fact lsblk -o NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINTS
+  while read -r disk; do fact sfdisk -d "/dev/$disk"; done < <(lsblk -dnro NAME,TYPE | awk '$2 == "disk" {print $1}')
+  fact pvs
+  fact vgs
+  fact lvs -a
+  fact efibootmgr -v
+  fact cat /proc/cmdline
+  fact apt-mark showmanual
+  fact dpkg-query -W
+} >"$work/system.txt"
+
+echo "# file size_bytes sha256" >"$out/manifest.txt"
+for src in config.db host-files.tar.gz system.txt; do
+  dst="$src.pq.age"
+  "$age_bin" "${pqargs[@]}" -o "$out/$dst" "$work/$src" >/dev/null 2>&1 || die "encryption of $dst failed"
+  rm -f -- "${work:?}/${src:?}"
+  [ -s "$out/$dst" ] || die "the encrypted $dst is empty"
+  echo "$dst $(wc -c <"$out/$dst") $(sha256sum "$out/$dst" | cut -d' ' -f1)" >>"$out/manifest.txt"
+done
+echo "# date $date" >>"$out/manifest.txt"
+
+# ---- 4. Upload ----------------------------------------------------------
+# The key can list and write under <prefix>/ only: no read, no delete, no
+# bucket checks. So no `rclone check` (it reads), no HEAD after the upload, and
+# no bucket creation. A listing afterwards confirms every file arrived at its
+# size.
+dest="pveb2:$B2_BUCKET/$B2_PREFIX/$date"
+# --no-check-dest skips the listing and HEADs of the destination, so a same-day
+# rerun needs no read. It is a global flag: older rclone (Debian trixie's 1.60)
+# lists globals only in `rclone help flags`, not in `rclone copy --help`.
+extra=()
+rclone_help=$(rclone help flags 2>/dev/null || true)
+case "$rclone_help" in *--no-check-dest*) extra+=(--no-check-dest) ;; esac
+rclone copy "$out" "$dest" "${extra[@]}" --s3-no-check-bucket --s3-no-head --retries 3 --stats-one-line -v \
+  || die "upload to B2 failed"
+rclone lsf --format ps --separator ';' "$dest" >"$tmp/remote.txt" || die "listing the upload failed"
+for f in "$out"/*; do
+  name=$(basename "$f")
+  size=$(wc -c <"$f")
+  grep -qxF "$name;$size" "$tmp/remote.txt" || die "upload verification failed for $name"
+done
+
+echo "backed up 3 artifacts and the manifest to $B2_PREFIX/$date"
+ping ""
