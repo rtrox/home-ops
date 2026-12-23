@@ -2,9 +2,20 @@
 # Nightly backup of the host's own configuration: age-encrypted (post-quantum
 # recipients only), to B2, watched by healthchecks.io. Same shape as the ztnet
 # role's backup. Nothing here may print a secret.
+- name: Check the host backup secrets are in the environment
+  assert:
+    that:
+      - lookup('env', 'PVE_HOST_BACKUP_BACKBLAZE_BUCKET') | length > 0
+      - lookup('env', 'PVE_HOST_BACKUP_PING_URL') | length > 0
+    fail_msg: >-
+      PVE_HOST_BACKUP_BACKBLAZE_BUCKET (written by foundation) or
+      PVE_HOST_BACKUP_PING_URL (written by observability) is missing from
+      Doppler ansible/prd (run via task ansible:*)
+    quiet: true
+
 - name: Read the host backup secrets
   set_fact:
-    proxmox_host_backup_b2: "{{ lookup('env', 'PVE_HOST_BACKUP_BACKBLAZE_BUCKET') | default('{}', true) | from_json }}"
+    proxmox_host_backup_b2: "{{ lookup('env', 'PVE_HOST_BACKUP_BACKBLAZE_BUCKET') | from_json }}"
     proxmox_host_backup_ping_url: "{{ lookup('env', 'PVE_HOST_BACKUP_PING_URL') | trim }}"
   no_log: true
 
@@ -19,13 +30,8 @@
       - proxmox_host_backup_ping_url is match('^https://hc-ping\.com/[0-9a-f-]{36}$')
       - age_recipients | length > 0
       - age_recipients | reject('match', '^age1pq1[a-z0-9]+$') | list | length == 0
-    fail_msg: >-
-      PVE_HOST_BACKUP_BACKBLAZE_BUCKET (written by foundation) or
-      PVE_HOST_BACKUP_PING_URL (written by observability) is missing from
-      Doppler ansible/prd or malformed, or age_recipients holds a key that
-      isn't age1pq1... (values not shown)
     quiet: true
-  no_log: true
+  no_log: true # a failure here: a malformed secret, or a recipient that isn't age1pq1...
 
 - name: Install what the host backup needs
   apt:

@@ -41,8 +41,9 @@ B2, age-encrypted to the same recipients as the NetBox and Doppler exports:
 | `host-files.tar.gz.pq.age` | `/etc`, with `/etc/pve` as plain files, and `/root/.ssh` |
 | `system.txt.pq.age` | Partition table, LVM layout, versions, package list |
 
-The bucket's Object Lock keeps each upload for 90 days, and the host's key can't
-read or delete. The healthchecks.io check `pve-host-backup` alerts when a run
+Nothing can delete an upload in its first 90 days (Object Lock), and the bucket's
+lifecycle rule removes it after about 13 months. The host's key can't read or
+delete. The healthchecks.io check `pve-host-backup` alerts when a run
 fails or doesn't happen by 11:00 UTC. To run it now:
 `sudo systemctl start pve-host-backup`.
 
@@ -58,7 +59,8 @@ For a dead boot disk. These steps haven't been rehearsed on a spare machine.
    address above and the default LVM-thin layout.
 2. On another machine, download `pve-host/<date>/` with a B2 key that can read
    the bucket (the owner's), check the sha256 values in `manifest.txt`, then
-   decrypt each file: `age -d -i <identity-file> -o config.db config.db.pq.age`.
+   decrypt each file: `age -d -i <identity-file> -o config.db config.db.pq.age`
+   (age 1.3 or newer; Debian 13's own package is too old).
    They hold private keys and password hashes: delete them when done.
 3. Copy `config.db` to the host as `/root/config.db`, then put it in place, as
    root:
@@ -78,9 +80,14 @@ For a dead boot disk. These steps haven't been rehearsed on a spare machine.
 5. The VM configs are back but their disks aren't. Restore each VM over its
    config: `qmrestore <backup> <vmid> --storage local-lvm --force`, with the
    backup names from `pvesm list truenas-nfs --content backup`. Start with
-   `knot-primary`. Terraform can rebuild a
-   template that has no backup.
-6. `task ansible:proxmox-check`, then `proxmox-apply`, for the rest.
+   `knot-primary`, and start each one with `qm start <vmid>`. The templates are
+   in the same backups (don't start those).
+6. Run Ansible for the rest. The admin's Linux account doesn't exist yet, so
+   connect as root the first time:
+   `task ansible:proxmox-apply -- -e ansible_user=root -e proxmox_ssh_harden=false`.
+   Check that the admin can log in by key, then run
+   `task ansible:proxmox-apply` with hardening on. Set the admin's password again
+   by hand (`passwd`), since the web UI login uses it.
 
 If only one setting is lost, step 2 is enough: `/etc/pve` is in
 `host-files.tar.gz` as readable files.
