@@ -39,22 +39,8 @@ locals {
 # The job's read-only source key on the repository bucket. garage-store only
 # makes read-write keys, and the Kopia server's key stays the only writer. A
 # destroyed Garage key's ID can't be re-imported (Garage keeps tombstones).
-resource "garage_key" "kopia_offsite" {
-  name = "kopia-offsite"
-}
-
-# The first source key and its grant on the retired v1 bucket, unused; removed
-# with it (#2899).
-resource "garage_bucket_key" "kopia_offsite" {
-  bucket_id     = module.garage_kopia.bucket.id
-  access_key_id = garage_key.kopia_offsite.access_key_id
-  read          = true
-  write         = false
-  owner         = false
-}
-
-# A new key for v2: the first one's secret was in the same state copies as the
-# v1 repository password (HCSEC-2026-64).
+# It's the second one: the first one's secret was in the same state copies as
+# the v1 repository password (HCSEC-2026-64), and was removed in #2899.
 resource "garage_key" "kopia_offsite_v2" {
   name = "kopia-offsite-v2"
 }
@@ -109,7 +95,7 @@ resource "doppler_secret" "kopia_offsite" {
       application_key    = local.kopia_offsite_b2_key.application_key
       bucket             = module.kopia_offsite_store.bucket.name
       # The folder the job syncs into: the v2 repository's copy. The retired v1
-      # copy stays at the bucket's root until #2899.
+      # copy at the bucket's root was hidden (#2899).
       path = "v2"
     }
   })

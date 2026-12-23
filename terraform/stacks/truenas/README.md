@@ -269,10 +269,8 @@ in this app.
   bind mount. The backups themselves are in Garage. (`zippy/kopia-traefik`
   is the ingress app's now.)
 - **Secrets:** `hosts-at-home/prd` `KOPIA` = `{repository_password,
-  repository_password_v1, server_username, server_password,
-  server_control_password}`, generated here and passed to the container as
-  environment (`repository_password_v1` opens the retired v1 repository, until
-  #2899).
+  server_username, server_password, server_control_password}`, generated here
+  and passed to the container as environment.
   **Losing `repository_password` loses every backup.** The owner keeps a
   Bitwarden copy (first-time setup, step 5).
   The repository passwords are `prevent_destroy`, so a `-replace` is refused
@@ -402,8 +400,7 @@ another bucket. Steps:
    client") and set its policies again: schedules and VSS are stored in the
    repository, so they didn't carry over.
 
-The v1 bucket, its password (`repository_password_v1`) and its off-site copy
-stay until #2899 removes them.
+The v1 bucket, its password and its off-site copy were removed in #2899.
 
 ### Connecting a client
 
