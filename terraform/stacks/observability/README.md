@@ -1,10 +1,10 @@
 # observability
 
 The healthchecks.io checks (`kristofferahl/healthchecksio`) and the Doppler
-secrets that hold their ping URLs. Ten checks, in `checks.tf`: `watchdog`,
+secrets that hold their ping URLs. Eleven checks, in `checks.tf`: `watchdog`,
 `cnpg-offsite`, `doppler-export`, `kopia-offsite`, `tofu-state-copy`,
-`netbox-export`, `netbox-discovery`, `tofu-drift`, `ztnet-backup` and
-`pve-backup`. Each
+`netbox-export`, `netbox-discovery`, `tofu-drift`, `ztnet-backup`,
+`pve-backup` and `pve-host-backup`. Each
 alerts to the existing Discord and email integrations (`channels.tf`, looked up
 by kind, taking the first of each; the account has one discord and one email
 integration today). An unmatched kind fails the plan (postcondition on the data
@@ -18,6 +18,7 @@ source), because the provider silently drops empty channel ids.
 | `k8s-at-home/min-ci` | `HEALTHCHECKS_TF_DRIFT_PING_URL` | the `terraform-drift` workflow (via the read-only min-ci token in `tf-at-home/ci`) |
 | `ansible/prd` | `ZTNET_BACKUP_PING_URL` | the ZTNet backup Ansible role |
 | `ansible/prd` | `PVE_BACKUP_PING_URL` | the `proxmox` Ansible role (the host's notification webhooks) |
+| `ansible/prd` | `PVE_HOST_BACKUP_PING_URL` | the `proxmox` Ansible role (the host's configuration backup) |
 
 Ping URLs are secrets (anyone with one can ping the check), so they are in
 this stack's state; CI plan jobs can decrypt state (accepted). The provider

@@ -1,0 +1,16 @@
+# Managed by Ansible (roles/proxmox). The host's own configuration,
+# age-encrypted (post-quantum recipients only) and uploaded to B2. Pings
+# healthchecks.io.
+[Unit]
+Description=Proxmox host configuration backup (encrypted, to B2)
+After=pve-cluster.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile={{ proxmox_host_backup_dir }}/backup.env
+ExecStart={{ proxmox_host_backup_script }}
+TimeoutStartSec=30min
+Nice=10
+# The temp directory (mktemp) is private to the job, and gone with it.
+PrivateTmp=yes

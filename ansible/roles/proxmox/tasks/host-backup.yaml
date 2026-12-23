@@ -1,0 +1,89 @@
+---
+# Nightly backup of the host's own configuration: age-encrypted (post-quantum
+# recipients only), to B2, watched by healthchecks.io. Same shape as the ztnet
+# role's backup. Nothing here may print a secret.
+- name: Read the host backup secrets
+  set_fact:
+    proxmox_host_backup_b2: "{{ lookup('env', 'PVE_HOST_BACKUP_BACKBLAZE_BUCKET') | default('{}', true) | from_json }}"
+    proxmox_host_backup_ping_url: "{{ lookup('env', 'PVE_HOST_BACKUP_PING_URL') | trim }}"
+  no_log: true
+
+# The values go into a systemd EnvironmentFile, so refuse quotes and spaces.
+- name: Check the host backup secrets
+  assert:
+    that:
+      - proxmox_host_backup_b2.application_key_id | default('') is match('^[A-Za-z0-9]+$')
+      - proxmox_host_backup_b2.application_key | default('') is match('^[A-Za-z0-9/+=_-]+$')
+      - proxmox_host_backup_b2.endpoint | default('') is match('^https://s3\.[a-z0-9-]+\.backblazeb2\.com/?$')
+      - proxmox_host_backup_b2.bucket | default('') is match('^[a-zA-Z0-9-]+$')
+      - proxmox_host_backup_ping_url is match('^https://hc-ping\.com/[0-9a-f-]{36}$')
+      - age_recipients | length > 0
+      - age_recipients | reject('match', '^age1pq1[a-z0-9]+$') | list | length == 0
+    fail_msg: >-
+      PVE_HOST_BACKUP_BACKBLAZE_BUCKET (written by foundation) or
+      PVE_HOST_BACKUP_PING_URL (written by observability) is missing from
+      Doppler ansible/prd or malformed, or age_recipients holds a key that
+      isn't age1pq1... (values not shown)
+    quiet: true
+  no_log: true
+
+- name: Install what the host backup needs
+  apt:
+    name:
+      - ca-certificates
+      - curl
+      - rclone
+      - sqlite3
+    state: present
+    update_cache: true
+
+- name: Install age
+  import_role:
+    name: age
+
+- name: Create the host backup config directory (root only)
+  file:
+    path: "{{ proxmox_host_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the host backup environment (root only)
+  template:
+    src: pve-host-backup.env.j2
+    dest: "{{ proxmox_host_backup_dir }}/backup.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Install the host backup script
+  copy:
+    src: pve-host-backup
+    dest: "{{ proxmox_host_backup_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install the host backup service and timer
+  template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - pve-host-backup.service
+    - pve-host-backup.timer
+  register: proxmox_host_backup_units
+
+- name: Enable the host backup timer
+  systemd:
+    name: pve-host-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  # A new unit file isn't on disk in --check, so the timer can't be started.
+  when: not (ansible_check_mode and proxmox_host_backup_units is changed)

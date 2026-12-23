@@ -53,13 +53,13 @@
       - ztnet_b2.endpoint | string is match('^https://s3\.[a-z0-9-]+\.backblazeb2\.com/?$')
       - ztnet_b2.bucket | string is match('^[a-zA-Z0-9-]+$')
       - ztnet_ping_url is match('^https://hc-ping\.com/[A-Za-z0-9/_-]+$')
-      - ztnet_age_recipients | length > 0
-      - ztnet_age_recipients | select('match', '^age1pq1[a-z0-9]+$') | list | length == ztnet_age_recipients | length
+      - age_recipients | length > 0
+      - age_recipients | select('match', '^age1pq1[a-z0-9]+$') | list | length == age_recipients | length
     quiet: true
     fail_msg: >-
       ZTNET ({postgres_password, nextauth_secret}), ZTNET_BACKUP_BACKBLAZE_BUCKET
       ({application_key_id, application_key, endpoint, bucket}) or
       ZTNET_BACKUP_PING_URL (https://hc-ping.com/...) is malformed, or
-      ztnet_age_recipients holds a key that isn't age1pq1... (values not shown)
+      age_recipients holds a key that isn't age1pq1... (values not shown)
   no_log: true
   check_mode: false

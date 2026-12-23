@@ -42,3 +42,7 @@
 - name: Backup notifications
   import_tasks: notifications.yaml
   tags: [notifications]
+
+- name: Host configuration backup
+  import_tasks: host-backup.yaml
+  tags: [host-backup]

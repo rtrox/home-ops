@@ -15,7 +15,7 @@ globals {
   providers = ["healthchecksio"]
 
   # HEALTHCHECKS (min), HEALTHCHECKS_TF_DRIFT_PING_URL (min-ci),
-  # ZTNET_BACKUP_PING_URL and PVE_BACKUP_PING_URL (ansible/prd). ci holds read-only tokens under the
-  # same key names.
+  # ZTNET_BACKUP_PING_URL, PVE_BACKUP_PING_URL and PVE_HOST_BACKUP_PING_URL
+  # (ansible/prd). ci holds read-only tokens under the same key names.
   doppler_writes = ["k8s-at-home/min", "k8s-at-home/min-ci", "ansible/prd"]
 }
