@@ -5,7 +5,7 @@ stack {
 
   # ci-apply: CI plans it on PRs and applies it on merge, ungated (a destroy or
   # replace of a check still waits for approval: the dynamic gate). The
-  # healthchecks.io API key in tf-at-home/ci is read-write (see the README).
+  # healthchecks.io API key in terraform/ci is read-write (see the README).
   # Ping URLs are written to Doppler, so they are in this stack's state.
   tags = ["ci-apply"]
 }

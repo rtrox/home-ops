@@ -26,7 +26,7 @@ resource "doppler_service_token" "hosts_plan" {
 }
 
 resource "doppler_secret" "ci_hosts_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = local.truenas_doppler_token_key
   value   = doppler_service_token.hosts_plan.key
@@ -44,8 +44,8 @@ resource "doppler_service_token" "hosts_apply" {
 }
 
 resource "doppler_secret" "ci_apply_hosts_token" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = local.truenas_doppler_token_key
   value   = doppler_service_token.hosts_apply.key
 }

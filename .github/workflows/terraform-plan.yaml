@@ -54,11 +54,11 @@ jobs:
           install_args: aqua:astral-sh/uv aqua:opentofu/opentofu aqua:terramate-io/terramate aqua:terraform-linters/tflint aqua:jqlang/jq
 
       # Read-only Doppler service tokens, in the container's environment. (The
-      # pocket-id API key in tf-at-home/ci has read scopes only: users, groups,
+      # pocket-id API key in terraform/ci has read scopes only: users, groups,
       # clients, claim mappings, APIs, configuration and audit log. It can read
       # users' names and emails but can't write or mint keys.) Each
       # is scoped to the `ci` config of one project: CI_DOPPLER_TF_READ ->
-      # tf-at-home/ci (R2_STATE_READONLY, TOFU_STATE_PASSPHRASE and, during a
+      # terraform/ci (R2_STATE_READONLY, TOFU_STATE_PASSPHRASE and, during a
       # rotation, TOFU_STATE_PASSPHRASE_PREVIOUS, a read-only
       # Cloudflare token), CI_DOPPLER_HOSTS_READ -> hosts-at-home/ci (a
       # PVEAuditor token). Neither can see `prd`. tf_read_credentials masks

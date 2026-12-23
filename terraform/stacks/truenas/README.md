@@ -115,7 +115,7 @@ Kopia's bucket is in `kopia.tf`; mini's buckets are in `clusters/mini`.
   ```
 
   Each prints its bearer token once (`<id>.<secret>`). Put them in Doppler
-  `tf-at-home`, key `GARAGE_ADMIN_TOKEN`: `prd` = the `terraform-apply`
+  `terraform`, key `GARAGE_ADMIN_TOKEN`: `prd` = the `terraform-apply`
   token, `ci-apply` = the reference `'${prd.GARAGE_ADMIN_TOKEN}'` (single-quoted in the shell), `ci` = the
   `ci-plan-readonly` token. Rotate by making a new one, updating Doppler,
   then `garage admin-token delete --yes` the old (`garage admin-token list`).
@@ -324,7 +324,7 @@ resource. **Do them in this order:** a wrong UI bind can lock you out.
    nothing answers on `https://172.21.1.13`.
 3. **Apply foundation** from the laptop (`task tf:plan STACK=foundation`,
    then `task tf:apply STACK=foundation`). This creates the DNS-01 token and
-   `CLOUDFLARE_KOPIA_ACME_TOKEN` in `tf-at-home` `prd`, `ci` and `ci-apply`.
+   `CLOUDFLARE_KOPIA_ACME_TOKEN` in `terraform` `prd`, `ci` and `ci-apply`.
    This stack's plans fail until it exists.
 4. **Apply this stack** (merge the PR; CI applies it). That creates the
    bucket, key, datasets, app, record and Doppler secrets. The kopia
@@ -623,7 +623,7 @@ blocks can carry them into it.
 | B2 | the shared provider key (the account key `terraform-backblaze`, made by hand) | everything but `bypassGovernance`. Since Dec 2026 this stack only manages its buckets' settings (no keys), so CI applies with a narrower key (below) |
 | Doppler | `DOPPLER_TRUENAS_WRITE_TOKEN` | read and write `hosts-at-home/prd` |
 | TrueNAS | `TRUENAS_API_KEY`, `TRUENAS_USERNAME` | the full API key (user terraform, Local Administrator) and its username |
-| Garage | `GARAGE_ADMIN_TOKEN` (`tf-at-home/prd`, made by hand) | the `terraform-apply` admin token, scope `*`: every bucket and key |
+| Garage | `GARAGE_ADMIN_TOKEN` (`terraform/prd`, made by hand) | the `terraform-apply` admin token, scope `*`: every bucket and key |
 
 Not provider credentials (sensitive variables, `secret_vars` in
 `stack.tm.hcl`, all made by `foundation`):
@@ -654,7 +654,7 @@ keys").
 
 Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 
-| | Plans (`tf-at-home/ci`) | Applies (`ci-apply`) |
+| | Plans (`terraform/ci`) | Applies (`ci-apply`) |
 | --- | --- | --- |
 | TrueNAS | `TRUENAS_API_KEY` and `TRUENAS_USERNAME`: user terraform-ro (Read-Only Administrator); its placeholder secrets don't drift (`cloud_sync.tf`); the Garage app's compose reads back unredacted (checked with `CI_KEYS` after the first apply) | the full key (a Doppler reference to `prd`) |
 | B2 | `home-ops-ci-plan-readonly`: list and read buckets, their settings and keys, no files | `home-ops-ci-apply-2026-12` (foundation's `b2_keys.tf`, since Dec 2026; the account key before): `listBuckets`, `readBuckets`, `writeBuckets`, read and write bucket retentions and encryption, `listKeys`. No key, file or delete capability. Account-wide (see "B2 apply key") |
@@ -693,7 +693,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 - **Known gap, accepted:** the Garage RPC secret and metrics token are in
   this stack's state, which PR plan jobs decrypt, and in `hosts-at-home/prd`,
   which their read token reads. The full admin token is not in either: it's
-  only in `tf-at-home/prd` and `ci-apply` (a reference), which plan jobs
+  only in `terraform/prd` and `ci-apply` (a reference), which plan jobs
   don't read. The runner's firewall change for the garagehq provider's admin API
   (originally `nas.rtrox.io:3903`, PR #2352; now the NAS ingress, #2438) is a
   prerequisite for planning this stack, and its first Ansible apply had to come after this stack's apply that
@@ -709,7 +709,7 @@ Moved from `laptop-only` to `ci-apply` in Nov 2026. CI's credentials:
 - **Known gap, accepted:** the Kopia secrets (repository password, UI and
   control passwords, its Garage key, the DNS-01 token) are in the app's
   compose, so in this stack's state, which PR plan jobs decrypt, and in
-  `hosts-at-home/prd` or `tf-at-home/ci`, which they read. The DNS-01 token
+  `hosts-at-home/prd` or `terraform/ci`, which they read. The DNS-01 token
   matches the permissions of foundation's Cloudflare tokens, which plan jobs already
   read. The repository password opens every backup, so the encryption only
   protects against someone who has Garage's data and not this state.
@@ -744,8 +744,8 @@ are base64, so they're safe inside the HCL strings.
 
 ```sh
 (
-  laptop="$(doppler secrets get TOFU_STATE_PASSPHRASE_LAPTOP -p tf-at-home -c prd --plain)"
-  shared="$(doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --plain)"
+  laptop="$(doppler secrets get TOFU_STATE_PASSPHRASE_LAPTOP -p terraform -c prd --plain)"
+  shared="$(doppler secrets get TOFU_STATE_PASSPHRASE -p terraform -c prd --plain)"
   next_kp="key_provider \"pbkdf2\" \"next\" { passphrase = \"$shared\" }
 method \"aes_gcm\" \"next\" { keys = key_provider.pbkdf2.next }"
   unset shared

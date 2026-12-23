@@ -722,21 +722,21 @@ resource "doppler_secret" "export_token" {
   value   = local.token_value["netbox-export"]
 }
 
-# In tf-at-home/prd, not ansible/prd: CI can read ansible/prd, and this token
+# In terraform/prd, not ansible/prd: CI can read ansible/prd, and this token
 # can change any device or VM (role, tags, status, primary IP), so it could
-# steer which hosts Ansible targets. Only the laptop reads tf-at-home/prd.
-# Default Doppler provider (the owner's token): tf-at-home has no write token.
+# steer which hosts Ansible targets. Only the laptop reads terraform/prd.
+# Default Doppler provider (the owner's token): terraform has no write token.
 resource "doppler_secret" "facts_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "NETBOX_FACTS_TOKEN"
   value   = local.token_value["ansible-facts"]
 }
 
-# In tf-at-home/prd for the laptop tasks (`task netbox:discover`): it creates
+# In terraform/prd for the laptop tasks (`task netbox:discover`): it creates
 # draft devices.
 resource "doppler_secret" "discovery_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "NETBOX_DISCOVERY_TOKEN"
   value   = local.token_value["netbox-discovery"]
@@ -745,7 +745,7 @@ resource "doppler_secret" "discovery_token" {
 # The drafts-only token (netbox-discovery-cluster) in k8s-at-home/min, for the
 # nightly discovery CronJob (network/netbox-discovery). The cluster reads that
 # config, so it gets the token that can change only drafts; the full token
-# stays in tf-at-home/prd.
+# stays in terraform/prd.
 resource "doppler_secret" "discovery_token_min" {
   provider = doppler.k8s_at_home_min
 
@@ -755,19 +755,19 @@ resource "doppler_secret" "discovery_token_min" {
   value   = local.token_value["netbox-discovery-cluster"]
 }
 
-# In tf-at-home/prd for the laptop tasks (`task netbox:network`), like the fact
+# In terraform/prd for the laptop tasks (`task netbox:network`), like the fact
 # play's token.
 resource "doppler_secret" "network_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "NETBOX_NETWORK_TOKEN"
   value   = local.token_value["netbox-network"]
 }
 
-# In tf-at-home/prd for the laptop task `task netbox:reserve`, like the
+# In terraform/prd for the laptop task `task netbox:reserve`, like the
 # discovery token (it writes IPs and a device's primary IP).
 resource "doppler_secret" "reserve_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "NETBOX_RESERVE_TOKEN"
   value   = local.token_value["netbox-reserve"]
@@ -805,24 +805,24 @@ resource "doppler_secret" "inventory_token" {
 # The network stack's token under one key name in three configs, so the stack's
 # `provider_keys = { netbox = "NETBOX_NETWORK_STACK_TOKEN" }` finds its own
 # credential wherever it runs: write in prd (laptop) and ci-apply (apply job),
-# view only in ci (PR plans and drift). Default Doppler provider (tf-at-home has no write token).
+# view only in ci (PR plans and drift). Default Doppler provider (terraform has no write token).
 # (Not NETBOX_NETWORK_TOKEN: that is the network collector's.)
 resource "doppler_secret" "network_stack_token_prd" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "NETBOX_NETWORK_STACK_TOKEN"
   value   = local.token_value["network-stack"]
 }
 
 resource "doppler_secret" "network_stack_token_apply" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci-apply"
   name    = "NETBOX_NETWORK_STACK_TOKEN"
   value   = local.token_value["network-stack"]
 }
 
 resource "doppler_secret" "network_stack_token_plan" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = "NETBOX_NETWORK_STACK_TOKEN"
   value   = local.token_value["network-stack-plan"]
@@ -833,21 +833,21 @@ resource "doppler_secret" "network_stack_token_plan" {
 # wherever it runs: write in prd (laptop) and ci-apply (apply job), view only
 # in ci (PR plans and drift).
 resource "doppler_secret" "proxmox_stack_token_prd" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "NETBOX_PROXMOX_STACK_TOKEN"
   value   = local.token_value["proxmox-stack"]
 }
 
 resource "doppler_secret" "proxmox_stack_token_apply" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci-apply"
   name    = "NETBOX_PROXMOX_STACK_TOKEN"
   value   = local.token_value["proxmox-stack"]
 }
 
 resource "doppler_secret" "proxmox_stack_token_plan" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = "NETBOX_PROXMOX_STACK_TOKEN"
   value   = local.token_value["proxmox-stack-plan"]
@@ -858,21 +858,21 @@ resource "doppler_secret" "proxmox_stack_token_plan" {
 # finds it wherever it runs: write in prd (laptop) and ci-apply (apply job),
 # view only in ci (PR plans and drift).
 resource "doppler_secret" "mini_stack_token_prd" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "NETBOX_MINI_STACK_TOKEN"
   value   = local.token_value["mini-stack"]
 }
 
 resource "doppler_secret" "mini_stack_token_apply" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci-apply"
   name    = "NETBOX_MINI_STACK_TOKEN"
   value   = local.token_value["mini-stack"]
 }
 
 resource "doppler_secret" "mini_stack_token_plan" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = "NETBOX_MINI_STACK_TOKEN"
   value   = local.token_value["mini-stack-plan"]

@@ -28,9 +28,9 @@ locals {
   # token's ID, the secret access key is the SHA-256 of its value.
   #
   # Keys are the Doppler names (R2_STATE_<KEY>), which consumers read; token
-  # names say who uses them. readonly: CI's PR plans (only in tf-at-home/ci,
+  # names say who uses them. readonly: CI's PR plans (only in terraform/ci,
   # ci_readonly.tf). readwrite: the laptop's task tf:*. CI's
-  # apply jobs get their own token, in tf-at-home/ci-apply.
+  # apply jobs get their own token, in terraform/ci-apply.
   r2_state_tokens = {
     readonly  = ["Workers R2 Storage Bucket Item Read"]
     readwrite = ["Workers R2 Storage Bucket Item Read", "Workers R2 Storage Bucket Item Write"]
@@ -82,11 +82,11 @@ locals {
 }
 
 # task tf:* reads R2_STATE_READWRITE. The read-only credentials go only to
-# tf-at-home/ci (ci_readonly.tf): prd's copy had no reader (#727).
+# terraform/ci (ci_readonly.tf): prd's copy had no reader (#727).
 resource "doppler_secret" "r2_state" {
   for_each = toset(["readwrite"])
 
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = "R2_STATE_${upper(each.key)}"
   value   = local.r2_state_credentials[each.key]

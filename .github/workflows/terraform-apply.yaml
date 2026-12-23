@@ -83,12 +83,12 @@ name: terraform-apply
 #
 # Credentials. The read-only plan job uses the same tokens as terraform-plan
 # (CI_DOPPLER_TF_READ / CI_DOPPLER_HOSTS_READ, in the runner's environment).
-# The apply jobs and `plan-full` read the Doppler config tf-at-home/ci-apply with a service
+# The apply jobs and `plan-full` read the Doppler config terraform/ci-apply with a service
 # token stored as the Environment secret CI_DOPPLER_TF_APPLY on BOTH
 # Environments (never a repo secret). Keys expected there:
 #   R2_STATE_READWRITE        JSON {access_key_id, secret_access_key, endpoint}
 #                             (ci has R2_STATE_READONLY with the same shape)
-#   TOFU_STATE_PASSPHRASE     same name as in tf-at-home/ci
+#   TOFU_STATE_PASSPHRASE     same name as in terraform/ci
 #   TOFU_STATE_PASSPHRASE_PREVIOUS  optional, only during a passphrase
 #                             rotation (docs/STATE_PASSPHRASE.md)
 #   DOPPLER_HOSTS_TOKEN       optional: token for hosts-at-home/ci-apply, for

@@ -14,7 +14,7 @@ source), because the provider silently drops empty channel ids.
 | Doppler | Secret | Read by |
 | --- | --- | --- |
 | `k8s-at-home/min` | `HEALTHCHECKS` (JSON: `watchdog_ping_url`, `cnpg_offsite_ping_url`, `doppler_export_ping_url`, `kopia_offsite_ping_url`, `tofu_state_copy_ping_url`, `netbox_export_ping_url`, `netbox_discovery_ping_url`) | the jobs' ExternalSecrets |
-| `k8s-at-home/min-ci` | `HEALTHCHECKS_TF_DRIFT_PING_URL` | the `terraform-drift` workflow (via the read-only min-ci token in `tf-at-home/ci`) |
+| `k8s-at-home/min-ci` | `HEALTHCHECKS_TF_DRIFT_PING_URL` | the `terraform-drift` workflow (via the read-only min-ci token in `terraform/ci`) |
 | `ansible/prd` | `ZTNET_BACKUP_PING_URL` | the ZTNet backup Ansible role |
 
 Ping URLs are secrets (anyone with one can ping the check), so they are in
@@ -44,7 +44,7 @@ duplicate slugs.
 
 ## The ci key
 
-`HEALTHCHECKSIO_API_KEY` in `tf-at-home` is a read-write key in prd, ci and
+`HEALTHCHECKSIO_API_KEY` in `terraform` is a read-write key in prd, ci and
 ci-apply (the owner's decision): the read-only key can't see ping URLs or
 channels. So a PR plan job holds a key that can write checks, unlike the other
 `ci` credentials. Accepted gap; the key only reaches this one project.

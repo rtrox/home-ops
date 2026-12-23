@@ -16,7 +16,7 @@ the Cloudflare account ID).
 
 ## Tokens
 
-Foundation's `curt_tokens.tf` makes two, in Doppler `tf-at-home/prd`:
+Foundation's `curt_tokens.tf` makes two, in Doppler `terraform/prd`:
 
 | Key | For | Reaches it |
 | --- | --- | --- |

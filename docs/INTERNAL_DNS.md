@@ -245,7 +245,7 @@ the key to a 0600 file in the format kdig's `-k` takes
 
 ```bash
 umask 077
-{ printf 'hmac-sha256:tf-apply:'; doppler secrets get DNS_UPDATE_KEYSECRET -p tf-at-home -c prd --plain; } > ./tf-apply.tsig
+{ printf 'hmac-sha256:tf-apply:'; doppler secrets get DNS_UPDATE_KEYSECRET -p terraform -c prd --plain; } > ./tf-apply.tsig
 kdig -k ./tf-apply.tsig @172.21.99.5 +norecurse rtrox.io SOA | grep 'status:'
 shred -u ./tf-apply.tsig
 ```

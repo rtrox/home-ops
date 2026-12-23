@@ -3,7 +3,7 @@
 Every stack's state and saved plans are encrypted with a passphrase
 (`terraform/terramate.tm.hcl`): `TOFU_STATE_PASSPHRASE` for most stacks, and
 `TOFU_STATE_PASSPHRASE_LAPTOP` for `laptop-only` ones (foundation, netbox).
-Both live in Doppler `tf-at-home/prd`. `ci` holds its own copy of
+Both live in Doppler `terraform/prd`. `ci` holds its own copy of
 `TOFU_STATE_PASSPHRASE`, and `ci-apply` holds a reference to prd's
 (`${prd.TOFU_STATE_PASSPHRASE}`). Keep a copy of the laptop passphrase in
 Bitwarden: losing it makes foundation's and netbox's state unreadable.
@@ -45,7 +45,7 @@ and 2 use it:
 ```sh
 bash <<'EOF'
 set -uo pipefail
-g() { doppler secrets get "$2" -p tf-at-home -c "$1" --plain; }
+g() { doppler secrets get "$2" -p terraform -c "$1" --plain; }
 check() {
   local a b
   if a=$(g "$1" "$2") && b=$(g "$3" "$4") && [ -n "$a" ] && [ -n "$b" ]; then
@@ -74,11 +74,11 @@ From step 2 until step 5, nothing else may plan or apply. Merge nothing under
 ```sh
 bash <<'EOF'
 set -euo pipefail
-d() { doppler secrets get "$2" -p tf-at-home -c "$1" --plain; }
-d prd TOFU_STATE_PASSPHRASE | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c prd --no-interactive --silent >/dev/null
-d prd TOFU_STATE_PASSPHRASE_LAPTOP | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p tf-at-home -c prd --no-interactive --silent >/dev/null
-d ci TOFU_STATE_PASSPHRASE | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci --no-interactive --silent >/dev/null
-doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci-apply --no-interactive --silent '${prd.TOFU_STATE_PASSPHRASE_PREVIOUS}' >/dev/null
+d() { doppler secrets get "$2" -p terraform -c "$1" --plain; }
+d prd TOFU_STATE_PASSPHRASE | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p terraform -c prd --no-interactive --silent >/dev/null
+d prd TOFU_STATE_PASSPHRASE_LAPTOP | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p terraform -c prd --no-interactive --silent >/dev/null
+d ci TOFU_STATE_PASSPHRASE | doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p terraform -c ci --no-interactive --silent >/dev/null
+doppler secrets set TOFU_STATE_PASSPHRASE_PREVIOUS -p terraform -c ci-apply --no-interactive --silent '${prd.TOFU_STATE_PASSPHRASE_PREVIOUS}' >/dev/null
 EOF
 ```
 
@@ -92,9 +92,9 @@ Anything else (`DIFFERENT` or `ERROR`) means stop: nothing has changed yet.
 ```sh
 bash <<'EOF'
 set -euo pipefail
-openssl rand -base64 48 | tr -d '\n' | doppler secrets set TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --no-interactive --silent >/dev/null
-openssl rand -base64 48 | tr -d '\n' | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP -p tf-at-home -c prd --no-interactive --silent >/dev/null
-doppler secrets get TOFU_STATE_PASSPHRASE -p tf-at-home -c prd --plain | doppler secrets set TOFU_STATE_PASSPHRASE -p tf-at-home -c ci --no-interactive --silent >/dev/null
+openssl rand -base64 48 | tr -d '\n' | doppler secrets set TOFU_STATE_PASSPHRASE -p terraform -c prd --no-interactive --silent >/dev/null
+openssl rand -base64 48 | tr -d '\n' | doppler secrets set TOFU_STATE_PASSPHRASE_LAPTOP -p terraform -c prd --no-interactive --silent >/dev/null
+doppler secrets get TOFU_STATE_PASSPHRASE -p terraform -c prd --plain | doppler secrets set TOFU_STATE_PASSPHRASE -p terraform -c ci --no-interactive --silent >/dev/null
 EOF
 ```
 
@@ -154,9 +154,9 @@ step 4 for it. Once every stack plans, delete the old keys, `ci-apply`'s
 reference first:
 
 ```sh
-doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci-apply --yes --silent >/dev/null
-doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p tf-at-home -c ci --yes --silent >/dev/null
-doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p tf-at-home -c prd --yes --silent >/dev/null
+doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p terraform -c ci-apply --yes --silent >/dev/null
+doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS -p terraform -c ci --yes --silent >/dev/null
+doppler secrets delete TOFU_STATE_PASSPHRASE_PREVIOUS TOFU_STATE_PASSPHRASE_LAPTOP_PREVIOUS -p terraform -c prd --yes --silent >/dev/null
 ```
 
 `--silent >/dev/null` matters here: after a delete, the CLI prints the config's

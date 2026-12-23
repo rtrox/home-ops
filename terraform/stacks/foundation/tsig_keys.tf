@@ -32,9 +32,9 @@
 #   k8s-at-home/min-ci: EXTERNAL_DNS_TSIG, {name, algorithm, secret} (external-dns);
 #                       KNOT_TRANSFER_TSIG, the same transfer key (the in-cluster
 #                       Knot secondary)
-#   tf-at-home/prd and tf-at-home/ci-apply: DNS_UPDATE_KEYNAME, _KEYALGORITHM,
+#   terraform/prd and terraform/ci-apply: DNS_UPDATE_KEYNAME, _KEYALGORITHM,
 #                       _KEYSECRET for tf-apply
-#   tf-at-home/ci:      the same three names for tf-plan
+#   terraform/ci:      the same three names for tf-plan
 # min-ci and ansible/prd are readable by CI plan jobs: an accepted gap.
 #
 # The DNS_UPDATE_* names are the environment variables the hashicorp/dns
@@ -57,7 +57,7 @@ locals {
     }
   }
 
-  # tf-at-home config -> the key its stack reads: tf-apply for the laptop and
+  # terraform config -> the key its stack reads: tf-apply for the laptop and
   # applies, tf-plan for CI plans.
   tsig_dns_provider_key = {
     "prd"      = "tf-apply"
@@ -123,8 +123,8 @@ resource "doppler_secret" "tsig_transfer_min_ci" {
 resource "doppler_secret" "tsig_dns_provider" {
   for_each = local.tsig_dns_provider_vars
 
-  project = local.doppler_config_ref["tf-at-home/${each.value.config}"].project
-  config  = local.doppler_config_ref["tf-at-home/${each.value.config}"].name
+  project = local.doppler_config_ref["terraform/${each.value.config}"].project
+  config  = local.doppler_config_ref["terraform/${each.value.config}"].name
   name    = "DNS_UPDATE_${each.value.variable}"
   value = {
     KEYNAME      = "${each.value.key}."

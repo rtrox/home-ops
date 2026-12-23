@@ -13,13 +13,13 @@ stack {
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  # netbox: the admin token NETBOX_WRITE_TOKEN (tf-at-home/prd, made by hand in
+  # netbox: the admin token NETBOX_WRITE_TOKEN (terraform/prd, made by hand in
   # the NetBox UI), against netbox_url.
   providers = ["netbox"]
 
   # The tokens' Doppler homes. The write tokens come from foundation. The
-  # `ansible-facts` token goes to tf-at-home/prd (laptop only) with the default
-  # Doppler provider (the owner's token, as in foundation): tf-at-home has no
+  # `ansible-facts` token goes to terraform/prd (laptop only) with the default
+  # Doppler provider (the owner's token, as in foundation): terraform has no
   # write token.
   doppler_writes = ["ansible/prd", "k8s-at-home/min"]
 }

@@ -11,7 +11,7 @@ locals {
   min_ci_token_key = local.doppler_write_tokens["k8s-at-home/min-ci"]
 }
 
-# PR plan jobs (tf-at-home/ci): read-only.
+# PR plan jobs (terraform/ci): read-only.
 resource "doppler_service_token" "min_ci_plan" {
   project = local.doppler_config_ref["k8s-at-home/min-ci"].project
   config  = local.doppler_config_ref["k8s-at-home/min-ci"].name
@@ -24,13 +24,13 @@ resource "doppler_service_token" "min_ci_plan" {
 }
 
 resource "doppler_secret" "ci_min_ci_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = local.min_ci_token_key
   value   = doppler_service_token.min_ci_plan.key
 }
 
-# Apply jobs (tf-at-home/ci-apply): read/write.
+# Apply jobs (terraform/ci-apply): read/write.
 resource "doppler_service_token" "min_ci_apply" {
   project = local.doppler_config_ref["k8s-at-home/min-ci"].project
   config  = local.doppler_config_ref["k8s-at-home/min-ci"].name
@@ -43,8 +43,8 @@ resource "doppler_service_token" "min_ci_apply" {
 }
 
 resource "doppler_secret" "ci_apply_min_ci_token" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = local.min_ci_token_key
   value   = doppler_service_token.min_ci_apply.key
 }

@@ -163,7 +163,7 @@ resource "doppler_secret" "b2_consumer" {
 
 # The two keys the truenas stack (ci-apply) still needs in its own config: it
 # reads them as sensitive variables (its stack.tm.hcl secret_vars), so they
-# must be in tf-at-home prd (the laptop), ci (PR plans and drift) and ci-apply.
+# must be in terraform prd (the laptop), ci (PR plans and drift) and ci-apply.
 #   KOPIA_OFFSITE_B2_KEY   the kopia-offsite job's key, which truenas writes
 #                          into KOPIA_OFFSITE (k8s-at-home/min-ci) beside the
 #                          Garage source key it makes. Real in all three: the
@@ -207,7 +207,7 @@ locals {
 resource "doppler_secret" "truenas_b2_key" {
   for_each = local.truenas_b2_key_secrets
 
-  project = "tf-at-home"
+  project = "terraform"
   config  = each.value.config
   name    = each.value.name
   value = jsonencode({
@@ -216,7 +216,7 @@ resource "doppler_secret" "truenas_b2_key" {
   })
 }
 
-# CI's B2 apply key, in tf-at-home/ci-apply as BACKBLAZE_APPLICATION_KEY_ID and
+# CI's B2 apply key, in terraform/ci-apply as BACKBLAZE_APPLICATION_KEY_ID and
 # _KEY (replacing the hand-set references to prd's account key). Enough for
 # clusters/mini and truenas to manage their buckets' settings (b2_bucket:
 # type, lifecycle rules, default retention, encryption), never their files or
@@ -262,15 +262,15 @@ resource "b2_application_key" "ci_apply" {
 }
 
 resource "doppler_secret" "ci_apply_b2_key_id" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = "BACKBLAZE_APPLICATION_KEY_ID"
   value   = b2_application_key.ci_apply.application_key_id
 }
 
 resource "doppler_secret" "ci_apply_b2_key" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = "BACKBLAZE_APPLICATION_KEY"
   value   = b2_application_key.ci_apply.application_key
 }

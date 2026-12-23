@@ -8,7 +8,8 @@
 # only a personal token can create service tokens. It also means this stack
 # never depends on the write tokens it mints.
 #
-# Project names stay as they are until phase 3 renames them.
+# terraform was tf-at-home until phase 3 (#2722); hosts-at-home and k8s-at-home
+# keep their names until their own step of it.
 locals {
   # project -> description and environments. An environment's root config has
   # the environment's slug as its name; branch configs are listed under it.
@@ -53,7 +54,7 @@ locals {
         min-ci = { name = "Mini CI", unmanaged_root = true }
       }
     }
-    "tf-at-home" = {
+    "terraform" = {
       description = ""
       environments = {
         prd = { name = "Production" }
@@ -157,10 +158,10 @@ locals {
   }
 }
 
-# One read/write token per config Terraform writes to, kept in tf-at-home/prd
+# One read/write token per config Terraform writes to, kept in terraform/prd
 # under the name the stacks read (local.doppler_write_tokens, generated from
 # terramate.tm.hcl). Named for the consumer: the Terraform stacks, which read it
-# through tf-at-home/prd.
+# through terraform/prd.
 resource "doppler_service_token" "write" {
   for_each = local.doppler_write_tokens
 
@@ -179,7 +180,7 @@ resource "doppler_service_token" "write" {
 resource "doppler_secret" "write_token" {
   for_each = local.doppler_write_tokens
 
-  project = "tf-at-home"
+  project = "terraform"
   config  = "prd"
   name    = each.value
   value   = doppler_service_token.write[each.key].key

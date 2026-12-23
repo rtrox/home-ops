@@ -7,7 +7,7 @@ tasks:
     desc: Fail unless Knot answers every record of the public Cloudflare rtrox.io zone (gate before Blocky forwards rtrox.io; SERVER=host:port replaces the default secondaries)
     summary: |
       Lists the Cloudflare rtrox.io zone with the read-only CI token
-      (CLOUDFLARE_DNS_TOKEN in Doppler tf-at-home/ci, GET only) and asks the
+      (CLOUDFLARE_DNS_TOKEN in Doppler terraform/ci, GET only) and asks the
       Knot secondaries for each name. Prints one PASS/FAIL/WARN/SKIP line per
       name and type, never a value. Exits non-zero on any FAIL.
       The default servers, the skip list and the rules are in

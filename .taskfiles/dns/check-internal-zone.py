@@ -13,7 +13,7 @@ client, so this is strict: a record of the public Cloudflare zone that Knot
 can't answer is a FAIL, and a lookup that errors or times out is a FAIL too.
 
 Read-only: GETs the Cloudflare API with the read-only CI token (Doppler
-tf-at-home/ci, key CLOUDFLARE_DNS_TOKEN) and sends unsigned queries to Knot.
+terraform/ci, key CLOUDFLARE_DNS_TOKEN) and sends unsigned queries to Knot.
 Prints names and types only, never record values or the token.
 
 --inventory is a second, separate check (no Cloudflare token): since the public
@@ -65,7 +65,7 @@ import dns.rdatatype
 
 ZONE = "rtrox.io"
 REPO = __import__("pathlib").Path(__file__).resolve().parents[2]
-TOKEN_PROJECT, TOKEN_CONFIG, TOKEN_KEY = "tf-at-home", "ci", "CLOUDFLARE_DNS_TOKEN"
+TOKEN_PROJECT, TOKEN_CONFIG, TOKEN_KEY = "terraform", "ci", "CLOUDFLARE_DNS_TOKEN"
 
 # Default secondaries (addresses from inventory/hosts.yaml): ns1, ns2, ns3,
 # ns4.

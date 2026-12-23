@@ -3,7 +3,7 @@
 # settings, the ruleset and the runner App stay hand-made until phase 7.
 #
 # The provider reads GITHUB_TOKEN (a fine-grained PAT, home-ops only, in
-# tf-at-home/prd as GITHUB_TERRAFORM_TOKEN; see _provider_env.json).
+# terraform/prd as GITHUB_TERRAFORM_TOKEN; see _provider_env.json).
 locals {
   github_repository = "home-ops"
 
@@ -59,7 +59,7 @@ resource "github_repository_environment_deployment_policy" "main" {
 }
 
 # Both Environments hold the same secret, never a repo secret: the apply jobs
-# read tf-at-home/ci-apply with it (terraform-apply.yaml).
+# read terraform/ci-apply with it (terraform-apply.yaml).
 resource "github_actions_environment_secret" "ci_doppler_tf_apply" {
   for_each = local.github_environments
 

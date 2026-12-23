@@ -83,7 +83,7 @@ creates.
   restore from the NetBox export), in the same apply. It's a destroy, so CI's
   apply waits for the owner's approval in `tofu-apply-gated`.
 - **Token:** `NETBOX_MINI_STACK_TOKEN` (`provider_keys`), written by the
-  `netbox` stack: the `mini-stack` user in `tf-at-home` prd and ci-apply (add,
+  `netbox` stack: the `mini-stack` user in `terraform` prd and ci-apply (add,
   change and delete only on devices named like the nodes, their interfaces and
   the IPs on them), the view-only `mini-stack-plan` user in `ci`. So PR plans
   and drift plan the NetBox resources too. A new node needs the `netbox` stack
@@ -111,7 +111,7 @@ move the file aside for the laptop plan (never commit that), or wait for NetBox.
 
 1. **The `netbox` stack**, from the laptop, before the merge: it creates the
    `mini-stack` and `mini-stack-plan` users and writes `NETBOX_MINI_STACK_TOKEN`
-   to `tf-at-home` prd, ci-apply and ci. Until then this stack's plans fail (no
+   to `terraform` prd, ci-apply and ci. Until then this stack's plans fail (no
    key), so the PR's plan is red and the merge's apply would fail.
 2. **Re-run the PR's plan.** Expect 12 imports (3 each of `netbox_device.node`,
    `netbox_device_interface.node`, `netbox_ip_address.node`,
@@ -146,7 +146,7 @@ endpoint change, restart the compactor, store gateway, ruler and Prometheus
 
 CI applies them on merge (the stack is `ci-apply`; the owner can still
 `task tf:apply STACK=clusters/mini -- -exclude=dns_a_record_set.internal_api` from the laptop): the garage provider reaches Garage's admin API
-(`https://garage-admin.nas.rtrox.io`, the NAS ingress) with `GARAGE_ADMIN_TOKEN` from `tf-at-home/prd` (the
+(`https://garage-admin.nas.rtrox.io`, the NAS ingress) with `GARAGE_ADMIN_TOKEN` from `terraform/prd` (the
 full-scope `terraform-apply` token, made by hand with `garage admin-token
 create`; see the `truenas` README). CI's
 job firewall allows the ingress (#2438). So
@@ -250,15 +250,15 @@ The keys moved to `foundation` along with the `truenas` stack's (its README,
 ## What CI uses (`ci-apply`)
 
 The stack is tagged `ci-apply` (it was `ci-skip` until Dec 2026). CI plans it
-with read-only credentials from `tf-at-home/ci`, and applies it with
-`tf-at-home/ci-apply`; all of these are in place:
+with read-only credentials from `terraform/ci`, and applies it with
+`terraform/ci-apply`; all of these are in place:
 
 | For CI | Plan (`ci`) | Apply (`ci-apply`) |
 | --- | --- | --- |
 | Cloudflare | `CLOUDFLARE_MINI_TOKEN` = the read-only CI token (`ci_readonly`, which has account-level `Cloudflare Tunnel Read`); done in foundation | `CLOUDFLARE_MINI_TOKEN` = the real token; done in foundation (`mini_ci_apply.tf`) |
 | B2 | `BACKBLAZE_APPLICATION_KEY_ID`/`_KEY`: the hand-made read-only `home-ops-ci-plan-readonly` (list and read buckets, their settings and keys, no files), which truenas's plans already use | foundation's `home-ops-ci-apply-2026-12` (`b2_keys.tf`): bucket settings only, no key, file or delete capability; done in foundation. This stack makes no B2 keys any more (see "B2 keys") |
 | Doppler | `DOPPLER_MINI_WRITE_TOKEN`, a read token on `k8s-at-home/min`; done in foundation | the same key, a read/write token on `min`; done in foundation |
-| Garage | `GARAGE_ADMIN_TOKEN` in `tf-at-home/ci`: the read-only scoped admin token the `truenas` stack's plans already use (`GetBucketInfo`, `GetKeyInfo`; see that README), and the runner able to reach the admin API through the NAS ingress (#2438) | `GARAGE_ADMIN_TOKEN` in `ci-apply`: a same-project reference to `prd`'s full-scope token (it can create and delete buckets and keys) |
+| Garage | `GARAGE_ADMIN_TOKEN` in `terraform/ci`: the read-only scoped admin token the `truenas` stack's plans already use (`GetBucketInfo`, `GetKeyInfo`; see that README), and the runner able to reach the admin API through the NAS ingress (#2438) | `GARAGE_ADMIN_TOKEN` in `ci-apply`: a same-project reference to `prd`'s full-scope token (it can create and delete buckets and keys) |
 | Knot (internal zone) | `DNS_UPDATE_KEY*`: the `tf-plan.` TSIG key (`ci`; signed queries only, from the runner), for plans and drift | the `tf-apply.` key (`ci-apply`), for applies |
 
 **Doppler: `k8s-at-home/min`.** This stack writes to `min`, which holds every

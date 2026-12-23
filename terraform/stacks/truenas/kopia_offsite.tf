@@ -29,7 +29,7 @@ module "kopia_offsite_store" {
 }
 
 # The job's B2 key, from foundation's KOPIA_OFFSITE_B2_KEY
-# ({application_key_id, application_key}; the real key in tf-at-home prd, ci
+# ({application_key_id, application_key}; the real key in terraform prd, ci
 # and ci-apply, since the plan compares KOPIA_OFFSITE's value, and min-ci,
 # which CI's plan token reads, holds it anyway).
 locals {

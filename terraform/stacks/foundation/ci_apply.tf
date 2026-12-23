@@ -1,4 +1,4 @@
-# CI's apply credentials: the Doppler config tf-at-home/ci-apply, which the
+# CI's apply credentials: the Doppler config terraform/ci-apply, which the
 # `terraform-apply` workflow reads with a read-only service token kept in the
 # GitHub Environment secret CI_DOPPLER_TF_APPLY (environments.tf). The config
 # is its own root, so the ci and prd tokens can't read it.
@@ -68,8 +68,8 @@ check "r2_state_ci_apply_token_expiry" {
 # Same shape and key name as the laptop's (and ci's R2_STATE_READONLY), so
 # tf-ci.sh reads it with `.R2_STATE_READWRITE`.
 resource "doppler_secret" "ci_apply_r2_state" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = "R2_STATE_READWRITE"
   value = jsonencode({
     access_key_id     = cloudflare_api_token.r2_state_ci_apply.id
@@ -83,8 +83,8 @@ resource "doppler_secret" "ci_apply_r2_state" {
 # writes to Doppler go through per-config write tokens, added to ci-apply as
 # stacks opt in.
 resource "doppler_service_token" "ci_apply_read" {
-  project = doppler_config.this["tf-at-home/ci-apply"].project
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = doppler_config.this["terraform/ci-apply"].project
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = "ci-apply-read"
   access  = "read"
 

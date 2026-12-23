@@ -5,7 +5,7 @@ stack {
 
   # Tags: ci-apply (applied on merge) and ci-apply-gated (ANY change waits for
   # the owner's approval in tofu-apply-gated: a bad router apply locks the
-  # owner out). ROUTEROS_TF_PLAN and DIGITALOCEAN_TOKEN exist in tf-at-home ci
+  # owner out). ROUTEROS_TF_PLAN and DIGITALOCEAN_TOKEN exist in terraform ci
   # and ci-apply, so CI plans and drift-checks the stack.
   tags = ["ci-apply", "ci-apply-gated"]
 

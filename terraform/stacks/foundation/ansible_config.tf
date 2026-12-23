@@ -10,7 +10,7 @@ locals {
   ansible_token_key = local.doppler_write_tokens["ansible/prd"]
 }
 
-# PR plan jobs (tf-at-home/ci): read-only.
+# PR plan jobs (terraform/ci): read-only.
 resource "doppler_service_token" "ansible_plan" {
   project = local.doppler_config_ref["ansible/prd"].project
   config  = local.doppler_config_ref["ansible/prd"].name
@@ -23,13 +23,13 @@ resource "doppler_service_token" "ansible_plan" {
 }
 
 resource "doppler_secret" "ci_ansible_token" {
-  project = "tf-at-home"
+  project = "terraform"
   config  = "ci"
   name    = local.ansible_token_key
   value   = doppler_service_token.ansible_plan.key
 }
 
-# Apply jobs (tf-at-home/ci-apply): read/write.
+# Apply jobs (terraform/ci-apply): read/write.
 resource "doppler_service_token" "ansible_apply" {
   project = local.doppler_config_ref["ansible/prd"].project
   config  = local.doppler_config_ref["ansible/prd"].name
@@ -42,8 +42,8 @@ resource "doppler_service_token" "ansible_apply" {
 }
 
 resource "doppler_secret" "ci_apply_ansible_token" {
-  project = "tf-at-home"
-  config  = doppler_config.this["tf-at-home/ci-apply"].name
+  project = "terraform"
+  config  = doppler_config.this["terraform/ci-apply"].name
   name    = local.ansible_token_key
   value   = doppler_service_token.ansible_apply.key
 }

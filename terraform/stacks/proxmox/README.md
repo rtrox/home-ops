@@ -16,7 +16,7 @@ to the runner's own VM (the apply job refuses it): apply that from the laptop.
   plan the full stack with the ci-apply token.
 - `e-breuninger/netbox` 6.0.1: reads `NETBOX_API_TOKEN` itself; the stack's
   `provider_keys` points it at `NETBOX_PROXMOX_STACK_TOKEN`, written by the
-  `netbox` stack (laptop-only) under one key name in three `tf-at-home` configs:
+  `netbox` stack (laptop-only) under one key name in three `terraform` configs:
   the `proxmox-stack` user's token in `prd` and `ci-apply` (add, change and
   delete only on VMs in cluster `pve` with a role from the inventory's `vms`
   groups, their interfaces, and the IPs and MACs on them), and the

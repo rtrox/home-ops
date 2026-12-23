@@ -4,16 +4,16 @@ version: "3"
 
 # OpenTofu stacks under terraform/stacks/, orchestrated by Terramate. State
 # lives in the R2 bucket tofu-state (see terraform/terramate.tm.hcl). The R2
-# credentials and the state passphrase come from Doppler tf-at-home/prd, read
+# credentials and the state passphrase come from Doppler terraform/prd, read
 # per run into the environment and never written to disk. So do the provider
 # credentials: each stack's generated _provider_env.json lists the environment
-# variables it needs and the Doppler key each comes from (tf-at-home/prd or
+# variables it needs and the Doppler key each comes from (terraform/prd or
 # hosts-at-home/prd). Providers read them from the environment; no
 # `data "doppler_secrets"` copies a whole config into state.
 vars:
   TERRAFORM_DIR: "{{.ROOT_DIR}}/terraform"
   STACKS_DIR: "{{.TERRAFORM_DIR}}/stacks"
-  DOPPLER_GET: doppler secrets get -p tf-at-home -c prd --plain
+  DOPPLER_GET: doppler secrets get -p terraform -c prd --plain
 
 tasks:
   # Runs `tofu <CMD>` in one stack with the state credentials in its
@@ -61,7 +61,7 @@ tasks:
           if printf '%s\n' "$laptop" | grep -qxF "stacks/{{.STACK}}"; then
             p=$({{.DOPPLER_GET}} TOFU_STATE_PASSPHRASE_LAPTOP 2>/dev/null) || p=""
             if [ -z "$p" ]; then
-              echo "task tf: {{.STACK}} is laptop-only and needs TOFU_STATE_PASSPHRASE_LAPTOP in tf-at-home/prd (see terraform/stacks/foundation/MIGRATION.md step 0). Not falling back to TOFU_STATE_PASSPHRASE." >&2
+              echo "task tf: {{.STACK}} is laptop-only and needs TOFU_STATE_PASSPHRASE_LAPTOP in terraform/prd (see terraform/stacks/foundation/MIGRATION.md step 0). Not falling back to TOFU_STATE_PASSPHRASE." >&2
               exit 1
             fi
           else

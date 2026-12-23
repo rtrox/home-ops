@@ -6,7 +6,7 @@
 #
 # The proxmox stack reads CLOUDFLARE_PVE_ACME_TOKEN as the sensitive variable
 # pve_acme_cloudflare_token (its stack.tm.hcl `secret_vars`) and passes it to
-# the plugin. The real token is in tf-at-home prd (the laptop) and ci-apply
+# the plugin. The real token is in terraform prd (the laptop) and ci-apply
 # (CI's applies). ci, which PR plan jobs read, holds a fixed placeholder, not
 # the token: CI's plans skip the plugin (proxmox's ci-plan-exclude.txt, since
 # reading it needs Sys.Modify), so the variable only has to resolve.
@@ -30,7 +30,7 @@
 locals {
   pve_acme_token_permissions = ["Zone Read", "DNS Write"]
 
-  # tf-at-home configs holding CLOUDFLARE_PVE_ACME_TOKEN, with the value each
+  # terraform configs holding CLOUDFLARE_PVE_ACME_TOKEN, with the value each
   # gets: the real token where the proxmox stack applies, a placeholder where
   # it only plans.
   pve_acme_token_configs = {
@@ -85,7 +85,7 @@ check "pve_acme_token_expiry" {
 resource "doppler_secret" "pve_acme_token" {
   for_each = local.pve_acme_token_configs
 
-  project = "tf-at-home"
+  project = "terraform"
   config  = each.value.config
   name    = "CLOUDFLARE_PVE_ACME_TOKEN"
   value   = each.value.real ? cloudflare_api_token.pve_acme.value : "not-the-real-token-ci-plans-skip-the-acme-plugin"
