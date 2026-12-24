@@ -306,8 +306,8 @@ tf_gh_api() {
 # The drift job doesn't call those drift (the tofu-apply-approval check covers
 # a long wait). Run from terraform/, in a full clone. For each unfinished run:
 #   - planned already (announce finished): the stacks whose apply job hasn't
-#     finished, and no others. Only for 48 hours: past that it counts as drift
-#     again, the backstop if the tofu-apply-approval check never got its /start.
+#     finished, and no others. Only for 48 hours: past that the stack counts as
+#     drift again, even if a queued run changes it too. That is the backstop if the tofu-apply-approval check never got its /start.
 #   - not planned yet (queued behind another run): the stacks changed since the
 #     run before it. Cancelled runs are skipped when looking for that one:
 #     GitHub cancels a queued run when a newer one replaces it, so its changes
@@ -316,8 +316,8 @@ tf_gh_api() {
 # or git failure returns 1 with ARRAY empty: the caller then reports all drift.
 tf_pending_applies() {
   local -n _tf_pending=$1
-  local runs active id jobs planned base="" s
-  local -a found=() changed=()
+  local runs active id jobs planned names base=""
+  local -a found=() changed=() old=()
   _tf_pending=()
   runs=$(tf_gh_api "actions/workflows/terraform-apply.yaml/runs?branch=main&per_page=50" \
     | jq -ce '[.workflow_runs[] | {id, n: .run_number, status, conclusion, sha: .head_sha}] | sort_by(.n)' 2>/dev/null) || return 1
@@ -326,9 +326,12 @@ tf_pending_applies() {
     jobs=$(tf_gh_api "actions/runs/$id/jobs?per_page=100" | jq -ce '.jobs | arrays' 2>/dev/null) || return 1
     planned=$(jq -r 'any(.[]; .name == "Announce on the PR" and .status == "completed")' <<<"$jobs") || return 1
     if [ "$planned" = true ]; then
-      mapfile -t -O "${#found[@]}" found < <(jq -r '.[]
-        | select(.status != "completed" and (.created_at | fromdateiso8601) > (now - 172800)) | .name
-        | capture("^Apply (?<s>stacks/[A-Za-z0-9_/-]+)$").s' <<<"$jobs")
+      # "new STACK" or "old STACK" (waiting for over 48 hours).
+      names=$(jq -r '.[] | select(.status != "completed" and (.name | startswith("Apply stacks/")))
+        | (if (.created_at | fromdateiso8601) > (now - 172800) then "new " else "old " end)
+          + (.name | ltrimstr("Apply "))' <<<"$jobs" 2>/dev/null) || return 1
+      mapfile -t -O "${#found[@]}" found < <(sed -n 's/^new //p' <<<"$names")
+      mapfile -t -O "${#old[@]}" old < <(sed -n 's/^old //p' <<<"$names")
     elif [ -z "$base" ]; then
       # The oldest unplanned run: its diff up to HEAD covers the later ones.
       base=$(jq -er --argjson id "$id" '(.[] | select(.id == $id).n) as $n
@@ -340,7 +343,7 @@ tf_pending_applies() {
     fi
   done
   if [ ${#found[@]} -gt 0 ]; then
-    mapfile -t _tf_pending < <(printf '%s\n' "${found[@]}" | sort -u)
+    mapfile -t _tf_pending < <(comm -23 <(printf '%s\n' "${found[@]}" | sort -u) <(printf '%s\n' "${old[@]}" | sort -u))
   fi
   return 0
 }

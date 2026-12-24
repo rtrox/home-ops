@@ -430,8 +430,17 @@ pcase "nothing active, a failed apply is not pending" ""
 pruns "$(prun 2 waiting "" "$sha2")" "$(prun 1 completed success "$sha1")"
 pjobs 2 "Announce on the PR=completed" "Apply stacks/dns=completed" "Apply stacks/clusters/mini=waiting"
 pcase "only the unfinished apply job's stack" "stacks/clusters/mini"
-PJOBS_AT=2026-01-01T00:00:00Z pjobs 2 "Announce on the PR=completed" "Apply stacks/clusters/mini=waiting"
-pcase "a wait over 48 hours is drift again" ""
+ago() { jq -nr --argjson h "$1" 'now - $h * 3600 | floor | todate'; }
+PJOBS_AT=$(ago 47) pjobs 2 "Announce on the PR=completed" "Apply stacks/clusters/mini=waiting"
+pcase "a 47-hour wait is still pending" "stacks/clusters/mini"
+PJOBS_AT=$(ago 49) pjobs 2 "Announce on the PR=completed" "Apply stacks/clusters/mini=waiting"
+pcase "a 49-hour wait is drift again" ""
+PJOBS_AT=bad pjobs 2 "Announce on the PR=completed" "Apply stacks/clusters/mini=waiting"
+pcase "unreadable created_at" error
+pruns "$(prun 3 pending "" "$sha3")" "$(prun 2 waiting "" "$sha2")" "$(prun 1 completed success "$sha1")"
+pjobs 3
+PJOBS_AT=$(ago 49) pjobs 2 "Announce on the PR=completed" "Apply stacks/observability=waiting"
+pcase "an old wait is drift even if a queued run changes the stack" ""
 pjobs 2 "Announce on the PR=completed" "Apply stacks/dns=completed" "Apply stacks/clusters/mini=waiting"
 pruns "$(prun 3 pending "" "$sha3")" "$(prun 2 waiting "" "$sha2")" "$(prun 1 completed success "$sha1")"
 pjobs 3

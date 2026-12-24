@@ -14,8 +14,9 @@ name: terraform-drift
 # terraform-apply run is waiting for approval, queued or running) differs by
 # design. Its diff is reported as "pending apply" and doesn't fail the job
 # (tf_pending_applies); the tofu-apply-approval check alerts when an approval
-# waits over 24 hours, and after 48 hours it counts as drift here too. The gap: a manual change to such a stack isn't noticed
-# until the apply is done. If the pending stacks can't be read, every diff is
+# waits over 24 hours, and after 48 hours it counts as drift here too. The gap:
+# a manual change to such a stack isn't noticed until then. If the pending
+# stacks can't be read, every diff is
 # drift.
 #
 # The check's ping URL is HEALTHCHECKS_TF_DRIFT_PING_URL in k8s-at-home/min-ci,
