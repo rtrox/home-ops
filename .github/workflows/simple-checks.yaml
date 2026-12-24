@@ -189,7 +189,7 @@ jobs:
     # the check runs the same Renovate version as the real thing (pinned and
     # bumped by Renovate itself) instead of whatever an action bundles.
     container:
-      image: ghcr.io/renovatebot/renovate:45.49.11@sha256:13022af43e7bc546322a42fad984d9d4ed6c4927db91fa7fb82df2309e1fd5fd
+      image: ghcr.io/renovatebot/renovate:45.50.1@sha256:80fc800d7b00b3e21a9af555d13e355576ff64ad6987e54eb195a65d4815e9a0
       # The image runs as an unprivileged user that cannot write the workspace.
       options: --user root
     steps:
