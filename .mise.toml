@@ -12,7 +12,7 @@ _.python.venv = { path = "{{config_root}}/.venv", create = true }
 "aqua:getsops/sops" = ["3.13.3"]
 # 0.8.0, matching CI's pin in .github/workflows/flate-mini.yaml: 0.8.1 and
 # 0.8.2 fail `flate diff` on any kube-prometheus-stack values change (#2407).
-"github:home-operations/flate" = ["0.8.0"]
+"github:home-operations/flate" = ["0.8.3"]
 "pipx:ansible-core" = ["latest"]
 "pipx:pre-commit" = ["latest"]
 # Linters, so reviewers and implementers can run them locally with
