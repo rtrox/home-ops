@@ -203,6 +203,24 @@ class AnsibleChecksTest(unittest.TestCase):
         self.assertLess(r.stdout.index("172.20.0.0/16"), r.stdout.index("172.21.0.0/16"))
         r = self.ipam_debug(path, "lookup('netbox_ipam', 'vlan', site='apartment', name='management').router")
         self.assertIn('172.20.254.1', r.stdout)
+        # The kea and knot roles' shapes (C3): a mapping by VLAN name, and every site.
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'site_vlans', site='apartment').management.lease_time")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('86400', r.stdout)
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'sites').apartment.loadbalancer_pools.mini.moves_to")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('172.30.32.0/24', r.stdout)
+
+    def test_ipam_lookup_refuses_an_old_schema_snapshot(self):
+        path = self.inventory()
+        ipam_file = path.parent / ipam_tests.ipam.IPAM_SNAPSHOT_NAME
+        ipam_tests.ipam.write_snapshot(ipam_file, ipam_tests.data(), "https://netbox.example")
+        body = json.loads(ipam_file.read_text())
+        body.pop("schema")
+        ipam_file.write_text(json.dumps(body))
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'site_vlans', site='apartment')")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("rerun task netbox:inventory-snapshot", r.stdout + r.stderr)
 
     def test_ipam_lookup_fails_closed(self):
         path = self.inventory()

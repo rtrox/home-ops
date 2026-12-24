@@ -77,7 +77,8 @@ ACLs are in `ansible/roles/knot`):
     `<label>.<vlan>.apt.rtrox.io`: every VLAN keeps the first label of the
     client's own name (a client's FQDN is never used as is); a client that
     sends none gets `dhcp-<address>`. A device with a Kea reservation in a
-    `kea_reservations` subnet (`sites.yaml`: the iot device-class subnets)
+    `kea_reservations` subnet (a NetBox prefix with the flag set: the iot
+    device-class subnets)
     gets its NetBox name's first label instead, so devices that send the same
     name (the Sonos) stay distinct. Kea's `check-with-dhcid`
     conflict resolution keeps one client from taking a name another holds.
@@ -85,17 +86,23 @@ ACLs are in `ansible/roles/knot`):
     leaves the client's sanitised FQDN); Knot's ACL is the backstop that keeps
     even that below `apt.rtrox.io`.
 - **Reverse names (`20-23.172.in-addr.arpa`):**
-  - the /24s of the DHCP pools (`vlans.<v>.dhcp` in `inventory/sites.yaml`,
-    `172.2x.250-252.*` today) and of the subnets flagged `kea_reservations:
-    true` (the iot device-class subnets, `172.22.10-15.*`): Kea (key
+  - the /24s of the DHCP pools (each apartment VLAN's `dhcp`-tagged IP range
+    in NetBox, `172.2x.250-252.*` today) and of the subnets flagged
+    `kea_reservations` (NetBox prefixes; the iot device-class subnets,
+    `172.22.10-15.*`), both read by the knot role through the `netbox_ipam`
+    lookup's `site_vlans` (phase C3 of #2920, before which it was
+    `inventory/sites.yaml`): Kea (key
     `kea-ddns`), only names below those /24s, types PTR, DHCID, TXT (and its delete-all of a name);
   - the static hosts' PTRs (ns3, ns4, mini's nodes, pve, the NAS): the `dns`
     stack (`internal_reverse.tf`); the VMs' (runner, knot-primary, devvm): the
     `proxmox` stack (`dns.tf`, #2919). Both use key `tf-apply`, which
     may update only PTR records at exactly those names (ACL
     `tf-apply-reverse`, `update-owner-match: equal`). The Knot role derives
-    the list from `inventory/hosts.yaml`, the file the stack reads, by the
-    same rule (`filter_plugins/knot.py`), and fails if a name falls in a pool's
+    the list from the NetBox inventory (each host's primary IP and its
+    `dns_name`; phase C3 of #2920) by the stack's rule
+    (`filter_plugins/knot.py`); the stack itself still reads the frozen
+    `inventory/hosts.yaml` until phase C4, which parity keeps equal to NetBox.
+    The role fails if a name falls in a pool's
     or a reservation subnet's /24; a name the stack has and the ACL lacks gets NOTAUTH on apply, so
     apply the Knot role first when a static host is added;
   - nothing else: a static address with no `rtrox.io` `dns_name` (the

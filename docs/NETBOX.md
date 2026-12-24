@@ -9,8 +9,8 @@ same PR as each migration step.
 
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
-| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, the kea and knot roles, `task inventory:check`; the other Ansible readers read NetBox (phase C2, "The YAML is frozen" below) |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
+| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, `task inventory:check`; every Ansible reader, the kea and knot roles included, reads NetBox (phases C2 and C3, "The YAML is frozen" below) |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...). Ansible reads NetBox now, the knot role's static PTR list included (phase C3) ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -958,10 +958,60 @@ calls in:
 - Output unchanged: every switched value, and the knot role's /16 check,
   rendered the same per host from main (the YAML) and from the branch, online
   and offline.
-- Left for phase C3: the Kea guard and reservations (`kea_sites_file`) and the
-  knot role's filters and DHCP-pool checks, which still read the frozen YAML.
-  The knot role's "apartment VLANs are /16s" check already reads NetBox, like
-  the zones it guards.
+- Left for phase C3 (done, below): the Kea guard and reservations
+  (`kea_sites_file`) and the knot role's filters and DHCP-pool checks.
+
+Kea and Knot on NetBox (phase C3): the same lookup, with two more queries that
+give the kea and knot filters the structure they had from `sites.yaml`, so the
+filters (pure Python) only changed their source:
+
+| Query | Shape | Read by |
+| --- | --- | --- |
+| `site_vlans`, `site=<slug>` | `{<vlan>: {id, purpose, cidr, router, dhcp: {start, end}, dns_servers, lease_time, subnets: {<subnet_name>: {cidr, purpose[, kea_reservations: true]}}}}` | `kea_site_vlans` (preflight: the served subnets, the misplaced-reservation check, the sync's `inputs.json`); the knot role's `knot_kea_ddns_site_vlans` and `knot_kea_ddns_pools` (the `kea-ddns-reverse` ACL's /24s) |
+| `sites` | `{<site>: {vlans: <as site_vlans>, loadbalancer_pools: {<name>: {cidr[, moves_to]}}}}`, every site with a VLAN or a pool | Kea's guard (`kea_guard_sources`: routers, `kea_guard_subnets`, pools, served DNS servers), and through it the sync's `inputs.json` |
+
+Field by field: `id` is the VID; `purpose` the VLAN's description; `cidr` its
+one IPv4 prefix with no `subnet_name`; `router`, `dns_servers` and
+`lease_time` its `dhcp_router`, `dhcp_dns_servers` (a JSON list of bare
+IPv4 addresses) and `dhcp_lease_time` (a positive integer); `dhcp` the one
+`dhcp`-tagged IP range inside it; `subnets` its IPv4 prefixes with a
+`subnet_name` (inside the VLAN, scoped to the same site, a name at most once
+per VLAN), with the prefix's `purpose` and `kea_reservations` custom fields; a
+pool is a prefix with role `loadbalancer`, named by its description
+(`<name> LoadBalancer pool`, else the prefix itself; the name only labels the
+guard's entries), with its `moves_to`.
+
+- **Keys follow sites.yaml**: a key is left out where the YAML had none
+  (`purpose` with an empty description, `dhcp` without a range, `dns_servers`
+  and `lease_time` when unset, `subnets` with none, `kea_reservations` unless
+  true). Not given, because no kea or knot code reads them: the house's
+  `ipv6`, the `clusters` and `firewall` blocks, the pools' `reserved` maps.
+- **Order follows NetBox**: VLANs by VID, subnets and pools by object ID,
+  sites by ID. Creation order is the YAML's for the seeded objects, so the
+  guard's lists and the sync's `inputs.json` came out byte-identical.
+- **Fails closed** on anything it can't place, rather than guard less: a VLAN
+  with no site, a `loadbalancer`, `subnet_name` or `kea_reservations` prefix
+  with no site, a `subnet_name` or `kea_reservations` prefix on no VLAN,
+  `kea_reservations` without a `subnet_name`, a malformed DHCP field, two
+  pools of a site with one name.
+- **The knot role's static PTR list** (`tf-apply-reverse`) comes from the
+  NetBox inventory: every inventory host's `address` and `dns_name` (the
+  primary IP's), the same selector as `inventory/netbox.yaml` (drafts and
+  `decommissioning` excluded). The dns stack still reads `hosts.yaml` until
+  C4; parity keeps them equal. A VIP has no `dns_name` in either, so no PTR.
+- **The IPAM snapshot has a schema** (`SNAPSHOT_SCHEMA`, now 2: the fields
+  C3 added). A snapshot written before is refused offline, with "rerun task
+  netbox:inventory-snapshot"; refresh it once while NetBox is up.
+- Output unchanged: `kea-dhcp4.conf`, the reservation include files, the
+  sync's `inputs.json`, `kea-dhcp-ddns.conf`, the `inet kea` table, the
+  primary's `knot.conf` and zone files and the secondaries' `knot.conf`
+  rendered byte-identical per host from main (the YAML) and from the branch,
+  online and offline, also with `hosts.yaml` and `sites.yaml` deleted from the
+  branch's copy. The guard's sets were identical too, and it refused the same
+  reserved addresses on both sides.
+- Still reading the YAML after C3: the Terraform stacks (C4), `task
+  inventory:check` and CI's "Validate Inventory" (C5), and the seed and
+  parity tools that compare the two.
 
 ## Backups and break-glass
 

@@ -116,6 +116,8 @@ acl:
     update-owner-match: sub
     update-owner-name: [{{ knot_kea_ddns_forward_names | join(', ') }}]
 {% if knot_reverse_zones | length > 0 and knot_kea_ddns_reverse_names | length > 0 %}
+{# Since #2920 C3 these /24s come from NetBox (the netbox_ipam lookup); the
+   rendered comment keeps its words so that phase changed no rendered byte. #}
   # Only the PTR names of the DHCP pools' /24s and the kea_reservations
   # subnets' /24s (from sites.yaml): a static
   # host's PTR is the dns stack's.

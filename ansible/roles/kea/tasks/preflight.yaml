@@ -59,13 +59,17 @@
     fail_msg: >-
       The reservation sync needs KEA_SYNC_WEBHOOK_SECRET and NETBOX_KEA_SYNC_TOKEN (Doppler ansible/prd,
       written by the netbox stack: apply it first), mini's node addresses (inventory, subnet mini-nodes)
-      and envoy-internal's address (sites.yaml)
+      and envoy-internal's address (NetBox, the reserved IP described envoy-internal)
     quiet: true
   when: kea_reservations_from_netbox | bool
 
+# From NetBox (the netbox_ipam lookup, #2920 C3), in the shape sites.yaml had:
+# fails closed, naming the object, if NetBox can't be read or a VLAN, prefix,
+# DHCP range or DHCP field is missing, ambiguous or malformed. Offline runs
+# read the IPAM snapshot.
 - name: Read this site's VLANs
   ansible.builtin.set_fact:
-    kea_site_vlans: "{{ (lookup('ansible.builtin.file', kea_sites_file) | from_yaml).sites[kea_site].vlans }}"
+    kea_site_vlans: "{{ lookup('netbox_ipam', 'site_vlans', site=kea_site) }}"
 
 - name: Check that each served VLAN has everything Kea needs
   ansible.builtin.assert:
@@ -81,9 +85,9 @@
       # The pool's reverse zone must be one D2 sends to (a /16 per VLAN).
       - (kea_site_vlans[item].cidr.split('.')[1] ~ '.' ~ kea_site_vlans[item].cidr.split('.')[0] ~ '.in-addr.arpa.') in kea_ddns_reverse_zones
     fail_msg: >-
-      VLAN {{ item }} in kea_serve_vlans: needs id, cidr, dhcp.start/end,
-      router, dns_servers and lease_time in sites.yaml ({{ kea_site }}), and
-      its reverse zone in kea_ddns_reverse_zones
+      VLAN {{ item }} in kea_serve_vlans: needs, in NetBox (site {{ kea_site }}),
+      its IPv4 prefix, a dhcp-tagged IP range, dhcp_router, dhcp_dns_servers
+      and dhcp_lease_time, and its reverse zone in kea_ddns_reverse_zones
     quiet: true
   loop: "{{ kea_serve_vlans }}"
 

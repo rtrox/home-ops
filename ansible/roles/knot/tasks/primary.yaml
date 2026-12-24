@@ -35,8 +35,9 @@
 
 # The reverse zones come from NetBox's apartment VLANs (the netbox_ipam lookup,
 # the same one dns_apartment_reverse_zones reads) and Kea's reverse names from
-# sites.yaml (until phase C3), both by splitting strings; these stop a VLAN or
-# pool that breaks those assumptions from rendering a wrong zone or ACL.
+# the same lookup's site_vlans (#2920 C3), both by splitting strings; these
+# stop a VLAN or pool that breaks those assumptions from rendering a wrong zone
+# or ACL.
 - name: Check that the apartment's VLANs are /16s (one reverse zone each)
   ansible.builtin.assert:
     that: item.cidr is match('^172[.](1[6-9]|2[0-9]|3[01])[.]0[.]0/16$')

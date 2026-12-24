@@ -331,7 +331,7 @@ class Reserved(unittest.TestCase):
         self.assertEqual(iot["ddns-qualifying-suffix"], "iot.apt.rtrox.io.")
 
     def test_a_vlan_with_a_reservation_subnet_sends_updates_whatever_the_reservations(self):
-        # Only sites.yaml decides, so the sync never has to change anything
+        # Only the VLANs (NetBox IPAM) decide, so the sync never has to change anything
         # but the reservation lists.
         for rs in ([], [self.res("172.22.250.9", "tv")], [self.res("172.22.13.5", "x")]):
             iot = self.render(rs)["iot"]

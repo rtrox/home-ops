@@ -113,7 +113,7 @@
     write). A reservation outside the pool needs its subnet to send updates
     (kea_subnets turns `ddns-send-updates` on for a subnet that holds one); the
     guard only lets such a reservation sit in a subnet flagged kea_reservations
-    in sites.yaml, whose /24s Knot also lets kea-ddns write.
+    in NetBox, whose /24s Knot also lets kea-ddns write.
   - Names: each subnet has its own suffix, <vlan>.apt.rtrox.io. VLANs in
     kea_ddns_keep_hostnames use `when-not-present` plus a ddns-tuning
     hostname-expr in the subnet's user-context that keeps only the client's

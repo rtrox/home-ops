@@ -1,5 +1,7 @@
-"""Filters for the kea role: subnets from sites.yaml, reservations from NetBox,
-and the guard that keeps core static hosts out of them.
+"""Filters for the kea role: subnets from NetBox's IPAM (the netbox_ipam
+lookup gives the VLANs in the shape inventory/sites.yaml had, #2920 C3),
+reservations from NetBox, and the guard that keeps core static hosts out of
+them.
 
 Nothing here prints or returns a MAC except kea_subnets (the config itself),
 kea_netbox_reservations (the list the template reads) and kea_reservation_lists /
@@ -162,11 +164,11 @@ def kea_subnets(site_vlans, serve, reservations=None, keep_hostnames=None, suffi
     The subnet id is the VLAN id, so it never changes when the list does (Kea
     keys leases by subnet id). Pools send DDNS updates. The subnet itself
     doesn't (the global default is off), unless the VLAN has a subnet flagged
-    `kea_reservations` in sites.yaml: a reservation outside the pool can only
+    `kea_reservations` in NetBox: a reservation outside the pool can only
     sit in one of those (kea_reservation_misplaced fails any other), whose PTRs
     Knot lets the kea-ddns key write, so the subnet sends updates too. Only the
     pool and the reservations are ever handed out, so this widens nothing
-    else. It depends on sites.yaml only, never on the reservations, so
+    else. It depends on the site's VLANs only, never on the reservations, so
     everything but each subnet's `reservations` list is the same whatever
     NetBox holds: the reservation sync (files/kea-reservation-sync) rewrites
     only those lists (kea_reservation_lists, the include files).
@@ -308,7 +310,7 @@ def kea_include_paths(text):
 
 def kea_reservation_misplaced(reservations, site_vlans, serve=None):
     """Reservations that are neither in their VLAN's pool nor in one of its
-    subnets flagged `kea_reservations` (sites.yaml).
+    subnets flagged `kea_reservations` (NetBox).
 
     Only reservations inside one of the served VLANs' CIDRs are looked at
     (`serve` defaults to every VLAN in site_vlans); others aren't rendered.
@@ -459,7 +461,7 @@ def _status(obj):
 
 
 def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, served_vlans, site):
-    """What a reservation may never take, from the inventory and sites.yaml.
+    """What a reservation may never take, from the inventory and NetBox's IPAM.
 
     hosts: [{name, role, managed, virtual, addresses: [...], vips: [...]}],
     one per inventory host, any NetBox status (built in tasks/guard.yaml);
@@ -467,7 +469,9 @@ def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, ser
     Guarded hosts: tagged ansible-managed (any status), or whose NetBox role
     is in guard_roles, or named in guard_hosts, or a Proxmox guest. Their addresses, and every
     host's keepalived VIPs, are guarded addresses.
-    Guarded networks: every sites.yaml subnet named in guard_subnets (all
+    sites: every site's VLANs and LoadBalancer pools in sites.yaml's shape
+    (the netbox_ipam lookup's `sites`).
+    Guarded networks: every subnet named in guard_subnets (all
     sites), every LoadBalancer pool (cidr and moves_to).
     Guarded addresses also: every VLAN's router (all sites), and the served
     VLANs' dns_servers.
@@ -504,7 +508,7 @@ def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, ser
             if v.get("router"):
                 addresses.append({"address": v["router"], "host": f"the {sname} {vname} router"})
             elif sname == site:
-                problems.append(f"VLAN {vname} of {sname} has no router in sites.yaml")
+                problems.append(f"VLAN {vname} of {sname} has no router (dhcp_router) in NetBox")
             for subname, sub in (v.get("subnets") or {}).items():
                 if subname in guard_subnets:
                     found.add(subname)
@@ -517,7 +521,7 @@ def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, ser
         if subname not in found:
             problems.append(f"kea_guard_subnets: no site has a subnet named {subname}")
     if not any("LoadBalancer" in n["label"] for n in networks):
-        problems.append("no LoadBalancer pool in sites.yaml")
+        problems.append("no LoadBalancer pool (prefix with role loadbalancer) in NetBox")
     site_vlans = (sites.get(site) or {}).get("vlans") or {}
     for vname in served_vlans:
         for d in (site_vlans.get(vname) or {}).get("dns_servers") or []:

@@ -18,20 +18,33 @@ ipam = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ipam)
 
 
-def _vlan(i, vid, name, site, router):
-    return {"id": i, "vid": vid, "name": name, "site": {"slug": site}, "custom_fields": {"dhcp_router": router},
+# NetBox site IDs: the house was created first, as in the real NetBox.
+SITE_IDS = {"house": 1, "apartment": 2, "elsewhere": 3}
+
+
+def _vlan(i, vid, name, site, router, description="", dns=None, lease=None):
+    return {"id": i, "vid": vid, "name": name, "site": {"id": SITE_IDS[site], "slug": site},
+            "description": description,
+            "custom_fields": {"dhcp_router": router, "dhcp_dns_servers": dns, "dhcp_lease_time": lease},
             "status": {"value": "active"}}
 
 
-def _prefix(cidr, vlan=None, site="apartment", subnet_name=None, role=None):
+_PREFIX_IDS = iter(range(100, 10_000))
+
+
+def _prefix(cidr, vlan=None, site="apartment", subnet_name=None, role=None, purpose=None, kea=None, moves_to=None,
+            description="", pid=None):
     return {
+        "id": pid if pid is not None else next(_PREFIX_IDS),
         "prefix": cidr,
         "status": {"value": "active"},
         "scope_type": "dcim.site",
-        "scope": {"slug": site},
+        "scope": {"id": SITE_IDS[site], "slug": site},
         "vlan": {"id": vlan} if vlan else None,
         "role": {"slug": role} if role else None,
-        "custom_fields": {"subnet_name": subnet_name},
+        "description": description,
+        "custom_fields": {"subnet_name": subnet_name, "purpose": purpose, "kea_reservations": kea,
+                          "moves_to": moves_to},
     }
 
 
@@ -44,24 +57,35 @@ def _ip(address, description, status="reserved"):
             "assigned_object": {"name": "eth0", "mac_address": "should-be-dropped"}}
 
 
+DNS = ["172.21.99.10", "172.21.99.3", "172.21.99.4"]
+
+
 def raw():
     """NetBox API shapes, before reduce(). VLANs listed out of VLAN ID order."""
+    global _PREFIX_IDS
+    _PREFIX_IDS = iter(range(100, 10_000))  # the same IDs on every call
     return {
         "vlans": [
-            _vlan(6, 100, "trusted", "apartment", "172.21.254.1"),
-            _vlan(5, 10, "management", "apartment", "172.20.254.1"),
-            _vlan(8, 300, "guest", "apartment", "172.23.254.1"),
-            _vlan(1, 10, "management", "house", "172.28.0.254"),
+            _vlan(6, 100, "trusted", "apartment", "172.21.254.1", "Trusted", DNS, 86400),
+            _vlan(5, 10, "management", "apartment", "172.20.254.1", "Management", DNS, 86400),
+            _vlan(8, 300, "guest", "apartment", "172.23.254.1", "Guest", DNS, 3600),
+            _vlan(1, 10, "management", "house", "172.28.0.254", "House management"),
         ],
         "prefixes": [
             _prefix("172.20.0.0/16", vlan=5),
-            _prefix("172.20.1.0/24", vlan=5, subnet_name="nas-bmc"),
+            # IDs out of address order: subnets follow the IDs (creation order).
+            _prefix("172.20.99.0/24", vlan=5, subnet_name="network-gear", purpose="Switches", pid=20),
+            _prefix("172.20.1.0/24", vlan=5, subnet_name="nas-bmc", purpose="NAS BMC", pid=69),
             _prefix("172.21.0.0/16", vlan=6),
-            _prefix("172.21.99.0/24", vlan=6, subnet_name="network-services"),
+            _prefix("172.21.99.0/24", vlan=6, subnet_name="network-services", purpose="DNS", pid=25),
+            _prefix("172.21.10.0/23", vlan=6, subnet_name="devices", purpose="Devices", kea=True, pid=28),
+            _prefix("172.21.12.0/24", vlan=6, subnet_name="cameras", kea=False, pid=29),
             _prefix("fdc7:1fa7:4b49::/48", vlan=6),
             _prefix("172.23.0.0/16", vlan=8),
             _prefix("172.28.0.0/16", vlan=1, site="house"),
-            _prefix("172.19.32.0/24", role="loadbalancer"),
+            _prefix("172.28.99.0/24", vlan=1, site="house", subnet_name="network-gear", purpose="House gear", pid=5),
+            _prefix("172.19.32.0/24", role="loadbalancer", moves_to="172.30.32.0/24",
+                    description="mini LoadBalancer pool", pid=68),
             _prefix("172.19.33.0/24"),
         ],
         "ip_ranges": [
@@ -167,6 +191,109 @@ class SelectTest(unittest.TestCase):
 
     def test_reduce_drops_interfaces(self):
         self.assertNotIn("should-be-dropped", json.dumps(data()))
+
+
+class SiteShapeTest(unittest.TestCase):
+    """site_vlans and sites: sites.yaml's shape, for the kea and knot roles (C3)."""
+
+    def test_site_vlans_shape(self):
+        v = ipam.query(data(), "site_vlans", site="apartment")
+        self.assertEqual(list(v), ["management", "trusted", "guest"])  # by VLAN ID
+        self.assertEqual(v["management"], {
+            "id": 10, "purpose": "Management", "cidr": "172.20.0.0/16", "router": "172.20.254.1",
+            "dhcp": {"start": "172.20.250.2", "end": "172.20.252.254"},
+            "dns_servers": DNS, "lease_time": 86400,
+            "subnets": {"network-gear": {"cidr": "172.20.99.0/24", "purpose": "Switches"},
+                        "nas-bmc": {"cidr": "172.20.1.0/24", "purpose": "NAS BMC"}},
+        })
+        # Subnets by NetBox ID, not by address; kea_reservations only when true;
+        # an IPv6 prefix on the VLAN is left out.
+        self.assertEqual(list(v["management"]["subnets"]), ["network-gear", "nas-bmc"])
+        self.assertEqual(v["trusted"]["subnets"], {
+            "network-services": {"cidr": "172.21.99.0/24", "purpose": "DNS"},
+            "devices": {"cidr": "172.21.10.0/23", "purpose": "Devices", "kea_reservations": True},
+            "cameras": {"cidr": "172.21.12.0/24"},
+        })
+        self.assertNotIn("ipv6", v["trusted"])
+
+    def test_unset_fields_leave_their_keys_out(self):
+        g = ipam.query(data(), "site_vlans", site="apartment")["guest"]
+        self.assertEqual(g, {"id": 300, "purpose": "Guest", "cidr": "172.23.0.0/16", "router": "172.23.254.1",
+                             "dns_servers": DNS, "lease_time": 3600})
+        h = ipam.query(data(), "site_vlans", site="house")["management"]
+        self.assertEqual(set(h), {"id", "purpose", "cidr", "router", "dhcp", "subnets"})
+        d = data(lambda d: d["vlans"][2].update(description=""))
+        self.assertNotIn("purpose", ipam.query(d, "site_vlans", site="apartment")["guest"])
+
+    def test_malformed_dhcp_fields_fail(self):
+        def cf(i, **kw):
+            return lambda d: d["vlans"][i]["custom_fields"].update(kw)
+
+        cases = {
+            "dns a string": cf(1, dhcp_dns_servers="172.21.99.10"),
+            "dns empty": cf(1, dhcp_dns_servers=[]),
+            "dns with a length": cf(1, dhcp_dns_servers=["172.21.99.10/16"]),
+            "dns not an address": cf(1, dhcp_dns_servers=["ns3"]),
+            "lease a string": cf(1, dhcp_lease_time="86400"),
+            "lease a bool": cf(1, dhcp_lease_time=True),
+            "lease zero": cf(1, dhcp_lease_time=0),
+        }
+        for label, fn in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(ipam.IpamError, "'management'"):
+                ipam.query(data(fn), "site_vlans", site="apartment")
+
+    def test_malformed_subnets_fail(self):
+        def pf(cidr, **kw):
+            def fn(d):
+                next(p for p in d["prefixes"] if p["prefix"] == cidr).update(kw)
+            return fn
+
+        cases = {
+            "outside the VLAN": lambda d: d["prefixes"].append(_prefix("172.29.1.0/24", vlan=5, subnet_name="x")),
+            "same name twice": lambda d: d["prefixes"].append(_prefix("172.20.2.0/24", vlan=5, subnet_name="nas-bmc")),
+            "another site": lambda d: d["prefixes"].append(
+                _prefix("172.20.3.0/24", vlan=5, site="house", subnet_name="x")),
+            "flag not a bool": lambda d: next(p for p in d["prefixes"] if p["prefix"] == "172.20.1.0/24")[
+                "custom_fields"].update(kea_reservations="true"),
+            "no id": pf("172.20.1.0/24", id=None),
+        }
+        for label, fn in cases.items():
+            with self.subTest(label), self.assertRaises(ipam.IpamError):
+                ipam.query(data(fn), "site_vlans", site="apartment")
+
+    def test_sites_by_id_with_pools(self):
+        s = ipam.query(data(), "sites")
+        self.assertEqual(list(s), ["house", "apartment"])  # by NetBox ID, as sites.yaml
+        self.assertEqual(s["apartment"]["loadbalancer_pools"],
+                         {"mini": {"cidr": "172.19.32.0/24", "moves_to": "172.30.32.0/24"}})
+        self.assertEqual(s["house"]["loadbalancer_pools"], {})
+        self.assertEqual(s["apartment"]["vlans"], ipam.query(data(), "site_vlans", site="apartment"))
+
+    def test_a_pool_only_site_and_a_pool_named_by_its_prefix(self):
+        d = data(lambda d: d["prefixes"].append(
+            _prefix("172.24.32.0/24", site="elsewhere", role="loadbalancer", description="something else")))
+        s = ipam.query(d, "sites")
+        self.assertEqual(list(s), ["house", "apartment", "elsewhere"])
+        self.assertEqual(s["elsewhere"], {"vlans": {}, "loadbalancer_pools": {"172.24.32.0/24": {"cidr": "172.24.32.0/24"}}})
+
+    def test_sites_fail_on_what_the_guard_couldnt_place(self):
+        unscoped = dict(scope_type=None, scope=None)
+        cases = {
+            "VLAN with no site": lambda d: d["vlans"].append(dict(_vlan(9, 400, "x", "house", "172.28.0.1"), site=None)),
+            "pool with no site": lambda d: d["prefixes"].append(dict(_prefix("172.19.40.0/24", role="loadbalancer"),
+                                                                     **unscoped)),
+            "subnet with no site": lambda d: d["prefixes"].append(dict(_prefix("172.20.5.0/24", vlan=5, subnet_name="x"),
+                                                                       **unscoped)),
+            "subnet with no VLAN": lambda d: d["prefixes"].append(_prefix("172.20.6.0/24", subnet_name="x")),
+            "flag without a name": lambda d: d["prefixes"].append(_prefix("172.20.7.0/24", vlan=5, kea=True)),
+            "two pools, one name": lambda d: d["prefixes"].append(
+                _prefix("172.19.41.0/24", role="loadbalancer", description="mini LoadBalancer pool")),
+            "moves_to not a prefix": lambda d: next(p for p in d["prefixes"] if p["prefix"] == "172.19.32.0/24")[
+                "custom_fields"].update(moves_to="nowhere"),
+        }
+        for label, fn in cases.items():
+            with self.subTest(label), self.assertRaises(ipam.IpamError):
+                ipam.query(data(fn), "sites")
 
 
 class FakeNetBox:
@@ -312,9 +439,22 @@ class SnapshotTest(unittest.TestCase):
             ipam.read_snapshot(self.path)
 
     def test_malformed_snapshot_fails(self):
-        self.path.write_text('{"listings": {"vlans": []}}')
+        self.path.write_text('{"schema": %d, "listings": {"vlans": []}}' % ipam.SNAPSHOT_SCHEMA)
         with self.assertRaises(ipam.IpamError):
             ipam.read_snapshot(self.path)
+
+    def test_snapshot_of_another_schema_is_refused(self):
+        ipam.write_snapshot(self.path, data(), "https://netbox.example")
+        body = json.loads(self.path.read_text())
+        self.assertEqual(body["schema"], ipam.SNAPSHOT_SCHEMA)
+        for schema in (None, ipam.SNAPSHOT_SCHEMA - 1):
+            if schema is None:
+                body.pop("schema")
+            else:
+                body["schema"] = schema
+            self.path.write_text(json.dumps(body))
+            with self.subTest(schema), self.assertRaisesRegex(ipam.IpamError, "rerun task netbox:inventory-snapshot"):
+                ipam.read_snapshot(self.path)
 
 
 if __name__ == "__main__":

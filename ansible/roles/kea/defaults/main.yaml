@@ -37,11 +37,11 @@ kea_d2_service: isc-kea-dhcp-ddns-server
 kea_conf_dir: /etc/kea
 
 # --- Which VLANs Kea serves ---
-# Names of VLANs of this host's site in inventory/sites.yaml (e.g. [guest]).
-# Only these get a subnet; each needs `cidr`, `dhcp.start`/`dhcp.end`,
-# `router`, `dns_servers` and `lease_time` there. Empty: passive.
+# Names of VLANs of this host's site in NetBox (e.g. [guest]). Only these get
+# a subnet; each needs, in NetBox, its IPv4 prefix, a `dhcp`-tagged IP range
+# and the VLAN's `dhcp_router`, `dhcp_dns_servers` and `dhcp_lease_time`
+# (read through the netbox_ipam lookup's `site_vlans`, #2920 C3). Empty: passive.
 kea_serve_vlans: []
-kea_sites_file: "{{ inventory_dir }}/sites.yaml"
 kea_site: "{{ site }}"
 
 # --- Listening ---
@@ -187,7 +187,8 @@ kea_guard_hosts: [nas.rtrox.io]
 # A reservation whose parent VM is in this NetBox cluster (the Proxmox guests)
 # fails the play; a VM with no cluster at all fails it too.
 kea_guard_vm_cluster: pve
-# Whole infrastructure subnets of sites.yaml (every site): no address in them
+# Whole infrastructure subnets (every site; NetBox prefixes by `subnet_name`,
+# matched exactly): no address in them
 # is ever a DHCP client. The client ranges (iot's home-automation,
 # printers-scanners, streaming, printers-3d, cameras) are left out: those are
 # exactly what reservations are for. Each name must exist in some site.
@@ -227,9 +228,9 @@ kea_reservation_sync_lib_dir: /usr/local/lib/kea-reservation-sync
 kea_reservation_sync_interval: 1h
 # The host's resolvers are public and NetBox's name is internal-only, so the
 # sync connects to envoy-internal's address (with NetBox's name for TLS), as
-# roles/stork-agent pins the Stork server.
-kea_reservation_sync_netbox_address: >-
-  {{ (lookup('file', kea_sites_file) | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['envoy-internal'].address }}
+# roles/stork-agent pins the Stork server: the reserved IP described
+# envoy-internal in the apartment's LoadBalancer pool (netbox_ipam lookup).
+kea_reservation_sync_netbox_address: "{{ lookup('netbox_ipam', 'reserved', site='apartment', name='envoy-internal') }}"
 # Its own view-only NetBox reader (the netbox stack's `kea-sync` user), so the
 # copy that lives on the Pis is not the apply's NETBOX_KEA_TOKEN.
 kea_sync_netbox_token: "{{ lookup('ansible.builtin.env', 'NETBOX_KEA_SYNC_TOKEN') }}"
