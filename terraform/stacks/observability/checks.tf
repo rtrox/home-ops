@@ -15,7 +15,8 @@ locals {
       desc    = "Alertmanager Watchdog, routed by the healthchecks-watchdog receiver; alerts if the pings stop"
       tags    = ["mini", "alertmanager"]
       timeout = 300
-      grace   = 300
+      # 15 minutes of silence in all: rides out a router or ISP blip.
+      grace = 600
     }
     cnpg-offsite = {
       name     = "cnpg-offsite"
@@ -64,7 +65,21 @@ locals {
       desc    = "terraform-drift workflow: nightly plan of every stack; pings /fail on drift"
       tags    = ["ci", "terraform"]
       timeout = 86400
-      grace   = 10800
+      # GitHub starts the scheduled run 4 to 21 hours late, so the gap between
+      # two pings reached 30 hours in Dec 2026. 36 hours in all is a compromise:
+      # a very late or skipped night can still alert.
+      grace = 43200
+    }
+    # Armed only while an apply waits: terraform-apply pings /start when a stack
+    # needs approval and success once its apply jobs are over, and
+    # healthchecks.io alerts when that takes longer than the grace. Nothing
+    # pings it between approvals, hence the longest period it allows (a year).
+    tofu-apply-approval = {
+      name    = "tofu-apply-approval"
+      desc    = "terraform-apply workflow: a merged change has waited over 24 hours for approval in tofu-apply-gated"
+      tags    = ["ci", "terraform"]
+      timeout = 31536000
+      grace   = 86400
     }
     # The ZTNet droplet's nightly backup (the Ansible role pings it).
     ztnet-backup = {

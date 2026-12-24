@@ -7,7 +7,17 @@ name: terraform-drift
 # -lock=false.
 # Any diff, or any stack that fails to plan, fails the job and pings the
 # healthchecks.io check's /fail endpoint; a clean run pings it. A run that
-# never happens (runner down) is caught by the check's own schedule.
+# never happens (runner down) is caught by the check's own schedule. GitHub
+# starts this job hours late (up to 21), hence the check's long grace.
+#
+# Except: a stack whose merged change is still waiting to be applied (its
+# terraform-apply run is waiting for approval, queued or running) differs by
+# design. Its diff is reported as "pending apply" and doesn't fail the job
+# (tf_pending_applies); the tofu-apply-approval check alerts when an approval
+# waits over 24 hours, and after 48 hours it counts as drift here too. The gap:
+# a manual change to such a stack isn't noticed until then. If the pending
+# stacks can't be read, every diff is
+# drift.
 #
 # The check's ping URL is HEALTHCHECKS_TF_DRIFT_PING_URL in k8s-at-home/min-ci,
 # written by the observability stack. This job reads it with the read-only
@@ -27,6 +37,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # tf_pending_applies reads the terraform-apply runs
 
 concurrency:
   group: terraform-drift
@@ -42,6 +53,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # tf_pending_applies diffs against older commits
           persist-credentials: false
 
       - name: Install tools
@@ -57,6 +69,8 @@ jobs:
           tf_read_credentials "$CI_DOPPLER_TF_READ" R2_STATE_READONLY "$CI_DOPPLER_HOSTS_READ"
 
       - name: Plan every stack
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           root=$PWD
@@ -65,6 +79,9 @@ jobs:
           mkdir -p "$out"
           summary=$GITHUB_STEP_SUMMARY
           bad=0
+          # Sent with the /fail ping: stack names only.
+          reasons=$RUNNER_TEMP/drift-reasons.txt
+          : > "$reasons"
 
           cd terraform
           # A failed list must fail the job, not look like "no stacks".
@@ -78,6 +95,15 @@ jobs:
           done
           echo "Stacks:"
           printf '%s\n' "${stacks[@]:-none}"
+          # Read before planning, so an apply that finishes meanwhile still counts.
+          pending=()
+          if ! tf_pending_applies pending; then
+            echo "::warning::could not read the pending applies; every diff counts as drift"
+            pending=()
+          fi
+          unset GITHUB_TOKEN # not for tofu and its providers
+          echo "Pending applies:"
+          printf '%s\n' "${pending[@]:-none}"
           {
             echo "### Terraform drift"
             echo
@@ -92,10 +118,12 @@ jobs:
             cd "$root/terraform/$stack"
             if ! tf_export_provider_env; then
               printf '\n#### `%s`\n\n**Failed reading the provider credentials.** See the job log.\n' "$stack" >> "$summary"
+              echo "could not read credentials: $stack" >> "$reasons"
               bad=1; echo "::endgroup::"; continue
             fi
             if ! tofu init -input=false -lockfile=readonly -no-color >"$out/init.log" 2>&1; then
               printf '\n#### `%s`\n\n**Failed at tofu init.** See the job log (the output is not printed).\n' "$stack" >> "$summary"
+              echo "init failed: $stack" >> "$reasons"
               bad=1; echo "::endgroup::"; continue
             fi
             tf_excludes
@@ -110,11 +138,18 @@ jobs:
                  fi ;;
               2) if [ -z "$(tf_summary_totals "$out/plan.log")" ]; then echo "::warning::$stack: drift but no summary line"; fi
                  tf_summary_block "$stack" "$out/plan.log" >> "$summary"
-                 printf '\n**DRIFT in `%s`.**\n' "$stack" >> "$summary"
-                 echo "::error::drift in $stack"
-                 bad=1 ;;
+                 if printf '%s\n' "${pending[@]}" | grep -qxF -- "$stack"; then
+                   printf '\n**Pending apply in `%s`**, not counted as drift: a terraform-apply run is waiting, queued or running.\n' "$stack" >> "$summary"
+                   echo "::notice::$stack differs, but its apply is pending"
+                 else
+                   printf '\n**DRIFT in `%s`.**\n' "$stack" >> "$summary"
+                   echo "::error::drift in $stack"
+                   echo "drift: $stack" >> "$reasons"
+                   bad=1
+                 fi ;;
               *) printf '\n#### `%s`\n\n**Failed at tofu plan.** See the job log (the output is not printed).\n' "$stack" >> "$summary"
                  echo "::error::plan failed in $stack"
+                 echo "plan failed: $stack" >> "$reasons"
                  bad=1 ;;
             esac
             rm -f "$out/plan.log" "$out/init.log"
@@ -133,16 +168,12 @@ jobs:
         run: |
           set -uo pipefail
           source .github/scripts/tf-ci.sh
-          min_ci_token=$(tf_doppler_secrets "$CI_DOPPLER_TF_READ" | tf_get '.DOPPLER_MINI_CI_WRITE_TOKEN') \
-            || { echo "::error::could not read the min-ci token from Doppler"; exit 1; }
-          echo "::add-mask::$min_ci_token"
-          url=$(tf_doppler_secrets "$min_ci_token" | tf_get '.HEALTHCHECKS_TF_DRIFT_PING_URL') \
-            || { echo "::error::could not read the healthchecks ping URL from Doppler"; exit 1; }
-          echo "::add-mask::$url"
-          if [ "$JOB_STATUS" = "success" ]; then suffix=""; else suffix="/fail"; fi
-          # The URL goes through curl's config on stdin, not argv.
-          if ! curl -fsS -m 15 --retry 3 -o /dev/null -K - <<<"url = \"${url}${suffix}\"" 2>/dev/null; then
-            echo "::error::healthchecks ping failed"
-            exit 1
+          run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          if [ "$JOB_STATUS" = success ]; then
+            suffix="" body=$run_url
+          else
+            suffix=/fail
+            body=$(cat "$RUNNER_TEMP/drift-reasons.txt" 2>/dev/null || true)
+            body=${body:-the job failed before planning}$'\n'$run_url
           fi
-          echo "Pinged healthchecks (${suffix:-success})."
+          tf_healthchecks_ping "$CI_DOPPLER_TF_READ" HEALTHCHECKS_TF_DRIFT_PING_URL "$suffix" "$body"
