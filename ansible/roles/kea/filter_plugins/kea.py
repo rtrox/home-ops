@@ -460,7 +460,8 @@ def _status(obj):
     return str(s) if s else ""
 
 
-def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, served_vlans, site):
+def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, served_vlans, site, expected=None,
+                      require_moves_to=False):
     """What a reservation may never take, from the inventory and NetBox's IPAM.
 
     hosts: [{name, role, managed, virtual, addresses: [...], vips: [...]}],
@@ -476,11 +477,19 @@ def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, ser
     Guarded addresses also: every VLAN's router (all sites), and the served
     VLANs' dns_servers.
 
+    expected (kea_guard_expected): {site: {subnets: [names], pools: [names]}},
+    what each site must still have, so deleting one site's copy of a guarded
+    subnet (or a whole site, or a pool) can't shrink the guard silently.
+    require_moves_to: every expected pool must have a moves_to (the guard
+    covers the pool's future range too, as it did from sites.yaml).
+
     Returns {addresses: [{address, host}], networks: [{cidr, label}],
     problems: [str]}. A problem is an expected source that came back empty: no
     guarded host, a guard_hosts name the inventory lacks, a guarded host with
     no address, a guard_subnets name no site has, no LoadBalancer pool, a VLAN
-    of this site with no router. The role fails on any rather than guard less.
+    of this site with no router, an expected site, subnet or pool missing, or
+    an expected pool without moves_to. The role fails on any rather than guard
+    less.
     """
     problems, addresses, networks = [], [], []
     by_name = {h["name"]: h for h in hosts}
@@ -522,11 +531,102 @@ def kea_guard_sources(hosts, sites, guard_roles, guard_hosts, guard_subnets, ser
             problems.append(f"kea_guard_subnets: no site has a subnet named {subname}")
     if not any("LoadBalancer" in n["label"] for n in networks):
         problems.append("no LoadBalancer pool (prefix with role loadbalancer) in NetBox")
+    for sname, want in (expected or {}).items():
+        s = sites.get(sname)
+        if s is None:
+            problems.append(f"kea_guard_expected: site {sname} is not in NetBox (no VLAN or LoadBalancer pool)")
+            continue
+        have = {n for v in (s.get("vlans") or {}).values() for n in (v.get("subnets") or {})}
+        for subname in (want or {}).get("subnets") or []:
+            if subname not in guard_subnets:
+                problems.append(f"kea_guard_expected: {sname} subnet {subname} is not in kea_guard_subnets")
+            elif subname not in have:
+                problems.append(f"kea_guard_expected: site {sname} has no subnet named {subname} in NetBox")
+        pools = s.get("loadbalancer_pools") or {}
+        for pname in (want or {}).get("pools") or []:
+            if pname not in pools:
+                problems.append(f"kea_guard_expected: site {sname} has no LoadBalancer pool {pname} in NetBox "
+                                "(a prefix with role loadbalancer, described '<name> LoadBalancer pool')")
+            elif require_moves_to and not pools[pname].get("moves_to"):
+                problems.append(f"kea_guard_expected: LoadBalancer pool {pname} of {sname} has no moves_to in NetBox")
     site_vlans = (sites.get(site) or {}).get("vlans") or {}
     for vname in served_vlans:
         for d in (site_vlans.get(vname) or {}).get("dns_servers") or []:
             addresses.append({"address": d, "host": f"a {vname} DNS server"})
     return {"addresses": addresses, "networks": networks, "problems": problems}
+
+
+def _pool_slash24s(v):
+    """The /24s the VLAN's DHCP pool touches, first to last."""
+    start, end = ipaddress.ip_address(v["dhcp"]["start"]), ipaddress.ip_address(v["dhcp"]["end"])
+    n = ipaddress.ip_network(f"{start}/24", strict=False)
+    last = ipaddress.ip_network(f"{end}/24", strict=False)
+    out = [n]
+    while n != last and len(out) <= 256:
+        n = ipaddress.ip_network(f"{n.broadcast_address + 1}/24")
+        out.append(n)
+    return out
+
+
+def kea_pool_conflicts(site_vlans, serve, guard_addresses, guard_networks, inventory_addresses, reserved=()):
+    """Static or core addresses in a /24 a served VLAN's DHCP pool touches.
+
+    inventory/check.py's rule (no host or reserved address in a /24 a pool
+    touches: Kea writes every PTR there, Knot ACL kea-ddns-reverse), applied
+    to what Kea is given: the served VLANs' pools (from NetBox), against
+    guard_addresses ([{address, host}], kea_guard.addresses: core hosts, VIPs,
+    routers, DNS servers), guard_networks ([{cidr, label}], kea_guard.networks:
+    the infrastructure subnets and LoadBalancer pools, which may not even
+    overlap such a /24) and inventory_addresses ([{address, host}], every
+    inventory host's addresses, whatever its role or status). Addresses in
+    `reserved` (the dhcp-reservation addresses, which may sit in the pool) are
+    left out of the inventory's. Entries that aren't IPv4 addresses (an
+    ansible_host can be a name) are skipped.
+
+    Returns [{vlan, what, where}], never a MAC.
+    """
+    skip = set()
+    for r in reserved or []:
+        try:
+            skip.add(str(_ip(r)))
+        except ValueError:
+            continue
+    hits = []
+    for vname in sorted(set(serve), key=lambda n: int(site_vlans[n]["id"])):
+        v = site_vlans[vname]
+        if not v.get("dhcp"):
+            continue
+        nets = _pool_slash24s(v)
+        for kind, entries in (("core", guard_addresses), ("inventory", inventory_addresses)):
+            for e in entries or []:
+                try:
+                    a = _ip(e["address"])
+                except (KeyError, ValueError):
+                    continue
+                if kind == "inventory" and str(a) in skip:
+                    continue
+                for n in nets:
+                    if a in n:
+                        hits.append({"vlan": vname, "what": f"{a} ({e.get('host', '?')})",
+                                     "where": f"{n}, a /24 the {vname} pool touches"})
+                        break
+        for g in guard_networks or []:
+            try:
+                gn = ipaddress.ip_network(g["cidr"], strict=False)
+            except (KeyError, ValueError):
+                continue
+            for n in nets:
+                if gn.overlaps(n):
+                    hits.append({"vlan": vname, "what": f"{gn} ({g.get('label', '?')})",
+                                 "where": f"{n}, a /24 the {vname} pool touches"})
+                    break
+    seen, out = set(), []
+    for h in hits:
+        k = (h["vlan"], h["what"])
+        if k not in seen:
+            seen.add(k)
+            out.append(h)
+    return out
 
 
 def kea_core_conflicts(reservations, core_addresses, core_networks):
@@ -581,6 +681,7 @@ class FilterModule:
             "kea_netbox_reservations": kea_netbox_reservations,
             "kea_core_conflicts": kea_core_conflicts,
             "kea_guard_sources": kea_guard_sources,
+            "kea_pool_conflicts": kea_pool_conflicts,
             "kea_expr_check_config": kea_expr_check_config,
             "kea_reservation_path": kea_reservation_path,
             "kea_reservation_paths": kea_reservation_paths,

@@ -104,7 +104,11 @@ ACLs are in `ansible/roles/knot`):
     `inventory/hosts.yaml` until phase C4, which parity keeps equal to NetBox.
     The role fails if a name falls in a pool's
     or a reservation subnet's /24; a name the stack has and the ACL lacks gets NOTAUTH on apply, so
-    apply the Knot role first when a static host is added;
+    apply the Knot role first when a static host is added. Until phase C4
+    (the list from NetBox, the stack from the frozen `hosts.yaml`), when a
+    host is removed or moved, apply the dns stack first and only then the
+    Knot role: the role would drop the name from `tf-apply-reverse` and the
+    stack's PTR update or destroy would get NOTAUTH;
   - nothing else: a static address with no `rtrox.io` `dns_name` (the
     NAS's apps address, the VIPs) gets no PTR.
 

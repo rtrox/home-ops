@@ -203,6 +203,56 @@ kea_guard_subnets:
     nas-bmc,
   ]
 
+# What each site must still have in NetBox, so the guard can't shrink
+# silently (a site, one site's copy of a guarded subnet, a pool deleted or
+# renamed): the guard fails on a missing one. Subnet names must be in
+# kea_guard_subnets; pool names come from the prefix's description
+# (`<name> LoadBalancer pool`). These are the subnets and pools sites.yaml had.
+kea_guard_expected:
+  house:
+    subnets: [network-gear, servers, network-services]
+    pools: []
+  apartment:
+    subnets:
+      [
+        network-gear,
+        mini-kvms,
+        nas-kvms,
+        nas-bmc,
+        servers,
+        network-services,
+        mini-nodes,
+      ]
+    pools: [mini]
+# Every expected pool must keep its moves_to (the guard covers the pool's
+# post-move range too). Turn off when the move to the house retires moves_to.
+kea_guard_require_moves_to: true
+# One entry per inventory host (groups['all'] holds every NetBox device and
+# VM with a primary IP, offline and unmanaged ones included), for the guard
+# and the pool check. Whitespace-trimmed so it renders to exactly a list.
+kea_guard_inventory: >-
+  {%- set r = [] -%}
+  {%- for h in groups['all'] -%}{%- set hv = hostvars[h] -%}
+  {%- set _ = r.append({
+        'name': h,
+        'role': hv.netbox_role | default('') | string,
+        'managed': hv.netbox_ansible_managed | default(false) | bool,
+        'virtual': h in groups['vms'] | default([]),
+        'addresses': [hv.address | default(''), hv.ansible_host | default(''), hv.app_address | default('')]
+                     | map('string') | select | unique | list,
+        'vips': [hv.keepalived_vip_address | default(''), hv.keepalived_vip_address_v6 | default('')]
+                | map('string') | select | list,
+      }) -%}
+  {%- endfor -%}
+  {{- r -}}
+# Every inventory host's addresses as [{address, host}], for the pool check.
+kea_pool_inventory_addresses: >-
+  {%- set r = [] -%}
+  {%- for h in kea_guard_inventory -%}{%- for a in h.addresses -%}
+  {%- set _ = r.append({'address': a, 'host': h.name}) -%}
+  {%- endfor -%}{%- endfor -%}
+  {{- r -}}
+
 # Each served subnet's `reservations` is an include file, <dir>/<vlan>.json
 # (`<?include "..."?>` in kea-dhcp4.conf, a Kea parser directive), so the
 # reservation sync can change them without touching anything Ansible owns.

@@ -90,8 +90,9 @@ def knot_reservation_reverse_names(vlans):
     """The /24 reverse names of the subnets that may hold Kea reservations.
 
     vlans: a site's VLANs in sites.yaml's shape (the netbox_ipam lookup's
-    `site_vlans`). A subnet with `kea_reservations: true` is covered /24 by /24 (a /23 is two, a /25 is its whole /24), in
-    order, e.g. 172.22.10.0/23 gives 10.22.172.in-addr.arpa. and
+    `site_vlans`). A subnet with `kea_reservations: true` is covered /24 by
+    /24 (a /23 is two, a /25 is its whole /24), sorted by address,
+    e.g. 172.22.10.0/23 gives 10.22.172.in-addr.arpa. and
     11.22.172.in-addr.arpa. Kea publishes the reserved devices' PTRs there
     (ACL kea-ddns-reverse), so they join the DHCP pools' /24s and are never
     static-PTR names.
@@ -127,7 +128,9 @@ def knot_reservation_reverse_names(vlans):
                 name = f"{o[2]}.{o[1]}.{o[0]}.in-addr.arpa."
                 if name not in out:
                     out.append(name)
-    return out
+    # By address, whatever order NetBox lists the VLANs' subnets in, so a
+    # recreated prefix can't reorder the ACL (and restart Knot).
+    return sorted(out, key=lambda n: tuple(int(x) for x in reversed(n.split(".")[:3])))
 
 
 class FilterModule:

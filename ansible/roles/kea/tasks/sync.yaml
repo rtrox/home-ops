@@ -41,8 +41,8 @@
 
 # What the sync needs from the inventory and the role, as the apply had it.
 # No secret and no MAC: addresses, subnets and settings. The guard is the one
-# guard.yaml built (only when reservations are on; its problems were asserted
-# empty there).
+# preflight.yaml collected (its problems were asserted empty there), written
+# only when reservations are on.
 - name: Write the sync's inputs
   ansible.builtin.copy:
     dest: "{{ kea_reservation_sync_dir }}/inputs.json"
@@ -60,9 +60,10 @@
       # The host-level guard, checked live against NetBox's tags and roles.
       guard_roles: "{{ kea_guard_roles }}"
       guard_hosts: "{{ kea_guard_hosts }}"
+      # Only with reservations on (the guard is collected either way now).
       guard:
-        addresses: "{{ kea_guard.addresses | default([]) }}"
-        networks: "{{ kea_guard.networks | default([]) }}"
+        addresses: "{{ kea_guard.addresses if kea_reservations_from_netbox | bool else [] }}"
+        networks: "{{ kea_guard.networks if kea_reservations_from_netbox | bool else [] }}"
       site_vlans: "{{ kea_site_vlans }}"
       serve: "{{ kea_serve_vlans }}"
       keep_hostnames: "{{ kea_ddns_keep_hostnames }}"

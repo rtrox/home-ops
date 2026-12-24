@@ -594,7 +594,7 @@ git):
 | `oob_address` | truenas role (pins the BMC static) | nas | The device's OOB IP |
 | `proxmox_ssh_github_username` | proxmox role, truenas role | pve, nas | Config context |
 | `ansible_user` (from the context key `ssh_user`) | Connection | nas | Config context; every other host gets `rtrox` from `group_vars/all.yaml`. Set `ssh_user` only in a device's local context data (a site- or role-wide one would change every host in scope); a context key named `ansible_user` stays nested |
-| `dns_name` | No play; the `dns` and `proxmox` stacks read it from hosts.yaml (step 5) | Per host | The primary IP's DNS name |
+| `dns_name` | The knot role (the `tf-apply-reverse` static PTR list, #2920 C3); the `dns` and `proxmox` stacks read it from hosts.yaml until C4 | Per host | The primary IP's DNS name |
 | `purpose`, `moves_to`, `extra_addresses` | No play (Terraform, `inventory:check`, the seed) | Per host | Not in the inventory: description, nothing (NetBox keeps current addresses only), extra IPs |
 | Group vars (`inventory/group_vars/*`) | Roles and plays | Loaded next to hosts.yaml | Loaded the same way, next to `netbox.yaml` |
 
@@ -988,7 +988,32 @@ guard's entries), with its `moves_to`.
   `ipv6`, the `clusters` and `firewall` blocks, the pools' `reserved` maps.
 - **Order follows NetBox**: VLANs by VID, subnets and pools by object ID,
   sites by ID. Creation order is the YAML's for the seeded objects, so the
-  guard's lists and the sync's `inputs.json` came out byte-identical.
+  guard's lists and the sync's `inputs.json` came out byte-identical; a
+  sort by network would reorder `inputs.json`'s guard list against main
+  (the YAML's subnet order isn't address order). What Knot renders doesn't
+  depend on it: the `kea_reservations` /24s are sorted by address in the
+  knot filter and the pools follow VIDs, so a recreated prefix can't reorder
+  `kea-ddns-reverse` or restart Knot. A recreated prefix can reorder only
+  `inputs.json`'s guard list (no restart; which addresses it refuses doesn't
+  depend on the order).
+- **One read per play**: Kea reads `sites` once (preflight) and takes its own
+  site's VLANs from it; the Knot primary sets the apartment's `site_vlans` and
+  its reverse zones as facts at the top of `tasks/primary.yaml`.
+- **A VLAN without `dhcp_router` stops the plays** (fail closed): one at any
+  site stops the Kea play (the guard reads every site's routers), one at the
+  apartment stops the Knot primary's play too (and C2's readers of that
+  site). Set the field before adding a VLAN's prefix to NetBox.
+- **The guard can't shrink silently**: `kea_guard_expected` (kea role
+  defaults) lists the sites (`house`, `apartment`), each site's guarded
+  subnets and its pools (`mini`), and `kea_guard_require_moves_to` the pools'
+  `moves_to`; a missing one fails the Kea play. Update them on purpose with
+  NetBox (the house move, a new site).
+- **The pool check** (`tasks/pools.yaml`, filter `kea_pool_conflicts`):
+  `inventory/check.py`'s rule on Kea's real input. No served pool may touch
+  a /24 that holds a guarded address, any inventory host's address (except
+  those tagged `dhcp-reservation`) or part of a guarded network. A promoted
+  discovery draft whose primary IP is a pool lease fails it: give it a
+  reservation or a static address outside the pool.
 - **Fails closed** on anything it can't place, rather than guard less: a VLAN
   with no site, a `loadbalancer`, `subnet_name` or `kea_reservations` prefix
   with no site, a `subnet_name` or `kea_reservations` prefix on no VLAN,

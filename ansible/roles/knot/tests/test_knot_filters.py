@@ -138,6 +138,10 @@ class ReservationReverseNames(unittest.TestCase):
     def test_a_slash25_covers_its_whole_slash24(self):
         self.assertEqual(reserved(vlans(a=("172.22.12.128/25", {"kea_reservations": True}))), ["12.22.172.in-addr.arpa."])
 
+    def test_sorted_by_address_whatever_the_subnet_order(self):
+        v = vlans(cam=("172.22.15.0/24", {"kea_reservations": True}), ha=("172.22.10.0/23", {"kea_reservations": True}))
+        self.assertEqual(reserved(v), ["10.22.172.in-addr.arpa.", "11.22.172.in-addr.arpa.", "15.22.172.in-addr.arpa."])
+
     def test_no_flag_no_names(self):
         self.assertEqual(reserved(vlans(a=("172.22.12.0/24", {}))), [])
         self.assertEqual(reserved({}), [])

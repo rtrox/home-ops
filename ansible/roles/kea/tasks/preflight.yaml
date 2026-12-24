@@ -63,13 +63,25 @@
     quiet: true
   when: kea_reservations_from_netbox | bool
 
-# From NetBox (the netbox_ipam lookup, #2920 C3), in the shape sites.yaml had:
-# fails closed, naming the object, if NetBox can't be read or a VLAN, prefix,
-# DHCP range or DHCP field is missing, ambiguous or malformed. Offline runs
-# read the IPAM snapshot.
+# From NetBox (the netbox_ipam lookup, #2920 C3), in the shape sites.yaml had,
+# read once: every site (the guard's view) and this site's VLANs from the same
+# fetch. Fails closed, naming the object, if NetBox can't be read or a VLAN,
+# prefix, DHCP range or DHCP field is missing, ambiguous or malformed (a VLAN
+# without dhcp_router at any site included). Offline runs read the IPAM
+# snapshot.
+- name: Read the sites from NetBox
+  ansible.builtin.set_fact:
+    kea_ipam_sites: "{{ lookup('netbox_ipam', 'sites') }}"
+
+- name: Check that this host's site is in NetBox
+  ansible.builtin.assert:
+    that: kea_site in kea_ipam_sites
+    fail_msg: "Site {{ kea_site }} has no VLAN or LoadBalancer pool in NetBox"
+    quiet: true
+
 - name: Read this site's VLANs
   ansible.builtin.set_fact:
-    kea_site_vlans: "{{ lookup('netbox_ipam', 'site_vlans', site=kea_site) }}"
+    kea_site_vlans: "{{ kea_ipam_sites[kea_site].vlans }}"
 
 - name: Check that each served VLAN has everything Kea needs
   ansible.builtin.assert:
@@ -96,6 +108,21 @@
 - name: Check the subnets render
   ansible.builtin.set_fact:
     kea_subnets_check: "{{ kea_site_vlans | kea_subnets(kea_serve_vlans, [], kea_ddns_keep_hostnames, kea_ddns_qualifying_suffix, kea_ddns_generated_prefix, kea_ddns_generic_names) }}"
+
+# What reservations may never take, and what no pool /24 may hold (the guard
+# below in guard.yaml, the pool check in pools.yaml); the sources are listed
+# in guard.yaml's header. Always collected, reservations on or off.
+- name: Collect what reservations may never take
+  ansible.builtin.set_fact:
+    kea_guard: >-
+      {{ kea_guard_inventory | kea_guard_sources(kea_ipam_sites, kea_guard_roles, kea_guard_hosts,
+         kea_guard_subnets, kea_serve_vlans, kea_site, kea_guard_expected, kea_guard_require_moves_to) }}
+
+- name: Check that every guard source is there
+  ansible.builtin.assert:
+    that: kea_guard.problems | length == 0
+    fail_msg: "The reservation guard is missing a source: {{ kea_guard.problems | join('; ') }}"
+    quiet: true
 
 - name: Check the HA peers
   ansible.builtin.assert:

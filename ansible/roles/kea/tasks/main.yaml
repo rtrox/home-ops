@@ -12,6 +12,12 @@
   ansible.builtin.import_tasks: netbox.yaml
   when: kea_reservations_from_netbox | bool
 
+# Read-only: no served pool's /24s may hold a core or inventory address
+# (inventory/check.py's rule, on what Kea is given). After the NetBox read, so
+# tagged reservations, which may sit in the pool, are left out.
+- name: Check the served pools against the core and inventory addresses
+  ansible.builtin.import_tasks: pools.yaml
+
 # On a fresh host nothing is written in --check (no apt repo), so the pinned
 # version has no candidate and the install and everything after it can't be
 # checked until a real run (as in the knot role).

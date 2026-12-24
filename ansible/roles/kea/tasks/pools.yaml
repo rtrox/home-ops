@@ -1,0 +1,28 @@
+---
+# The pool check: no served VLAN's DHCP pool may touch a /24 that holds a core
+# address (kea_guard.addresses: core hosts, VIPs, routers, served DNS
+# servers), an inventory host's address, or any of a guarded network
+# (kea_guard.networks: the infrastructure subnets, the LoadBalancer pools).
+# Kea writes every PTR in a pool's /24s (Knot ACL kea-ddns-reverse), so a
+# static host there would lose its PTR to Kea. inventory/check.py's rule, but
+# on Kea's real input: the pools come from NetBox (#2920 C3) and check.py
+# reads only the frozen sites.yaml. Addresses tagged dhcp-reservation (which
+# may sit in the pool) are left out. A device whose NetBox primary IP is a
+# pool lease (a promoted discovery draft) fails it too: give it a reservation
+# or a static address outside the pool. Names addresses, hosts and VLANs only.
+- name: Find core and inventory addresses in the served pools' /24s
+  ansible.builtin.set_fact:
+    kea_pool_hits: >-
+      {{ kea_site_vlans | kea_pool_conflicts(kea_serve_vlans, kea_guard.addresses, kea_guard.networks,
+         kea_pool_inventory_addresses, kea_pool_reserved) }}
+  vars:
+    kea_pool_reserved: "{{ (kea_reservations | default([])) | map(attribute='address') | list }}"
+
+- name: Check that no served pool's /24s hold a static or core address
+  ansible.builtin.assert:
+    that: kea_pool_hits | length == 0
+    fail_msg: >-
+      A served DHCP pool touches a /24 that holds a static or core address (Kea would write its PTR):
+      {% for h in kea_pool_hits %}{{ h.what }} in {{ h.where }}{{ '; ' if not loop.last }}{% endfor %}.
+      Move the pool (its dhcp-tagged IP range in NetBox) or the address.
+    quiet: true
