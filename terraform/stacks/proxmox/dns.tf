@@ -69,38 +69,3 @@ resource "dns_ptr_record" "vm" {
   ptr  = each.value.ptr
   ttl  = local.dns_ttl
 }
-
-# One-off: the records the dns stack wrote until #2919 (it forgets them in the
-# same merge, dns/vm_records_handoff.tf). Import IDs are the records' fully
-# qualified names. Listed by name, not for_each over the locals, so a new VM is
-# created, never imported. Delete them together with dns/vm_records_handoff.tf,
-# and only once both stacks plan "No changes" on main.
-import {
-  to = dns_a_record_set.vm["runner.rtrox.io"]
-  id = "runner.rtrox.io."
-}
-
-import {
-  to = dns_a_record_set.vm["knot-primary.rtrox.io"]
-  id = "knot-primary.rtrox.io."
-}
-
-import {
-  to = dns_a_record_set.vm["devvm.rtrox.io"]
-  id = "devvm.rtrox.io."
-}
-
-import {
-  to = dns_ptr_record.vm["172.21.1.30"]
-  id = "30.1.21.172.in-addr.arpa."
-}
-
-import {
-  to = dns_ptr_record.vm["172.21.1.31"]
-  id = "31.1.21.172.in-addr.arpa."
-}
-
-import {
-  to = dns_ptr_record.vm["172.21.99.5"]
-  id = "5.99.21.172.in-addr.arpa."
-}
