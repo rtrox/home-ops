@@ -416,7 +416,7 @@ tf_changed_stacks() {
     if ! GIT_INDEX_FILE=$tmpd/index git -C "$top" read-tree "$before" 2>/dev/null \
       || ! GIT_INDEX_FILE=$tmpd/index git -C "$top" update-index --index-info <"$tmpd/entries" 2>/dev/null \
       || ! tree=$(GIT_INDEX_FILE=$tmpd/index git -C "$top" write-tree 2>/dev/null) \
-      || ! base=$(git -C "$top" -c user.name=tf-ci -c user.email=tf-ci@localhost commit-tree "$tree" -p "$before" -m "tf-ci: $before with HEAD's .md files" 2>/dev/null); then
+      || ! base=$(git -C "$top" -c user.name=tf-ci -c user.email=tf-ci@localhost commit-tree --no-gpg-sign "$tree" -p "$before" -m "tf-ci: $before with HEAD's .md files" 2>/dev/null); then
       rm -rf "$tmpd"
       return 2
     fi
