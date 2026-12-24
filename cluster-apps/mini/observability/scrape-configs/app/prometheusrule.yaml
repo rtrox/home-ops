@@ -193,10 +193,20 @@ spec:
               Prometheus can't scrape https://app.trx.fm/metrics. Check the curt-metrics-token Secret (Doppler CURT_METRICS_TOKEN, an API token with the metrics:read scope) and the Worker; /metrics answers 503 until the first click is recorded.
         # Every outcome, bots included, because all of them use up the daily
         # limit. Looks at the last 24 hours; the limit itself resets at
-        # midnight UTC.
+        # midnight UTC. Not increase(): the totals are estimates and sometimes
+        # dip for one scrape, which increase() takes for a counter reset and
+        # adds the whole total again (81k reported for 1k real requests). So:
+        # the total now minus the total 24 hours ago, each a 30-minute median.
+        # The totals restart each month, so on the 1st nothing is subtracted.
         - alert: CurtDailyRequestsHigh
-          expr: sum(increase(curt_clicks_total[24h])) > 0.7 * 100000
-          for: 10m
+          expr: |-
+            (
+              quantile_over_time(0.5, sum(curt_clicks_total)[30m:2m])
+              - quantile_over_time(0.5, sum(curt_clicks_total)[30m:2m] offset 24h)
+                * scalar(day_of_month() > bool 1)
+            ) > 0.7 * 100000
+          # Longer than the medians need to forget last month's total.
+          for: 30m
           labels:
             severity: warning
           annotations:
