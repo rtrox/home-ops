@@ -28,10 +28,33 @@ locals {
     },
   ]
 
+  # The short domains only: block paths that can't be a short link, before they
+  # reach curt's Worker and use up its daily requests (scanners asking for
+  # /.env, /wp-login.php, /cgi-bin/x). curt's slugs are letters, digits, - and _
+  # (packages/shared/src/slug.ts there), so a path with a dot or a second
+  # segment never is one. Left alone: a trailing slash or + (the preview page),
+  # and the paths curt or Cloudflare answers. Only the short host itself, so
+  # app.trx.fm (curt's admin, with its API) isn't touched.
+  waf_short_link_rules = {
+    for name, z in local.zones : name => [
+      {
+        description = "Block paths that can't be a short link"
+        expression = join(" and ", [
+          "(http.host eq \"${name}\")",
+          "(http.request.uri.path contains \".\" or (http.request.uri.path wildcard \"/*/*\" and not ends_with(http.request.uri.path, \"/\")) or http.request.uri.path wildcard \"/*/*/\")",
+          "not (lower(http.request.uri.path) in {\"/robots.txt\" \"/favicon.ico\"})",
+          "not starts_with(lower(http.request.uri.path), \"/.well-known/\")",
+          "not starts_with(http.request.uri.path, \"/cdn-cgi/\")",
+        ])
+        action = "block"
+      },
+    ] if try(z.short_links, false)
+  }
+
   # Zone -> its own WAF rules, which come before the defaults, whether DNSSEC is
   # managed (and on) for it, and optionally short_links (default false): curt's
-  # short domains, which let bots through (link previews) and get a rate limit
-  # and an HTTPS redirect (rate_limits.tf, zone_settings.tf).
+  # short domains, which let bots through (link previews) and get a rate limit,
+  # an HTTPS redirect (rate_limits.tf, zone_settings.tf) and the rule above.
   # dnssec_paused (default false) sets that zone's DNSSEC to disabled, keeping
   # the resource: used to restart a signing that stuck at "pending" (no DS at
   # the registry, e.g. enabled before a registrar transfer finished). Only
@@ -80,6 +103,7 @@ module "zone" {
   waf_custom_rules = concat(
     each.value.waf_rules,
     [for r in local.waf_bot_rules : r if !try(each.value.short_links, false)],
+    lookup(local.waf_short_link_rules, each.key, []),
     local.waf_country_rules,
   )
 }
