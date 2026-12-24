@@ -10,11 +10,30 @@ name: terraform-apply
 # TF_GATE_ON_CREATE (tf_plan_gate, from `tofu show -json` of the saved plan,
 # failing closed), or (b) tf_stack_gated: the stack is tagged `ci-apply-gated`
 # or gets the Proxmox credential (a hosts-at-home row in its
-# _provider_env.json), so ANY change waits (proxmox), in which case its apply job waits for owner
-# approval in `tofu-apply-gated`. The plan jobs decide and the apply job
-# re-checks its own re-plan and tf_stack_gated. The tag is read at the pushed
-# commit AND at `github.event.before`, so a push that removes it is still gated
-# (and the credential rule holds without the tag); an unknown `before` (workflow_dispatch, force-push) gates every stack.
+# _provider_env.json), so ANY change waits (proxmox), or (c) tf_stack_changed:
+# the plan has changes (an outputs-only plan included) but the pushed range
+# `github.event.before`..HEAD didn't change the stack (Terramate's changed
+# list, with its `watch` files and local modules, plus tf_infra_changed;
+# *.md files don't count, so a README-only merge changes no stack), in
+# which case its apply job waits for owner approval in `tofu-apply-gated`.
+# (c) catches changes not from this merge: NetBox edits read by a stack,
+# drift, or an earlier merge that wasn't applied. Any non-.md change still
+# un-gates the stacks it touches, drift included: an inventory/hosts.yaml
+# edit un-gates dns, clusters/mini and truenas, and a terramate.tm.hcl change
+# that regenerates every stack's files un-gates them all; approve such merges
+# knowing that. GitHub keeps only the newest pending run, so a replaced run's
+# changes, the next push after a failed plan or apply (a rerun keeps its
+# range), or a rejected approval also wait for approval in the next run. The
+# plan jobs decide and the apply job re-checks its own re-plan,
+# tf_stack_gated and tf_stack_changed. The tag is read at the pushed commit
+# AND at `github.event.before`, so a push that removes it is still gated (and
+# the credential rule holds without the tag). An unknown `before`
+# (workflow_dispatch has none; a force-push leaves one that isn't an ancestor
+# of HEAD, or not in the clone) gates every stack whose plan has changes, as
+# does a failing terramate or git diff (fail closed). A PR that does change a
+# stack still applies whatever else its plan holds ungated, NetBox edits
+# included (the hash covers headers and counts only), so stacks that read
+# NetBox keep value postconditions.
 # Shared bash: .github/scripts/tf-ci.sh, .github/scripts/tf-apply-plan.sh.
 #
 # Runner guard. CI never applies a change to the runner's own VM
@@ -118,7 +137,9 @@ name: terraform-apply
 #
 # Every push plans EVERY ci-apply stack, so a skipped run (GitHub keeps only
 # the newest pending run per concurrency group), a failed plan or a rejected
-# approval is retried by the next run or a manual workflow_dispatch. Only
+# approval is retried by the next run or a manual workflow_dispatch, which
+# then waits for approval (gating (c) above): those changes aren't in the new
+# range. Only
 # stacks whose plan has changes are applied. A stack whose plan failed is never
 # applied (it is not in the matrix), but it does not stop the others: one stack's
 # outage (pocket-id, Doppler) must not hold up the rest. The run still ends red
@@ -407,6 +428,11 @@ jobs:
           if [ "$gate_rc" -ne 1 ] && [ "$GATED" != true ]; then
             stop "This stack always needs approval but this job ran without it. Not applying; re-run the workflow." refused
           fi
+          # Whether this push changed the stack, decided before init (Terramate
+          # counts untracked files as changes) and used once the plan has
+          # changes: 1 (not changed) and 2 (undecided) both need approval.
+          changed_rc=0
+          tf_stack_changed "$STACK" "$BEFORE" || changed_rc=$?
 
           cd "$root/terraform/$STACK"
           tf_export_provider_env || stop "could not read the provider credentials"
@@ -440,6 +466,12 @@ jobs:
           fi
           if reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log") && [ "$GATED" != true ]; then
             stop "This plan needs approval ($reason) but this job ran without it. Not applying; re-run the workflow." refused
+          fi
+          # Changes the pushed range didn't make (NetBox, drift, an earlier
+          # merge that wasn't applied), or can't be told apart from them, must
+          # never apply from the ungated Environment either.
+          if [ "$changed_rc" -ne 0 ] && [ "$GATED" != true ]; then
+            stop "This plan needs approval ($(tf_stack_changed_reason "$changed_rc")) but this job ran without it. Not applying; re-run the workflow." refused
           fi
           EXCLUDES=()
           tf_summary_block "$STACK" "$out/plan.log" >> "$summary"

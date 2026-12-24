@@ -9,7 +9,9 @@
 #                  WITH ci-plan-exclude.txt, planned in full (no excludes).
 #                  Plan only; nothing is applied here.
 #
-# BEFORE is the push's previous commit (for tf_stack_gated).
+# BEFORE is the push's previous commit (for tf_stack_gated and
+# tf_changed_stacks; empty in a workflow_dispatch, so every stack with changes
+# waits for approval).
 #
 # Outputs (GITHUB_OUTPUT): matrix (JSON [{stack, idx, gated, hash}]), the
 # public-safe comment `lines` and plan_outcome. Nothing here prints a plan: the
@@ -52,7 +54,8 @@ matrix='[]'
 
 # Every ci-apply stack is planned on every push, not just the changed ones: a
 # skipped or cancelled run, a failed plan or a rejected approval is retried by
-# the next push. Only stacks whose plan has changes (exit code 2) reach the
+# the next push, though for approval: its changes aren't in that push's range
+# (tf_changed_stacks). Only stacks whose plan has changes (exit code 2) reach the
 # matrix. --run-order gives the apply order; idx keeps it when the two plan
 # jobs' matrices are merged.
 cd terraform || exit 1
@@ -64,6 +67,11 @@ if [ ${#legacy[@]} -gt 0 ]; then
   echo "::error::stack(s) still carry the removed 'gated' tag: ${legacy[*]}. Remove the tag, or use ci-apply-gated."
   exit 1
 fi
+# The stacks this push changed, once, before any tofu init (Terramate counts
+# untracked files as changes). Undecided (rc 2) gates every stack with changes.
+changed_stacks=()
+changed_list_rc=0
+tf_changed_stacks changed_stacks "$before" || changed_list_rc=$?
 stacks=()
 idxs=()
 for i in "${!all[@]}"; do
@@ -102,6 +110,11 @@ for n in "${!stacks[@]}"; do
   tf_stack_gated "$stack" "$before" || gate_rc=$?
   always_gated=true
   if [ "$gate_rc" -eq 1 ]; then always_gated=false; fi
+  # 0 this push changed the stack, 1 not, 2 undecided (both gate a plan with
+  # changes).
+  if [ "$changed_list_rc" -ne 0 ]; then changed_rc=2
+  elif tf_in_list "$stack" "${changed_stacks[@]}"; then changed_rc=0
+  else changed_rc=1; fi
   cd "$root/terraform/$stack" || exit 1
   if ! tf_export_provider_env; then fail_step "$stack" "provider credentials"; echo "::endgroup::"; cd "$root/terraform" || exit 1; continue; fi
   if ! tofu init -input=false -lockfile=readonly -no-color >"$out/init.log" 2>&1; then fail_step "$stack" "tofu init"; echo "::endgroup::"; cd "$root/terraform" || exit 1; continue; fi
@@ -127,21 +140,25 @@ for n in "${!stacks[@]}"; do
       printf '\n> [!CAUTION]\n> **Refused**: the plan changes the runner'"'"'s own VM, or its JSON could not be read. CI never applies that; apply it from the laptop.\n' >>"$summary"
       echo "::endgroup::"; cd "$root/terraform" || exit 1; continue
     fi
-    if [ "$always_gated" = true ]; then
-      reason="this stack always waits for approval (ci-apply-gated or the Proxmox credential)"
-      if gate_reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then reason="$reason; $gate_reason"; fi
+    # Every reason that applies, so the approver sees all of them. Any plan
+    # with changes counts here, an outputs-only one included: if this push
+    # didn't change the stack, it waits.
+    reasons=()
+    if [ "$always_gated" = true ]; then reasons+=("this stack always waits for approval (ci-apply-gated or the Proxmox credential)"); fi
+    if [ "$changed_rc" -ne 0 ]; then reasons+=("$(tf_stack_changed_reason "$changed_rc")"); fi
+    if gate_reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then reasons+=("$gate_reason"); fi
+    is_gated=false
+    if [ ${#reasons[@]} -gt 0 ]; then
       is_gated=true
-    elif reason=$(tf_plan_gate "$out/plan.json" "$out/plan.log"); then
-      is_gated=true
-    else
-      is_gated=false
+      reason=$(printf '%s; ' "${reasons[@]}")
+      reason=${reason%; }
     fi
     if [ "$is_gated" = true ]; then
       tf_comment_line "$stack" "waiting for approval" "in tofu-apply-gated: $reason" tofu-apply-gated >>"$lines"
       printf '\n> [!IMPORTANT]\n> **Waiting for approval** in `tofu-apply-gated`: %s.\n' "$reason" >>"$summary"
     else
       tf_comment_line "$stack" "applying now" "in tofu-apply (nothing that needs approval)" tofu-apply >>"$lines"
-      printf '\nNothing that needs approval (no destroys, replaces, forgets or creates of a type in TF_GATE_ON_CREATE): applies straight away in `tofu-apply`.\n' >>"$summary"
+      printf '\nNothing that needs approval (this push changed the stack, and no destroys, replaces, forgets or creates of a type in TF_GATE_ON_CREATE): applies straight away in `tofu-apply`.\n' >>"$summary"
     fi
     matrix=$(jq -c --arg stack "$stack" --argjson idx "$idx" --argjson gated "$is_gated" --arg hash "$(tf_summary_hash "$out/plan.log")" \
       '. + [{stack: $stack, idx: $idx, gated: $gated, hash: $hash}]' <<<"$matrix")

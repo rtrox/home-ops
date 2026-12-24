@@ -160,9 +160,16 @@ jobs:
               - "terraform/**"
               - ".mise.toml"
               - ".github/workflows/simple-checks.yaml"
+            tfci:
+              - ".github/scripts/tf-ci.sh"
+              - ".github/scripts/tf-apply-plan.sh"
+              - ".github/scripts/test-tf-ci.sh"
+              - ".github/workflows/terraform-apply.yaml"
+              - ".mise.toml"
+              - ".github/workflows/simple-checks.yaml"
 
       - uses: jdx/mise-action@v5
-        if: ${{ steps.filter.outputs.terraform == 'true' }}
+        if: ${{ steps.filter.outputs.terraform == 'true' || steps.filter.outputs.tfci == 'true' }}
         with:
           install_args: aqua:opentofu/opentofu aqua:terramate-io/terramate aqua:terraform-linters/tflint
 
@@ -175,6 +182,13 @@ jobs:
         if: ${{ steps.filter.outputs.terraform == 'true' }}
         working-directory: terraform
         run: tflint --init && tflint --recursive --config "$PWD/.tflint.hcl"
+      # pre-commit's run of these tests has no terramate, so it skips the
+      # cases that run the real one (tf_changed_stacks); here they must run.
+      - name: tf-ci.sh tests with the real terramate
+        if: ${{ steps.filter.outputs.tfci == 'true' }}
+        env:
+          TF_CI_REQUIRE_TERRAMATE: "1"
+        run: bash -e .github/scripts/test-tf-ci.sh
       - name: terramate generate is up to date
         if: ${{ steps.filter.outputs.terraform == 'true' }}
         working-directory: terraform

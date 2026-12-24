@@ -368,6 +368,105 @@ tf_healthchecks_ping() {
   echo "Pinged healthchecks (${suffix:-success})."
 }
 
+# tf_before_known BEFORE: true when BEFORE (the push's previous commit) is a
+# commit in this clone. Empty (workflow_dispatch), all zeros (a new branch) or
+# missing from the clone (force-push) is unknown, and callers gate.
+tf_before_known() {
+  local before=${1:-}
+  [ -n "$before" ] && ! [[ $before =~ ^0+$ ]] && git cat-file -e "${before}^{commit}" 2>/dev/null
+}
+
+# tf_changed_stacks ARRAY BEFORE: run from terraform/, inside the clone, before
+# any untracked file appears in a stack directory (Terramate counts
+# uncommitted and untracked files as changes; ignored ones such as .terraform/
+# don't). Fills ARRAY with the stacks the pushed range BEFORE..HEAD changed and
+# returns 0, or returns 2 (ARRAY empty) when that couldn't be decided.
+# Changed means Terramate lists the stack (its files, its local modules and
+# its `watch` list) or tf_infra_changed adds it (an infra.yaml, which `watch`
+# can't express). Documentation doesn't count: Terramate is asked against a
+# base that already has HEAD's *.md files (a throwaway commit object: BEFORE's
+# tree with every .md file the range changed set to HEAD's version, or
+# removed), so a README or MIGRATION edit alone changes no stack and can't
+# un-gate drift. Any other file does: a .tf file, a watched file (an
+# inventory/hosts.yaml edit changes dns, clusters/mini, truenas and proxmox),
+# a generated file (a terramate.tm.hcl change that regenerates every stack's
+# files changes them all). Undecided: BEFORE unknown (tf_before_known: every
+# stack in a workflow_dispatch), BEFORE not an ancestor of HEAD (a force-push:
+# the range would not be what was merged, and tf_infra_changed's three-dot
+# diff would start at the merge base), or any terramate or git failure.
+tf_changed_stacks() {
+  local -n _tf_cs=$1
+  local before=${2:-} base top raw f entry tmpd tree
+  local -a md=()
+  _tf_cs=()
+  tf_before_known "$before" || return 2
+  git merge-base --is-ancestor "$before" HEAD 2>/dev/null || return 2
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 2
+  raw=$(git -C "$top" -c core.quotePath=false diff --name-only --no-renames "$before" HEAD -- ':(glob)**/*.md' 2>/dev/null) || return 2
+  if [ -n "$raw" ]; then mapfile -t md <<<"$raw"; fi
+  base=$before
+  if [ ${#md[@]} -gt 0 ]; then
+    tmpd=$(mktemp -d) || return 2
+    for f in "${md[@]}"; do
+      # A quoted name (a newline or quote in it) can't be handled line by line.
+      if [[ $f == \"* ]]; then rm -rf "$tmpd"; return 2; fi
+      entry=$(git -C "$top" --literal-pathspecs ls-tree HEAD -- "$f" 2>/dev/null) || { rm -rf "$tmpd"; return 2; }
+      if [ -n "$entry" ]; then printf '%s\n' "$entry"; else printf '0 %s\t%s\n' 0000000000000000000000000000000000000000 "$f"; fi
+    done >"$tmpd/entries"
+    if ! GIT_INDEX_FILE=$tmpd/index git -C "$top" read-tree "$before" 2>/dev/null \
+      || ! GIT_INDEX_FILE=$tmpd/index git -C "$top" update-index --index-info <"$tmpd/entries" 2>/dev/null \
+      || ! tree=$(GIT_INDEX_FILE=$tmpd/index git -C "$top" write-tree 2>/dev/null) \
+      || ! base=$(git -C "$top" -c user.name=tf-ci -c user.email=tf-ci@localhost commit-tree --no-gpg-sign "$tree" -p "$before" -m "tf-ci: $before with HEAD's .md files" 2>/dev/null); then
+      rm -rf "$tmpd"
+      return 2
+    fi
+    rm -rf "$tmpd"
+  fi
+  tf_list _tf_cs --changed --git-change-base "$base" || { _tf_cs=(); return 2; }
+  tf_infra_changed _tf_cs "$before" || { _tf_cs=(); return 2; }
+  return 0
+}
+
+# tf_in_list WORD LIST...: true when WORD is one of LIST.
+tf_in_list() {
+  local w=$1 s
+  shift
+  for s in "$@"; do
+    if [ "$s" = "$w" ]; then return 0; fi
+  done
+  return 1
+}
+
+# tf_stack_changed STACK BEFORE: tf_changed_stacks for one stack (same rules,
+# same caveat about untracked files). Returns 0 when the pushed range
+# BEFORE..HEAD changed STACK, 1 when it provably did not, 2 when that couldn't
+# be decided. Callers gate on 1 and 2 for any plan with changes: those changes
+# didn't come from this merge. The apply job's re-check calls this;
+# tf-apply-plan.sh calls tf_changed_stacks once instead. An outputs-only plan
+# (no Plan: line) counts as having changes and gates too: the simple rule
+# fails closed, and since only curt has outputs (resource IDs) it costs at
+# most a rare approval.
+tf_stack_changed() {
+  local stack=$1
+  local -a _tf_sc=()
+  tf_changed_stacks _tf_sc "${2:-}" || return 2
+  tf_in_list "$stack" "${_tf_sc[@]}"
+}
+
+# tf_stack_changed_reason RC: the approval reason for tf_stack_changed's 1 or
+# 2 (public text, no values). GitHub keeps only the newest pending run, so a
+# replaced run's changes, the next push after a failed plan or apply (a rerun
+# keeps its range), or a rejected approval also land outside the new range and
+# wait for approval this way.
+tf_stack_changed_reason() {
+  local what="changes not from this merge (NetBox, drift, or an earlier merge that wasn't applied)"
+  if [ "$1" -eq 1 ]; then
+    echo "$what"
+  else
+    echo "could not tell whether this push changed the stack (manual run, force-push, or a terramate or git failure), so treated as $what"
+  fi
+}
+
 # tf_stack_gated STACK BEFORE: run from terraform/, inside the clone. Returns
 # 0 when STACK must wait for approval for ANY change (the plan gate alone would
 # let an update through), 1 when it need not, 2 when that couldn't be decided;
@@ -389,9 +488,7 @@ tf_stack_gated() {
   uses_hosts=$(jq -r 'if type == "array" and all(.[]; (.project | type) == "string")
     then any(.[]; .project == "hosts-at-home") else error end' "$stack/_provider_env.json" 2>/dev/null) || return 0
   if [ "$uses_hosts" != false ]; then return 0; fi
-  if [ -z "$before" ] || [[ $before =~ ^0+$ ]] || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
-    return 0
-  fi
+  tf_before_known "$before" || return 0
   if git cat-file -e "${before}:terraform/${stack}/stack.tm.hcl" 2>/dev/null; then
     # Any mention of the tag counts: over-gating is the safe direction.
     if git show "${before}:terraform/${stack}/stack.tm.hcl" 2>/dev/null | grep -q '"ci-apply-gated"'; then

@@ -6,9 +6,12 @@
 #                CI can't plan yet (e.g. while it moves in, before CI has its
 #                credentials). Dropping the tag later needs no re-encryption.
 #   ci-apply     opt-in: terraform-apply.yaml applies it on merge to main.
-#                Approval is dynamic, not a tag: a plan with any destroy,
-#                replace or forget waits in `tofu-apply-gated`, any other
-#                applies at once in `tofu-apply`.
+#                Approval is dynamic unless the stack is also tagged
+#                `ci-apply-gated`: a plan with any destroy, replace, forget or
+#                TF_GATE_ON_CREATE create waits in `tofu-apply-gated`, and so
+#                does any plan with changes in a stack the merge didn't change
+#                (NetBox, drift; .md files don't count); any other applies at
+#                once in `tofu-apply` (terraform-apply.yaml header).
 #
 # State: one R2 bucket, one key per stack. The endpoint and credentials are NOT
 # here: they come from Doppler (R2_STATE_READWRITE) as AWS_ENDPOINT_URL_S3,

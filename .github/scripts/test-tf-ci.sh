@@ -460,4 +460,347 @@ rm -f "$pend/runs.json"
 pcase "API down" error
 unset -f terramate tf_gh_api
 
+# tf_stack_changed: did the pushed range BEFORE..HEAD change the stack? 0 yes,
+# 1 no, 2 undecided (callers gate). terramate is stubbed to list TM_CHANGED for
+# --changed (and record the base it got), and the plannable stacks otherwise;
+# git is wrapped so a diff can fail. A throwaway repo supplies the commits.
+TM_CHANGED=""
+TM_FAIL=0
+GIT_DIFF_FAIL=0
+terramate() {
+  local a prev="" is_changed=no
+  [ "$TM_FAIL" = 1 ] && return 1
+  for a in "$@"; do
+    if [ "$a" = --changed ]; then is_changed=yes; fi
+    if [ "$prev" = --git-change-base ]; then echo "$a" >"$tmp/ch-base"; fi
+    prev=$a
+  done
+  if [ "$is_changed" = yes ]; then
+    if [ -n "$TM_CHANGED" ]; then printf '%s\n' "$TM_CHANGED"; fi
+  else
+    printf 'stacks/dns\nstacks/clusters/mini-services\n'
+  fi
+}
+git() {
+  if [ "$GIT_DIFF_FAIL" = 1 ] && [[ " $* " == *" diff "* ]]; then return 128; fi
+  command git "$@"
+}
+ch=$tmp/ch
+mkdir -p "$ch/terraform/stacks/dns" "$ch/cluster-apps/mini/default/app"
+cg() { command git -C "$ch" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+echo a >"$ch/terraform/stacks/dns/main.tf"
+cg init -q -b main && cg add -A && cg commit -qm base
+c0=$(command git -C "$ch" rev-parse HEAD)
+echo b >>"$ch/terraform/stacks/dns/main.tf"
+cg commit -qam dns
+c1=$(command git -C "$ch" rev-parse HEAD)
+echo "oidc: {}" >"$ch/cluster-apps/mini/default/app/infra.yaml"
+cg add -A && cg commit -qm infra
+c2=$(command git -C "$ch" rev-parse HEAD)
+cg checkout -q -b side "$c0" && cg commit -q --allow-empty -m side
+side=$(command git -C "$ch" rev-parse HEAD)
+cg checkout -q main
+changed_case() { # NAME EXPECTED-RC STACK BEFORE
+  local rc=0
+  (cd "$ch/terraform" && tf_stack_changed "$3" "$4" >/dev/null 2>&1) || rc=$?
+  if [ "$rc" -eq "$2" ]; then check "stack changed: $1" ok; else check "stack changed: $1 (rc $rc)" no; fi
+}
+cg checkout -q "$c1"
+TM_CHANGED=stacks/dns
+rm -f "$tmp/ch-base"
+changed_case "changed in the range" 0 stacks/dns "$c0"
+if [ "$(cat "$tmp/ch-base" 2>/dev/null)" = "$c0" ]; then check "stack changed: terramate gets BEFORE as the base" ok; else check "stack changed: terramate gets BEFORE as the base" no; fi
+changed_case "another stack, not this one" 1 stacks/observability "$c0"
+TM_CHANGED=""
+changed_case "not changed in the range" 1 stacks/dns "$c0"
+changed_case "empty range (before is HEAD)" 1 stacks/dns "$c1"
+cg checkout -q main
+changed_case "infra.yaml only: mini-services changed" 0 stacks/clusters/mini-services "$c1"
+changed_case "infra.yaml only: dns not changed" 1 stacks/dns "$c1"
+changed_case "infra.yaml in a longer range" 0 stacks/clusters/mini-services "$c0"
+changed_case "empty before" 2 stacks/dns ""
+changed_case "all-zero before" 2 stacks/dns 0000000000000000000000000000000000000000
+changed_case "before not in the clone" 2 stacks/dns 1111111111111111111111111111111111111111
+changed_case "before not an ancestor of HEAD (force-push)" 2 stacks/dns "$side"
+cg checkout -q "$c1"
+changed_case "before ahead of HEAD is not an ancestor" 2 stacks/dns "$c2"
+cg checkout -q main
+TM_FAIL=1
+changed_case "terramate failing" 2 stacks/dns "$c0"
+TM_FAIL=0
+GIT_DIFF_FAIL=1
+changed_case "git diff failing" 2 stacks/clusters/mini-services "$c1"
+TM_CHANGED=stacks/dns
+changed_case "git diff failing, even for a stack terramate lists" 2 stacks/dns "$c1"
+GIT_DIFF_FAIL=0
+TM_CHANGED=""
+# Documentation doesn't count: terramate must be asked against a base whose
+# *.md files are already HEAD's, so the range it sees holds only the rest.
+# md_case NAME WANT-DIFF (the files left between that base and HEAD, comma
+# separated) BEFORE
+md_case() {
+  local base left
+  rm -f "$tmp/ch-base"
+  (cd "$ch/terraform" && tf_stack_changed stacks/dns "$3" >/dev/null 2>&1) || true
+  base=$(cat "$tmp/ch-base" 2>/dev/null) || base=""
+  left=$(command git -C "$ch" diff --name-only "$base" HEAD 2>/dev/null | paste -sd, -) || left=error
+  if [ -n "$base" ] && [ "$left" = "$2" ]; then check "stack changed: $1" ok; else check "stack changed: $1 (left '$left')" no; fi
+}
+cg checkout -q main
+m0=$(command git -C "$ch" rev-parse HEAD)
+echo "# dns" >"$ch/terraform/stacks/dns/README.md"
+cg add -A && cg commit -qm readme
+md_case "README-only: terramate sees no change" "" "$m0"
+m1=$(command git -C "$ch" rev-parse HEAD)
+echo "more" >>"$ch/terraform/stacks/dns/README.md"
+echo "c" >>"$ch/terraform/stacks/dns/main.tf"
+cg commit -qam "md and tf"
+md_case ".md plus .tf: terramate sees the .tf only" "terraform/stacks/dns/main.tf" "$m1"
+m2=$(command git -C "$ch" rev-parse HEAD)
+mkdir -p "$ch/docs"
+echo "# doc" >"$ch/docs/X.md"
+echo "# top" >"$ch/README.md"
+cg add -A && cg commit -qm docs
+md_case ".md outside the stack, top level too: no change" "" "$m2"
+m3=$(command git -C "$ch" rev-parse HEAD)
+cg rm -q terraform/stacks/dns/README.md docs/X.md && cg commit -qm "rm md"
+md_case "deleted .md files: no change" "" "$m3"
+md_case "a longer range: only the .tf is left" "terraform/stacks/dns/main.tf" "$m0"
+r1=$(tf_stack_changed_reason 1)
+r2=$(tf_stack_changed_reason 2)
+if [ "$r1" = "changes not from this merge (NetBox, drift, or an earlier merge that wasn't applied)" ] \
+  && grep -qF "$r1" <<<"$r2" && [ "$r1" != "$r2" ]; then
+  check "stack changed: reasons" ok
+else
+  check "stack changed: reasons" no
+fi
+unset -f terramate git
+
+# The real terramate (when it's on PATH; CI's terraform-check job sets
+# TF_CI_REQUIRE_TERRAMATE=1 so a missing one fails there), in a throwaway repo
+# laid out like this one: terraform/stacks/a uses a local module, b watches an
+# inventory file, c is plain.
+if command -v terramate >/dev/null 2>&1; then
+  rt=$tmp/realtm
+  mkdir -p "$rt/terraform/stacks/a" "$rt/terraform/stacks/b" "$rt/terraform/stacks/c" "$rt/terraform/modules/m" "$rt/inventory"
+  printf 'terramate {\n  config {\n  }\n}\n' >"$rt/terraform/terramate.tm.hcl"
+  printf 'stack {\n  id = "a"\n}\n' >"$rt/terraform/stacks/a/stack.tm.hcl"
+  printf 'stack {\n  id    = "b"\n  watch = ["/inventory/hosts.yaml"]\n}\n' >"$rt/terraform/stacks/b/stack.tm.hcl"
+  printf 'stack {\n  id = "c"\n}\n' >"$rt/terraform/stacks/c/stack.tm.hcl"
+  printf 'module "m" {\n  source = "../../modules/m"\n}\n' >"$rt/terraform/stacks/a/main.tf"
+  for s in b c; do echo "# $s" >"$rt/terraform/stacks/$s/main.tf"; done
+  echo "# m" >"$rt/terraform/modules/m/main.tf"
+  echo "hosts: {}" >"$rt/inventory/hosts.yaml"
+  echo "# c" >"$rt/terraform/stacks/c/README.md"
+  printf '**/.terraform/*\n' >"$rt/.gitignore"
+  rtg() { command git -C "$rt" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+  rtg init -q -b main && rtg add -A && rtg commit -qm base
+  rt_case() { # NAME WANT(comma separated, or "error") BEFORE
+    local got
+    got=$(cd "$rt/terraform" && l=() && if tf_changed_stacks l "$3" >/dev/null 2>&1; then printf '%s\n' "${l[@]}" | sed '/^$/d' | sort | paste -sd, -; else echo error; fi)
+    if [ "$got" = "$2" ]; then check "real terramate: $1" ok; else check "real terramate: $1 (got '$got')" no; fi
+  }
+  r0=$(command git -C "$rt" rev-parse HEAD)
+  echo "# m2" >>"$rt/terraform/modules/m/main.tf"
+  rtg commit -qam module
+  rt_case "module-only change" stacks/a "$r0"
+  r1=$(command git -C "$rt" rev-parse HEAD)
+  echo "hosts: {x: 1}" >"$rt/inventory/hosts.yaml"
+  rtg commit -qam watched
+  rt_case "watched-file change" stacks/b "$r1"
+  r2=$(command git -C "$rt" rev-parse HEAD)
+  echo "more" >>"$rt/terraform/stacks/c/README.md"
+  rtg commit -qam readme
+  rt_case "README-only change" "" "$r2"
+  r3=$(command git -C "$rt" rev-parse HEAD)
+  echo "more" >>"$rt/terraform/stacks/c/README.md"
+  echo "# c2" >>"$rt/terraform/stacks/c/main.tf"
+  rtg commit -qam "md and tf"
+  rt_case ".md plus .tf" stacks/c "$r3"
+  rt_case "the whole range" "stacks/a,stacks/b,stacks/c" "$r0"
+  r4=$(command git -C "$rt" rev-parse HEAD)
+  rtg checkout -q --detach "$r4"
+  rt_case "detached HEAD" "stacks/a,stacks/b,stacks/c" "$r0"
+  rtg checkout -q --detach "$r3"
+  rt_case "detached HEAD, README-only range" "" "$r2"
+  rtg checkout -q --detach "$r4"
+  mkdir -p "$rt/terraform/stacks/a/.terraform"
+  touch "$rt/terraform/stacks/a/.terraform/x"
+  rt_case "ignored files don't count" "" "$r4"
+  touch "$rt/terraform/stacks/c/untracked"
+  rt_case "an untracked file counts (call before tofu init)" stacks/c "$r4"
+  rm -f "$rt/terraform/stacks/c/untracked"
+  rt_case "a force-push base is undecided" error "$(command git -C "$rt" -c user.email=t@t -c user.name=t commit-tree -m x "$r0^{tree}" 2>/dev/null)"
+  if [ -z "$(command git -C "$rt" status --porcelain 2>/dev/null)" ]; then check "real terramate: leaves the clone clean" ok; else check "real terramate: leaves the clone clean" no; fi
+  unset -f rtg rt_case
+elif [ "${TF_CI_REQUIRE_TERRAMATE:-0}" = 1 ]; then
+  check "real terramate: terramate is not on PATH" no
+else
+  echo "skip real terramate: not on PATH (CI's terraform-check job runs these)"
+fi
+
+# End to end: tf-apply-plan.sh and the apply job's "Re-plan, compare and
+# apply" step (extracted from terraform-apply.yaml), against a throwaway repo
+# with two ci-apply stacks, a and b: e0..e1 changes only a, e1..HEAD only b's
+# README. terramate and tofu are stub executables on PATH: terramate lists
+# what `git diff` shows changed under each stack, tofu plans whatever E2E_*
+# says for the stack it runs in. Nothing here reads Doppler (_provider_env.json
+# is empty).
+e2e=$tmp/e2e
+bin=$tmp/e2e-bin
+mkdir -p "$e2e/.github/scripts" "$e2e/terraform/stacks/a" "$e2e/terraform/stacks/b" "$bin"
+cp "$here/tf-ci.sh" "$here/tf-apply-plan.sh" "$e2e/.github/scripts/"
+for s in a b; do
+  printf 'stack { tags = ["ci-apply"] }\n' >"$e2e/terraform/stacks/$s/stack.tm.hcl"
+  printf '[]' >"$e2e/terraform/stacks/$s/_provider_env.json"
+  echo "# $s" >"$e2e/terraform/stacks/$s/main.tf"
+done
+cat >"$bin/terramate" <<'STUB'
+#!/usr/bin/env bash
+base="" prev="" is_changed=no
+for a in "$@"; do
+  if [ "$a" = --changed ]; then is_changed=yes; fi
+  if [ "$prev" = --git-change-base ]; then base=$a; fi
+  prev=$a
+done
+if [ "$is_changed" = yes ] && [ "${E2E_TM_FAIL_CHANGED:-0}" = 1 ]; then exit 1; fi
+case "$*" in *"--tags gated"* | *"--tags ci-apply-gated"*) exit 0 ;; esac
+for s in stacks/a stacks/b; do
+  if [ "$is_changed" = no ]; then echo "$s"
+  elif ! git diff --quiet "$base" HEAD -- "$s"; then echo "$s"; fi
+done
+STUB
+cat >"$bin/tofu" <<'STUB'
+#!/usr/bin/env bash
+s=$(basename "$PWD")
+rcv=E2E_RC_$s logv=E2E_LOG_$s jsonv=E2E_JSON_$s
+case $1 in
+  init) exit 0 ;;
+  plan)
+    for a in "$@"; do case $a in -out=*) : >"${a#-out=}" ;; esac; done
+    printf '%s\n' "${!logv:-}"
+    exit "${!rcv:-0}" ;;
+  show) printf '%s' "${!jsonv:-}" ;;
+  apply) echo "$s" >>"$E2E_APPLIED"; echo "Apply complete! Resources: 0 added, 1 changed, 0 destroyed." ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$bin/terramate" "$bin/tofu"
+eg() { command git -C "$e2e" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+eg init -q -b main && eg add -A && eg commit -qm base
+e0=$(command git -C "$e2e" rev-parse HEAD)
+echo "# changed" >>"$e2e/terraform/stacks/a/main.tf"
+eg commit -qam a
+e1=$(command git -C "$e2e" rev-parse HEAD)
+echo "# docs" >"$e2e/terraform/stacks/b/README.md"
+eg add -A && eg commit -qm readme
+eg checkout -q -b side "$e0" && eg commit -q --allow-empty -m side
+eside=$(command git -C "$e2e" rev-parse HEAD)
+eg checkout -q main
+
+upd_log=$'  # x.y will be updated in-place\nPlan: 0 to add, 1 to change, 0 to destroy.'
+upd_json='{"format_version":"1.2","resource_changes":[{"address":"x.y","type":"x","change":{"actions":["update"]}}]}'
+out_log=$'Changes to Outputs:\n  ~ id = "a" -> "b"'
+out_json='{"format_version":"1.2","output_changes":{"id":{"actions":["update"]}}}'
+e2e_set() { # STACK RC LOG JSON
+  export "E2E_RC_$1=$2" "E2E_LOG_$1=$3" "E2E_JSON_$1=$4"
+}
+# plan_run BEFORE: runs tf-apply-plan.sh; leaves the matrix in $tmp/e2e-matrix
+# and the summary in $tmp/e2e-summary.
+plan_run() {
+  local rt=$tmp/e2e-rt
+  rm -rf "$rt"; mkdir -p "$rt"
+  : >"$rt/out"; : >"$rt/summary"
+  (cd "$e2e" && PATH="$bin:$PATH" MODE=readonly BEFORE="$1" RUNNER_TEMP="$rt" GITHUB_OUTPUT="$rt/out" \
+    GITHUB_STEP_SUMMARY="$rt/summary" GITHUB_SHA="$e1" bash .github/scripts/tf-apply-plan.sh >/dev/null 2>&1) || true
+  sed -n 's/^matrix=//p' "$rt/out" | tail -1 >"$tmp/e2e-matrix"
+  cp "$rt/summary" "$tmp/e2e-summary"
+}
+# gated_of STACK: "true", "false", or "absent" (not in the matrix).
+gated_of() { jq -r --arg s "stacks/$1" '[.[] | select(.stack == $s)] | if length == 0 then "absent" else .[0].gated | tostring end' "$tmp/e2e-matrix" 2>/dev/null || echo error; }
+plan_case() { # NAME STACK WANT
+  local got
+  got=$(gated_of "$2")
+  if [ "$got" = "$3" ]; then check "plan script: $1" ok; else check "plan script: $1 (got $got)" no; fi
+}
+drift_text="changes not from this merge (NetBox, drift, or an earlier merge that wasn't applied)"
+
+e2e_set a 2 "$upd_log" "$upd_json"
+e2e_set b 2 "$upd_log" "$upd_json"
+plan_run "$e0"
+plan_case "changed stack with an update applies ungated" a false
+plan_case "unchanged stack with an update is gated" b true
+if grep -qF "$drift_text" "$tmp/e2e-summary"; then check "plan script: summary gives the reason" ok; else check "plan script: summary gives the reason" no; fi
+e2e_set b 0 "No changes. Your infrastructure matches the configuration." ""
+plan_run "$e0"
+plan_case "unchanged stack with no changes is not applied" b absent
+plan_case "changed stack still applies ungated" a false
+e2e_set a 2 "$out_log" "$out_json"
+e2e_set b 2 "$out_log" "$out_json"
+plan_run "$e0"
+plan_case "outputs-only plan of a changed stack applies ungated" a false
+plan_case "outputs-only plan of an unchanged stack is gated" b true
+e2e_set a 2 "$upd_log" "$upd_json"
+e2e_set b 2 "$upd_log" "$upd_json"
+plan_run ""
+plan_case "empty before (workflow_dispatch) gates a changed stack" a true
+plan_case "empty before (workflow_dispatch) gates an unchanged stack" b true
+plan_run 0000000000000000000000000000000000000000
+plan_case "all-zero before gates" a true
+plan_run "$e1"
+plan_case "README-only merge: drift in that stack stays gated" b true
+plan_case "README-only merge: drift elsewhere stays gated" a true
+plan_run "$eside"
+plan_case "before not an ancestor (force-push) gates a changed stack" a true
+export E2E_TM_FAIL_CHANGED=1
+plan_run "$e0"
+unset E2E_TM_FAIL_CHANGED
+plan_case "terramate failing gates a changed stack" a true
+
+# The apply job's step, run as GitHub runs it (bash -e).
+apply_sh=$tmp/e2e-apply.sh
+awk '
+  /^      - name: Re-plan, compare and apply$/ { found = 1; next }
+  found && /^        run: \|$/ { inrun = 1; next }
+  inrun && /^      - name:/ { exit }
+  inrun { sub(/^          /, ""); print }
+' "$here/../workflows/terraform-apply.yaml" >"$apply_sh"
+if grep -q 'tf_stack_changed "\$STACK" "\$BEFORE"' "$apply_sh" && grep -q 'tofu apply -input=false' "$apply_sh"; then
+  check "apply step: extracted from the workflow" ok
+else
+  check "apply step: extracted from the workflow" no
+fi
+# apply_case NAME STACK GATED BEFORE WANT(applied|refused|no-op)
+apply_case() {
+  local rt=$tmp/e2e-art rc=0 got hash
+  rm -rf "$rt"; mkdir -p "$rt"
+  : >"$rt/summary"; : >"$rt/applied"
+  local logv=E2E_LOG_$2
+  printf '%s\n' "${!logv}" >"$rt/expected.log"
+  hash=$(tf_summary_hash "$rt/expected.log")
+  (cd "$e2e" && PATH="$bin:$PATH" STACK="stacks/$2" EXPECTED_HASH="$hash" GATED="$3" BEFORE="$4" ENVNAME=x \
+    RUNNER_TEMP="$rt" GITHUB_STEP_SUMMARY="$rt/summary" E2E_APPLIED="$rt/applied" bash -e "$apply_sh" >/dev/null 2>&1) || rc=$?
+  if [ -s "$rt/applied" ]; then got=applied
+  elif [ "$rc" -ne 0 ] && grep -q '\*\*refused\*\*' "$rt/outcome.md" 2>/dev/null; then got=refused
+  elif [ "$rc" -eq 0 ]; then got=no-op
+  else got="failed rc=$rc"; fi
+  if [ "$got" = "$5" ]; then check "apply step: $1" ok; else check "apply step: $1 (got $got)" no; fi
+  if [ "$5" = refused ] && [ "$got" = refused ] && [ "$2" = b ] && ! grep -qF "$drift_text" "$rt/summary"; then
+    check "apply step: $1: summary gives the reason" no
+  fi
+}
+e2e_set a 2 "$upd_log" "$upd_json"
+e2e_set b 2 "$upd_log" "$upd_json"
+apply_case "changed stack, ungated job, applies" a false "$e0" applied
+apply_case "unchanged stack, ungated job, refuses" b false "$e0" refused
+apply_case "unchanged stack, gated job, applies" b true "$e0" applied
+apply_case "empty before, ungated job, refuses" a false "" refused
+apply_case "before not an ancestor, ungated job, refuses" a false "$eside" refused
+apply_case "before not an ancestor, gated job, applies" a true "$eside" applied
+e2e_set b 2 "$out_log" "$out_json"
+apply_case "outputs-only, unchanged stack, ungated job, refuses" b false "$e0" refused
+e2e_set b 0 "No changes. Your infrastructure matches the configuration." ""
+apply_case "unchanged stack with no changes any more" b false "$e0" no-op
+unset E2E_RC_a E2E_LOG_a E2E_JSON_a E2E_RC_b E2E_LOG_b E2E_JSON_b
+
 exit "$fails"
