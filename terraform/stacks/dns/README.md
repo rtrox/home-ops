@@ -47,9 +47,8 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 
 | What | Type | Value | Public record |
 | --- | --- | --- | --- |
-| every inventory host with an `rtrox.io` `dns_name` and an `address` (today ns1, ns2, avahi, pve, runner, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | none: private names are not in Cloudflare (removed in the phase 5 public cleanup, #2531) |
+| every inventory host with an `rtrox.io` `dns_name` and an `address`, except the Proxmox VMs (the proxmox stack's, `proxmox/dns.tf`) (today ns1, ns2, avahi, pve, nas, node01-03.mini, unifi, backup) | A | the host's inventory address | none: private names are not in Cloudflare (removed in the phase 5 public cleanup, #2531) |
 | `<label>-bmc` for each inventory host with a `bmc_address` (today `nas-bmc`, 172.20.1.12) | A | the host's `bmc_address` (hosts.yaml; the NetBox OOB IP is the Ansible role's copy, keep them in step). Forward record only: no PTR (a PTR needs the Knot role's `tf-apply-reverse` ACL to list the name first) | none |
-| `knot-primary` | A | 172.21.99.5 (looked up by inventory name: it has no `dns_name`) | none |
 | `ztnet` | A | the droplet's public address (`host_records.tf`) | same |
 | `ztnet.zt` | A | 10.121.15.2, the droplet's address on its own ZeroTier network (pinned by the Ansible `ztnet` role; Prometheus scrapes it there) | none |
 | `rtrox.io` (apex) | A | envoy-external, 172.19.32.2 (`sites.yaml`) | proxied through Cloudflare Tunnel by external-dns |
@@ -58,8 +57,8 @@ All in zone `rtrox.io.`, TTL 300 (the zone's default), as record sets:
 | `_dmarc`, `_atproto`, `resend._domainkey` | TXT | same | same |
 | `protonmail{,2,3}._domainkey` | CNAME | same, made fully qualified | same |
 
-28 record sets: 17 host A sets (including `nas-bmc`), the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
-static hosts' PTRs below (9 today).
+26 record sets: 15 host A sets (including `nas-bmc`), the apex A, 5 TXT, 2 MX, 3 CNAME. Plus the
+static hosts' PTRs below (7 today).
 
 ### Reverse zones (`internal_reverse.tf`, issue #2615)
 
@@ -67,7 +66,8 @@ The apartment's reverse zones `20-23.172.in-addr.arpa` (one per VLAN /16 in
 `sites.yaml`, as `dns_apartment_reverse_zones` derives them) are on the same
 primary. This stack writes one `dns_ptr_record` per address (resource key: the
 address), TTL 300, pointing at the host's name, for the inventory hosts with an
-`rtrox.io` `dns_name` and an address, plus knot-primary, whose address:
+`rtrox.io` `dns_name` and an address, except the Proxmox VMs (the proxmox
+stack writes theirs, #2919), whose address:
 
 - lies in one of those zones (house hosts, `172.28-30.*`, get none until the
   house has reverse zones, and ztnet's public address none at all); and
@@ -75,8 +75,8 @@ address), TTL 300, pointing at the host's name, for the inventory hosts with an
   flagged `kea_reservations` covers (`172.22.10-15`, the iot device-class
   subnets): Kea DHCP-DDNS owns those names (`task inventory:check` refuses a static address there anyway).
 
-Today that is pve, runner, nas, node01-03.mini, ns3, ns4 and
-knot-primary, all in `21.172.in-addr.arpa`. Not covered: addresses without an
+Today that is pve, nas, node01-03.mini, ns3 and ns4, all in
+`21.172.in-addr.arpa`. Not covered: addresses without an
 `rtrox.io` `dns_name` (the NAS's apps address, the keepalived VIPs, the
 LoadBalancer IPs).
 
@@ -121,8 +121,10 @@ retire) unless house reverse zones are added first.
   those stacks, each name by one writer: the truenas stack's `metrics.nas`,
   `kopia.nas`, `s3.nas` and `garage-admin.nas` (`truenas/internal_records.tf`)
   and `mini.rtrox.io`
-  (3 A records, `clusters/mini/internal_records.tf`). Proxmox's `pve` and VM
-  names are inventory hosts, so this stack writes them. Curt's custom domains
+  (3 A records, `clusters/mini/internal_records.tf`), and the proxmox stack's
+  VM names and their PTRs (runner, knot-primary, devvm: every host of the
+  inventory's `vms` groups, `proxmox/dns.tf`, #2919; this stack skips them).
+  Proxmox's own `pve` is an inventory host, so this stack writes it. Curt's custom domains
   are other zones. These names must be in Knot before any resolver forwards
   `rtrox.io` to it.
 - At the move to the house, the host A sets follow the inventory (its

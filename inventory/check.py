@@ -220,7 +220,9 @@ def flatten_hosts(doc: dict) -> dict:
     return hosts
 
 
-# The dns stack's hand-added names (internal_extra_hosts and knot-primary).
+# Names Terraform adds by hand, not from a dns_name: the dns stack's
+# internal_extra_hosts (ztnet) and knot-primary (the proxmox stack's, by
+# inventory name, terraform/stacks/proxmox/dns.tf).
 DNS_HAND_ADDED_NAMES = {"knot-primary.rtrox.io", "ztnet.rtrox.io", "ztnet.zt.rtrox.io"}
 
 
@@ -344,8 +346,8 @@ def check_hosts(hosts: dict, parsed: dict) -> None:
                     moves.append((a, f"{hname} (app_address)"))
 
     # A BMC name may not be another host's dns_name (compared after the loop, so
-    # host order doesn't matter) or one of the dns stack's hand-added names
-    # (internal_extra_hosts in terraform/stacks/dns/internal_zone.tf).
+    # host order doesn't matter) or one of the hand-added names above
+    # (DNS_HAND_ADDED_NAMES).
     for bname, owner in sorted(seen_bmc.items()):
         if bname in seen_dns:
             err(f"{owner}.bmc_address: {bname} is already the dns_name of {seen_dns[bname]}")

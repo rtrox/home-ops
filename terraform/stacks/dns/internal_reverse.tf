@@ -3,8 +3,8 @@
 # records (internal_zone.tf).
 #
 # Which addresses: those of the inventory hosts with an rtrox.io dns_name and
-# an address, plus knot-primary (internal_zone.tf's hosts from inventory/
-# hosts.yaml), that lie in a reverse zone the primary serves (one per apartment
+# an address, except the Proxmox VMs (internal_zone.tf's hosts from inventory/
+# hosts.yaml; the proxmox stack writes the VMs' PTRs, proxmox/dns.tf), that lie in a reverse zone the primary serves (one per apartment
 # VLAN /16, as dns_apartment_reverse_zones in inventory/group_vars/all.yaml
 # derives them) and not in a /24 a DHCP pool touches or a Kea reservation
 # subnet covers (`kea_reservations` in sites.yaml): Kea DHCP-DDNS writes those
@@ -64,7 +64,7 @@ locals {
   # Keyed by address. zone: the reverse zone; name: the owner relative to it
   # ("21.1" for 172.21.1.21); ptr: the host's name, fully qualified.
   internal_ptrs = {
-    for host, address in merge(local.internal_inventory_hosts, local.internal_inventory_extra_hosts) : address => {
+    for host, address in local.internal_inventory_hosts : address => {
       zone = format("%s.%s.in-addr.arpa.", split(".", address)[1], split(".", address)[0])
       name = format("%s.%s", split(".", address)[3], split(".", address)[2])
       ptr  = "${host}."
