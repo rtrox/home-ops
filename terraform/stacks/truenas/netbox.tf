@@ -90,5 +90,17 @@ data "netbox_ip_addresses" "nas" {
       ]) == 1
       error_message = "${local.netbox_nas_device}'s primary IPv4 in NetBox must be on one of its interfaces, with the dns_name ${local.netbox_nas_device}."
     }
+    # A sanity bound: the apps address must sit in the primary's network (same
+    # prefix length and network). A NetBox edit is applied, ungated, by the next
+    # merge of any ci-apply stack, so a typo here would otherwise move the *.nas
+    # records and rebind the apps with no review.
+    postcondition {
+      condition = length(distinct([
+        for a in self.ip_addresses : cidrsubnet(a.ip_address, 0, 0)
+        if a.description == local.netbox_nas_app_marker ||
+        a.id == coalesce(local.netbox_nas_devices[0].primary_ip4_id, -1)
+      ])) == 1
+      error_message = "${local.netbox_nas_device}'s apps address (\"${local.netbox_nas_app_marker}\") must be in the same network and prefix length as its primary IPv4."
+    }
   }
 }

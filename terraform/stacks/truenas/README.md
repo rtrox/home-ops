@@ -59,8 +59,11 @@ and the four internal `*.nas` names point at it.
 - **Changing it:** edit the IP in NetBox (the NAS's renumber at its move back
   to the house included). Nothing watches NetBox, so the change is planned by
   the nightly drift run or the next PR plan of this stack, and applied by the
-  next merge that plans it; it changes the four internal records and the three
-  apps' compose (kopia, nas-ingress, nas-exporters) in place.
+  next merge that plans it, **ungated** (an in-place update), even a merge
+  that has nothing to do with this stack. It changes the four internal records
+  and the three apps' compose (kopia, nas-ingress, nas-exporters) in place. A
+  postcondition refuses an apps address outside the primary's network and
+  prefix length, as a guard against a typo.
 - **Token:** `NETBOX_TRUENAS_STACK_TOKEN` (`provider_keys`), written by the
   `netbox` stack: the view-only `truenas-stack` user, constrained to that
   device and its IPs, the same token in `tf-at-home` prd, ci-apply and ci (the
