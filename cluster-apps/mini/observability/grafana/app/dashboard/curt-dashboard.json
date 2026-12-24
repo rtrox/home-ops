@@ -752,7 +752,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "sum by (domain) (increase(curt_clicks_total{outcome=\"ok\",bot=\"0\"}[1d]))",
+          "expr": "clamp_min(quantile_over_time(0.5, (sum by (domain) (curt_clicks_total{outcome=\"ok\",bot=\"0\"}))[30m:2m]) - quantile_over_time(0.5, (sum by (domain) (curt_clicks_total{outcome=\"ok\",bot=\"0\"}))[30m:2m] offset 1d) * scalar(day_of_month(vector(time() - 900)) > bool 1), 0)",
           "legendFormat": "{{domain}}",
           "instant": false,
           "range": true,
@@ -930,7 +930,7 @@
       "id": 12,
       "type": "barchart",
       "title": "Top links, long range",
-      "description": "Read from Prometheus, so it reaches back as far as Prometheus retention. People only, over the selected range, limited to links that had their own series. Not verified against live services.",
+      "description": "Read from Prometheus, so it reaches back as far as Prometheus retention. People only, over the selected range in whole hours, limited to links that had their own series. Clicks during a scrape outage, and up to an hour after it, are left out. Not verified against live services.",
       "datasource": {
         "type": "prometheus",
         "uid": "${prom}"
@@ -948,7 +948,7 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "topk(10, sum by (link) (label_join(increase(curt_link_clicks_total{bot=\"0\"}[$__range]), \"link\", \"/\", \"domain\", \"slug\")))",
+          "expr": "topk(10, sum by (link) (label_join(sum_over_time(clamp_min(quantile_over_time(0.5, curt_link_clicks_total{bot=\"0\"}[10m]) - (quantile_over_time(0.5, curt_link_clicks_total{bot=\"0\"}[10m] offset 1h) or (quantile_over_time(0.5, curt_link_clicks_total{bot=\"0\"}[10m]) * 0 and on () count(curt_clicks_total offset 1h))), 0)[$__range:1h]), \"link\", \"/\", \"domain\", \"slug\")))",
           "legendFormat": "{{link}}",
           "instant": true,
           "range": false,
