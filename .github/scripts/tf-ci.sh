@@ -293,6 +293,81 @@ tf_infra_changed() {
   return 0
 }
 
+# tf_gh_api PATH: GET a GitHub API path of this repo with GITHUB_TOKEN.
+tf_gh_api() {
+  curl -fsS --max-time 30 --retry 3 -K - \
+    -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/${GITHUB_REPOSITORY}/$1" \
+    <<<"header = \"Authorization: Bearer ${GITHUB_TOKEN}\"" 2>/dev/null
+}
+
+# tf_pending_applies ARRAY: fill ARRAY with the stacks whose merged change is
+# not live yet because a terraform-apply run is waiting, queued or running.
+# The drift job doesn't call those drift (the tofu-apply-approval check covers
+# a long wait). Run from terraform/, in a full clone. For each unfinished run:
+#   - planned already (announce finished): the stacks whose apply job hasn't
+#     finished, and no others. Only for 48 hours: past that the stack counts as
+#     drift again, even if a queued run changes it too. That is the backstop if the tofu-apply-approval check never got its /start.
+#   - not planned yet (queued behind another run): the stacks changed since the
+#     run before it. Cancelled runs are skipped when looking for that one:
+#     GitHub cancels a queued run when a newer one replaces it, so its changes
+#     are still pending.
+# A rejected or failed apply is finished, so its stack is NOT pending. Any API
+# or git failure returns 1 with ARRAY empty: the caller then reports all drift.
+tf_pending_applies() {
+  local -n _tf_pending=$1
+  local runs active id jobs planned names base=""
+  local -a found=() changed=() old=()
+  _tf_pending=()
+  runs=$(tf_gh_api "actions/workflows/terraform-apply.yaml/runs?branch=main&per_page=50" \
+    | jq -ce '[.workflow_runs[] | {id, n: .run_number, status, conclusion, sha: .head_sha}] | sort_by(.n)' 2>/dev/null) || return 1
+  active=$(jq -r '.[] | select(.status != "completed") | .id' <<<"$runs") || return 1
+  for id in $active; do
+    jobs=$(tf_gh_api "actions/runs/$id/jobs?per_page=100" | jq -ce '.jobs | arrays' 2>/dev/null) || return 1
+    planned=$(jq -r 'any(.[]; .name == "Announce on the PR" and .status == "completed")' <<<"$jobs") || return 1
+    if [ "$planned" = true ]; then
+      # "new STACK" or "old STACK" (waiting for over 48 hours).
+      names=$(jq -r '.[] | select(.status != "completed" and (.name | startswith("Apply stacks/")))
+        | (if (.created_at | fromdateiso8601) > (now - 172800) then "new " else "old " end)
+          + (.name | ltrimstr("Apply "))' <<<"$jobs" 2>/dev/null) || return 1
+      mapfile -t -O "${#found[@]}" found < <(sed -n 's/^new //p' <<<"$names")
+      mapfile -t -O "${#old[@]}" old < <(sed -n 's/^old //p' <<<"$names")
+    elif [ -z "$base" ]; then
+      # The oldest unplanned run: its diff up to HEAD covers the later ones.
+      base=$(jq -er --argjson id "$id" '(.[] | select(.id == $id).n) as $n
+        | [.[] | select(.n < $n and .conclusion != "cancelled")] | last | .sha' <<<"$runs" 2>/dev/null) || return 1
+      git cat-file -e "${base}^{commit}" 2>/dev/null || return 1
+      tf_list changed --changed --tags ci-apply --no-tags laptop-only,ci-skip --git-change-base "$base" || return 1
+      tf_infra_changed changed "$base" || return 1
+      found+=("${changed[@]}")
+    fi
+  done
+  if [ ${#found[@]} -gt 0 ]; then
+    mapfile -t _tf_pending < <(comm -23 <(printf '%s\n' "${found[@]}" | sort -u) <(printf '%s\n' "${old[@]}" | sort -u))
+  fi
+  return 0
+}
+
+# tf_healthchecks_ping TOKEN KEY SUFFIX [BODY]: ping the healthchecks.io check
+# whose URL is KEY in k8s-at-home/min-ci. TOKEN is the tf-at-home/ci token; the
+# read-only min-ci token is in that config. SUFFIX is "", /start or /fail; BODY
+# is public text kept with the ping. The URL is masked, and goes through curl's
+# config on stdin, not argv.
+tf_healthchecks_ping() {
+  local token=$1 key=$2 suffix=$3 body=${4:-} min_ci url
+  min_ci=$(tf_doppler_secrets "$token" | tf_get '.DOPPLER_MINI_CI_WRITE_TOKEN') \
+    || { echo "::error::could not read the min-ci token from Doppler"; return 1; }
+  echo "::add-mask::$min_ci"
+  url=$(tf_doppler_secrets "$min_ci" | tf_get ".$key") \
+    || { echo "::error::could not read the healthchecks ping URL from Doppler ($key)"; return 1; }
+  echo "::add-mask::$url"
+  if ! curl -fsS -m 15 --retry 3 -o /dev/null --data-raw "$body" -K - <<<"url = \"${url}${suffix}\"" 2>/dev/null; then
+    echo "::error::healthchecks ping failed"
+    return 1
+  fi
+  echo "Pinged healthchecks (${suffix:-success})."
+}
+
 # tf_stack_gated STACK BEFORE: run from terraform/, inside the clone. Returns
 # 0 when STACK must wait for approval for ANY change (the plan gate alone would
 # let an update through), 1 when it need not, 2 when that couldn't be decided;

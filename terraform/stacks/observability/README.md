@@ -1,10 +1,10 @@
 # observability
 
 The healthchecks.io checks (`kristofferahl/healthchecksio`) and the Doppler
-secrets that hold their ping URLs. Eleven checks, in `checks.tf`: `watchdog`,
+secrets that hold their ping URLs. Twelve checks, in `checks.tf`: `watchdog`,
 `cnpg-offsite`, `doppler-export`, `kopia-offsite`, `tofu-state-copy`,
-`netbox-export`, `netbox-discovery`, `tofu-drift`, `ztnet-backup`,
-`pve-backup` and `pve-host-backup`. Each
+`netbox-export`, `netbox-discovery`, `tofu-drift`, `tofu-apply-approval`,
+`ztnet-backup`, `pve-backup` and `pve-host-backup`. Each
 alerts to the existing Discord and email integrations (`channels.tf`, looked up
 by kind, taking the first of each; the account has one discord and one email
 integration today). An unmatched kind fails the plan (postcondition on the data
@@ -16,6 +16,7 @@ source), because the provider silently drops empty channel ids.
 | --- | --- | --- |
 | `k8s-at-home/min` | `HEALTHCHECKS` (JSON: `watchdog_ping_url`, `cnpg_offsite_ping_url`, `doppler_export_ping_url`, `kopia_offsite_ping_url`, `tofu_state_copy_ping_url`, `netbox_export_ping_url`, `netbox_discovery_ping_url`) | the jobs' ExternalSecrets |
 | `k8s-at-home/min-ci` | `HEALTHCHECKS_TF_DRIFT_PING_URL` | the `terraform-drift` workflow (via the read-only min-ci token in `tf-at-home/ci`) |
+| `k8s-at-home/min-ci` | `HEALTHCHECKS_TF_APPROVAL_PING_URL` | the `terraform-apply` workflow (the same way): `/start` when a stack waits for approval, success when its apply jobs are over; alerts after 24 hours |
 | `ansible/prd` | `ZTNET_BACKUP_PING_URL` | the ZTNet backup Ansible role |
 | `ansible/prd` | `PVE_BACKUP_PING_URL` | the `proxmox` Ansible role (the host's notification webhooks) |
 | `ansible/prd` | `PVE_HOST_BACKUP_PING_URL` | the `proxmox` Ansible role (the host's configuration backup) |
@@ -51,6 +52,12 @@ duplicate slugs.
 ci-apply (the owner's decision): the read-only key can't see ping URLs or
 channels. So a PR plan job holds a key that can write checks, unlike the other
 `ci` credentials. Accepted gap; the key only reaches this one project.
+
+## If `tofu-apply-approval` stays down
+
+It goes up again when the waiting run ends. If it's down with nothing waiting,
+the success ping failed: ping the check by hand in the UI. While it is down, a
+new wait can't alert.
 
 ## Adding a check
 

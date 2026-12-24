@@ -32,6 +32,16 @@ resource "doppler_secret" "tf_drift_ping_url" {
   value   = sensitive(healthchecksio_check.check["tofu-drift"].ping_url)
 }
 
+# The terraform-apply workflow reads it the same way.
+resource "doppler_secret" "tf_approval_ping_url" {
+  provider = doppler.k8s_at_home_min_ci
+
+  project = "k8s-at-home"
+  config  = "min-ci"
+  name    = "HEALTHCHECKS_TF_APPROVAL_PING_URL"
+  value   = sensitive(healthchecksio_check.check["tofu-apply-approval"].ping_url)
+}
+
 # Read by the ZTNet backup role's job (Ansible).
 resource "doppler_secret" "ztnet_backup_ping_url" {
   provider = doppler.ansible_prd

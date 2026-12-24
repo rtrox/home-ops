@@ -171,6 +171,10 @@ k8s-at-home:
     what: "healthchecks.io ping URLs, one field per check (watchdog_ping_url, cnpg_offsite_ping_url, doppler_export_ping_url, kopia_offsite_ping_url, tofu_state_copy_ping_url, netbox_export_ping_url, netbox_discovery_ping_url)"
     written_by: "observability"
     read_by: "alertmanager, cnpg-offsite, doppler-export, kopia-offsite, netbox-discovery, netbox-export, tofu-state-copy"
+  HEALTHCHECKS_TF_APPROVAL_PING_URL:
+    what: "healthchecks.io ping URL for applies waiting for approval (grace 24h): /start when a stack waits in tofu-apply-gated, the URL when its apply jobs are over"
+    written_by: "observability"
+    read_by: "the terraform-apply workflow (through the read-only min-ci token in tf-at-home/ci)"
   HEALTHCHECKS_TF_DRIFT_PING_URL:
     what: "healthchecks.io ping URL for the nightly drift check"
     written_by: "observability"
