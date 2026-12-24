@@ -15,7 +15,7 @@ terraform {
     # Moved from trozz/pocketid (an archive since Nov 2026, same builds).
     pocketid = {
       source  = "pocket-id/pocketid"
-      version = "3.1.0"
+      version = "3.2.0"
     }
   }
 }
