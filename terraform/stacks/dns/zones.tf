@@ -41,7 +41,7 @@ locals {
         description = "Block paths that can't be a short link"
         expression = join(" and ", [
           "(http.host eq \"${name}\")",
-          "(http.request.uri.path contains \".\" or (http.request.uri.path wildcard \"/*/*\" and not ends_with(http.request.uri.path, \"/\")))",
+          "(http.request.uri.path contains \".\" or (http.request.uri.path wildcard \"/*/*\" and not ends_with(http.request.uri.path, \"/\")) or http.request.uri.path wildcard \"/*/*/\")",
           "not (lower(http.request.uri.path) in {\"/robots.txt\" \"/favicon.ico\"})",
           "not starts_with(lower(http.request.uri.path), \"/.well-known/\")",
           "not starts_with(http.request.uri.path, \"/cdn-cgi/\")",
