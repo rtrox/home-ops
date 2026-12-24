@@ -3,9 +3,11 @@
 # the cluster's API by. It is written into the hidden Knot primary over RFC 2136
 # (the dns stack's internal_zone.tf has the mechanism; its README, "Internal
 # zone"), and exists only there: the public zone has no mini.rtrox.io. The
-# nodes' own names (node01-03.mini) are the dns stack's. The addresses come from
-# inventory/hosts.yaml, so renumbering a node is an inventory edit
-# (stack.tm.hcl watches the file). A Knot outage fails this stack's plans
+# nodes' own names (node01-03.mini) are the dns stack's. The addresses are the
+# control-plane nodes' ips in clusters/mini/talos/topf.yaml (local.topf_nodes,
+# netbox.tf; #2920 phase C4, from the frozen inventory/hosts.yaml before), so
+# renumbering a node is a topf edit (stack.tm.hcl watches the file). This
+# record reads nothing from NetBox. A Knot outage fails this stack's plans
 # (README, "Internal zone").
 #
 # Single writer: a name in the internal zone belongs to exactly one stack.
@@ -17,36 +19,27 @@ locals {
   internal_zone = "rtrox.io."
   internal_ttl  = 300 # as the dns stack's internal records
 
-  inventory_hosts = yamldecode(file("${path.module}/../../../../inventory/hosts.yaml"))
-
-  # Every host defined under any group, keyed by its inventory name (as in the
-  # dns stack's host_records.tf).
-  inventory_all_hosts = merge([
-    for group in values(local.inventory_hosts.all.children) :
-    group.hosts if try(group.hosts, null) != null
-  ]...)
-
-  # Every mini node runs the control plane.
+  # topf's control-plane nodes (every mini node runs the control plane).
   api_record_name = "mini.rtrox.io"
-  api_nodes       = ["node01.mini.rtrox.io", "node02.mini.rtrox.io", "node03.mini.rtrox.io"]
+  api_nodes       = sort([for h, n in local.topf_nodes : h if try(n.role, null) == "control-plane"])
 }
 
 resource "dns_a_record_set" "internal_api" {
   zone      = local.internal_zone
   name      = trimsuffix(local.api_record_name, ".rtrox.io")
-  addresses = sort([for n in local.api_nodes : local.inventory_all_hosts[n].address])
+  addresses = sort([for n in local.api_nodes : local.topf_nodes[n].ip])
   ttl       = local.internal_ttl
 
   lifecycle {
     precondition {
-      # A valid IPv4 address for every node: cidrhost parses it, and IPv6
-      # (which it also parses) is excluded. A missing host doesn't evaluate.
-      condition = alltrue([
+      # At least one control-plane node, and a valid IPv4 address for each:
+      # cidrhost parses it, and IPv6 (which it also parses) is excluded.
+      condition = length(local.api_nodes) > 0 && alltrue([
         for n in local.api_nodes :
-        can(cidrhost("${local.inventory_all_hosts[n].address}/32", 0)) &&
-        !strcontains(try(local.inventory_all_hosts[n].address, ":"), ":")
+        can(cidrhost("${local.topf_nodes[n].ip}/32", 0)) &&
+        !strcontains(local.topf_nodes[n].ip, ":")
       ])
-      error_message = "A node in local.api_nodes is missing from inventory/hosts.yaml, or has no valid IPv4 address there. Fix the inventory, or remove the node from local.api_nodes."
+      error_message = "clusters/mini/talos/topf.yaml lists no control-plane node, or one without a valid IPv4 ip."
     }
   }
 }

@@ -10,7 +10,7 @@ same PR as each migration step.
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, `task inventory:check`; every Ansible reader, the kea and knot roles included, reads NetBox (phases C2 and C3, "The YAML is frozen" below) |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...; `truenas` reads NetBox, phase C4). Ansible reads NetBox now, the knot role's static PTR list included (phase C3) ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...; `truenas` reads NetBox, and `clusters/mini` reads its nodes from `topf.yaml` and their site and prefix length from NetBox, phase C4). Ansible reads NetBox now, the knot role's static PTR list included (phase C3) ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -1053,8 +1053,24 @@ Terraform stacks on NetBox (phase C4), one PR per stack, in the order
   The stack no longer watches `inventory/hosts.yaml`. Accepted on "No
   changes": the address evaluated the same from NetBox and the YAML
   (172.21.1.13). Laptop recipe when NetBox is down: the stack README.
-- Still reading the YAML: `clusters/mini`, `dns`, `proxmox` and `netbox` (C4),
-  and the C5 checks.
+- **`clusters/mini`** (second): the node list and addresses (its NetBox
+  registration in `netbox.tf` and the `mini.rtrox.io` API record) come from
+  `clusters/mini/talos/topf.yaml`, not NetBox: the stack writes the nodes'
+  NetBox entries, so reading them back would be circular. NetBox IPAM gives
+  the rest: the one IPv4 prefix with `subnet_name` exactly `mini-nodes` that
+  holds every topf address gives the devices' site, and its VLAN's own
+  prefix (no `subnet_name`) the IPs' prefix length, through two
+  `data.netbox_prefixes` matched client-side. The description, `dns_name`
+  and the `subnet` host var are constants. Fail closed, with sanity bounds:
+  exactly 3 topf nodes (`local.mini_node_count`, changed with topf), distinct
+  IPv4s, exactly one such prefix (active, site-scoped, on a VLAN, /16 to /28)
+  and one VLAN prefix (active, same site, /16 to /24, holding it). The
+  `mini-stack` and `mini-stack-plan` tokens gained view on `ipam.prefix` (a
+  laptop `netbox` apply first). The stack watches only `topf.yaml`. Accepted
+  on "No changes": a scratch plan of the old and new config gave identical
+  values for all 13 resources (addresses 172.21.31.1-3, `/16`, the site).
+- Still reading the YAML: `dns`, `proxmox` and `netbox` (C4; the `netbox`
+  stack's `mini-stack` device names included), and the C5 checks.
 
 ## Backups and break-glass
 

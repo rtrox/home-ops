@@ -8,14 +8,14 @@ stack {
   # owner's approval in tofu-apply-gated; anything else applies straight away.
   tags = ["ci-apply"]
 
-  # internal_records.tf and netbox.tf read these; a change must re-plan the
-  # stack. topf.yaml is the node list netbox.tf checks the inventory against,
-  # but the terraform workflows' `paths` don't include it, so a topf-only
-  # change is planned only alongside an inventory or terraform change, or by
-  # the nightly drift run.
+  # internal_records.tf and netbox.tf read the node list and addresses from
+  # topf.yaml (and the site and prefix length from NetBox, #2920 phase C4;
+  # not inventory/*.yaml any more), so a change must re-plan the stack. The
+  # terraform workflows' `paths` don't include it, so a topf-only change is
+  # planned only alongside a terraform or inventory change, or by the nightly
+  # drift run. A NetBox edit of the mini-nodes prefix or its VLAN's prefix is
+  # likewise planned by drift or the next plan of this stack.
   watch = [
-    "/inventory/hosts.yaml",
-    "/inventory/sites.yaml",
     "/clusters/mini/talos/topf.yaml",
   ]
 }

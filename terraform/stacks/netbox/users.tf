@@ -203,14 +203,16 @@ locals {
     yamldecode(file("${path.module}/../../../inventory/hosts.yaml")).all.children.vms.children
   ), []))
 
-  # What the clusters/mini stack's provider reads for its 4 resources and 4
-  # data sources (sites, the device role and type, the nodes' devices; the
-  # devices, their interfaces, IPs and primary IPs), no more: the device's
-  # platform (the fact play sets it) and tenant, and tags.
+  # What the clusters/mini stack's provider reads for its 4 resources and 5
+  # data sources (the device role and type, the nodes' devices, the prefixes;
+  # the devices, their interfaces, IPs and primary IPs), no more: the device's
+  # site, platform (the fact play sets it) and tenant, and tags. The prefixes
+  # (#2920 phase C4) are the mini-nodes prefix and its VLAN's, for the site
+  # and the IPs' prefix length.
   mini_stack_read_types = [
     "dcim.site", "dcim.devicerole", "dcim.devicetype", "dcim.manufacturer",
     "dcim.platform", "dcim.device", "dcim.interface", "ipam.ipaddress",
-    "extras.tag", "tenancy.tenant",
+    "ipam.prefix", "extras.tag", "tenancy.tenant",
     # Definitions only, never values: the provider lists them to type the
     # device's custom fields on every update (discovery writes one).
     "extras.customfield",
@@ -221,8 +223,10 @@ locals {
   truenas_nas_device = "nas.rtrox.io"
 
   # The devices the clusters/mini stack's token may write: mini's nodes, the
-  # inventory hosts in the mini-nodes subnet (as that stack's netbox.tf picks
-  # them). A new node needs this stack applied first, or its apply gets a 403.
+  # inventory hosts in the mini-nodes subnet. That stack reads its nodes from
+  # clusters/mini/talos/topf.yaml since #2920 phase C4 (the same three names);
+  # this list moves off the frozen YAML in this stack's own C4 change. A new
+  # node needs this stack applied first, or its apply gets a 403.
   mini_node_names = sort([
     for name, h in merge([
       for g in values(yamldecode(file("${path.module}/../../../inventory/hosts.yaml")).all.children) :
