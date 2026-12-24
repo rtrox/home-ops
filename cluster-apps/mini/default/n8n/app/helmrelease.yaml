@@ -18,7 +18,7 @@ spec:
           app:
             image:
               repository: ghcr.io/n8n-io/n8n
-              tag: 2.50.15@sha256:818ae55aa208b147d2314c5f3c573d3232b110f8f76528a50ba6305c64b8cb3c
+              tag: 2.50.20@sha256:3c9a1d50887db9e6b4ba90cc68528c92ec0bf13527be0ad9ef3220434e456899
             env:
               TZ: America/Los_Angeles
               GENERIC_TIMEZONE: America/Los_Angeles
@@ -103,7 +103,7 @@ spec:
           runner:
             image:
               repository: ghcr.io/n8n-io/runners
-              tag: 2.50.15@sha256:2d0aa509e70e9cf303c0ac7cb4271a00df375f040801428585c9b9eed6f4ac7e
+              tag: 2.50.20@sha256:bcb4e0171af216d781b3c4a3b5547ec9a4d6eb25eb6d711846e7c1ce3eb1dfc8
             env:
               N8N_RUNNERS_TASK_BROKER_URI: http://127.0.0.1:5679
             envFrom:
