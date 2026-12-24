@@ -66,6 +66,11 @@ drive health from `smartctl` (`pve_disk_*`). If one part fails, its last
 numbers stay and `pve_host_metrics_last_success_timestamp_seconds` stops
 moving; look at `journalctl -u pve-host-metrics`.
 
+The alerts are the `pve-host` rules in
+`cluster-apps/mini/observability/scrape-configs/app/prometheusrule.yaml`. A
+failing drive, or VM storage or the root disk over 90%, goes to the phone; the
+rest go to Discord only.
+
 ## Restoring the host
 
 For a dead boot disk. These steps haven't been rehearsed on a spare machine.
@@ -109,5 +114,4 @@ If only one setting is lost, step 2 is enough: `/etc/pve` is in
 
 ## Still to do
 
-WebAuthn; firewall; remote access; alerts on the metrics (disks, memory);
-drop root key login.
+WebAuthn; firewall; remote access; drop root key login.
