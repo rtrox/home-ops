@@ -9,18 +9,21 @@ stack {
   # Laptop-only until Nov 2026 (README.md, "In CI").
   tags = ["ci-apply"]
 
-  # The NAS's address comes from it (the internal `*.nas` names in
-  # internal_records.tf). An address edit, such as the NAS's renumber at its
-  # move (`moves_to`), changes those records at the next apply.
-  watch = [
-    "/inventory/hosts.yaml",
-  ]
+  # No watch: the NAS's apps address comes from NetBox (netbox.tf, #2920
+  # phase C4), not inventory/hosts.yaml. A NetBox edit of it, such as the
+  # NAS's renumber at its move, is planned by the nightly drift run or the
+  # next plan of this stack, and applied by the next merge that plans it.
 }
 
 # What this stack needs generated (see terraform/terramate.tm.hcl).
 globals {
-  providers      = ["backblaze", "dns", "garage", "truenas"]
+  providers      = ["backblaze", "dns", "garage", "netbox", "truenas"]
   doppler_writes = ["hosts-at-home/prd", "k8s-at-home/min-ci"]
+
+  # NetBox (netbox.tf): the view-only truenas-stack token, the same in prd,
+  # ci-apply and ci (the stack only reads NetBox), not the owner's admin token
+  # the netbox stack uses.
+  provider_keys = { netbox = "NETBOX_TRUENAS_STACK_TOKEN" }
 
   # The NAS ingress Traefik's DNS-01 token (nas_ingress.tf; Kopia's name is
   # historical), made by foundation (kopia_acme_token.tf) and written to

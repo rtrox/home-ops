@@ -217,7 +217,7 @@ resource "truenas_app" "kopia" {
         can(cidrhost("${local.nas_app_address}/32", 0)) &&
         !strcontains(coalesce(local.nas_app_address, ":"), ":")
       )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
+      error_message = "nas.rtrox.io has no valid IPv4 app address in NetBox (netbox.tf)."
     }
   }
 
