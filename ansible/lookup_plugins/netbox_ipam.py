@@ -1,5 +1,5 @@
 """The `netbox_ipam` lookup: VLANs and LoadBalancer reservations from NetBox
-(issue #2920, phase C2; they came from inventory/sites.yaml before).
+(issue #2920, phases C2 and C3; they came from inventory/sites.yaml before).
 
     lookup('netbox_ipam', 'vlan', site='apartment', name='management')
         -> {name, vid, cidr, router[, dhcp: {start, end}]}
@@ -7,6 +7,13 @@
         -> [the same, for every VLAN of the site, by VLAN ID]
     lookup('netbox_ipam', 'reserved', site='apartment', name='envoy-internal')
         -> '172.19.32.1'
+    lookup('netbox_ipam', 'site_vlans', site='apartment')
+        -> {<vlan>: {id, purpose, cidr, router, dhcp, dns_servers, lease_time,
+                     subnets: {<name>: {cidr, purpose[, kea_reservations]}}}}
+           (sites.yaml's sites.<site>.vlans, for the kea and knot roles)
+    lookup('netbox_ipam', 'sites')
+        -> {<site>: {vlans: <as site_vlans>, loadbalancer_pools: {<name>: {cidr[, moves_to]}}}}
+           (every site with a VLAN or a pool, for Kea's reservation guard)
 
 The source follows the inventory, as preflight.yaml decides it: with
 inventory/netbox.yaml, NetBox itself (its api_endpoint, the view-only
@@ -34,7 +41,7 @@ description:
   - See the module docstring (ansible/lookup_plugins/netbox_ipam.py).
 options:
   _terms:
-    description: The query, one of vlan, vlans, reserved.
+    description: The query, one of vlan, vlans, reserved, site_vlans, sites.
     required: true
   site:
     description: The NetBox site slug.
@@ -82,7 +89,7 @@ def _listings(variables) -> dict:
 class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         if len(terms) != 1 or not isinstance(terms[0], str):
-            raise AnsibleLookupError("netbox_ipam: give exactly one query (vlan, vlans or reserved)")
+            raise AnsibleLookupError("netbox_ipam: give exactly one query (vlan, vlans, reserved, site_vlans or sites)")
         try:
             return [core.query(_listings(variables), terms[0], **kwargs)]
         except core.IpamError as e:

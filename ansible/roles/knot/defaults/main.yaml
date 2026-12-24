@@ -132,7 +132,7 @@ knot_secondary_hosts: "{{ groups.get('dns', []) + groups.get('dns_apartment_pis'
 knot_notify_remotes: >-
   {% set r = [] %}{% for h in knot_secondary_hosts %}{% set _ = r.append({'id': h.split('.')[0], 'address': hostvars[h].address, 'port': knot_secondary_port, 'zones': hostvars[h].knot_secondary_zones | default([knot_zone])}) %}{% endfor %}{{ r + [{'id': 'mini', 'address': knot_mini_secondary_address, 'port': 53, 'zones': knot_mini_secondary_zones}] }}
 # The in-cluster secondary's LoadBalancer IP (cluster-apps/mini/network/knot-secondary;
-# inventory/sites.yaml reserved.knot-secondary).
+# NetBox's reserved IP described knot-secondary).
 knot_mini_secondary_address: 172.19.32.203
 # The zones the in-cluster secondary carries: a copy of the zone list in its
 # ExternalSecret (cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml);
@@ -173,21 +173,23 @@ knot_kea_ddns_forward_names:
   - "apt.{{ knot_zone }}."
 knot_kea_ddns_forward_types: [A, AAAA, DHCID, TXT, ANY]
 knot_kea_ddns_reverse_types: [PTR, DHCID, TXT, ANY]
-# The site whose DHCP pools (sites.yaml vlans.<v>.dhcp) Kea serves.
+# The site whose DHCP pools Kea serves, and its VLANs from NetBox (the
+# netbox_ipam lookup's `site_vlans`, #2920 C3: each VLAN's `dhcp`-tagged IP
+# range and its subnets' `kea_reservations` flags, in the shape sites.yaml
+# had). Fails closed if NetBox can't be read; offline runs read the IPAM
+# snapshot.
 knot_kea_ddns_site: apartment
+knot_kea_ddns_site_vlans: "{{ lookup('netbox_ipam', 'site_vlans', site=knot_kea_ddns_site) }}"
 knot_kea_ddns_pools: >-
-  {{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[knot_kea_ddns_site].vlans.values()
-  | selectattr('dhcp', 'defined') | map(attribute='dhcp') | list }}
+  {{ knot_kea_ddns_site_vlans.values() | selectattr('dhcp', 'defined') | map(attribute='dhcp') | list }}
 # Each pool's /24 reverse names, e.g. 172.21.250.2-172.21.252.254 gives
 # 250.21.172.in-addr.arpa., 251.… and 252.…: a whole /24 even where the pool
 # starts or ends inside it (primary.yaml checks each pool stays in one /16).
 knot_kea_ddns_pool_reverse_names: >-
   {% set r = [] %}{% for p in knot_kea_ddns_pools %}{% set s = p.start.split('.') %}{% set e = p.end.split('.') %}{% for c in range(s[2] | int, (e[2] | int) + 1) %}{% set _ = r.append(c ~ '.' ~ s[1] ~ '.' ~ s[0] ~ '.in-addr.arpa.') %}{% endfor %}{% endfor %}{{ r }}
-# The /24s of the subnets flagged `kea_reservations: true` in sites.yaml (the
-# iot device-class subnets): Kea holds named reservations there, outside the
+# The /24s of the subnets flagged `kea_reservations` in NetBox (the iot
+# device-class subnets): Kea holds named reservations there, outside the
 # pool, and publishes their PTRs. Same `sub` match as the pools' /24s.
-knot_kea_ddns_site_vlans: >-
-  {{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[knot_kea_ddns_site].vlans }}
 knot_kea_ddns_reservation_reverse_names: "{{ knot_kea_ddns_site_vlans | knot_reservation_reverse_names }}"
 # What the kea-ddns-reverse ACL allows (and what static PTRs must stay out of).
 knot_kea_ddns_reverse_names: "{{ (knot_kea_ddns_pool_reverse_names + knot_kea_ddns_reservation_reverse_names) | unique | list }}"
@@ -198,16 +200,28 @@ knot_kea_ddns_reverse_names: "{{ (knot_kea_ddns_pool_reverse_names + knot_kea_dd
 # the VMs (terraform/stacks/proxmox/dns.tf, #2919). The `tf-apply` key may
 # update exactly those names (ACL tf-apply-reverse), PTR only: never a name in
 # a DHCP pool's /24 (Kea's), never any other zone's. The names come from
-# inventory/hosts.yaml, the file the dns stack reads, by the same rule
-# (filter_plugins/knot.py): hosts with an address and an rtrox.io dns_name,
-# plus these by inventory name (knot-primary, which has no dns_name; ztnet has
-# a public address, so it has no PTR here), whose address is in a reverse zone.
-# hosts.yaml, not the NetBox inventory: what Terraform reads is what the ACL
+# the NetBox inventory (#2920 C3: every device and VM with a primary IP,
+# drafts and decommissioning ones excluded, as inventory/netbox.yaml selects
+# them), by the rule the dns stack applies (filter_plugins/knot.py): hosts with
+# an address and an rtrox.io dns_name (the primary IP's), plus these by
+# inventory name (knot-primary, which has no dns_name; ztnet has a public
+# address, so it has no PTR here), whose address is in a reverse zone. Until
+# the dns stack reads NetBox too (phase C4) it reads the frozen hosts.yaml,
+# which parity keeps equal to NetBox: what Terraform writes is what the ACL
 # must allow.
 knot_static_ptr_extra_hosts:
   - "knot-primary.{{ knot_zone }}"
+# {name: {address, dns_name}} for every inventory host. Whitespace-trimmed so
+# it renders to exactly a mapping.
+knot_static_ptr_hosts: >-
+  {%- set r = {} -%}
+  {%- for h in groups['all'] -%}
+  {%- set _ = r.update({h: {'address': hostvars[h].address | default('', true) | string,
+                            'dns_name': hostvars[h].dns_name | default('', true) | string}}) -%}
+  {%- endfor -%}
+  {{- r -}}
 knot_tf_apply_reverse_names: >-
-  {{ (lookup('file', inventory_dir + '/hosts.yaml') | from_yaml)
+  {{ knot_static_ptr_hosts
   | knot_static_ptr_names(knot_reverse_zones, knot_kea_ddns_reverse_names, knot_static_ptr_extra_hosts, knot_zone) }}
 
 # --- Secondary mode (ns1, ns2, ns3, ns4) ---

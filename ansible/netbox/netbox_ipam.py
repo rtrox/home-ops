@@ -1,6 +1,8 @@
-"""NetBox IPAM data for the Ansible plays (issue #2920, phase C2): the VLANs'
-networks, routers and DHCP ranges, and the LoadBalancer pools' reserved
-addresses, which the plays read from inventory/sites.yaml until C2.
+"""NetBox IPAM data for the Ansible plays (issue #2920, phases C2 and C3): the
+VLANs' networks, routers and DHCP ranges, the LoadBalancer pools' reserved
+addresses (C2), and for the kea and knot roles (C3) each site's VLANs in the
+shape inventory/sites.yaml gave them (DHCP settings, device-class subnets,
+LoadBalancer pools), which the plays read from that file until then.
 
 Read by the `netbox_ipam` lookup plugin (ansible/lookup_plugins/netbox_ipam.py)
 and, as a script, by `task netbox:inventory-snapshot`, which saves the same
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import datetime
 import ipaddress
+import re
 import json
 import os
 import pathlib
@@ -43,6 +46,13 @@ DHCP_TAG = "dhcp"
 # apart). One older than that by more than this is from an earlier run whose
 # IPAM write failed: refused, so hosts and site data never mix two runs.
 MAX_IPAM_SNAPSHOT_LAG_SECONDS = 300
+# The reduced listings' shape. A snapshot of another schema (one written before
+# a field was added) is refused rather than read with fields missing.
+SNAPSHOT_SCHEMA = 2
+# A LoadBalancer pool's name comes from its prefix's description,
+# "<name> LoadBalancer pool" (the seed's wording), and only labels the guard's
+# entries; a pool described otherwise is named by its prefix.
+POOL_NAME_RE = re.compile(r"(\S+) LoadBalancer pool")
 
 # The listings read, and the query each uses. Only status filters server-side
 # (a choice field, exact); everything else is matched here.
@@ -133,6 +143,10 @@ def _value(v):
     return v.get("value") if isinstance(v, dict) else v
 
 
+def _id(v):
+    return v.get("id") if isinstance(v, dict) else None
+
+
 def _cf(o: dict, name: str):
     return (o.get("custom_fields") or {}).get(name)
 
@@ -146,19 +160,29 @@ def reduce(data: dict) -> dict:
                 "vid": v.get("vid"),
                 "name": v.get("name"),
                 "site": _slug(v.get("site")),
+                "site_id": _id(v.get("site")),
+                "description": v.get("description"),
                 "dhcp_router": _cf(v, "dhcp_router"),
+                "dhcp_dns_servers": _cf(v, "dhcp_dns_servers"),
+                "dhcp_lease_time": _cf(v, "dhcp_lease_time"),
             }
             for v in data["vlans"]
         ],
         "prefixes": [
             {
+                "id": p.get("id"),
                 "prefix": p.get("prefix"),
                 "status": _value(p.get("status")),
                 "scope_type": p.get("scope_type"),
                 "site": _slug(p.get("scope")) if p.get("scope_type") == "dcim.site" else None,
+                "site_id": _id(p.get("scope")) if p.get("scope_type") == "dcim.site" else None,
                 "vlan": (p.get("vlan") or {}).get("id"),
                 "role": _slug(p.get("role")),
+                "description": p.get("description"),
                 "subnet_name": _cf(p, "subnet_name"),
+                "purpose": _cf(p, "purpose"),
+                "kea_reservations": _cf(p, "kea_reservations"),
+                "moves_to": _cf(p, "moves_to"),
             }
             for p in data["prefixes"]
         ],
@@ -290,7 +314,166 @@ def reserved(data: dict, site: str, name: str) -> str:
     return str(_one(found, what))
 
 
-QUERIES = {"vlan": vlan, "vlans": vlans, "reserved": reserved}
+# --- sites in sites.yaml's shape (phase C3: the kea and knot roles) ---------
+#
+# The kea and knot filters were written against inventory/sites.yaml, so these
+# give them the same structure, built from NetBox, for the keys they read:
+#
+#   {<vlan name>: {id, purpose, cidr, router, dhcp: {start, end},
+#                  dns_servers, lease_time,
+#                  subnets: {<subnet_name>: {cidr, purpose, kea_reservations}}}}
+#
+# A key is left out where sites.yaml had none: purpose when the description is
+# empty, dhcp without a range, dns_servers and lease_time when unset, subnets
+# when the VLAN has none, kea_reservations unless true. Dicts follow NetBox's
+# order: VLANs by VLAN ID, subnets and pools by object ID (creation order: the
+# seed created them in sites.yaml's order), sites by ID. Not given: the house's
+# `ipv6`, the clusters and firewall blocks, the pools' reserved maps (the
+# `reserved` query reads those); no kea or knot code reads them.
+
+
+def _bare_v4(value, what: str) -> str:
+    a = _host(value)
+    if a is None or not isinstance(value, str) or "/" in value:
+        raise IpamError(f"{what}: {value!r} is not a bare IPv4 address")
+    return str(a)
+
+
+def _oid(obj: dict, what: str) -> int:
+    i = obj.get("id")
+    if not isinstance(i, int) or isinstance(i, bool):
+        raise IpamError(f"{what}: has no NetBox ID")
+    return i
+
+
+def _subnets(data: dict, v: dict, net: ipaddress.IPv4Network, site: str, what: str) -> dict:
+    """The VLAN's device-class subnets: its IPv4 prefixes with a subnet_name."""
+    out: dict = {}
+    found = [p for p in data["prefixes"] if p["vlan"] == v["id"] and p["subnet_name"]]
+    for p in sorted(found, key=lambda p: _oid(p, f"{what}: prefix {p['prefix']}")):
+        name = p["subnet_name"]
+        sw = f"{what}: subnet {name!r} ({p['prefix']})"
+        sub = _v4net(p["prefix"])
+        if sub is None:
+            continue  # an IPv6 subnet: not part of this shape
+        if not isinstance(name, str):
+            raise IpamError(f"{sw}: subnet_name is not a string")
+        if not sub.subnet_of(net):
+            raise IpamError(f"{sw}: outside the VLAN's {net}")
+        if p["site"] != site:
+            raise IpamError(f"{sw}: scoped to {p['site'] or 'no site'}, not {site}")
+        if name in out:
+            raise IpamError(f"{sw}: two prefixes of the VLAN have this subnet_name")
+        entry = {"cidr": str(sub)}
+        purpose = p["purpose"]
+        if purpose not in (None, ""):
+            if not isinstance(purpose, str):
+                raise IpamError(f"{sw}: purpose is not a string")
+            entry["purpose"] = purpose
+        flag = p["kea_reservations"]
+        if flag is not None and not isinstance(flag, bool):
+            raise IpamError(f"{sw}: kea_reservations is not a boolean")
+        if flag:
+            entry["kea_reservations"] = True
+        out[name] = entry
+    return out
+
+
+def site_vlans(data: dict, site: str) -> dict:
+    """{<vlan name>: {...}} for `site`, as sites.yaml's sites.<site>.vlans (above)."""
+    out: dict = {}
+    for v in vlans(data, site):  # validated (prefix, router, DHCP range), by VLAN ID
+        what = f"VLAN {v['name']!r} of site {site!r}"
+        nv = _one([x for x in data["vlans"] if x["site"] == site and x["name"] == v["name"]], what)
+        entry: dict = {"id": v["vid"]}
+        if nv["description"] not in (None, ""):
+            if not isinstance(nv["description"], str):
+                raise IpamError(f"{what}: description is not a string")
+            entry["purpose"] = nv["description"]
+        entry["cidr"], entry["router"] = v["cidr"], v["router"]
+        if "dhcp" in v:
+            entry["dhcp"] = v["dhcp"]
+        dns = nv["dhcp_dns_servers"]
+        if dns is not None:
+            if not isinstance(dns, list) or not dns:
+                raise IpamError(f"{what}: dhcp_dns_servers is not a non-empty list (clear the field to unset it)")
+            entry["dns_servers"] = [_bare_v4(d, f"{what}: dhcp_dns_servers") for d in dns]
+        lease = nv["dhcp_lease_time"]
+        if lease is not None:
+            if not isinstance(lease, int) or isinstance(lease, bool) or lease <= 0:
+                raise IpamError(f"{what}: dhcp_lease_time is not a positive integer")
+            entry["lease_time"] = lease
+        net = ipaddress.ip_network(v["cidr"])
+        subs = _subnets(data, nv, net, site, what)
+        if subs:
+            entry["subnets"] = subs
+        out[v["name"]] = entry
+    return out
+
+
+def loadbalancer_pools(data: dict, site: str) -> dict:
+    """{<pool name>: {cidr[, moves_to]}}: the site's prefixes with role
+    loadbalancer, by object ID, named from their description (POOL_NAME_RE)."""
+    out: dict = {}
+    found = [p for p in data["prefixes"] if p["role"] == POOL_ROLE and p["site"] == site]
+    for p in sorted(found, key=lambda p: _oid(p, f"LoadBalancer pool {p['prefix']}")):
+        what = f"LoadBalancer pool {p['prefix']} of site {site!r}"
+        net = _v4net(p["prefix"])
+        if net is None:
+            raise IpamError(f"{what}: not an IPv4 prefix")
+        m = POOL_NAME_RE.fullmatch(p["description"] or "")
+        name = m.group(1) if m else str(net)
+        if name in out:
+            raise IpamError(f"{what}: two pools of the site are named {name!r}")
+        entry = {"cidr": str(net)}
+        if p["moves_to"] not in (None, ""):
+            target = _v4net(p["moves_to"])
+            if target is None:
+                raise IpamError(f"{what}: moves_to {p['moves_to']!r} is not an IPv4 prefix")
+            entry["moves_to"] = str(target)
+        out[name] = entry
+    return out
+
+
+def sites(data: dict) -> dict:
+    """{<site slug>: {vlans, loadbalancer_pools}} for every site with a VLAN or
+    a LoadBalancer pool (the guard's view of every site), by site ID.
+
+    Fails on anything the guard couldn't place, rather than guard less: a VLAN
+    with no site, a prefix with role loadbalancer, a subnet_name or
+    kea_reservations that isn't scoped to a site, or a subnet_name or
+    kea_reservations prefix on no VLAN."""
+    ids: dict[str, set] = {}
+    for v in data["vlans"]:
+        if not v["site"]:
+            raise IpamError(f"VLAN {v['name']!r} (VID {v['vid']}): has no site")
+        ids.setdefault(v["site"], set()).add(v["site_id"])
+    for p in data["prefixes"]:
+        flagged = p["subnet_name"] or p["kea_reservations"]
+        if (p["role"] == POOL_ROLE or flagged) and not p["site"]:
+            raise IpamError(f"prefix {p['prefix']}: role {p['role']}, subnet_name or kea_reservations, but no site")
+        if flagged and not p["vlan"]:
+            raise IpamError(f"prefix {p['prefix']}: subnet_name or kea_reservations, but no VLAN")
+        if p["kea_reservations"] and not p["subnet_name"]:
+            raise IpamError(f"prefix {p['prefix']}: kea_reservations without a subnet_name")
+        if p["role"] == POOL_ROLE:
+            ids.setdefault(p["site"], set()).add(p["site_id"])
+    order = []
+    for slug, found in ids.items():
+        if len(found) != 1 or not isinstance(next(iter(found)), int):
+            raise IpamError(f"site {slug!r}: no single NetBox ID")
+        order.append((next(iter(found)), slug))
+    vlan_sites = {v["site"] for v in data["vlans"]}
+    return {
+        slug: {
+            "vlans": site_vlans(data, slug) if slug in vlan_sites else {},
+            "loadbalancer_pools": loadbalancer_pools(data, slug),
+        }
+        for _, slug in sorted(order)
+    }
+
+
+QUERIES = {"vlan": vlan, "vlans": vlans, "reserved": reserved, "site_vlans": site_vlans, "sites": sites}
 
 
 def query(data: dict, kind: str, **kw):
@@ -323,6 +506,7 @@ def write_snapshot(path: pathlib.Path, data: dict, url: str) -> None:
     """Atomically replace `path` (mode 0600) with the listings."""
     check_listings(data)
     body = {
+        "schema": SNAPSHOT_SCHEMA,
         "written": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "source": url,
         "listings": data,
@@ -369,7 +553,13 @@ def read_snapshot(path: pathlib.Path, inventory_snapshot: pathlib.Path | None = 
         ) from None
     except (OSError, ValueError) as e:
         raise IpamError(f"OFFLINE: can't read {path}: {type(e).__name__}") from None
-    return check_listings((body or {}).get("listings"))
+    if not isinstance(body, dict) or body.get("schema") != SNAPSHOT_SCHEMA:
+        have = body.get("schema", "none") if isinstance(body, dict) else "none"
+        raise IpamError(
+            f"OFFLINE: the IPAM snapshot has schema {have}, not {SNAPSHOT_SCHEMA} (written by an older version); "
+            "rerun task netbox:inventory-snapshot while NetBox is up"
+        )
+    return check_listings(body.get("listings"))
 
 
 def main(argv: list[str]) -> int:

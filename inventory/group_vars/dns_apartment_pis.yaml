@@ -60,7 +60,7 @@ blocky_knot_upstreams: >-
 # MASTER), ns4 the standby. The peers talk on their own addresses.
 kea_ha_primary: ns3.rtrox.io
 
-# The apartment VLANs (sites.yaml) Kea hands out leases on. Empty: passive, Kea
+# The apartment VLANs (NetBox, by name) Kea hands out leases on. Empty: passive, Kea
 # runs and syncs HA but has no subnet, so it answers nobody and can't race the
 # router. Switching one on (one VLAN at a time, guest first): add it here,
 # apply ns4 then ns3, then point the router's relay for that VLAN at

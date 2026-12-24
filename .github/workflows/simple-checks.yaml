@@ -99,6 +99,7 @@ jobs:
               - "ansible/roles/stork-agent/**"
               - "ansible/roles/github-runner/**"
               - "ansible/roles/knot/**"
+              - "ansible/roles/kea/**"
               - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"
               - ".github/workflows/simple-checks.yaml"
 

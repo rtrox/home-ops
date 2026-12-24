@@ -1,4 +1,15 @@
 ---
+# NetBox is read once for the play: the apartment's VLANs (the netbox_ipam
+# lookup's site_vlans: DHCP pools, kea_reservations subnets, the VLANs' /16s)
+# and the reverse zones (dns_apartment_reverse_zones, group_vars), as facts,
+# so every check below and the rendered config see the same answer. The
+# role defaults derived from them (knot_kea_ddns_pools, the reverse names, the
+# static PTR list) follow these facts.
+- name: Read the apartment's VLANs and reverse zones from NetBox (once)
+  ansible.builtin.set_fact:
+    knot_kea_ddns_site_vlans: "{{ lookup('netbox_ipam', 'site_vlans', site=knot_kea_ddns_site) }}"
+    knot_reverse_zones: "{{ knot_reverse_zones }}"
+
 - name: Check that the TSIG keys are there
   ansible.builtin.assert:
     that: lookup('ansible.builtin.env', 'KNOT_TSIG') | length > 0
@@ -35,14 +46,15 @@
 
 # The reverse zones come from NetBox's apartment VLANs (the netbox_ipam lookup,
 # the same one dns_apartment_reverse_zones reads) and Kea's reverse names from
-# sites.yaml (until phase C3), both by splitting strings; these stop a VLAN or
-# pool that breaks those assumptions from rendering a wrong zone or ACL.
+# the same VLANs (site_vlans, read once above; #2920 C3), both by splitting strings; these
+# stop a VLAN or pool that breaks those assumptions from rendering a wrong zone
+# or ACL.
 - name: Check that the apartment's VLANs are /16s (one reverse zone each)
   ansible.builtin.assert:
     that: item.cidr is match('^172[.](1[6-9]|2[0-9]|3[01])[.]0[.]0/16$')
     fail_msg: "VLAN {{ item.cidr }}: dns_apartment_reverse_zones assumes every apartment VLAN is a /16 in 172.16.0.0/12"
     quiet: true
-  loop: "{{ lookup('netbox_ipam', 'vlans', site='apartment') }}"
+  loop: "{{ knot_kea_ddns_site_vlans.values() | list }}"
   loop_control:
     label: "{{ item.cidr }}"
   when: knot_reverse_zones | length > 0

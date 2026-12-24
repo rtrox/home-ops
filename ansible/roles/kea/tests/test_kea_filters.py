@@ -203,6 +203,96 @@ class Guard(unittest.TestCase):
         self.assertTrue(any("has no address" in p for p in self.sources(hosts=no_addr, guard_hosts=[])["problems"]))
 
 
+class GuardExpected(unittest.TestCase):
+    """kea_guard_expected: the guard can't shrink silently."""
+
+    EXPECTED = {"apartment": {"subnets": ["network-services", "mini-nodes"], "pools": ["mini"]}}
+
+    def problems(self, sites=SITES, expected=None, require_moves_to=True):
+        return kea.kea_guard_sources(HOSTS, sites, ["dns_apartment_pis", "avahi"], ["nas.rtrox.io"],
+                                     list(GUARD_SUBNETS), ["trusted"], "apartment",
+                                     self.EXPECTED if expected is None else expected, require_moves_to)["problems"]
+
+    def test_todays_shape_passes(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_a_missing_site_fails(self):
+        p = self.problems(expected=dict(self.EXPECTED, house={"subnets": [], "pools": []}))
+        self.assertTrue(any("site house is not in NetBox" in x for x in p), p)
+
+    def test_one_sites_copy_of_a_subnet_missing_fails(self):
+        import copy
+
+        sites = copy.deepcopy(SITES)
+        del sites["apartment"]["vlans"]["trusted"]["subnets"]["mini-nodes"]
+        # Another site still has one: the global "no site has it" check would pass.
+        sites["house"] = {"vlans": {"trusted": {"id": 100, "cidr": "172.30.0.0/16", "router": "172.30.0.254",
+                                                "subnets": {"mini-nodes": {"cidr": "172.30.31.0/24"}}}}}
+        p = self.problems(sites=sites)
+        self.assertTrue(any("site apartment has no subnet named mini-nodes" in x for x in p), p)
+
+    def test_an_expected_name_outside_the_guard_subnets_fails(self):
+        p = self.problems(expected={"apartment": {"subnets": ["home-automation"], "pools": []}})
+        self.assertTrue(any("not in kea_guard_subnets" in x for x in p), p)
+
+    def test_a_missing_pool_or_moves_to_fails(self):
+        import copy
+
+        sites = copy.deepcopy(SITES)
+        sites["apartment"]["loadbalancer_pools"] = {"172.19.32.0/24": {"cidr": "172.19.32.0/24"}}
+        self.assertTrue(any("no LoadBalancer pool mini" in x for x in self.problems(sites=sites)))
+        sites["apartment"]["loadbalancer_pools"] = {"mini": {"cidr": "172.19.32.0/24"}}
+        self.assertTrue(any("has no moves_to" in x for x in self.problems(sites=sites)))
+        self.assertEqual(self.problems(sites=sites, require_moves_to=False), [])
+
+    def test_no_expectations_keeps_the_old_behaviour(self):
+        self.assertEqual(self.problems(expected={}), [])
+
+
+class PoolConflicts(unittest.TestCase):
+    """kea_pool_conflicts: inventory/check.py's pool /24 rule on Kea's input."""
+
+    def conflicts(self, serve=("trusted", "guest", "iot"), addresses=(), networks=(), inventory=(), reserved=()):
+        return kea.kea_pool_conflicts(SITES["apartment"]["vlans"], list(serve), list(addresses), list(networks),
+                                      list(inventory), list(reserved))
+
+    def test_todays_fixture_passes_without_the_client(self):
+        g = Guard().sources()
+        inv = [{"address": a, "host": h["name"]} for h in HOSTS if h["name"] != "tv" for a in h["addresses"]]
+        self.assertEqual(self.conflicts(addresses=g["addresses"], networks=g["networks"], inventory=inv), [])
+
+    def test_a_core_address_in_a_pool_slash24_fails(self):
+        # 172.21.251.0/24 is inside the pool; .253 is outside the range but in a /24 it touches.
+        hits = self.conflicts(addresses=[{"address": "172.21.252.255", "host": "ns9"}])
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0]["vlan"], "trusted")
+        self.assertIn("172.21.252.255 (ns9)", hits[0]["what"])
+        self.assertIn("172.21.252.0/24", hits[0]["where"])
+
+    def test_an_inventory_address_fails_unless_reserved(self):
+        inv = [{"address": "172.23.250.40", "host": "tv"}]
+        hits = self.conflicts(inventory=inv)
+        self.assertEqual([h["vlan"] for h in hits], ["guest"])
+        self.assertIn("tv", hits[0]["what"])
+        self.assertEqual(self.conflicts(inventory=inv, reserved=["172.23.250.40"]), [])
+        # Reserved addresses only excuse inventory hosts, never core ones.
+        self.assertEqual(len(self.conflicts(addresses=inv, reserved=["172.23.250.40"])), 1)
+
+    def test_a_guarded_network_overlapping_a_pool_slash24_fails(self):
+        hits = self.conflicts(networks=[{"cidr": "172.22.251.128/25", "label": "apartment iot cameras"},
+                                        {"cidr": "172.21.0.0/16", "label": "too wide"}])
+        self.assertEqual({(h["vlan"], h["what"].split()[0]) for h in hits},
+                         {("iot", "172.22.251.128/25"), ("trusted", "172.21.0.0/16")})
+
+    def test_only_served_vlans_count_and_names_are_skipped(self):
+        self.assertEqual(self.conflicts(serve=["guest"], addresses=[{"address": "172.21.251.9", "host": "x"}]), [])
+        self.assertEqual(self.conflicts(addresses=[{"address": "nas.rtrox.io", "host": "x"}]), [])
+
+    def test_no_mac_in_the_output(self):
+        hits = self.conflicts(inventory=[{"address": "172.23.250.40", "host": "tv"}])
+        self.assertNotRegex(json.dumps(hits), r"([0-9a-f]{2}:){5}")
+
+
 class Subnets(unittest.TestCase):
     def test_naming_modes(self):
         vlans = SITES["apartment"]["vlans"]
@@ -331,7 +421,7 @@ class Reserved(unittest.TestCase):
         self.assertEqual(iot["ddns-qualifying-suffix"], "iot.apt.rtrox.io.")
 
     def test_a_vlan_with_a_reservation_subnet_sends_updates_whatever_the_reservations(self):
-        # Only sites.yaml decides, so the sync never has to change anything
+        # Only the VLANs (NetBox IPAM) decide, so the sync never has to change anything
         # but the reservation lists.
         for rs in ([], [self.res("172.22.250.9", "tv")], [self.res("172.22.13.5", "x")]):
             iot = self.render(rs)["iot"]

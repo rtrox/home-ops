@@ -3,9 +3,9 @@
 # the ansible:* tasks and the netbox:facts tasks read it. hosts.yaml stays for
 # Terraform and the inventory checks; `task netbox:inventory-diff` compares the
 # two; see docs/NETBOX.md, "Ansible inventory from NetBox". It lives here, next to
-# hosts.yaml, so group_vars/ and the `inventory_dir + '/sites.yaml'` lookups
-# work for it the same way. The `auto` inventory plugin picks it up by its
-# `plugin:` key.
+# hosts.yaml, so group_vars/ work for it the same way (the roles read what
+# sites.yaml held from NetBox now, through the netbox_ipam lookup, #2920). The
+# `auto` inventory plugin picks it up by its `plugin:` key.
 #
 # What it produces, so group names and host vars match hosts.yaml:
 #   - every device and VM with a primary IP, except `decommissioning` ones and
