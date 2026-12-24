@@ -3,3 +3,11 @@
   service:
     name: ssh
     state: reloaded
+
+- name: Restart node-exporter
+  systemd:
+    name: prometheus-node-exporter
+    state: restarted
+    daemon_reload: true
+  # In --check the package may only be simulated, so its unit doesn't exist yet.
+  when: not (ansible_check_mode and proxmox_node_exporter_install is changed)

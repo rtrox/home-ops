@@ -55,8 +55,10 @@ doesn't alert again until it has recovered.
 
 Ansible (`proxmox` role, tag `metrics`) installs Debian's
 `prometheus-node-exporter` on port 9100 for mini's Prometheus. It answers only
-mini's nodes and the host itself: the limit is `IPAddressDeny`/`IPAddressAllow`
+mini's nodes and the host over loopback (`127.0.0.1`): the limit is `IPAddressDeny`/`IPAddressAllow`
 in the unit's drop-in, not a firewall rule, so a refused client times out.
+The collectors that publish MAC addresses and the drive's serial number are
+off, and the play fails if either appears.
 
 `pve-host-metrics.timer` runs a script every 5 minutes that adds what
 node-exporter can't see: how full the LVM thin pool is (`pve_thin_pool_*`) and

@@ -141,7 +141,7 @@ proxmox_host_backup_prefix: pve-host
 # Metrics for mini's Prometheus (tasks/metrics.yaml): Debian's node-exporter,
 # and a script that adds thin pool and drive health every 5 minutes. The
 # exporter answers only mini's nodes (pod traffic is SNATed to them) and the
-# host itself, through the unit's own IP filter.
+# host over loopback, through the unit's own IP filter.
 proxmox_metrics_port: 9100
 proxmox_metrics_textfile_dir: /var/lib/prometheus/node-exporter # the Debian package creates it
 proxmox_metrics_script: /usr/local/sbin/pve-host-metrics

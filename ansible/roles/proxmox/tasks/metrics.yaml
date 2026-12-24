@@ -30,6 +30,7 @@
     group: root
     mode: "0644"
   register: proxmox_node_exporter_override
+  notify: Restart node-exporter
 
 - name: Reload systemd before node-exporter is installed
   systemd:
@@ -48,13 +49,16 @@
     update_cache: true
   register: proxmox_node_exporter_install
 
-- name: Start node-exporter, or restart it on a changed override
+- name: Enable node-exporter
   systemd:
     name: prometheus-node-exporter
     enabled: true
-    state: "{{ 'restarted' if proxmox_node_exporter_override is changed else 'started' }}"
+    state: started
   # In --check the package may only be simulated, so its unit doesn't exist yet.
   when: not (ansible_check_mode and proxmox_node_exporter_install is changed)
+
+- name: Restart node-exporter now if its override changed
+  meta: flush_handlers
 
 - name: Install the host metrics script
   copy:
@@ -103,4 +107,15 @@
     and 'pve_disk_smart_healthy{' in proxmox_metrics_page.content | default('')
   retries: 5
   delay: 3
+  when: not ansible_check_mode
+
+- name: Check the metrics hold no MAC address or serial number
+  assert:
+    that:
+      - proxmox_metrics_page.content is not search('([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}')
+      - proxmox_metrics_page.content is not search('(serial|wwn)="[^"]')
+    fail_msg: >-
+      node-exporter publishes a MAC address or a drive serial number; turn off
+      the collector that does (templates/node-exporter.conf.j2)
+    quiet: true
   when: not ansible_check_mode
