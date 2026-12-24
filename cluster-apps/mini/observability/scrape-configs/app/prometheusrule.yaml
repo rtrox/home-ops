@@ -197,13 +197,18 @@ spec:
         # dip for one scrape, which increase() takes for a counter reset and
         # adds the whole total again (81k reported for 1k real requests). So:
         # the total now minus the total 24 hours ago, each a 30-minute median.
-        # The totals restart each month, so on the 1st nothing is subtracted.
+        # If nothing was scraped 24 hours ago, the last total before that is
+        # used, which counts too much rather than nothing. The totals restart
+        # each month, so on the 1st nothing is subtracted (the day is judged 15
+        # minutes back, the middle of the median).
         - alert: CurtDailyRequestsHigh
           expr: |-
             (
               quantile_over_time(0.5, sum(curt_clicks_total)[30m:2m])
-              - quantile_over_time(0.5, sum(curt_clicks_total)[30m:2m] offset 24h)
-                * scalar(day_of_month() > bool 1)
+              - (
+                quantile_over_time(0.5, sum(curt_clicks_total)[30m:2m] offset 24h)
+                or last_over_time(sum(curt_clicks_total)[24h:2m] offset 24h)
+              ) * scalar(day_of_month(vector(time() - 900)) > bool 1)
             ) > 0.7 * 100000
           # Longer than the medians need to forget last month's total.
           for: 30m
