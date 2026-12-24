@@ -930,7 +930,7 @@
       "id": 12,
       "type": "barchart",
       "title": "Top links, long range",
-      "description": "Read from Prometheus, so it reaches back as far as Prometheus retention. People only, over the selected range in whole hours, limited to links that had their own series. Clicks in the hour after a scrape outage are left out. Not verified against live services.",
+      "description": "Read from Prometheus, so it reaches back as far as Prometheus retention. People only, over the selected range in whole hours, limited to links that had their own series. Clicks during a scrape outage, and up to an hour after it, are left out. Not verified against live services.",
       "datasource": {
         "type": "prometheus",
         "uid": "${prom}"

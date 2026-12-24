@@ -212,6 +212,8 @@ spec:
             ) > 0.7 * 100000
           # Longer than the medians need to forget last month's total.
           for: 30m
+          # On the 2nd, last month's total is subtracted for about a minute.
+          keep_firing_for: 5m
           labels:
             severity: warning
           annotations:
