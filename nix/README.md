@@ -128,7 +128,9 @@ the running Claude Code sessions every minute to
 `~/.local/state/claude-sessions/running.json`. After a reboot or a power cut it
 waits until Anthropic's API answers (up to about an hour), then resumes each
 session that was started in a terminal, in tmux, with its history and Remote
-Control on. Claude Code itself restores the permission mode it was in.
+Control on. Claude Code itself restores the permission mode it was in, with one
+catch: if `permissions.defaultMode` is ever set in `~/.claude/settings.json`, a
+session that was in manual mode comes back in that mode instead.
 
 - **What's lost:** a resumed session is idle. The turn it was in and its
   background tasks don't come back, nor does a session started less than a
@@ -136,7 +138,8 @@ Control on. Claude Code itself restores the permission mode it was in.
 - **Closed sessions stay closed**, once the next save has run.
 - **Not resumed, only logged:** a session started with flags that a resume
   drops (`--settings`, `--disallowedTools`, ...), since it could come back with
-  more access than it had. The log names the flags.
+  more access than it had. The log says how to resume it by hand, and
+  it's only listed at the first boot after it stopped.
 - **Not covered:** background sessions (`claude --bg`, `claude agents`).
 - **A session that doesn't come up** is tried again at the next boots, five in
   all.

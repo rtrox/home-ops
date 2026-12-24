@@ -13,6 +13,7 @@ let
     runtimeInputs = with pkgs; [
       coreutils
       curl
+      gnugrep
       jq
       systemd
       tmux

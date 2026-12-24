@@ -39,8 +39,8 @@ alive() {
 # The flags a process was started with that a resume wouldn't bring back, as a
 # JSON array of names. Claude Code doesn't restore --settings, --tools,
 # --disallowedTools and the like, so resuming such a session could give it more
-# than it had: anything not known to be harmless counts. Names only, since
-# values may be secrets.
+# than it had: anything not known to be harmless counts. Only known names are
+# printed, since anything else may be a value, and values may be secrets.
 extra_flags() {
   local -a args
   local arg
@@ -50,13 +50,14 @@ extra_flags() {
     case "${arg%%=*}" in
       --resume | -r | --continue | -c | --remote-control | --rc | --name | -n) ;;
       --permission-mode | --model | --effort | --worktree | -w) ;;
-      -*)
-        if [[ "${arg%%=*}" =~ ^--?[A-Za-z][A-Za-z-]*$ ]]; then
-          printf '%s\n' "${arg%%=*}"
-        else
-          echo "(other)"
-        fi
+      --settings | --setting-sources | --tools | --allowedTools | --allowed-tools | \
+        --disallowedTools | --disallowed-tools | --mcp-config | --strict-mcp-config | \
+        --add-dir | --agent | --agents | --plugin-dir | --system-prompt | \
+        --append-system-prompt | --dangerously-skip-permissions | \
+        --allow-dangerously-skip-permissions)
+        printf '%s\n' "${arg%%=*}"
         ;;
+      -*) echo "(other)" ;;
     esac
   done | jq -Rnc '[inputs] | unique'
 }
@@ -98,6 +99,11 @@ staying_up() {
   done
 }
 
+save_pending() {
+  printf '%s\n' "$pending" >"$restored.new"
+  mv "$restored.new" "$restored"
+}
+
 save() {
   local list
   list=$(running)
@@ -107,7 +113,7 @@ save() {
   # Sessions that didn't come up after this boot stay listed until they run.
   pending=$(jq -nc --argjson run "$list" --argjson pending "$pending" \
     '$pending | map(select(.sessionId as $id | all($run[]; .sessionId != $id)))')
-  printf '%s\n' "$pending" >"$restored"
+  save_pending
   list=$(jq -nc --argjson run "$list" --argjson pending "$pending" '$run + $pending')
   if [ -f "$saved" ] && [ "$list" = "$(cat "$saved")" ]; then
     return 0
@@ -134,7 +140,10 @@ resume() {
     return 0
   fi
 
-  if ! grep -qxF -- "$id" "$launched" 2>/dev/null; then
+  touch "$launched"
+  if grep -q "^$id " "$launched"; then
+    tmux_name=$(grep "^$id " "$launched" | tail -n 1 | cut -d ' ' -f 2)
+  else
     if [ ! -d "$cwd" ]; then
       echo "$id not resumed: its folder $cwd is gone"
       return 0
@@ -159,10 +168,10 @@ resume() {
       tmux has-session -t "=$tmux_name" 2>/dev/null; then
       tmux_name="rc-${id%%-*}"
     fi
-    echo "$id" >>"$launched"
+    echo "$id $tmux_name" >>"$launched"
     # In a scope of its own: the first call starts the tmux server, which would
     # otherwise be killed with this service.
-    if ! (cd -- "$cwd" && systemd-run --user --scope --collect --quiet -- \
+    if ! (cd -- "$cwd" && systemd-run --user --scope --collect --quiet --expand-environment=no -- \
       tmux new-session -d -s "$tmux_name" -x 200 -y 50 "${command[@]}"); then
       echo "$id not resumed: tmux session $tmux_name didn't start"
       return 1
@@ -218,9 +227,9 @@ restore() {
 mkdir -p "$state_dir"
 if [ ! -e "$restored" ]; then
   restore
-  printf '%s\n' "$pending" >"$restored"
+  save_pending
 else
-  pending=$(cat "$restored")
+  pending=$(jq -ce 'arrays' "$restored" 2>/dev/null) || pending='[]'
 fi
 while true; do
   save
