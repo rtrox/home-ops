@@ -9,7 +9,7 @@ same PR as each migration step.
 
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
-| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, Ansible, `task inventory:check` |
+| Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, the kea and knot roles, `task inventory:check`; the other Ansible readers read NetBox (phase C2, "The YAML is frozen" below) |
 | Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...), Kea later. Ansible reads NetBox now ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
@@ -533,7 +533,9 @@ until they move, and run `task netbox:inventory-diff` to check the two agree.
   (also `OFFLINE=1` or `yes`; as an argument or an environment variable; any other
   value but false, 0, no or empty fails, never silently online): the task uses the
   snapshot, prints its age in minutes, and fails if there is none. The snapshot
-  sits in `inventory/` so `group_vars/` and the `sites.yaml` lookups still work.
+  sits in `inventory/` so `group_vars/` and the remaining `sites.yaml` lookups
+  (kea, knot) still work; next to it, `.netbox-snapshot-ipam.json` feeds the
+  `netbox_ipam` lookup (VLANs and LoadBalancer reservations, phase C2).
   It is as new as the last good online run; if it is missing, rebuild the
   inventory from the nightly `netbox-inventory.json` export by hand
   ("Backups and break-glass").
@@ -916,6 +918,50 @@ match, so the readers compare client-side).
   scope the `netbox-reserve` token, from the frozen `sites.yaml`. A class newly
   flagged `kea_reservations` only in NetBox gets a 403 from `task
   netbox:reserve` until that stack reads NetBox (phase C4).
+
+Ansible readers on NetBox (phase C2): the `netbox_ipam` lookup
+(`ansible/lookup_plugins/netbox_ipam.py`, logic and tests in
+`ansible/netbox/netbox_ipam.py`) replaced the `lookup('file', .../sites.yaml)`
+calls in:
+
+| Variable | Where | NetBox source |
+| --- | --- | --- |
+| `loki_lan_address` | `inventory/group_vars/all.yaml` | the IP with status `reserved` and description `loki-lan` inside a prefix with role `loadbalancer` scoped to the site |
+| `dns_apartment_reverse_zones` | `inventory/group_vars/all.yaml` | every apartment VLAN's own IPv4 prefix (on the VLAN, no `subnet_name`), in VLAN ID order |
+| `stork_agent_server_address`, `github_runner_allowed_lan` (envoy-internal) | `stork-agent`, `github-runner` defaults | the reserved IP described `envoy-internal`, as for loki-lan |
+| `github_runner_allowed_lan` (apartment router) | `github-runner` defaults | the apartment `management` VLAN's `dhcp_router` |
+| `truenas_bmc_vlan` | `truenas` `tasks/bmc.yaml` | the host's site's `management` VLAN: prefix, `dhcp_router`, the `dhcp`-tagged IP range inside it |
+| the static profile's prefix and gateway | `static-network` tasks | the host's `site`/`vlan` VLAN: prefix and `dhcp_router` (`static_network_sites_file` is gone) |
+| the "apartment VLANs are /16s" check | `knot` `tasks/primary.yaml` | the same VLANs as `dns_apartment_reverse_zones` |
+
+- **Exact matches only**, client-side: VLANs by site slug and name, reserved
+  addresses by description. Exactly one match, or the task fails naming the
+  object; also when NetBox is unreachable, answers with an error or a redirect
+  (never followed, so the token can't go elsewhere), a listing is truncated or
+  empty (all four must have entries), the router is outside the prefix or a
+  VLAN has two DHCP ranges. It never falls back to the YAML.
+- **Online** it reads `api_endpoint` from `inventory/netbox.yaml` with the same
+  view-only `NETBOX_INVENTORY_TOKEN` (four listings, cached per worker
+  process, so about once per task).
+  **Offline** (`OFFLINE=true`, inventory `.netbox-snapshot.yaml`) it reads
+  `inventory/.netbox-snapshot-ipam.json` (0600, gitignored), which `task
+  netbox:inventory-snapshot` writes right after the inventory snapshot. It
+  refuses one older than the inventory snapshot by more than 5 minutes
+  (`MAX_IPAM_SNAPSHOT_LAG_SECONDS` in `netbox_ipam.py`; the error gives both
+  ages), so hosts and site data never come from two runs. The `ansible:*`
+  tasks run the same check before an offline play and stop if the file is
+  missing or stale (`ansible:syntax` only warns: it renders no values). Any
+  other inventory source fails.
+- **The NAS BMC** now also needs the management VLAN's DHCP range in NetBox (a
+  `dhcp`-tagged IP range): without one the play fails instead of skipping the
+  range check.
+- Output unchanged: every switched value, and the knot role's /16 check,
+  rendered the same per host from main (the YAML) and from the branch, online
+  and offline.
+- Left for phase C3: the Kea guard and reservations (`kea_sites_file`) and the
+  knot role's filters and DHCP-pool checks, which still read the frozen YAML.
+  The knot role's "apartment VLANs are /16s" check already reads NetBox, like
+  the zones it guards.
 
 ## Backups and break-glass
 

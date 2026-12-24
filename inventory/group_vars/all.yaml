@@ -4,13 +4,16 @@
 # SSH is key-only everywhere (no password or keyboard-interactive).
 ansible_user: rtrox
 
-# Loki's push endpoint (the cluster's loki-lan Service), read from the inventory so
-# the address lives in one place. ansible/roles/alloy builds its URL from this;
-# override alloy_loki_push_url to point elsewhere.
+# Loki's push endpoint (the cluster's loki-lan Service), read from NetBox so the
+# address lives in one place: the IP with status reserved and description
+# `loki-lan` in the site's LoadBalancer pool (a prefix with role loadbalancer),
+# through the netbox_ipam lookup (ansible/lookup_plugins, #2920).
+# ansible/roles/alloy builds its URL from this; override alloy_loki_push_url to
+# point elsewhere.
 # Read from the apartment site, where mini (and so Loki) runs today. At the move,
-# change the site key to house (or use the reserved address's moves_to): this
+# change the site to house (or use the reserved address's moves_to): this
 # doesn't follow moves_to on its own.
-loki_lan_address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['loki-lan'].address }}"
+loki_lan_address: "{{ lookup('netbox_ipam', 'reserved', site='apartment', name='loki-lan') }}"
 
 # The DNS resolver pairs, one inventory group per site: ns1/ns2 (dns) at the
 # house, ns3/ns4 (dns_apartment_pis) in the apartment. A host in one of these
@@ -22,11 +25,12 @@ dns_pair_groups:
   - dns_apartment_pis
 
 # The apartment's reverse zones in the internal DNS (issue #2556 section D),
-# one per VLAN /16 in sites.yaml (172.20-23/16: 20.172.in-addr.arpa through
+# one per apartment VLAN /16 in NetBox, in VLAN ID order (the netbox_ipam
+# lookup, the VLAN's own IPv4 prefix) (172.20-23/16: 20.172.in-addr.arpa through
 # 23.172.in-addr.arpa). The Knot primary serves them; the apartment's Knot
 # secondaries carry them (ns3 and ns4 through `knot_secondary_zones` in
 # their group_vars, and mini's), and Blocky there forwards them to Knot. Never
 # the house's resolvers (ns1/ns2). The knot role checks that every VLAN is a /16.
 # At the move the house gets its own list; this one retires with the apartment.
 dns_apartment_reverse_zones: >-
-  {% set r = [] %}{% for v in (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.vlans.values() %}{% set o = v.cidr.split('/')[0].split('.') %}{% set _ = r.append(o[1] ~ '.' ~ o[0] ~ '.in-addr.arpa') %}{% endfor %}{{ r }}
+  {% set r = [] %}{% for v in lookup('netbox_ipam', 'vlans', site='apartment') %}{% set o = v.cidr.split('/')[0].split('.') %}{% set _ = r.append(o[1] ~ '.' ~ o[0] ~ '.in-addr.arpa') %}{% endfor %}{{ r }}

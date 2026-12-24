@@ -9,11 +9,11 @@
 # gateways'), which must never reach a log: every task that holds it is
 # no_log, and only the fields named in truenas_bmc_cur are kept and printed.
 
-# inventory_dir is the repo's inventory/ directory for both inventory/netbox.yaml
-# and the offline snapshot (group_vars/all.yaml reads sites.yaml the same way).
+# From NetBox, or with OFFLINE=true from the IPAM snapshot taken with the
+# inventory snapshot (the netbox_ipam lookup; it fails closed, never falls back).
 - name: Find the site's management VLAN
   ansible.builtin.set_fact:
-    truenas_bmc_vlan: "{{ ((lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites[site].vlans.management) }}"
+    truenas_bmc_vlan: "{{ lookup('netbox_ipam', 'vlan', site=site, name='management') }}"
 
 - name: Fail if the BMC address or gateway is unusable
   ansible.builtin.assert:
@@ -24,16 +24,19 @@
       - (oob_address | cidr_address) != truenas_bmc_vlan.router
       - (oob_address | cidr_address) != (oob_address | cidr_network | cidr_address)
       - (oob_address | cidr_address) != (oob_address | cidr_broadcast)
+      # The VLAN's DHCP range must be known (a missing one would skip the
+      # check), and the BMC must sit outside it. assert stops at the first false.
+      - truenas_bmc_vlan.dhcp is defined
       - >-
-        truenas_bmc_vlan.dhcp is not defined or not
-        ((oob_address | cidr_address) | ip_in_range(truenas_bmc_vlan.dhcp.start, truenas_bmc_vlan.dhcp.end))
+        not ((oob_address | cidr_address) | ip_in_range(truenas_bmc_vlan.dhcp.start, truenas_bmc_vlan.dhcp.end))
       - truenas_bmc_gateway | length > 0
       - truenas_bmc_gateway | in_cidr_network(oob_address)
     fail_msg: >-
       The BMC needs the NAS device's OOB IP in NetBox (address/prefix) inside
       the {{ site }} site's management VLAN ({{ truenas_bmc_vlan.cidr }}, same
       prefix length), not the router, the network or broadcast address or in
-      the DHCP range, with truenas_bmc_gateway in that network.
+      the VLAN's DHCP range (which NetBox must have: a dhcp-tagged IP range in
+      the VLAN), with truenas_bmc_gateway in that network.
     quiet: true
 
 - name: Read the BMC's LAN settings from the middleware

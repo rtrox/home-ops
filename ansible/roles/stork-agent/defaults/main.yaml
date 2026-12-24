@@ -100,9 +100,9 @@ stork_agent_server_url: ""
 # own resolvers are public (1.1.1.1, see roles/blocky) so they never depend on
 # their own Blocky, and the server's name exists only in the internal zone, so
 # without the pin registration can't resolve it. Default: envoy-internal's
-# LoadBalancer address from inventory/sites.yaml (as roles/github-runner reads
-# it). Empty: no pin.
-stork_agent_server_address: "{{ (lookup('file', inventory_dir + '/sites.yaml') | from_yaml).sites.apartment.loadbalancer_pools.mini.reserved['envoy-internal'].address }}"
+# reserved LoadBalancer address in NetBox (the netbox_ipam lookup, as
+# roles/github-runner reads it). Empty: no pin.
+stork_agent_server_address: "{{ lookup('netbox_ipam', 'reserved', site='apartment', name='envoy-internal') }}"
 # A failed registration (server not up yet) only warns: the agent runs as an
 # exporter only and the next apply tries again. true makes it fail the play.
 stork_agent_registration_required: false

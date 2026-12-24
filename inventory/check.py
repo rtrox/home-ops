@@ -14,6 +14,9 @@ no host or reserved address in a /24 that a DHCP pool touches or that a subnet w
 `kea_reservations: true` covers (Kea owns those PTRs),
 and the static copies of the apartment's reverse-zone list (cluster-apps) equal the list
 derived from sites.yaml (the same derivation as dns_apartment_reverse_zones in group_vars/all.yaml).
+Since #2920 phase C2 the live source of dns_apartment_reverse_zones is NetBox (the netbox_ipam
+lookup), not sites.yaml; `task inventory:parity` keeps the two in step until this check moves to
+NetBox (phases C3/C5).
 Exits non-zero on any error. Warnings (a router outside a VLAN that has no DHCP options) don't fail.
 """
 

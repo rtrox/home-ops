@@ -2,7 +2,8 @@
 
 - ansible/preflight.yaml executes under --limit (a localhost-only play would be
   skipped) and fails on a bad inventory or a limit that no play would touch;
-- the snapshot keeps `{{ }}` from NetBox literal when Ansible loads it.
+- the snapshot keeps `{{ }}` from NetBox literal when Ansible loads it;
+- the netbox_ipam lookup reads the IPAM snapshot offline and fails closed.
 
 Needs ansible-core, so it is skipped by the stdlib-only run; `task
 netbox:inventory-test` runs it.
@@ -36,6 +37,7 @@ try:
 
     snap_tests = load("test_inventory_snapshot", HERE / "test_inventory_snapshot.py")
     snap = snap_tests.snap
+    ipam_tests = load("test_netbox_ipam", HERE / "test_netbox_ipam.py")
     HAVE = (BIN / "ansible-playbook").exists() and (BIN / "ansible").exists()
 except Exception:  # pragma: no cover
     HAVE = False
@@ -182,6 +184,55 @@ class AnsibleChecksTest(unittest.TestCase):
         r = run("ansible-playbook", "-i", str(path), "preflight.yaml", "--limit", "h-dns")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("never hosts.yaml", r.stdout + r.stderr)
+
+    # --- the netbox_ipam lookup (ansible/lookup_plugins), offline side ---
+    def ipam_debug(self, path, expr):
+        return run("ansible", "-i", str(path), "h-dns", "-c", "local", "-m", "debug", "-a",
+                   json.dumps({"msg": "{{ " + expr + " | to_json }}"}))
+
+    def test_ipam_lookup_reads_the_snapshot_offline(self):
+        path = self.inventory()
+        ipam_tests.ipam.write_snapshot(path.parent / ipam_tests.ipam.IPAM_SNAPSHOT_NAME, ipam_tests.data(),
+                                       "https://netbox.example")
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'reserved', site='apartment', name='loki-lan')")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('172.19.32.200', r.stdout)
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'vlans', site='apartment') | map(attribute='cidr')")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('172.20.0.0/16', r.stdout)
+        self.assertLess(r.stdout.index("172.20.0.0/16"), r.stdout.index("172.21.0.0/16"))
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'vlan', site='apartment', name='management').router")
+        self.assertIn('172.20.254.1', r.stdout)
+
+    def test_ipam_lookup_fails_closed(self):
+        path = self.inventory()
+        # No IPAM snapshot next to the inventory snapshot: a clear failure, no
+        # NetBox call and no YAML.
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'reserved', site='apartment', name='loki-lan')")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("OFFLINE: no NetBox IPAM snapshot", r.stdout + r.stderr)
+        # | default() doesn't swallow it (knot_reverse_zones uses one).
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'vlans', site='apartment') | default([])")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        # A missing object names itself.
+        ipam_tests.ipam.write_snapshot(path.parent / ipam_tests.ipam.IPAM_SNAPSHOT_NAME, ipam_tests.data(),
+                                       "https://netbox.example")
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'reserved', site='apartment', name='loki')")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("reserved address 'loki' of site 'apartment': not found", r.stdout + r.stderr)
+        # An IPAM snapshot from an earlier run than the inventory snapshot.
+        ipam_file = path.parent / ipam_tests.ipam.IPAM_SNAPSHOT_NAME
+        old = path.stat().st_mtime - ipam_tests.ipam.MAX_IPAM_SNAPSHOT_LAG_SECONDS - 60
+        os.utime(ipam_file, (old, old))
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'reserved', site='apartment', name='loki-lan')")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("older than the inventory snapshot", r.stdout + r.stderr)
+        # Any other inventory (hosts.yaml, say) is refused.
+        other = self.dir / "hosts.yaml"
+        other.write_text(path.read_text())
+        r = self.ipam_debug(other, "lookup('netbox_ipam', 'vlans', site='apartment')")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("neither inventory/netbox.yaml nor the offline snapshot", r.stdout + r.stderr)
 
     def test_snapshot_keeps_templates_literal(self):
         path = self.inventory()
