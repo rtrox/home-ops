@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/proxmox).
+[Unit]
+Description=Write thin pool and drive health metrics for node-exporter
+
+[Service]
+Type=oneshot
+ExecStart={{ proxmox_metrics_script }} {{ proxmox_metrics_textfile_dir }}
+TimeoutStartSec=3min
+Nice=10
+NoNewPrivileges=yes
+ProtectHome=yes
