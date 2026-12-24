@@ -32,6 +32,7 @@
             home-manager.nixosModules.home-manager
             ./hosts/devvm
             ./hosts/devvm/toolchain.nix
+            ./hosts/devvm/claude-sessions.nix
           ];
         };
 

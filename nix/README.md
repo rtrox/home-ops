@@ -90,8 +90,9 @@ The `proxmox` stack registers it in NetBox in the same apply that creates it
    Anyone signed in to your claude.ai account can start sessions here. They
    start in auto mode; the repo's `.claude/settings.json` ask rules still
    prompt for applies and other gated commands.
-   Sessions survive a server restart or a reboot: the restarted server brings
-   back the ones it was serving, within about four hours of the stop. A
+   Claude Code's docs say a restarted server brings back the sessions it was
+   serving, within about four hours of the stop. After the reboot of
+   2026-12-24 it didn't do so on its own; see "Sessions after a reboot". A
    `nixos-rebuild switch` or the nightly upgrade doesn't restart it; run
    `systemctl --user restart claude-remote-control` to pick up a new config
    (it stops with SIGINT, like Ctrl+C; never `kill -9` it). Don't run a
@@ -112,13 +113,33 @@ The `proxmox` stack registers it in NetBox in the same apply that creates it
 
 - **Daily auto-upgrade** (`system.autoUpgrade`, 04:00 plus up to 30 minutes):
   the VM switches to what `main` declares. It reboots only when the kernel or
-  initrd changed, and only between 04:00 and 05:30, so a tmux session can end
-  then.
+  initrd changed, and only between 04:00 and 05:30. Sessions are resumed
+  afterwards (below), but one that was mid-task stops there.
 - **Weekly lock update:** Renovate opens a PR every Monday that moves
   `flake.lock` along the release branches. CI builds both configurations
   before it merges, and the next morning's auto-upgrade applies it.
 - **Release upgrades** (26.11 to the next release) are a hand-made PR: change
   the branch names in `flake.nix`, lock, and read the NixOS release notes.
+
+## Sessions after a reboot
+
+The `claude-sessions` user service (`hosts/devvm/claude-sessions.nix`) saves
+the running Claude Code sessions every minute to
+`~/.local/state/claude-sessions/running.json`. After a reboot or a power cut it
+waits until Anthropic's API answers (up to about an hour), then resumes each
+session that was started in a terminal, in tmux, with its history, name,
+permission mode and Remote Control.
+
+- **What's lost:** a resumed session is idle. The turn it was in, its
+  background tasks and up to a minute of new sessions don't come back.
+- **Closed sessions stay closed**, once the next save has run.
+- **Sessions started from the app** are the Remote Control server's. They're
+  only listed in the log, since resuming one here as well could leave two
+  copies of the same conversation. To bring one back by hand, run
+  `claude --resume <id> --remote-control` in its folder, inside tmux.
+- **Check it:** `journalctl --user -u claude-sessions -b` says what happened to
+  each session, `tmux ls` lists them, and `before-boot.json` in the same folder
+  is the list from before the last boot.
 
 ## Security
 
