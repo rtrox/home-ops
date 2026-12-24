@@ -280,7 +280,7 @@ cluster-apps/mini/[namespace]/              ← Namespace directory (e.g., "defa
   - Extract entire JSON object using `dataFrom.extract`
   - Use `target.template` to expand individual values
   - Example: `GRIMMORY` key in Doppler contains `{"mariadb_password": "...", "mariadb_root_password": "..."}`
-- Every Doppler key has a note (purpose, writer, reader) from `.taskfiles/doppler/notes.yaml`, except `*_POCKETID_CLIENT`: add or remove its entry with the key; the owner pushes them with `task doppler:notes` (`DRY_RUN=true` to preview)
+- Every Doppler key has a note (purpose, writer, reader) from `.taskfiles/doppler/notes.yaml`, except `*_POCKETID_CLIENT`: add or remove its entry with the key; after the merge the lead pushes them with `task doppler:notes` from an up-to-date `main` (`DRY_RUN=true` first to preview; the owner's standing approval, 2026-12-23, covers this task only)
 - SOPS only for bootstrap secrets (considered tech debt)
 - NO postBuild substitution from SOPS secrets
 

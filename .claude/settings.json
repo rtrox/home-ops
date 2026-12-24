@@ -1,6 +1,10 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
+    "allow": [
+      "Bash(task doppler:notes)",
+      "Bash(task doppler:notes DRY_RUN=true)"
+    ],
     "deny": [
       "Bash(tofu destroy:*)",
       "Bash(terraform apply:*)",
@@ -148,7 +152,6 @@
       "Bash(kubectl set:*)",
       "Bash(kubectl taint:*)",
       "Bash(kubectl run:*)",
-      "Bash(task doppler:notes:*)",
       "Bash(task volsync:unlock:*)"
     ]
   }
