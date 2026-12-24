@@ -175,9 +175,15 @@ class FakeNetBox:
             def do_GET(self):
                 self.server.seen.append((self.path, self.headers.get("Authorization")))
                 body = bodies.get(self.path.split("?", 1)[0])
+                if self.path.startswith("/elsewhere/"):
+                    body = bodies.get("/api/" + self.path.split("?", 1)[0][len("/elsewhere/"):])
                 code = status if body is not None else 404
                 payload = json.dumps(body if code == 200 else {"detail": "nbt_secret_echo"}).encode()
                 self.send_response(code)
+                if code in (301, 302, 307, 308):
+                    # Points at a path that would answer 200, so following it
+                    # would succeed: only a refusal to follow fails the fetch.
+                    self.send_header("Location", "/elsewhere/" + self.path[len("/api/"):])
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -223,6 +229,14 @@ class FetchTest(unittest.TestCase):
         self.assertIn("HTTP 403", str(cm.exception))
         self.assertNotIn("nbt_", str(cm.exception))
 
+    def test_redirect_is_not_followed(self):
+        nb = FakeNetBox(self, bodies(raw()), status=302)
+        with self.assertRaisesRegex(ipam.IpamError, "HTTP 302"):
+            ipam.fetch(nb.url, "nbt_fake.key")
+        # One request only: the token never went to the redirect's target.
+        self.assertEqual(len(nb.srv.seen), 1)
+        self.assertFalse(any(p.startswith("/elsewhere/") for p, _ in nb.srv.seen))
+
     def test_unreachable_fails(self):
         nb = FakeNetBox(self, bodies(raw()))
         url = nb.url
@@ -266,6 +280,32 @@ class SnapshotTest(unittest.TestCase):
             ipam.write_snapshot(self.path, bad, "https://netbox.example")
         self.assertEqual(self.path.read_text(), before)
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [self.path.name])
+
+    def test_every_listing_must_be_non_empty(self):
+        for kind in ipam.LISTINGS:
+            bad = copy.deepcopy(data())
+            bad[kind] = []
+            with self.subTest(kind), self.assertRaisesRegex(ipam.IpamError, f"no {kind}"):
+                ipam.write_snapshot(self.path, bad, "https://netbox.example")
+
+    def test_stale_ipam_snapshot_is_refused(self):
+        inv = self.path.parent / ipam.SNAPSHOT_NAME
+        inv.write_text("all: {}\n")
+        ipam.write_snapshot(self.path, data(), "https://netbox.example")
+        t = 1_000_000_000
+        lag = ipam.MAX_IPAM_SNAPSHOT_LAG_SECONDS
+        os.utime(inv, (t, t))
+        os.utime(self.path, (t - lag, t - lag))  # at the limit: fine
+        self.assertEqual(ipam.read_snapshot(self.path, inventory_snapshot=inv, now=t + 60), data())
+        os.utime(self.path, (t + 30, t + 30))  # newer: fine
+        self.assertEqual(ipam.read_snapshot(self.path, inventory_snapshot=inv, now=t + 60), data())
+        os.utime(self.path, (t - lag - 1, t - lag - 1))
+        with self.assertRaises(ipam.IpamError) as cm:
+            ipam.read_snapshot(self.path, inventory_snapshot=inv, now=t + 60)
+        msg = str(cm.exception)
+        self.assertIn("older than the inventory snapshot", msg)
+        self.assertIn("(6 minutes old)", msg)  # the IPAM snapshot's age
+        self.assertIn("(1 minutes old)", msg)  # the inventory snapshot's age
 
     def test_missing_snapshot_fails_clearly(self):
         with self.assertRaisesRegex(ipam.IpamError, "OFFLINE: no NetBox IPAM snapshot"):

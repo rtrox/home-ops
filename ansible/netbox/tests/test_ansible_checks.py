@@ -220,6 +220,13 @@ class AnsibleChecksTest(unittest.TestCase):
         r = self.ipam_debug(path, "lookup('netbox_ipam', 'reserved', site='apartment', name='loki')")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reserved address 'loki' of site 'apartment': not found", r.stdout + r.stderr)
+        # An IPAM snapshot from an earlier run than the inventory snapshot.
+        ipam_file = path.parent / ipam_tests.ipam.IPAM_SNAPSHOT_NAME
+        old = path.stat().st_mtime - ipam_tests.ipam.MAX_IPAM_SNAPSHOT_LAG_SECONDS - 60
+        os.utime(ipam_file, (old, old))
+        r = self.ipam_debug(path, "lookup('netbox_ipam', 'reserved', site='apartment', name='loki-lan')")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("older than the inventory snapshot", r.stdout + r.stderr)
         # Any other inventory (hosts.yaml, say) is refused.
         other = self.dir / "hosts.yaml"
         other.write_text(path.read_text())

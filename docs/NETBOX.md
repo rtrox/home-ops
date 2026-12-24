@@ -932,23 +932,36 @@ calls in:
 | `github_runner_allowed_lan` (apartment router) | `github-runner` defaults | the apartment `management` VLAN's `dhcp_router` |
 | `truenas_bmc_vlan` | `truenas` `tasks/bmc.yaml` | the host's site's `management` VLAN: prefix, `dhcp_router`, the `dhcp`-tagged IP range inside it |
 | the static profile's prefix and gateway | `static-network` tasks | the host's `site`/`vlan` VLAN: prefix and `dhcp_router` (`static_network_sites_file` is gone) |
+| the "apartment VLANs are /16s" check | `knot` `tasks/primary.yaml` | the same VLANs as `dns_apartment_reverse_zones` |
 
 - **Exact matches only**, client-side: VLANs by site slug and name, reserved
   addresses by description. Exactly one match, or the task fails naming the
-  object; also when NetBox is unreachable, a listing is truncated, the router
-  is outside the prefix or a VLAN has two DHCP ranges. It never falls back to
-  the YAML.
+  object; also when NetBox is unreachable, answers with an error or a redirect
+  (never followed, so the token can't go elsewhere), a listing is truncated or
+  empty (all four must have entries), the router is outside the prefix or a
+  VLAN has two DHCP ranges. It never falls back to the YAML.
 - **Online** it reads `api_endpoint` from `inventory/netbox.yaml` with the same
-  view-only `NETBOX_INVENTORY_TOKEN` (four listings, once per task).
+  view-only `NETBOX_INVENTORY_TOKEN` (four listings, cached per worker
+  process, so about once per task).
   **Offline** (`OFFLINE=true`, inventory `.netbox-snapshot.yaml`) it reads
   `inventory/.netbox-snapshot-ipam.json` (0600, gitignored), which `task
-  netbox:inventory-snapshot` writes after the inventory snapshot; a missing
-  file fails the tasks that need it, and the task says so up front. Any other
-  inventory source fails.
-- Output unchanged: every switched value rendered the same per host from main
-  (the YAML) and from the branch, online and offline.
+  netbox:inventory-snapshot` writes right after the inventory snapshot. It
+  refuses one older than the inventory snapshot by more than 5 minutes
+  (`MAX_IPAM_SNAPSHOT_LAG_SECONDS` in `netbox_ipam.py`; the error gives both
+  ages), so hosts and site data never come from two runs. The `ansible:*`
+  tasks run the same check before an offline play and stop if the file is
+  missing or stale (`ansible:syntax` only warns: it renders no values). Any
+  other inventory source fails.
+- **The NAS BMC** now also needs the management VLAN's DHCP range in NetBox (a
+  `dhcp`-tagged IP range): without one the play fails instead of skipping the
+  range check.
+- Output unchanged: every switched value, and the knot role's /16 check,
+  rendered the same per host from main (the YAML) and from the branch, online
+  and offline.
 - Left for phase C3: the Kea guard and reservations (`kea_sites_file`) and the
-  knot role's filters and VLAN checks, which still read the frozen YAML.
+  knot role's filters and DHCP-pool checks, which still read the frozen YAML.
+  The knot role's "apartment VLANs are /16s" check already reads NetBox, like
+  the zones it guards.
 
 ## Backups and break-glass
 

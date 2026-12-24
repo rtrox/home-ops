@@ -92,6 +92,13 @@ jobs:
               - "ansible/netbox/**"
               - ".taskfiles/dns/internal_names.py"
               - "ansible/roles/truenas/**"
+              # The netbox_ipam lookup and the roles that call it (test_ansible_checks).
+              - "ansible/lookup_plugins/**"
+              - "ansible/ansible.cfg"
+              - "ansible/roles/static-network/**"
+              - "ansible/roles/stork-agent/**"
+              - "ansible/roles/github-runner/**"
+              - "ansible/roles/knot/**"
               - "cluster-apps/mini/network/knot-secondary/app/externalsecret.yaml"
               - ".github/workflows/simple-checks.yaml"
 

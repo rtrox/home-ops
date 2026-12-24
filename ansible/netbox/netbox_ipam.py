@@ -39,6 +39,10 @@ IPAM_SNAPSHOT_NAME = ".netbox-snapshot-ipam.json"
 TOKEN_ENV = "NETBOX_INVENTORY_TOKEN"
 POOL_ROLE = "loadbalancer"
 DHCP_TAG = "dhcp"
+# The IPAM snapshot is written right after the inventory snapshot (seconds
+# apart). One older than that by more than this is from an earlier run whose
+# IPAM write failed: refused, so hosts and site data never mix two runs.
+MAX_IPAM_SNAPSHOT_LAG_SECONDS = 300
 
 # The listings read, and the query each uses. Only status filters server-side
 # (a choice field, exact); everything else is matched here.
@@ -75,6 +79,17 @@ def check_url(url: str) -> str:
     return url.rstrip("/")
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect (it would resend the token to wherever it points):
+    a 3xx surfaces as an HTTPError, so the fetch fails closed."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def _get(url: str, token: str, path: str) -> dict:
     scheme = "Bearer" if token.startswith("nbt_") else "Token"
     req = urllib.request.Request(
@@ -82,10 +97,11 @@ def _get(url: str, token: str, path: str) -> dict:
     )
     where = path.split("?")[0]
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with OPENER.open(req, timeout=60) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         # The body can echo request details; print only the status.
+        e.close()
         raise IpamError(f"NetBox GET {where}: HTTP {e.code}") from None
     except urllib.error.URLError as e:
         raise IpamError(f"NetBox GET {where}: unreachable ({type(e.reason).__name__})") from None
@@ -295,8 +311,11 @@ def check_listings(data) -> dict:
     for kind in LISTINGS:
         if not isinstance(data[kind], list):
             raise IpamError(f"malformed listing {kind}")
-    if not data["vlans"] or not data["prefixes"]:
-        raise IpamError("NetBox returned no VLANs or no prefixes; refusing to use them")
+    empty = [kind for kind in LISTINGS if not data[kind]]
+    if empty:
+        # The plays need every listing (the BMC's DHCP range check, the reserved
+        # LoadBalancer addresses), so an empty one is a failed read, not data.
+        raise IpamError(f"NetBox returned no {', '.join(empty)}; refusing to use them")
     return data
 
 
@@ -320,7 +339,27 @@ def write_snapshot(path: pathlib.Path, data: dict, url: str) -> None:
         raise
 
 
-def read_snapshot(path: pathlib.Path) -> dict:
+def _age(seconds: float) -> str:
+    return f"{int(seconds // 60)} minutes old"
+
+
+def read_snapshot(path: pathlib.Path, inventory_snapshot: pathlib.Path | None = None, now: float | None = None) -> dict:
+    """The listings of the IPAM snapshot at path. With inventory_snapshot, refuse
+    an IPAM snapshot older than it by more than MAX_IPAM_SNAPSHOT_LAG_SECONDS."""
+    if inventory_snapshot is not None:
+        import time
+
+        now = time.time() if now is None else now
+        try:
+            inv, ipam = inventory_snapshot.stat().st_mtime, path.stat().st_mtime
+        except FileNotFoundError:
+            inv = ipam = None
+        if inv is not None and ipam < inv - MAX_IPAM_SNAPSHOT_LAG_SECONDS:
+            raise IpamError(
+                f"OFFLINE: the IPAM snapshot ({_age(now - ipam)}) is older than the inventory snapshot "
+                f"({_age(now - inv)}) by more than {MAX_IPAM_SNAPSHOT_LAG_SECONDS // 60} minutes "
+                "(MAX_IPAM_SNAPSHOT_LAG_SECONDS); rerun task netbox:inventory-snapshot while NetBox is up"
+            )
     try:
         body = json.loads(path.read_text())
     except FileNotFoundError:

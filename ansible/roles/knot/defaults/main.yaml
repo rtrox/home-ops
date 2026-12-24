@@ -140,7 +140,8 @@ knot_mini_secondary_address: 172.19.32.203
 knot_mini_secondary_zones: "{{ [knot_zone] + knot_reverse_zones }}"
 
 # --- Reverse zones (primary) ---
-# The apartment's reverse zones (inventory/group_vars/all.yaml, from sites.yaml),
+# The apartment's reverse zones (inventory/group_vars/all.yaml, from NetBox's
+# apartment VLANs through the netbox_ipam lookup),
 # set up like rtrox.io: journal-backed, a zone file with SOA + NS only, the same
 # serial policy and zonefile-skip. Empty: only rtrox.io.
 knot_reverse_zones: "{{ dns_apartment_reverse_zones | default([]) }}"

@@ -24,16 +24,19 @@
       - (oob_address | cidr_address) != truenas_bmc_vlan.router
       - (oob_address | cidr_address) != (oob_address | cidr_network | cidr_address)
       - (oob_address | cidr_address) != (oob_address | cidr_broadcast)
+      # The VLAN's DHCP range must be known (a missing one would skip the
+      # check), and the BMC must sit outside it. assert stops at the first false.
+      - truenas_bmc_vlan.dhcp is defined
       - >-
-        truenas_bmc_vlan.dhcp is not defined or not
-        ((oob_address | cidr_address) | ip_in_range(truenas_bmc_vlan.dhcp.start, truenas_bmc_vlan.dhcp.end))
+        not ((oob_address | cidr_address) | ip_in_range(truenas_bmc_vlan.dhcp.start, truenas_bmc_vlan.dhcp.end))
       - truenas_bmc_gateway | length > 0
       - truenas_bmc_gateway | in_cidr_network(oob_address)
     fail_msg: >-
       The BMC needs the NAS device's OOB IP in NetBox (address/prefix) inside
       the {{ site }} site's management VLAN ({{ truenas_bmc_vlan.cidr }}, same
       prefix length), not the router, the network or broadcast address or in
-      the DHCP range, with truenas_bmc_gateway in that network.
+      the VLAN's DHCP range (which NetBox must have: a dhcp-tagged IP range in
+      the VLAN), with truenas_bmc_gateway in that network.
     quiet: true
 
 - name: Read the BMC's LAN settings from the middleware

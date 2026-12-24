@@ -34,7 +34,7 @@ only on a difference (check mode reads, then reports "would change" lines and ca
   from its prefix and the gateway from the **management VLAN's router** in NetBox (`dhcp_router`, through the `netbox_ipam` lookup)
   (the host's `site`; `truenas_bmc_gateway` can override it). The play fails unless the OOB IP is in
   that VLAN's network with the same prefix length and is not the router, the network or broadcast
-  address or inside the VLAN's DHCP range. It updates only on a difference (check mode prints
+  address or inside the VLAN's DHCP range (and fails if NetBox has no DHCP range for the VLAN). It updates only on a difference (check mode prints
   "would change BMC channel ..."), keeps the current VLAN tag and leaves the password untouched,
   and reads the channel back afterwards, failing if it isn't the wanted static. The update always
   also sets `lan set access on`, MD2/MD5 authentication for the user, operator, admin and callback

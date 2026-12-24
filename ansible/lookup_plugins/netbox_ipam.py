@@ -12,7 +12,8 @@ The source follows the inventory, as preflight.yaml decides it: with
 inventory/netbox.yaml, NetBox itself (its api_endpoint, the view-only
 NETBOX_INVENTORY_TOKEN the ansible:* tasks export); with the offline snapshot
 (OFFLINE=true), the IPAM snapshot written next to it by task
-netbox:inventory-snapshot. Any other inventory fails. Never falls back to the
+netbox:inventory-snapshot (refused if it is older than the inventory snapshot
+by more than MAX_IPAM_SNAPSHOT_LAG_SECONDS). Any other inventory fails. Never falls back to the
 YAML, and never to the snapshot when NetBox is down: every failure (NetBox
 unreachable, a missing, ambiguous or malformed object) fails the task with the
 object's name. The selection logic is ansible/netbox/netbox_ipam.py.
@@ -46,9 +47,10 @@ _spec = importlib.util.spec_from_file_location("home_ops_netbox_ipam", _CORE)
 core = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(core)
 
-# One fetch per process and source: a task that renders several values (or a
-# loop) reads NetBox once. Each task runs in its own worker process, so this
-# never outlives a task.
+# Cached per process, by source: within one process a source is read (NetBox
+# fetched, or the snapshot loaded) once, however many values it renders. Ansible
+# runs each task in a forked worker process, so in a play this lasts one task;
+# a value templated in the controller process itself keeps it for the run.
 _CACHE: dict = {}
 
 
@@ -60,7 +62,7 @@ def _source(variables) -> tuple[str, pathlib.Path]:
     if src.name == "netbox.yaml":
         return "netbox", src
     if src.name == core.SNAPSHOT_NAME:
-        return "offline", src.parent / core.IPAM_SNAPSHOT_NAME
+        return "offline", src
     raise core.IpamError(f"inventory {src.name} is neither inventory/netbox.yaml nor the offline snapshot")
 
 
@@ -71,7 +73,7 @@ def _listings(variables) -> dict:
     key = (kind, str(path))
     if key not in _CACHE:
         if kind == "offline":
-            _CACHE[key] = core.read_snapshot(path)
+            _CACHE[key] = core.read_snapshot(path.parent / core.IPAM_SNAPSHOT_NAME, inventory_snapshot=path)
         else:
             _CACHE[key] = core.fetch(core.api_endpoint(path), os.environ.get(core.TOKEN_ENV, ""))
     return _CACHE[key]

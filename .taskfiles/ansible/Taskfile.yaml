@@ -42,7 +42,8 @@ tasks:
   # variable) uses the last snapshot instead (break-glass when NetBox is down;
   # see ansible/README.md). Any other value but false, 0, no or empty fails: it
   # never falls back to online silently. Online, the snapshot is refreshed first
-  # (REFRESH=false skips that, for syntax). ansible.cfg makes a NetBox failure
+  # (REFRESH=false skips that, for syntax). Offline, a missing or stale IPAM
+  # snapshot fails the run too (IPAM=false skips that, for syntax). ansible.cfg makes a NetBox failure
   # fail the run. The inventory is chosen here, not in a top-level var, because
   # command-line variables don't reach those.
   _play:
@@ -60,19 +61,28 @@ tasks:
       - task: :netbox:inventory-snapshot
         if: '{{and (has .OFFLINE_NORM (list "" "false" "0" "no")) (ne .REFRESH "false")}}'
       - cmd: |
-          python3 -I - ../inventory/.netbox-snapshot.yaml <<'PY'
-          import os, sys, time
-          p = sys.argv[1]
+          python3 -I - ../inventory/.netbox-snapshot.yaml netbox/netbox_ipam.py {{if eq .IPAM "false"}}optional{{else}}required{{end}} <<'PY'
+          import importlib.util, os, pathlib, sys, time
+          p, core_path, mode = sys.argv[1:4]
           if not os.path.isfile(p):
               sys.exit("OFFLINE: no snapshot at inventory/.netbox-snapshot.yaml (run task netbox:inventory-snapshot while NetBox is up)")
           print(f"OFFLINE: using the NetBox snapshot, {int((time.time() - os.stat(p).st_mtime) / 60)} minutes old")
-          # The netbox_ipam lookup's listings (#2920): without them, any task
-          # that reads a VLAN or a LoadBalancer reservation fails (closed).
-          q = os.path.join(os.path.dirname(p), ".netbox-snapshot-ipam.json")
-          if os.path.isfile(q):
-              print(f"OFFLINE: using the NetBox IPAM snapshot, {int((time.time() - os.stat(q).st_mtime) / 60)} minutes old")
+          # The netbox_ipam lookup's listings (#2920), checked as the lookup checks
+          # them (present, well-formed, not older than the inventory snapshot by
+          # more than MAX_IPAM_SNAPSHOT_LAG_SECONDS). Required except for syntax
+          # (IPAM=false), which renders no values.
+          spec = importlib.util.spec_from_file_location("netbox_ipam", core_path)
+          core = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(core)
+          q = pathlib.Path(p).parent / core.IPAM_SNAPSHOT_NAME
+          try:
+              core.read_snapshot(q, inventory_snapshot=pathlib.Path(p))
+          except core.IpamError as e:
+              if mode == "required":
+                  sys.exit(str(e))
+              print(f"{e} (syntax only: continuing)")
           else:
-              print("OFFLINE: no IPAM snapshot (inventory/.netbox-snapshot-ipam.json): tasks that read VLANs or LoadBalancer addresses will fail")
+              print(f"OFFLINE: using the NetBox IPAM snapshot, {int((time.time() - q.stat().st_mtime) / 60)} minutes old")
           PY
         silent: true
         if: '{{has .OFFLINE_NORM (list "true" "1" "yes")}}'
@@ -83,15 +93,15 @@ tasks:
     deps: [_preconditions, ":netbox:_collections"]
     cmds:
       - task: _play
-        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "{{.FORKS}} site.yaml --syntax-check"}
+        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", IPAM: "false", TAIL: "{{.FORKS}} site.yaml --syntax-check"}
       - task: _play
-        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "{{.FORKS}} upgrade.yaml --syntax-check"}
+        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", IPAM: "false", TAIL: "{{.FORKS}} upgrade.yaml --syntax-check"}
       - task: _play
-        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "proxmox.yaml --syntax-check"}
+        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", IPAM: "false", TAIL: "proxmox.yaml --syntax-check"}
       - task: _play
-        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "truenas.yaml --syntax-check"}
+        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", IPAM: "false", TAIL: "truenas.yaml --syntax-check"}
       - task: _play
-        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", TAIL: "ztnet.yaml --syntax-check"}
+        vars: {OFFLINE: "{{.OFFLINE}}", REFRESH: "false", IPAM: "false", TAIL: "ztnet.yaml --syntax-check"}
 
   check:
     desc: Dry-run the playbook against a host or group, showing diffs (HOST=ns2.rtrox.io; OFFLINE=true uses the snapshot)

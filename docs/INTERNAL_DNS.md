@@ -14,8 +14,10 @@ zones and who writes them, then the power-up order after a full power loss.
 | `rtrox.io` | knot-primary | ns1, ns2, ns3, ns4, mini's `knot-secondary` | ns1, ns2, ns3, ns4 (each to the secondaries at its own site) |
 | `20.172.in-addr.arpa` to `23.172.in-addr.arpa` (the apartment's VLANs: management, trusted, iot, guest) | knot-primary | ns3, ns4, mini's `knot-secondary` (the apartment's only) | ns3, ns4 (each to the secondaries at its own site; never ns1/ns2) |
 
-The reverse zones are one per apartment VLAN /16 in `inventory/sites.yaml`
-(`dns_apartment_reverse_zones` in `inventory/group_vars/all.yaml`). They're set
+The reverse zones are one per apartment VLAN /16 in NetBox (the VLAN's own IPv4
+prefix, read by the `netbox_ipam` lookup into `dns_apartment_reverse_zones` in
+`inventory/group_vars/all.yaml`; phase C2 of #2920, before which it was
+`inventory/sites.yaml`). They're set
 up like `rtrox.io` on the primary (journal-backed, SOA and NS in the zone file,
 unixtime serial, the same `zonefile-skip`). A secondary carries the zones in its
 `knot_secondary_zones` (group_vars of `dns_apartment_pis`);
