@@ -51,6 +51,21 @@ Two things about the VM backup's check, `pve-backup`: "Run now" in the web UI
 doesn't ping it (Proxmox sends no job id then), and a check that is already down
 doesn't alert again until it has recovered.
 
+## Metrics
+
+Ansible (`proxmox` role, tag `metrics`) installs Debian's
+`prometheus-node-exporter` on port 9100 for mini's Prometheus. It answers only
+mini's nodes and the host over loopback (`127.0.0.1`): the limit is `IPAddressDeny`/`IPAddressAllow`
+in the unit's drop-in, not a firewall rule, so a refused client times out.
+The collectors that publish MAC addresses and the drive's serial number are
+off, and the play fails if either appears.
+
+`pve-host-metrics.timer` runs a script every 5 minutes that adds what
+node-exporter can't see: how full the LVM thin pool is (`pve_thin_pool_*`) and
+drive health from `smartctl` (`pve_disk_*`). If one part fails, its last
+numbers stay and `pve_host_metrics_last_success_timestamp_seconds` stops
+moving; look at `journalctl -u pve-host-metrics`.
+
 ## Restoring the host
 
 For a dead boot disk. These steps haven't been rehearsed on a spare machine.
@@ -94,5 +109,5 @@ If only one setting is lost, step 2 is enough: `/etc/pve` is in
 
 ## Still to do
 
-WebAuthn; firewall; remote access; monitoring and alerts (disks, memory);
+WebAuthn; firewall; remote access; alerts on the metrics (disks, memory);
 drop root key login.

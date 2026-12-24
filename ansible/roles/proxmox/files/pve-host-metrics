@@ -1,0 +1,119 @@
+#!/usr/bin/python3 -I
+"""Managed by Ansible (roles/proxmox).
+
+Writes what node-exporter can't see by itself, as textfile metrics: how full
+the LVM thin pools are (the VM disks) and each drive's health. The textfile
+directory is the only argument.
+
+Each collector has its own file and its own last-success time. When one fails
+its old file stays, its time goes stale (alert PVEHostMetricsStale) and the
+other one is still written.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+LAST_SUCCESS = "pve_host_metrics_last_success_timestamp_seconds"
+
+
+def run_json(*cmd, any_status=False):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    if p.returncode and not any_status:
+        raise RuntimeError(f"{cmd[0]} exited {p.returncode}: {p.stderr.strip()[:200]}")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise RuntimeError(f"{cmd[0]} exited {p.returncode} without JSON: {p.stderr.strip()[:200]}")
+
+
+def lvm_thin():
+    report = run_json(
+        "lvs", "--reportformat", "json", "--units", "b", "--nosuffix",
+        "-S", "segtype=thin-pool", "-o", "vg_name,lv_name,lv_size,data_percent,metadata_percent",
+    )
+    pools = [lv for r in report["report"] for lv in r["lv"]]
+    if not pools:
+        raise RuntimeError("lvs lists no thin pool")
+    for lv in pools:
+        labels = {"vg": lv["vg_name"], "pool": lv["lv_name"]}
+        yield "pve_thin_pool_size_bytes", "Size of the LVM thin pool.", labels, int(lv["lv_size"])
+        yield "pve_thin_pool_data_used_ratio", "Used part of the thin pool's data space (0 to 1).", labels, float(lv["data_percent"]) / 100
+        yield "pve_thin_pool_metadata_used_ratio", "Used part of the thin pool's metadata space (0 to 1).", labels, float(lv["metadata_percent"]) / 100
+
+
+# smartctl's NVMe health log: field, metric, help, scale.
+NVME = [
+    ("critical_warning", "pve_disk_nvme_critical_warning", "NVMe critical warning bits; 0 is healthy.", 1),
+    ("available_spare", "pve_disk_nvme_available_spare_ratio", "Spare blocks left (0 to 1).", 0.01),
+    ("available_spare_threshold", "pve_disk_nvme_available_spare_threshold_ratio", "The drive's own limit for spare blocks (0 to 1).", 0.01),
+    ("percentage_used", "pve_disk_nvme_life_used_ratio", "Rated write life used; can go over 1.", 0.01),
+    ("media_errors", "pve_disk_nvme_media_errors_total", "Unrecovered data integrity errors.", 1),
+    # A data unit is 1000 blocks of 512 bytes.
+    ("data_units_written", "pve_disk_nvme_written_bytes_total", "Bytes written over the drive's life.", 512000),
+]
+
+
+def disks():
+    devices = run_json("smartctl", "--json", "--scan").get("devices", [])
+    if not devices:
+        raise RuntimeError("smartctl lists no drive")
+    for dev in devices:
+        name = dev["name"]
+        # smartctl's exit status is a bit mask that is also non-zero for a
+        # failing drive, the case that matters most, so judge the output.
+        data = run_json("smartctl", "--json", "-H", "-A", "-d", dev["type"], name, any_status=True)
+        if "smart_status" not in data:
+            raise RuntimeError(f"no health status for {name}")
+        labels = {"device": os.path.basename(name)}
+        yield "pve_disk_smart_healthy", "The drive's own overall health check: 1 passed, 0 failed.", labels, int(data["smart_status"]["passed"])
+        if "current" in data.get("temperature", {}):
+            yield "pve_disk_temperature_celsius", "Drive temperature.", labels, data["temperature"]["current"]
+        log = data.get("nvme_smart_health_information_log", {})
+        for field, metric, text, scale in NVME:
+            if field in log:
+                yield metric, text, labels, log[field] * scale
+
+
+def write(directory, collector, samples):
+    samples = list(samples)
+    samples.append((LAST_SUCCESS, "When the collector last succeeded.", {"collector": collector}, int(time.time())))
+    lines, seen = [], set()
+    # The format wants a metric's samples together.
+    for metric, text, labels, value in sorted(samples, key=lambda s: s[0]):
+        if metric not in seen:
+            seen.add(metric)
+            kind = "counter" if metric.endswith("_total") else "gauge"
+            lines += [f"# HELP {metric} {text}", f"# TYPE {metric} {kind}"]
+        pairs = ",".join(f'{k}="{v}"' for k, v in labels.items())
+        lines.append(f"{metric}{{{pairs}}} {round(value, 6)}")
+    # Same directory and a name node-exporter ignores (it reads *.prom), then an
+    # atomic rename: it never sees a half-written file.
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".pve-{collector}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(directory, f"pve-{collector}.prom"))
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: pve-host-metrics <textfile directory>")
+    failed = False
+    for collector, samples in (("lvm-thin", lvm_thin), ("disks", disks)):
+        try:
+            write(sys.argv[1], collector, samples())
+        except Exception as e:
+            failed = True
+            print(f"pve-host-metrics: {collector}: {type(e).__name__}: {e}", file=sys.stderr)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
