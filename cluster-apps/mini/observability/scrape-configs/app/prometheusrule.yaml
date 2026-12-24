@@ -323,6 +323,8 @@ spec:
     - name: pve-host
       rules:
         # critical goes to the phone, warning to Discord only (as in nas-disks).
+        # Everything is in the summary: the notification templates send a description
+        # instead of the summary, not with it.
         - alert: PVEDiskHealthFailing
           expr: |-
             pve_disk_smart_healthy{job="scrapeConfig/observability/pve-node"} == 0
@@ -332,9 +334,7 @@ spec:
             severity: critical
           annotations:
             summary: |-
-              The Proxmox host's drive {{ $labels.device }} reports that it is failing; check last night's VM backups and replace it
-            description: |-
-              It is the only drive: the host and every VM are on it. Details: smartctl -a /dev/{{ $labels.device }} on pve.rtrox.io. Rebuild steps: docs/proxmox/README.md.
+              The Proxmox host's drive {{ $labels.device }} reports a critical problem (failing, worn out or overheating); check last night's VM backups and plan to replace it. It is the only drive: the host and every VM are on it. Details: smartctl -a /dev/{{ $labels.device }} on pve.rtrox.io. Rebuild steps: docs/proxmox/README.md.
         # delta, not increase: the counter belongs to the drive and survives reboots,
         # so a lower number means a new drive, not a reset to add up from.
         - alert: PVEDiskMediaErrors
@@ -354,9 +354,7 @@ spec:
             severity: warning
           annotations:
             summary: |-
-              The Proxmox host's drive {{ $labels.device }} is wearing out; plan to replace it
-            description: |-
-              Over 80% of its rated life is used, or under half of its spare blocks are left.
+              The Proxmox host's drive {{ $labels.device }} is wearing out; plan to replace it. Over 80% of its rated life is used, or under half of its spare blocks are left.
         - alert: PVEDiskTemperatureHigh
           expr: |-
             pve_disk_temperature_celsius{job="scrapeConfig/observability/pve-node"} > 70
@@ -389,9 +387,7 @@ spec:
             severity: critical
           annotations:
             summary: |-
-              The Proxmox host's VM storage ({{ $labels.vg }}/{{ $labels.pool }}) is {{ $value | humanizePercentage }} full; VMs will stop or corrupt data when it runs out
-            description: |-
-              Free space now: delete unused VM disks or snapshots, or run fstrim in the VMs.
+              The Proxmox host's VM storage ({{ $labels.vg }}/{{ $labels.pool }}) is {{ $value | humanizePercentage }} full; VMs will stop or corrupt data when it runs out. Free space now: delete unused VM disks or snapshots, or run fstrim in the VMs.
         - alert: PVERootDiskFilling
           expr: |-
             1 - (
@@ -433,9 +429,7 @@ spec:
             severity: warning
           annotations:
             summary: |-
-              The Proxmox host ran out of memory and killed a process, possibly a VM
-            description: |-
-              Find it with: journalctl -k -g "Out of memory" on pve.rtrox.io.
+              The Proxmox host ran out of memory and killed a process, possibly a VM. Find it with: journalctl -k -g "Out of memory" on pve.rtrox.io.
         - alert: PVEHostMetricsStale
           expr: |-
             time() - pve_host_metrics_last_success_timestamp_seconds{job="scrapeConfig/observability/pve-node"} > 1800
@@ -452,9 +446,7 @@ spec:
             severity: warning
           annotations:
             summary: |-
-              The Proxmox host's {{ $labels.collector }} metrics have stopped updating; its alerts are blind
-            description: |-
-              On pve.rtrox.io: journalctl -u pve-host-metrics. A drive that no longer answers shows up here too.
+              The Proxmox host's {{ $labels.collector }} metrics have stopped updating; its alerts are blind. On pve.rtrox.io: journalctl -u pve-host-metrics. A drive that no longer answers shows up here too.
         - alert: PVEExporterDown
           expr: |-
             up{job="scrapeConfig/observability/pve-node"} == 0
