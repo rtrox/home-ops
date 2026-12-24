@@ -113,8 +113,8 @@ The `proxmox` stack registers it in NetBox in the same apply that creates it
 
 - **Daily auto-upgrade** (`system.autoUpgrade`, 04:00 plus up to 30 minutes):
   the VM switches to what `main` declares. It reboots only when the kernel or
-  initrd changed, and only between 04:00 and 05:30. Sessions are resumed
-  afterwards (below), but one that was mid-task stops there.
+  initrd changed, and only between 04:00 and 05:30. Terminal
+  sessions are resumed afterwards (below), but a running task stops there.
 - **Weekly lock update:** Renovate opens a PR every Monday that moves
   `flake.lock` along the release branches. CI builds both configurations
   before it merges, and the next morning's auto-upgrade applies it.
@@ -127,16 +127,24 @@ The `claude-sessions` user service (`hosts/devvm/claude-sessions.nix`) saves
 the running Claude Code sessions every minute to
 `~/.local/state/claude-sessions/running.json`. After a reboot or a power cut it
 waits until Anthropic's API answers (up to about an hour), then resumes each
-session that was started in a terminal, in tmux, with its history, name,
-permission mode and Remote Control.
+session that was started in a terminal, in tmux, with its history and Remote
+Control on. Claude Code itself restores the permission mode it was in.
 
-- **What's lost:** a resumed session is idle. The turn it was in, its
-  background tasks and up to a minute of new sessions don't come back.
+- **What's lost:** a resumed session is idle. The turn it was in and its
+  background tasks don't come back, nor does a session started less than a
+  minute before the cut, or while a restore was still running.
 - **Closed sessions stay closed**, once the next save has run.
+- **Not resumed, only logged:** a session started with flags that a resume
+  drops (`--settings`, `--disallowedTools`, ...), since it could come back with
+  more access than it had. The log names the flags.
+- **Not covered:** background sessions (`claude --bg`, `claude agents`).
+- **A session that doesn't come up** is tried again at the next boots, five in
+  all.
 - **Sessions started from the app** are the Remote Control server's. They're
-  only listed in the log, since resuming one here as well could leave two
-  copies of the same conversation. To bring one back by hand, run
-  `claude --resume <id> --remote-control` in its folder, inside tmux.
+  only logged, since resuming one here as well could leave two copies of the
+  same conversation. To bring one back by hand, run
+  `claude --resume <id> --remote-control` in its folder, inside tmux; from then
+  on it's a terminal session, and this service resumes it.
 - **Check it:** `journalctl --user -u claude-sessions -b` says what happened to
   each session, `tmux ls` lists them, and `before-boot.json` in the same folder
   is the list from before the last boot.
