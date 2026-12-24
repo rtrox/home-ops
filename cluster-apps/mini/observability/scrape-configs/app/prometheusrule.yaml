@@ -312,3 +312,156 @@ spec:
           annotations:
             summary: |-
               The ZTNet droplet's root disk is {{ $value | humanizePercentage }} full
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: pve-host
+spec:
+  groups:
+    - name: pve-host
+      rules:
+        # critical goes to the phone, warning to Discord only (as in nas-disks).
+        - alert: PVEDiskHealthFailing
+          expr: |-
+            pve_disk_smart_healthy{job="scrapeConfig/observability/pve-node"} == 0
+            or pve_disk_nvme_critical_warning{job="scrapeConfig/observability/pve-node"} > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              The Proxmox host's drive {{ $labels.device }} reports that it is failing; check last night's VM backups and replace it
+            description: |-
+              It is the only drive: the host and every VM are on it. Details: smartctl -a /dev/{{ $labels.device }} on pve.rtrox.io. Rebuild steps: docs/proxmox/README.md.
+        # delta, not increase: the counter belongs to the drive and survives reboots,
+        # so a lower number means a new drive, not a reset to add up from.
+        - alert: PVEDiskMediaErrors
+          expr: |-
+            delta(pve_disk_nvme_media_errors_total{job="scrapeConfig/observability/pve-node"}[1d]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host's drive {{ $labels.device }} logged new data errors in the last day; it may be starting to fail
+        - alert: PVEDiskWearHigh
+          expr: |-
+            pve_disk_nvme_life_used_ratio{job="scrapeConfig/observability/pve-node"} > 0.8
+            or pve_disk_nvme_available_spare_ratio{job="scrapeConfig/observability/pve-node"} < 0.5
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host's drive {{ $labels.device }} is wearing out; plan to replace it
+            description: |-
+              Over 80% of its rated life is used, or under half of its spare blocks are left.
+        - alert: PVEDiskTemperatureHigh
+          expr: |-
+            pve_disk_temperature_celsius{job="scrapeConfig/observability/pve-node"} > 70
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host's drive {{ $labels.device }} is at {{ $value }} C
+        # The fuller of data and metadata: running out of either stops VM writes and
+        # can corrupt their disks.
+        - alert: PVEThinPoolFilling
+          expr: |-
+            max by (instance, vg, pool) (
+              {__name__=~"pve_thin_pool_(data|metadata)_used_ratio", job="scrapeConfig/observability/pve-node"}
+            ) > 0.8
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host's VM storage ({{ $labels.vg }}/{{ $labels.pool }}) is {{ $value | humanizePercentage }} full
+        - alert: PVEThinPoolAlmostFull
+          expr: |-
+            max by (instance, vg, pool) (
+              {__name__=~"pve_thin_pool_(data|metadata)_used_ratio", job="scrapeConfig/observability/pve-node"}
+            ) > 0.9
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              The Proxmox host's VM storage ({{ $labels.vg }}/{{ $labels.pool }}) is {{ $value | humanizePercentage }} full; VMs will stop or corrupt data when it runs out
+            description: |-
+              Free space now: delete unused VM disks or snapshots, or run fstrim in the VMs.
+        - alert: PVERootDiskFilling
+          expr: |-
+            1 - (
+              node_filesystem_avail_bytes{job="scrapeConfig/observability/pve-node", mountpoint="/"}
+              / node_filesystem_size_bytes{job="scrapeConfig/observability/pve-node", mountpoint="/"}
+            ) > 0.80
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host's root disk is {{ $value | humanizePercentage }} full
+        - alert: PVERootDiskAlmostFull
+          expr: |-
+            1 - (
+              node_filesystem_avail_bytes{job="scrapeConfig/observability/pve-node", mountpoint="/"}
+              / node_filesystem_size_bytes{job="scrapeConfig/observability/pve-node", mountpoint="/"}
+            ) > 0.90
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: |-
+              The Proxmox host's root disk is {{ $value | humanizePercentage }} full; Proxmox can't save its configuration when it runs out
+        - alert: PVEMemoryLow
+          expr: |-
+            node_memory_MemAvailable_bytes{job="scrapeConfig/observability/pve-node"}
+            / node_memory_MemTotal_bytes{job="scrapeConfig/observability/pve-node"} < 0.10
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host has only {{ $value | humanizePercentage }} of its memory available
+        - alert: PVEOutOfMemoryKill
+          expr: |-
+            increase(node_vmstat_oom_kill{job="scrapeConfig/observability/pve-node"}[15m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host ran out of memory and killed a process, possibly a VM
+            description: |-
+              Find it with: journalctl -k -g "Out of memory" on pve.rtrox.io.
+        - alert: PVEHostMetricsStale
+          expr: |-
+            time() - pve_host_metrics_last_success_timestamp_seconds{job="scrapeConfig/observability/pve-node"} > 1800
+            or (
+              absent(pve_host_metrics_last_success_timestamp_seconds{job="scrapeConfig/observability/pve-node", collector="disks"})
+              and on () up{job="scrapeConfig/observability/pve-node"} == 1
+            )
+            or (
+              absent(pve_host_metrics_last_success_timestamp_seconds{job="scrapeConfig/observability/pve-node", collector="lvm-thin"})
+              and on () up{job="scrapeConfig/observability/pve-node"} == 1
+            )
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host's {{ $labels.collector }} metrics have stopped updating; its alerts are blind
+            description: |-
+              On pve.rtrox.io: journalctl -u pve-host-metrics. A drive that no longer answers shows up here too.
+        - alert: PVEExporterDown
+          expr: |-
+            up{job="scrapeConfig/observability/pve-node"} == 0
+            or absent(up{job="scrapeConfig/observability/pve-node"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host isn't answering its metrics scrape; it may be down, and its disk and memory alerts are blind

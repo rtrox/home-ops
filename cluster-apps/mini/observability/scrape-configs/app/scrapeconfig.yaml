@@ -126,3 +126,18 @@ spec:
   staticConfigs:
     - targets:
         - app.trx.fm:443
+---
+# The Proxmox host (ansible/roles/proxmox, tag `metrics`): Debian's
+# node-exporter plus pve_* metrics for the LVM thin pool and drive health,
+# refreshed every 5 minutes. The exporter answers only mini's nodes.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: pve-node
+spec:
+  scheme: HTTP
+  metricsPath: /metrics
+  scrapeInterval: 60s
+  staticConfigs:
+    - targets:
+        - pve.rtrox.io:9100
