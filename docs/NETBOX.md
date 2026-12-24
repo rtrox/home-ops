@@ -10,7 +10,7 @@ same PR as each migration step.
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, `task inventory:check`; every Ansible reader, the kea and knot roles included, reads NetBox (phases C2 and C3, "The YAML is frozen" below) |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...). Ansible reads NetBox now, the knot role's static PTR list included (phase C3) ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...; `truenas` reads NetBox, phase C4). Ansible reads NetBox now, the knot role's static PTR list included (phase C3) ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -1037,6 +1037,24 @@ guard's entries), with its `moves_to`.
 - Still reading the YAML after C3: the Terraform stacks (C4), `task
   inventory:check` and CI's "Validate Inventory" (C5), and the seed and
   parity tools that compare the two.
+
+Terraform stacks on NetBox (phase C4), one PR per stack, in the order
+`truenas`, `clusters/mini`, `dns`, `proxmox`, `netbox`:
+
+- **`truenas`** (first): the NAS's apps address, which backs the four `*.nas`
+  internal names and the kopia, nas-ingress and nas-exporters apps, is the
+  one IP on the device `nas.rtrox.io` described `nas.rtrox.io app address`
+  (the same marker as `internal_names.py`), read with `data.netbox_devices`
+  and `data.netbox_ip_addresses` and matched client-side. Fail closed: exactly
+  one device and one such IP, active IPv4, neither the primary nor the OOB
+  address, and the primary IPv4 has the `dns_name` `nas.rtrox.io`. Its token
+  is the view-only `truenas-stack` (`NETBOX_TRUENAS_STACK_TOKEN`, the same in
+  `tf-at-home` prd, ci-apply and ci), constrained to that device and its IPs.
+  The stack no longer watches `inventory/hosts.yaml`. Accepted on "No
+  changes": the address evaluated the same from NetBox and the YAML
+  (172.21.1.13). Laptop recipe when NetBox is down: the stack README.
+- Still reading the YAML: `clusters/mini`, `dns`, `proxmox` and `netbox` (C4),
+  and the C5 checks.
 
 ## Backups and break-glass
 

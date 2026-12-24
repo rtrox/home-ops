@@ -1,7 +1,7 @@
 # NAS ingress: a TrueNAS custom app on the main NAS running Traefik, which
 # terminates TLS for the NAS's apps (issue #2404, phase 1). One HTTPS
-# entrypoint on the NAS's apps address (inventory `app_address`, an interface
-# alias; the TrueNAS UI is bound to `address` only, so the two never share an
+# entrypoint on the NAS's apps address (NetBox, netbox.tf; an interface
+# alias; the TrueNAS UI is bound to the primary address only, so the two never share an
 # address), port 443, with Let's Encrypt certificates by DNS-01 (Cloudflare):
 #
 #   kopia.nas.rtrox.io         -> kopia:51515 (Kopia's server, HTTPS and gRPC)
@@ -188,7 +188,7 @@ resource "truenas_app" "nas_ingress" {
         can(cidrhost("${local.nas_app_address}/32", 0)) &&
         !strcontains(coalesce(local.nas_app_address, ":"), ":")
       )
-      error_message = "nas.rtrox.io has no valid IPv4 app_address in inventory/hosts.yaml."
+      error_message = "nas.rtrox.io has no valid IPv4 app address in NetBox (netbox.tf)."
     }
     # A precondition, not a validation: the variable is generated
     # (_providers.tf). An empty token would start Traefik without DNS-01.

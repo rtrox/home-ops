@@ -19,6 +19,11 @@ terraform {
       source  = "registry.terraform.io/arsolitt/garagehq"
       version = "1.3.1"
     }
+    # The NAS's apps address (netbox.tf), read only.
+    netbox = {
+      source  = "e-breuninger/netbox"
+      version = "6.0.1"
+    }
     random = {
       source  = "hashicorp/random"
       version = "3.9.1"

@@ -63,6 +63,12 @@ locals {
       description   = "The clusters/mini stack's CI plan: reads what the stack manages (read only)"
       write_enabled = false
     }
+    # One user for the truenas stack's plans and applies alike: the stack only
+    # reads NetBox (the NAS's apps address), so it has no write user.
+    truenas-stack = {
+      description   = "The truenas stack's plans and applies (CI or laptop): reads the NAS's device and IP addresses (read only)"
+      write_enabled = false
+    }
   }
 
   # The 15 object types the export reads (cluster-apps/mini/network/netbox-export).
@@ -209,6 +215,10 @@ locals {
     # device's custom fields on every update (discovery writes one).
     "extras.customfield",
   ]
+
+  # The one device the truenas stack reads (its netbox.tf: the device and the
+  # IP addresses on it, for the NAS's apps address). Keep the two in step.
+  truenas_nas_device = "nas.rtrox.io"
 
   # The devices the clusters/mini stack's token may write: mini's nodes, the
   # inventory hosts in the mini-nodes subnet (as that stack's netbox.tf picks
@@ -602,6 +612,24 @@ locals {
       types       = ["ipam.ipaddress"]
       constraints = jsonencode({ interface__device__name__in = local.mini_node_names })
     }
+    # The truenas stack (terraform/stacks/truenas, netbox.tf): view only, and
+    # only on the NAS's device and the IPs on its interfaces, the two lists its
+    # data sources read (by the device's name, then by its id). One
+    # permission per type, since a constraint applies to the model it is
+    # written for; `interface` is the related_query_name of
+    # Interface.ip_addresses (as mini-stack-ip).
+    truenas-stack-device = {
+      writer      = "truenas-stack"
+      actions     = ["view"]
+      types       = ["dcim.device"]
+      constraints = jsonencode({ name = local.truenas_nas_device })
+    }
+    truenas-stack-ip = {
+      writer      = "truenas-stack"
+      actions     = ["view"]
+      types       = ["ipam.ipaddress"]
+      constraints = jsonencode({ interface__device__name = local.truenas_nas_device })
+    }
     kea-view = {
       writer  = "kea"
       actions = ["view"]
@@ -876,4 +904,29 @@ resource "doppler_secret" "mini_stack_token_plan" {
   config  = "ci"
   name    = "NETBOX_MINI_STACK_TOKEN"
   value   = local.token_value["mini-stack-plan"]
+}
+
+# The truenas stack's token: one key name in three configs, so its
+# `provider_keys = { netbox = "NETBOX_TRUENAS_STACK_TOKEN" }` finds it wherever
+# it runs (prd for the laptop, ci-apply for the apply job, ci for PR plans and
+# drift). The same view-only token in all three: the stack never writes NetBox.
+resource "doppler_secret" "truenas_stack_token_prd" {
+  project = "tf-at-home"
+  config  = "prd"
+  name    = "NETBOX_TRUENAS_STACK_TOKEN"
+  value   = local.token_value["truenas-stack"]
+}
+
+resource "doppler_secret" "truenas_stack_token_apply" {
+  project = "tf-at-home"
+  config  = "ci-apply"
+  name    = "NETBOX_TRUENAS_STACK_TOKEN"
+  value   = local.token_value["truenas-stack"]
+}
+
+resource "doppler_secret" "truenas_stack_token_plan" {
+  project = "tf-at-home"
+  config  = "ci"
+  name    = "NETBOX_TRUENAS_STACK_TOKEN"
+  value   = local.token_value["truenas-stack"]
 }
