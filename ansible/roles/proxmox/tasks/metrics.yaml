@@ -1,0 +1,106 @@
+---
+# Metrics for mini's Prometheus: Debian's node-exporter package (the
+# node-exporter role is a Docker container, and Docker stays off this host)
+# plus a small script for the LVM thin pools and drive health.
+- name: Check mini's node addresses
+  assert:
+    that:
+      - proxmox_metrics_allowed_addresses | length > 0
+      - proxmox_metrics_allowed_addresses | reject('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}$') | list | length == 0
+    fail_msg: >-
+      proxmox_metrics_allowed_addresses ({{ proxmox_metrics_allowed_addresses }}) must list
+      mini's node IPv4 addresses (hosts in the `unmanaged` group with subnet mini-nodes)
+    quiet: true
+
+# Before the package: Debian starts the service on install, and it must never
+# run without the address limits.
+- name: Create the node-exporter override directory
+  file:
+    path: /etc/systemd/system/prometheus-node-exporter.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Limit and configure node-exporter
+  template:
+    src: node-exporter.conf.j2
+    dest: /etc/systemd/system/prometheus-node-exporter.service.d/20-ansible.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: proxmox_node_exporter_override
+
+- name: Reload systemd before node-exporter is installed
+  systemd:
+    daemon_reload: true
+  when: proxmox_node_exporter_override is changed
+
+# Not the recommended prometheus-node-exporter-collectors: its own SMART and
+# apt timers would duplicate the script below.
+- name: Install node-exporter and smartmontools
+  apt:
+    name:
+      - prometheus-node-exporter
+      - smartmontools
+    state: present
+    install_recommends: false
+    update_cache: true
+  register: proxmox_node_exporter_install
+
+- name: Start node-exporter, or restart it on a changed override
+  systemd:
+    name: prometheus-node-exporter
+    enabled: true
+    state: "{{ 'restarted' if proxmox_node_exporter_override is changed else 'started' }}"
+  # In --check the package may only be simulated, so its unit doesn't exist yet.
+  when: not (ansible_check_mode and proxmox_node_exporter_install is changed)
+
+- name: Install the host metrics script
+  copy:
+    src: pve-host-metrics
+    dest: "{{ proxmox_metrics_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  register: proxmox_metrics_script_file
+
+- name: Install the host metrics service and timer
+  template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - pve-host-metrics.service
+    - pve-host-metrics.timer
+  register: proxmox_metrics_units
+
+- name: Enable the host metrics timer
+  systemd:
+    name: pve-host-metrics.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not (ansible_check_mode and proxmox_metrics_units is changed)
+
+- name: Run the host metrics once after a change
+  systemd:
+    name: pve-host-metrics.service
+    state: started
+  when:
+    - not ansible_check_mode
+    - proxmox_metrics_script_file is changed or proxmox_metrics_units is changed
+
+- name: Check node-exporter serves the host metrics
+  uri:
+    url: "http://127.0.0.1:{{ proxmox_metrics_port }}/metrics"
+    return_content: true
+  register: proxmox_metrics_page
+  until: >-
+    'pve_thin_pool_data_used_ratio{' in proxmox_metrics_page.content | default('')
+    and 'pve_disk_smart_healthy{' in proxmox_metrics_page.content | default('')
+  retries: 5
+  delay: 3
+  when: not ansible_check_mode

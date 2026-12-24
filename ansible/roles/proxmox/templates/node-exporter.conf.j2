@@ -1,0 +1,17 @@
+# Managed by Ansible (roles/proxmox).
+[Service]
+# Only mini's nodes (pod traffic is SNATed to them) and the host itself reach
+# this service. systemd filters it per service, so no host firewall is needed.
+IPAddressDeny=any
+IPAddressAllow=localhost
+{% for address in proxmox_metrics_allowed_addresses %}
+IPAddressAllow={{ address }}
+{% endfor %}
+# The empty line drops the package's own ExecStart. /mnt/pve is left out
+# because the NFS storage there would hang the scrape while the NAS is down.
+# `$$` is systemd's escape for `$`.
+ExecStart=
+ExecStart=/usr/bin/prometheus-node-exporter \
+    --web.listen-address=:{{ proxmox_metrics_port }} \
+    --collector.textfile.directory={{ proxmox_metrics_textfile_dir }} \
+    "--collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|etc/pve|mnt/pve)($$|/)"
