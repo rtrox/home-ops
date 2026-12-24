@@ -13,12 +13,17 @@ name: terraform-apply
 # _provider_env.json), so ANY change waits (proxmox), or (c) tf_stack_changed:
 # the plan has changes (an outputs-only plan included) but the pushed range
 # `github.event.before`..HEAD didn't change the stack (Terramate's changed
-# list, with its `watch` files and local modules, plus tf_infra_changed), in
+# list, with its `watch` files and local modules, plus tf_infra_changed;
+# *.md files don't count, so a README-only merge changes no stack), in
 # which case its apply job waits for owner approval in `tofu-apply-gated`.
 # (c) catches changes not from this merge: NetBox edits read by a stack,
-# drift, or an earlier merge that wasn't applied. GitHub keeps only the newest
-# pending run, so a replaced run's changes, a retry after a failed plan or
-# apply, or a rejected approval also wait for approval in the next run. The
+# drift, or an earlier merge that wasn't applied. Any non-.md change still
+# un-gates the stacks it touches, drift included: an inventory/hosts.yaml
+# edit un-gates dns, clusters/mini and truenas, and a terramate.tm.hcl change
+# that regenerates every stack's files un-gates them all; approve such merges
+# knowing that. GitHub keeps only the newest pending run, so a replaced run's
+# changes, the next push after a failed plan or apply (a rerun keeps its
+# range), or a rejected approval also wait for approval in the next run. The
 # plan jobs decide and the apply job re-checks its own re-plan,
 # tf_stack_gated and tf_stack_changed. The tag is read at the pushed commit
 # AND at `github.event.before`, so a push that removes it is still gated (and
@@ -132,8 +137,9 @@ name: terraform-apply
 #
 # Every push plans EVERY ci-apply stack, so a skipped run (GitHub keeps only
 # the newest pending run per concurrency group), a failed plan or a rejected
-# approval is retried by the next run or a manual workflow_dispatch, for
-# approval (gating (c) above): those changes aren't in the new range. Only
+# approval is retried by the next run or a manual workflow_dispatch, which
+# then waits for approval (gating (c) above): those changes aren't in the new
+# range. Only
 # stacks whose plan has changes are applied. A stack whose plan failed is never
 # applied (it is not in the matrix), but it does not stop the others: one stack's
 # outage (pocket-id, Doppler) must not hold up the rest. The run still ends red

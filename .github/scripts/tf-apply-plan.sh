@@ -10,7 +10,7 @@
 #                  Plan only; nothing is applied here.
 #
 # BEFORE is the push's previous commit (for tf_stack_gated and
-# tf_stack_changed; empty in a workflow_dispatch, so every stack with changes
+# tf_changed_stacks; empty in a workflow_dispatch, so every stack with changes
 # waits for approval).
 #
 # Outputs (GITHUB_OUTPUT): matrix (JSON [{stack, idx, gated, hash}]), the
@@ -55,7 +55,7 @@ matrix='[]'
 # Every ci-apply stack is planned on every push, not just the changed ones: a
 # skipped or cancelled run, a failed plan or a rejected approval is retried by
 # the next push, though for approval: its changes aren't in that push's range
-# (tf_stack_changed). Only stacks whose plan has changes (exit code 2) reach the
+# (tf_changed_stacks). Only stacks whose plan has changes (exit code 2) reach the
 # matrix. --run-order gives the apply order; idx keeps it when the two plan
 # jobs' matrices are merged.
 cd terraform || exit 1
@@ -67,6 +67,11 @@ if [ ${#legacy[@]} -gt 0 ]; then
   echo "::error::stack(s) still carry the removed 'gated' tag: ${legacy[*]}. Remove the tag, or use ci-apply-gated."
   exit 1
 fi
+# The stacks this push changed, once, before any tofu init (Terramate counts
+# untracked files as changes). Undecided (rc 2) gates every stack with changes.
+changed_stacks=()
+changed_list_rc=0
+tf_changed_stacks changed_stacks "$before" || changed_list_rc=$?
 stacks=()
 idxs=()
 for i in "${!all[@]}"; do
@@ -105,11 +110,11 @@ for n in "${!stacks[@]}"; do
   tf_stack_gated "$stack" "$before" || gate_rc=$?
   always_gated=true
   if [ "$gate_rc" -eq 1 ]; then always_gated=false; fi
-  # tf_stack_changed: 0 this push changed the stack, 1 not, 2 undecided (both
-  # gate a plan with changes). Before this stack's init: Terramate counts
-  # untracked files as changes.
-  changed_rc=0
-  tf_stack_changed "$stack" "$before" || changed_rc=$?
+  # 0 this push changed the stack, 1 not, 2 undecided (both gate a plan with
+  # changes).
+  if [ "$changed_list_rc" -ne 0 ]; then changed_rc=2
+  elif tf_in_list "$stack" "${changed_stacks[@]}"; then changed_rc=0
+  else changed_rc=1; fi
   cd "$root/terraform/$stack" || exit 1
   if ! tf_export_provider_env; then fail_step "$stack" "provider credentials"; echo "::endgroup::"; cd "$root/terraform" || exit 1; continue; fi
   if ! tofu init -input=false -lockfile=readonly -no-color >"$out/init.log" 2>&1; then fail_step "$stack" "tofu init"; echo "::endgroup::"; cd "$root/terraform" || exit 1; continue; fi

@@ -224,9 +224,9 @@
       ],
     },
     {
-      // A merge under these paths runs terraform-apply, which applies every
-      // ci-apply stack right after merge (only a plan with a destroy, replace
-      // or forget waits for approval). So nothing that triggers it merges
+      // A merge under these paths runs terraform-apply, which applies the
+      // ci-apply stacks it changes right after merge (a plan with a destroy,
+      // replace or forget, and the other stacks' changes, wait for approval). So nothing that triggers it merges
       // without the owner: provider bumps, lock files, and the action pins in
       // the workflow it runs. Keep the paths in step with terraform-apply.yaml's
       // `on.push.paths`.

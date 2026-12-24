@@ -482,7 +482,7 @@ terramate() {
   fi
 }
 git() {
-  if [ "$GIT_DIFF_FAIL" = 1 ] && [ "$1" = diff ]; then return 128; fi
+  if [ "$GIT_DIFF_FAIL" = 1 ] && [[ " $* " == *" diff "* ]]; then return 128; fi
   command git "$@"
 }
 ch=$tmp/ch
@@ -534,6 +534,38 @@ TM_CHANGED=stacks/dns
 changed_case "git diff failing, even for a stack terramate lists" 2 stacks/dns "$c1"
 GIT_DIFF_FAIL=0
 TM_CHANGED=""
+# Documentation doesn't count: terramate must be asked against a base whose
+# *.md files are already HEAD's, so the range it sees holds only the rest.
+# md_case NAME WANT-DIFF (the files left between that base and HEAD, comma
+# separated) BEFORE
+md_case() {
+  local base left
+  rm -f "$tmp/ch-base"
+  (cd "$ch/terraform" && tf_stack_changed stacks/dns "$3" >/dev/null 2>&1) || true
+  base=$(cat "$tmp/ch-base" 2>/dev/null) || base=""
+  left=$(command git -C "$ch" diff --name-only "$base" HEAD 2>/dev/null | paste -sd, -) || left=error
+  if [ -n "$base" ] && [ "$left" = "$2" ]; then check "stack changed: $1" ok; else check "stack changed: $1 (left '$left')" no; fi
+}
+cg checkout -q main
+m0=$(command git -C "$ch" rev-parse HEAD)
+echo "# dns" >"$ch/terraform/stacks/dns/README.md"
+cg add -A && cg commit -qm readme
+md_case "README-only: terramate sees no change" "" "$m0"
+m1=$(command git -C "$ch" rev-parse HEAD)
+echo "more" >>"$ch/terraform/stacks/dns/README.md"
+echo "c" >>"$ch/terraform/stacks/dns/main.tf"
+cg commit -qam "md and tf"
+md_case ".md plus .tf: terramate sees the .tf only" "terraform/stacks/dns/main.tf" "$m1"
+m2=$(command git -C "$ch" rev-parse HEAD)
+mkdir -p "$ch/docs"
+echo "# doc" >"$ch/docs/X.md"
+echo "# top" >"$ch/README.md"
+cg add -A && cg commit -qm docs
+md_case ".md outside the stack, top level too: no change" "" "$m2"
+m3=$(command git -C "$ch" rev-parse HEAD)
+cg rm -q terraform/stacks/dns/README.md docs/X.md && cg commit -qm "rm md"
+md_case "deleted .md files: no change" "" "$m3"
+md_case "a longer range: only the .tf is left" "terraform/stacks/dns/main.tf" "$m0"
 r1=$(tf_stack_changed_reason 1)
 r2=$(tf_stack_changed_reason 2)
 if [ "$r1" = "changes not from this merge (NetBox, drift, or an earlier merge that wasn't applied)" ] \
@@ -544,10 +576,73 @@ else
 fi
 unset -f terramate git
 
+# The real terramate (when it's on PATH; CI's terraform-check job sets
+# TF_CI_REQUIRE_TERRAMATE=1 so a missing one fails there), in a throwaway repo
+# laid out like this one: terraform/stacks/a uses a local module, b watches an
+# inventory file, c is plain.
+if command -v terramate >/dev/null 2>&1; then
+  rt=$tmp/realtm
+  mkdir -p "$rt/terraform/stacks/a" "$rt/terraform/stacks/b" "$rt/terraform/stacks/c" "$rt/terraform/modules/m" "$rt/inventory"
+  printf 'terramate {\n  config {\n  }\n}\n' >"$rt/terraform/terramate.tm.hcl"
+  printf 'stack {\n  id = "a"\n}\n' >"$rt/terraform/stacks/a/stack.tm.hcl"
+  printf 'stack {\n  id    = "b"\n  watch = ["/inventory/hosts.yaml"]\n}\n' >"$rt/terraform/stacks/b/stack.tm.hcl"
+  printf 'stack {\n  id = "c"\n}\n' >"$rt/terraform/stacks/c/stack.tm.hcl"
+  printf 'module "m" {\n  source = "../../modules/m"\n}\n' >"$rt/terraform/stacks/a/main.tf"
+  for s in b c; do echo "# $s" >"$rt/terraform/stacks/$s/main.tf"; done
+  echo "# m" >"$rt/terraform/modules/m/main.tf"
+  echo "hosts: {}" >"$rt/inventory/hosts.yaml"
+  echo "# c" >"$rt/terraform/stacks/c/README.md"
+  printf '**/.terraform/*\n' >"$rt/.gitignore"
+  rtg() { command git -C "$rt" -c user.email=t@t -c user.name=t -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+  rtg init -q -b main && rtg add -A && rtg commit -qm base
+  rt_case() { # NAME WANT(comma separated, or "error") BEFORE
+    local got
+    got=$(cd "$rt/terraform" && l=() && if tf_changed_stacks l "$3" >/dev/null 2>&1; then printf '%s\n' "${l[@]}" | sed '/^$/d' | sort | paste -sd, -; else echo error; fi)
+    if [ "$got" = "$2" ]; then check "real terramate: $1" ok; else check "real terramate: $1 (got '$got')" no; fi
+  }
+  r0=$(command git -C "$rt" rev-parse HEAD)
+  echo "# m2" >>"$rt/terraform/modules/m/main.tf"
+  rtg commit -qam module
+  rt_case "module-only change" stacks/a "$r0"
+  r1=$(command git -C "$rt" rev-parse HEAD)
+  echo "hosts: {x: 1}" >"$rt/inventory/hosts.yaml"
+  rtg commit -qam watched
+  rt_case "watched-file change" stacks/b "$r1"
+  r2=$(command git -C "$rt" rev-parse HEAD)
+  echo "more" >>"$rt/terraform/stacks/c/README.md"
+  rtg commit -qam readme
+  rt_case "README-only change" "" "$r2"
+  r3=$(command git -C "$rt" rev-parse HEAD)
+  echo "more" >>"$rt/terraform/stacks/c/README.md"
+  echo "# c2" >>"$rt/terraform/stacks/c/main.tf"
+  rtg commit -qam "md and tf"
+  rt_case ".md plus .tf" stacks/c "$r3"
+  rt_case "the whole range" "stacks/a,stacks/b,stacks/c" "$r0"
+  r4=$(command git -C "$rt" rev-parse HEAD)
+  rtg checkout -q --detach "$r4"
+  rt_case "detached HEAD" "stacks/a,stacks/b,stacks/c" "$r0"
+  rtg checkout -q --detach "$r3"
+  rt_case "detached HEAD, README-only range" "" "$r2"
+  rtg checkout -q --detach "$r4"
+  mkdir -p "$rt/terraform/stacks/a/.terraform"
+  touch "$rt/terraform/stacks/a/.terraform/x"
+  rt_case "ignored files don't count" "" "$r4"
+  touch "$rt/terraform/stacks/c/untracked"
+  rt_case "an untracked file counts (call before tofu init)" stacks/c "$r4"
+  rm -f "$rt/terraform/stacks/c/untracked"
+  rt_case "a force-push base is undecided" error "$(command git -C "$rt" -c user.email=t@t -c user.name=t commit-tree -m x "$r0^{tree}" 2>/dev/null)"
+  if [ -z "$(command git -C "$rt" status --porcelain 2>/dev/null)" ]; then check "real terramate: leaves the clone clean" ok; else check "real terramate: leaves the clone clean" no; fi
+  unset -f rtg rt_case
+elif [ "${TF_CI_REQUIRE_TERRAMATE:-0}" = 1 ]; then
+  check "real terramate: terramate is not on PATH" no
+else
+  echo "skip real terramate: not on PATH (CI's terraform-check job runs these)"
+fi
+
 # End to end: tf-apply-plan.sh and the apply job's "Re-plan, compare and
 # apply" step (extracted from terraform-apply.yaml), against a throwaway repo
-# with two ci-apply stacks, a and b, where the pushed range (c0..c1) changes
-# only a. terramate and tofu are stub executables on PATH: terramate lists
+# with two ci-apply stacks, a and b: e0..e1 changes only a, e1..HEAD only b's
+# README. terramate and tofu are stub executables on PATH: terramate lists
 # what `git diff` shows changed under each stack, tofu plans whatever E2E_*
 # says for the stack it runs in. Nothing here reads Doppler (_provider_env.json
 # is empty).
@@ -597,6 +692,8 @@ e0=$(command git -C "$e2e" rev-parse HEAD)
 echo "# changed" >>"$e2e/terraform/stacks/a/main.tf"
 eg commit -qam a
 e1=$(command git -C "$e2e" rev-parse HEAD)
+echo "# docs" >"$e2e/terraform/stacks/b/README.md"
+eg add -A && eg commit -qm readme
 eg checkout -q -b side "$e0" && eg commit -q --allow-empty -m side
 eside=$(command git -C "$e2e" rev-parse HEAD)
 eg checkout -q main
@@ -650,6 +747,9 @@ plan_case "empty before (workflow_dispatch) gates a changed stack" a true
 plan_case "empty before (workflow_dispatch) gates an unchanged stack" b true
 plan_run 0000000000000000000000000000000000000000
 plan_case "all-zero before gates" a true
+plan_run "$e1"
+plan_case "README-only merge: drift in that stack stays gated" b true
+plan_case "README-only merge: drift elsewhere stays gated" a true
 plan_run "$eside"
 plan_case "before not an ancestor (force-push) gates a changed stack" a true
 export E2E_TM_FAIL_CHANGED=1
