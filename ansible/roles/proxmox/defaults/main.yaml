@@ -148,3 +148,95 @@ proxmox_metrics_script: /usr/local/sbin/pve-host-metrics
 proxmox_metrics_allowed_addresses: >-
   {{ groups['unmanaged'] | default([]) | map('extract', hostvars) | selectattr('subnet', 'defined')
   | selectattr('subnet', 'equalto', 'mini-nodes') | map(attribute='address') | list }}
+
+# Host firewall (tasks/firewall.yaml, tag `firewall`; runbook:
+# docs/proxmox/README.md, "Firewall"). Proxmox's own firewall with its default
+# iptables backend, pve-firewall (the nftables proxmox-firewall is opt-in,
+# `nftables: 1` in host.fw, and not used). The play writes two whole files,
+# each through a temporary file and a rename: /etc/pve/firewall/cluster.fw
+# (options, the local_network alias, the ipsets) and
+# /etc/pve/nodes/<node>/host.fw (the rules). Input policy DROP, output ACCEPT.
+# Only the host's own traffic is filtered: the VMs' NICs have the firewall off
+# (terraform/stacks/proxmox/vms.tf sets no `firewall`, default false).
+#
+# Off by default: the files are written with `enable: 0`, which filters
+# nothing. Turn it on only with the runbook (first with
+# -e proxmox_firewall_enable=true, then commit it in group_vars, or the next
+# plain run switches it off again). While it is true, any change to either
+# file first arms a transient systemd timer, `pve-fw-rollback.timer`, that
+# switches the firewall off (`pvesh set /cluster/firewall/options --enable 0`)
+# after proxmox_firewall_rollback_minutes unless it is stopped:
+#   sudo systemctl stop pve-fw-rollback.timer
+proxmox_firewall_enable: false
+proxmox_firewall_rollback_minutes: 10
+
+# Who may reach SSH, the web UI and API (8006), the console ports and ping:
+# the `management` ipset, built from the inventory, never typed in: the
+# trusted VLAN of the host's site (NetBox, through the netbox_ipam lookup), the
+# CI runner (`runners`), the devvm (VMs with NetBox role `devvms`; untagged, so
+# in no role group) and mini's nodes (Prometheus, blackbox). Those hosts sit
+# inside the trusted VLAN today; they are listed so they keep access if the
+# VLAN entry ever narrows. Each source must find at least one entry, or the
+# play fails before writing.
+#
+# To add an address: add the host to NetBox and to one of these sources, or
+# append {cidr, comment} items to proxmox_firewall_management_extra (IPv4, a
+# /16 or narrower), then check and apply with --tags firewall. Preview the
+# result first: --check runs pve-fw-preview on the wanted files (it prints the
+# compiled rule set and simulates packets; `pve-firewall compile` prints
+# nothing while the firewall is off). On the host, for the live files:
+#   sudo pve-fw-preview /etc/pve/firewall/cluster.fw /etc/pve/local/host.fw
+proxmox_firewall_trusted_cidr: "{{ lookup('netbox_ipam', 'vlan', site=site, name='trusted').cidr }}"
+proxmox_firewall_runner_hosts: "{{ groups.get('runners', []) | sort }}"
+proxmox_firewall_devvm_hosts: >-
+  {%- set r = [] -%}
+  {%- for h in groups.get('vms', []) | sort -%}
+  {%- if hostvars[h].netbox_role | default('') | string == 'devvms' -%}{%- set _ = r.append(h) -%}{%- endif -%}
+  {%- endfor -%}
+  {{- r -}}
+proxmox_firewall_mini_hosts: >-
+  {%- set r = [] -%}
+  {%- for h in groups.get('unmanaged', []) | sort -%}
+  {%- if hostvars[h].subnet | default('') == 'mini-nodes' -%}{%- set _ = r.append(h) -%}{%- endif -%}
+  {%- endfor -%}
+  {{- r -}}
+proxmox_firewall_management_extra: []
+proxmox_firewall_management_entries: >-
+  {%- set r = [{'cidr': proxmox_firewall_trusted_cidr, 'comment': site ~ ' trusted VLAN (NetBox)'}] -%}
+  {%- for h in proxmox_firewall_runner_hosts + proxmox_firewall_devvm_hosts + proxmox_firewall_mini_hosts -%}
+  {%- set _ = r.append({'cidr': hostvars[h].address, 'comment': h}) -%}
+  {%- endfor -%}
+  {{- r + proxmox_firewall_management_extra -}}
+# node-exporter (proxmox_metrics_port) from mini's nodes only, the same hosts
+# as its own unit filter (proxmox_metrics_allowed_addresses; the play checks
+# the two agree).
+proxmox_firewall_mini_entries: >-
+  {%- set r = [] -%}
+  {%- for h in proxmox_firewall_mini_hosts -%}{%- set _ = r.append({'cidr': hostvars[h].address, 'comment': h}) -%}{%- endfor -%}
+  {{- r -}}
+# Proxmox always adds local_network to the management ipset; pinned to the
+# host's own address so that entry adds no one (see templates/cluster.fw.j2).
+proxmox_firewall_local_network: "{{ address }}"
+# Packets pve-fw-preview simulates before anything is written: from, to,
+# source, TCP port, wanted verdict. `nfvm` is a VM NIC with the firewall off,
+# whose traffic must pass whatever the host's rules say. 192.0.2.1
+# (TEST-NET-1, documentation only) stands for any address outside management.
+proxmox_firewall_preview_outside: 192.0.2.1
+proxmox_firewall_preview_tests: >-
+  {%- set r = [] -%}
+  {%- set m = proxmox_firewall_mini_entries | map(attribute='cidr') | list -%}
+  {%- set p = proxmox_metrics_port | string -%}
+  {%- for h in proxmox_firewall_runner_hosts + proxmox_firewall_devvm_hosts + proxmox_firewall_mini_hosts -%}
+  {%- set a = hostvars[h].address -%}
+  {%- set _ = r.append('outside,host,' ~ a ~ ',22,ACCEPT') -%}
+  {%- set _ = r.append('outside,host,' ~ a ~ ',8006,ACCEPT') -%}
+  {%- set _ = r.append('outside,host,' ~ a ~ ',' ~ p ~ ',' ~ ('ACCEPT' if a in m else 'DROP')) -%}
+  {%- endfor -%}
+  {%- set o = proxmox_firewall_preview_outside -%}
+  {%- for port in ['22', '8006', '3128', '5900', p] -%}
+  {%- set _ = r.append('outside,host,' ~ o ~ ',' ~ port ~ ',DROP') -%}
+  {%- endfor -%}
+  {%- for port in ['22', '53', '443'] -%}
+  {%- set _ = r.append('outside,nfvm,' ~ o ~ ',' ~ port ~ ',ACCEPT') -%}
+  {%- endfor -%}
+  {{- r -}}

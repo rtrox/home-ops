@@ -1,0 +1,23 @@
+# Managed by Ansible (roles/proxmox, tag `firewall`): edits here or in the web
+# UI are overwritten by the next apply. See docs/proxmox/README.md, "Firewall".
+# The firewall is switched on in cluster.fw (`enable`), not here.
+
+[OPTIONS]
+
+# Once the firewall is on, bridged VM traffic passes iptables' FORWARD chain,
+# where pve-firewall would drop what conntrack calls INVALID. The VMs' NICs
+# have the firewall off, so this keeps their traffic as it is today. It only
+# applies to forwarded traffic: the host's own input still drops INVALID.
+nf_conntrack_allow_invalid: 1
+
+[RULES]
+
+# Proxmox's built-in rules already accept 22, 8006, 3128 (SPICE), 5900-5999
+# (VNC console) and 60000-60050 (migration) from the management ipset; the two
+# below keep SSH and the web UI explicit. Everything else coming in is dropped
+# (policy_in in cluster.fw) apart from loopback, established and related
+# traffic, IGMP and the ICMP errors (types 3, 4 and 11).
+IN ACCEPT -source +management -p tcp -dport 22 # SSH
+IN ACCEPT -source +management -p tcp -dport 8006 # web UI and API (the runner's Terraform)
+IN ACCEPT -source +management -p icmp -icmp-type echo-request # ping (mini's blackbox ICMP probes)
+IN ACCEPT -source +mini-nodes -p tcp -dport {{ proxmox_metrics_port }} # node-exporter

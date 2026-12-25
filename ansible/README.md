@@ -72,6 +72,8 @@ It also sets the host's resolvers through `pvesh set /nodes/<node>/dns` (`proxmo
 
 The host's metrics (tag `metrics`) come from Debian's `prometheus-node-exporter` package, not the `node-exporter` role, which needs Docker. See [Metrics](../docs/proxmox/README.md#metrics).
 
+The host firewall (tag `firewall`, `tasks/firewall.yaml`) is Proxmox's own (`pve-firewall`, iptables): the play writes `/etc/pve/firewall/cluster.fw` and `/etc/pve/nodes/<node>/host.fw` whole, with input policy DROP and SSH, the web UI and ping open to the `management` ipset (the trusted VLAN from NetBox, the runner, the devvm, mini's nodes) and node-exporter to mini's nodes. **It is written switched off** (`proxmox_firewall_enable: false`); the VMs' traffic isn't filtered either way. Before writing, the play compiles and simulates the wanted files with Proxmox's own code (`pve-fw-preview`, in `--check` too). Enabling is a separate owner step with a 10-minute rollback timer the play arms itself (`pve-fw-rollback.timer`); follow the runbook in [Firewall](../docs/proxmox/README.md#firewall). Check, then apply: `task ansible:proxmox-check -- --tags firewall`, `task ansible:proxmox-apply -- --tags firewall`.
+
 On a fresh host, connect as root once with `-e proxmox_ssh_harden=false`, confirm the admin user
 can log in by key, then run again with hardening on.
 

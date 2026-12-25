@@ -1,0 +1,124 @@
+#!/usr/bin/perl
+# Managed by Ansible (roles/proxmox, tag `firewall`).
+#
+# Preview the Proxmox firewall (pve-firewall, the iptables backend) as it would
+# be if it were enabled, without enabling or loading anything:
+#
+#   pve-fw-preview <cluster.fw> <host.fw> [TEST ...]
+#
+# It parses the two files with Proxmox's own parser, sets `enable` in memory
+# only, compiles the rule set (`pve-firewall compile` prints nothing while the
+# firewall is disabled) and prints every ipset and the IPv4 and IPv6 filter
+# chains. Then it runs each TEST through Proxmox's firewall simulator (the code
+# behind `pve-firewall simulate`), a TCP packet written as
+#
+#   <from>,<to>,<source address>,<destination port>,<ACCEPT|DROP|REJECT>
+#
+# with <from> and <to> one of `outside` (the LAN, on vmbr0), `host` or `nfvm` (a
+# VM NIC with the firewall off, as every VM here has). It exits 1 if a file has
+# an error or warning (a bad rule, ipset entry or alias), or if any test gets
+# another verdict. Nothing is written: iptables, ipset and /etc/pve are only
+# read. To preview the live files: pve-fw-preview /etc/pve/firewall/cluster.fw
+# /etc/pve/local/host.fw.
+use strict;
+use warnings;
+
+use PVE::Cluster;
+use PVE::Firewall;
+use PVE::FirewallSimulator;
+use PVE::INotify;
+
+$ENV{PATH} = '/usr/sbin:/usr/bin:/sbin:/bin';
+
+my ($cluster_file, $host_file, @tests) = @ARGV;
+die "usage: pve-fw-preview <cluster.fw> <host.fw> [from,to,source,dport,verdict ...]\n"
+    if !defined($host_file);
+for my $f ($cluster_file, $host_file) {
+    die "no such file: $f\n" if !-f $f;
+}
+
+my $problems = 0;
+local $SIG{__WARN__} = sub {
+    print STDERR "WARNING: $_[0]";
+    $problems++;
+};
+
+PVE::Cluster::cfs_update();
+PVE::Firewall::set_verbose(1); # parse errors become warnings
+
+my $cluster_conf = PVE::Firewall::load_clusterfw_conf($cluster_file);
+my $host_conf = PVE::Firewall::load_hostfw_conf($cluster_conf, $host_file);
+
+# The parser records some errors on the object instead of warning.
+for my $rule (@{ $cluster_conf->{rules} // [] }, @{ $host_conf->{rules} // [] }) {
+    next if !$rule->{errors};
+    print STDERR "ERROR in rule: ", join('; ', map { "$_: $rule->{errors}->{$_}" } sort keys %{ $rule->{errors} }), "\n";
+    $problems++;
+}
+for my $name (sort keys %{ $cluster_conf->{ipset} // {} }) {
+    for my $entry (@{ $cluster_conf->{ipset}->{$name} }) {
+        next if !$entry->{errors};
+        print STDERR "ERROR in ipset $name: $entry->{cidr}\n";
+        $problems++;
+    }
+}
+
+# In memory only: what pve-firewall would load once `enable: 1` is set.
+$cluster_conf->{options}->{enable} = 1;
+
+my ($ruleset, $ipset_ruleset, $rulesetv6) = PVE::Firewall::compile($cluster_conf, $host_conf, undef);
+
+print "== ipsets\n";
+for my $name (sort keys %$ipset_ruleset) {
+    print "$_\n" for @{ $ipset_ruleset->{$name} };
+}
+for my $pair (['iptables (IPv4) filter', $ruleset], ['ip6tables (IPv6) filter', $rulesetv6]) {
+    my ($title, $rs) = @$pair;
+    print "== $title\n";
+    my $filter = $rs->{filter} // {};
+    for my $chain (sort keys %$filter) {
+        print "$_\n" for @{ $filter->{$chain} };
+    }
+}
+
+if (@tests) {
+    print "== simulated packets (TCP)\n";
+    my $host_ip = PVE::Cluster::remote_node_ip(PVE::INotify::nodename());
+    my $vmdata = PVE::Firewall::read_local_vm_config();
+    for my $t (@tests) {
+        my ($from, $to, $source, $dport, $want) = split(/,/, $t);
+        if (!defined($want) || $want !~ m/^(ACCEPT|DROP|REJECT)$/ || $dport !~ m/^\d+$/) {
+            print STDERR "bad test '$t' (want from,to,source,dport,verdict)\n";
+            $problems++;
+            next;
+        }
+        PVE::FirewallSimulator::reset_trace();
+        my $got = eval {
+            PVE::FirewallSimulator::simulate_firewall(
+                $ruleset->{filter},
+                $ipset_ruleset,
+                $host_ip,
+                $vmdata,
+                {
+                    from => $from,
+                    to => $to,
+                    proto => 'tcp',
+                    source => $source,
+                    dport => $dport + 0,
+                    action => 'QUERY',
+                },
+            );
+        };
+        $got = "ERROR: $@" if $@;
+        chomp $got;
+        my $ok = $got eq $want;
+        printf("%-4s %s -> %s, from %s to port %s: %s (want %s)\n",
+            $ok ? 'ok' : 'FAIL', $from, $to, $source, $dport, $got, $want);
+        if (!$ok) {
+            print STDERR PVE::FirewallSimulator::get_trace();
+            $problems++;
+        }
+    }
+}
+
+exit($problems ? 1 : 0);

@@ -1,0 +1,33 @@
+# Managed by Ansible (roles/proxmox, tag `firewall`): edits here or in the web
+# UI are overwritten by the next apply. See docs/proxmox/README.md, "Firewall".
+# Addresses come from the inventory (NetBox).
+
+[OPTIONS]
+
+# Off unless proxmox_firewall_enable is true (the enabling runbook).
+enable: {{ 1 if proxmox_firewall_enable | bool else 0 }}
+policy_in: DROP
+policy_out: ACCEPT
+
+[ALIASES]
+
+# Proxmox adds local_network to the management ipset by itself (auto-detected,
+# it is the routed subnet that holds the host's address). Pinned to the host's
+# own address, so management is exactly the list below.
+local_network {{ proxmox_firewall_local_network }} # {{ inventory_hostname }}
+
+[IPSET management] # SSH, web UI, console and ping (Proxmox's built-in rules and host.fw)
+
+{% set seen = [] %}
+{% for e in proxmox_firewall_management_entries %}
+{% if e.cidr not in seen %}
+{% set _ = seen.append(e.cidr) %}
+{{ e.cidr }} # {{ e.comment }}
+{% endif %}
+{% endfor %}
+
+[IPSET mini-nodes] # node-exporter (Prometheus in mini; pod traffic is SNATed to the nodes)
+
+{% for e in proxmox_firewall_mini_entries %}
+{{ e.cidr }} # {{ e.comment }}
+{% endfor %}

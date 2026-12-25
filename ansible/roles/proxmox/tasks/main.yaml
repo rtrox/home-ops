@@ -50,3 +50,9 @@
 - name: Metrics for Prometheus
   import_tasks: metrics.yaml
   tags: [metrics]
+
+# Last: it needs metrics.yaml's port, and a rollback timer it arms shouldn't
+# be left running while unrelated tasks are still to come.
+- name: Host firewall
+  import_tasks: firewall.yaml
+  tags: [firewall]

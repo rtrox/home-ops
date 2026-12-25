@@ -71,6 +71,129 @@ The alerts are the `pve-host` rules in
 failing drive, or VM storage or the root disk over 90%, goes to the phone; the
 rest go to Discord only.
 
+## Firewall
+
+Proxmox's own host firewall, configured by Ansible (`proxmox` role, tag
+`firewall`, issue #2135). **It is written switched off**: the play writes the
+rules with `enable: 0`, which filters nothing, and only turns it on when
+`proxmox_firewall_enable` is true, which is done with the runbook below.
+
+- **Backend:** `pve-firewall` (iptables), Proxmox VE's default. The nftables
+  `proxmox-firewall` is opt-in (`nftables: 1` in `host.fw`); the role never
+  sets it.
+- **Files:** `/etc/pve/firewall/cluster.fw` (options, the `local_network`
+  alias, the ipsets) and `/etc/pve/nodes/pve/host.fw` (the rules, plus one
+  option), rendered whole from `roles/proxmox/templates/`. Each is written to a
+  temporary file and renamed, as Proxmox's own tools do. Changes made in the
+  web UI or with `pvesh` are overwritten by the next apply.
+- **Policy:** input DROP, output ACCEPT (so NFS to the NAS, DNS, NTP, apt and
+  the B2 uploads are untouched; their replies are `ESTABLISHED`).
+- **Allowed in**, besides loopback, established and related traffic, IGMP and
+  ICMP errors (types 3, 4, 11), which Proxmox always accepts:
+
+  | From | To |
+  | --- | --- |
+  | ipset `management` | 22/tcp (SSH), 8006/tcp (web UI, API), ICMP echo (ping) |
+  | ipset `management` (Proxmox's built-in rules, can't be removed) | 3128/tcp (SPICE), 5900-5999/tcp (VNC console), 60000-60050/tcp (migration; nothing listens on a single node) |
+  | ipset `mini-nodes` | 9100/tcp (node-exporter; its unit filter also limits it) |
+
+- **`management`** is built from the inventory: the trusted VLAN of the host's
+  site (NetBox, `172.21.0.0/16` today), the runner, the devvm (NetBox role
+  `devvms`) and mini's nodes. The hosts are inside the VLAN today; they are
+  listed so they keep access if that entry narrows. The laptop is in it through
+  the trusted VLAN. **`mini-nodes`** is mini's three nodes (the Prometheus
+  scrape and the blackbox ICMP probes come from them: pod traffic is SNATed to
+  the node).
+- **`local_network`:** Proxmox always adds the `local_network` alias to
+  `management` (in `PVE::Firewall::compile`), and by default auto-detects it as
+  the routed subnet holding the host's address (`pve-firewall localnet` shows
+  it). The role pins it to the host's own address, so that automatic entry adds
+  nobody and `management` is exactly the list above. No corosync rules exist
+  (single node, no `corosync.conf`).
+- **VM traffic is not filtered.** The VMs' NICs have the firewall off
+  (`terraform/stacks/proxmox/vms.tf` sets no `firewall`; bpg's default is
+  false), so no VM chains, ipfilters or ebtables MAC filters exist. Once the
+  firewall is on, `pve-firewall` sets `bridge-nf-call-iptables`, so bridged VM
+  packets pass iptables' FORWARD chain, where its only rule for NICs without a
+  firewall is to drop what conntrack calls INVALID; `host.fw` sets
+  `nf_conntrack_allow_invalid: 1` to keep that off (the host's own input still
+  drops INVALID). The VMs' flows are conntracked from then on (the table is
+  sized by pve-firewall's default `nf_conntrack_max`, 262144). Forward rules
+  and `policy_forward` only exist in the nftables backend; none are set.
+- **IPv6:** no IPv6 rules. Proxmox applies the same DROP policy to IPv6, with
+  NDP allowed (`ndp`, default on); `management` has no IPv6 entry, so SSH and
+  the web UI are IPv4 only. The apartment has no routed IPv6 prefix in the
+  inventory; check `ip -6 addr show scope global` on the host before enabling.
+
+**Preview.** `pve-firewall compile` prints nothing while the firewall is off,
+so the role ships `pve-fw-preview`: Proxmox's own parser, compiler and
+simulator on two files, with `enable` set in memory only. It prints the
+ipsets and the IPv4 and IPv6 chains, simulates TCP packets (from each
+management host to 22, 8006 and 9100, from an outside address to the host and
+through to a VM) and fails on any warning or wrong verdict. The play runs it on
+the wanted files before writing, in `--check` too, and stops if it fails. On
+the host, for the live files:
+`sudo pve-fw-preview /etc/pve/firewall/cluster.fw /etc/pve/local/host.fw`.
+
+**Adding an address:** add the host to NetBox and to one of the sources (see
+`roles/proxmox/defaults/main.yaml`), or add `{cidr, comment}` to
+`proxmox_firewall_management_extra`, then check and apply with
+`--tags firewall`.
+
+### Enabling it (runbook)
+
+Every step that writes is the owner's to approve, command by command.
+
+1. **Dry run:** `task ansible:proxmox-check -- --tags firewall`. Read the diff
+   and the simulated packets (every line `ok`).
+2. **Write it off:** `task ansible:proxmox-apply -- --tags firewall`
+   (`enable: 0`, nothing changes on the wire).
+3. **Checks on the host**, read-only:
+   - `sudo pve-firewall localnet` says `using user defined local_network: 172.21.1.21`;
+   - `sudo pve-fw-preview /etc/pve/firewall/cluster.fw /etc/pve/local/host.fw` passes;
+   - `findmnt -t nfs,nfs4 -o TARGET,FSTYPE,OPTIONS` shows `vers=4.x` for
+     `truenas-nfs`. NFSv3 would need the NAS's lock callbacks (lockd, statd)
+     let in: stop and add a rule first;
+   - `grep -l 'firewall=1' /etc/pve/qemu-server/*.conf` prints nothing;
+   - `ip -6 addr show scope global`: note whether the host has IPv6 at all.
+4. **Open two SSH sessions** to pve and leave the second one idle until the end.
+5. **Enable:** `task ansible:proxmox-apply -- --tags firewall -e proxmox_firewall_enable=true`.
+   The play first arms the rollback, a transient timer
+   (`systemd-run --collect --unit=pve-fw-rollback --on-active=10min /usr/bin/pvesh set /cluster/firewall/options --enable 0`;
+   `systemctl list-timers pve-fw-rollback.timer` shows it), then writes
+   `host.fw` and `cluster.fw`, waits for `pve-firewall status` to say
+   `enabled/running`, logs in again over a new SSH connection and fetches
+   `https://pve.rtrox.io:8006/` from the laptop. If any of that fails, leave it:
+   the timer switches the firewall off 10 minutes after it was armed.
+6. **Within those 10 minutes**, check, from the laptop:
+   - a brand-new SSH session: `ssh pve.rtrox.io true`;
+   - `curl -sI https://pve.rtrox.io:8006`;
+   - a runner job reaching 8006: re-run the last `terraform-plan` job that
+     planned `proxmox` (`gh run rerun <run id> --job <job id>`), or any PR
+     touching `terraform/stacks/proxmox/`;
+   - mini's Prometheus: `up{job="scrapeConfig/observability/pve-node"} == 1`
+     after the next scrape, and the blackbox ICMP probe of `pve.rtrox.io`
+     succeeding (`probe_success`);
+   - the VMs: the runner job above, and `task dns:check-internal-zone`
+     (the Knot primary's transfers).
+7. **Only then**, from the second SSH session:
+   `sudo systemctl stop pve-fw-rollback.timer`, and check
+   `systemctl list-timers pve-fw-rollback.timer` lists nothing.
+8. **Make it stick:** a PR setting `proxmox_firewall_enable: true` in
+   `inventory/group_vars/proxmox.yaml`. Until it merges, a plain
+   `task ansible:proxmox-apply` switches the firewall off again.
+
+From then on, any apply that changes either file arms the timer again before
+writing, and ends by reminding you to repeat steps 6 and 7.
+
+**Rolling back by hand:** `sudo pvesh set /cluster/firewall/options --enable 0`
+from any session that still works (or the host's own console), then set
+`proxmox_firewall_enable` back to false. pve-firewall reloads within about 10
+seconds and removes its chains. The rollback rewrites `cluster.fw` in Proxmox's
+format, so the next check shows a diff; the next apply puts the file back.
+The timer is transient: a reboot inside the window cancels it and the firewall
+stays on, so don't reboot until step 7 is done.
+
 ## Restoring the host
 
 For a dead boot disk. These steps haven't been rehearsed on a spare machine.
@@ -114,4 +237,5 @@ If only one setting is lost, step 2 is enough: `/etc/pve` is in
 
 ## Still to do
 
-WebAuthn; firewall; remote access; drop root key login.
+WebAuthn; enabling the firewall (written off; [runbook](#enabling-it-runbook));
+remote access; drop root key login.
