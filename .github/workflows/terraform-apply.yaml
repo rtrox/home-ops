@@ -19,7 +19,7 @@ name: terraform-apply
 # (c) catches changes not from this merge: NetBox edits read by a stack,
 # drift, or an earlier merge that wasn't applied. Any non-.md change still
 # un-gates the stacks it touches, drift included: an inventory/hosts.yaml
-# edit un-gates dns, clusters/mini and truenas, and a terramate.tm.hcl change
+# edit un-gates dns (and proxmox, gated anyway), and a terramate.tm.hcl change
 # that regenerates every stack's files un-gates them all; approve such merges
 # knowing that. GitHub keeps only the newest pending run, so a replaced run's
 # changes, the next push after a failed plan or apply (a rerun keeps its

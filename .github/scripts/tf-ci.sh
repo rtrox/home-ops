@@ -388,7 +388,7 @@ tf_before_known() {
 # tree with every .md file the range changed set to HEAD's version, or
 # removed), so a README or MIGRATION edit alone changes no stack and can't
 # un-gate drift. Any other file does: a .tf file, a watched file (an
-# inventory/hosts.yaml edit changes dns, clusters/mini, truenas and proxmox),
+# inventory/hosts.yaml edit changes dns and proxmox),
 # a generated file (a terramate.tm.hcl change that regenerates every stack's
 # files changes them all). Undecided: BEFORE unknown (tf_before_known: every
 # stack in a workflow_dispatch), BEFORE not an ancestor of HEAD (a force-push:

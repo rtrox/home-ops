@@ -10,7 +10,7 @@ same PR as each migration step.
 | Data | Source of truth today | Read by |
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | `inventory/sites.yaml` (**frozen**, #2920: edit NetBox) | Terraform stacks, `task inventory:check`; every Ansible reader, the kea and knot roles included, reads NetBox (phases C2 and C3, "The YAML is frozen" below) |
-| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...; `truenas` reads NetBox, phase C4). Ansible reads NetBox now, the knot role's static PTR list included (phase C3) ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
+| Hosts: name, address, site, VLAN, groups | `inventory/hosts.yaml` | Terraform (`dns`, `proxmox`, ...; `truenas` reads NetBox, and `clusters/mini` reads its nodes from `topf.yaml` and their site and prefix length from NetBox, phase C4). Ansible reads NetBox now, the knot role's static PTR list included (phase C3) ("Ansible inventory from NetBox" below); **Frozen (#2920, phase C): edit NetBox, not the YAML** ("The YAML is frozen" below). |
 | MAC addresses | **NetBox only** (never in git) | Kea reservations, later (#2556 section D) |
 | Hardware facts (serial, model, OS) | NetBox, filled by `task netbox:facts` | People |
 | Group and role variables | `inventory/group_vars/`, role defaults | Ansible |
@@ -38,7 +38,7 @@ instead.
 | --- | --- | --- |
 | Sites, VLANs, subnets, DHCP ranges | The owner, in NetBox | The owner. Routers, Kea and Terraform read them. |
 | VM (Proxmox) | Terraform (`proxmox` stack, `netbox.tf`, #2917) | **Terraform:** name (the inventory key), cluster `pve`, site, role (the inventory group that lists the host, as the sync derived it; one of the `vms` child groups), host device (the Proxmox node), description, vCPUs, memory, disk (from `vms.tf`), the interface `eth0`, its MAC (assigned by Proxmox, read from the VM) and primary MAC, the IP (the inventory address with its VLAN's prefix length, and `dns_name` where the inventory has one), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `vms.tf` or `inventory/hosts.yaml` instead. A destroy removes the NetBox entry too. **The owner, in NetBox:** status (created `active`, then never changed by the stack), config context and local config context data (host variables), comments, other tags on the VM (`ansible-managed`; the stack keeps them), and tenant, config template, VM type, owner and serial (the stack never sets them and ignores them). **The fact play:** OS and kernel (the stack also leaves the platform and every custom field alone). |
-| mini's nodes (node01-03.mini, physical, managed by topf/Talos) | Terraform (`clusters/mini` stack, `netbox.tf`) | **Terraform:** name (the inventory key; the nodes are the inventory's `mini-nodes` subnet, checked against `topf.yaml`), site, description, the interface `eth0`'s name, the IP (the inventory address with its VLAN's prefix length, `dns_name`, description), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `inventory/hosts.yaml` instead. Removing a node deletes its NetBox device, interface and IP, and its MAC addresses (owner-entered; restore from the NetBox export) (a gated apply). **The owner, in NetBox:** role, device type, status and interface type (created `unmanaged`, `generic`, `active`, `other`, then never changed by the stack), the local config context (`subnet`, read by the knot role; set at creation), comments, the MACs, other tags on the device (the stack keeps them), and every other field (the stack ignores all it doesn't set). **The fact play:** serial and platform. **Discovery:** `discovered_last_seen`. |
+| mini's nodes (node01-03.mini, physical, managed by topf/Talos) | Terraform (`clusters/mini` stack, `netbox.tf`) | **Terraform:** name (`topf.yaml`'s `host`), site (the `mini-nodes` prefix's), description, the interface `eth0`'s name, the IP (`topf.yaml`'s `ip` with its VLAN's prefix length from NetBox, `dns_name`, description), the primary IP, and the tag `managed-by-terraform`. A UI edit of these is reverted on the next apply: change `clusters/mini/talos/topf.yaml`, the `mini-nodes` prefix or `netbox.tf` instead. Removing a node deletes its NetBox device, interface and IP, and its MAC addresses (owner-entered; restore from the NetBox export) (a gated apply). **The owner, in NetBox:** role, device type, status and interface type (created `unmanaged`, `generic`, `active`, `other`, then never changed by the stack), the local config context (`subnet`, read by the knot role; set at creation), comments, the MACs, other tags on the device (the stack keeps them), and every other field (the stack ignores all it doesn't set). **The fact play:** serial and platform. **Discovery:** `discovered_last_seen`. |
 | Cloud VM (the ZTNet droplet) | Terraform (`network` stack, from `digitalocean_droplet.ztnet`) | **Terraform:** name, cluster, site, role, status, the tag `managed-by-terraform`, vCPUs, memory, disk, interface, IP and primary IP; a UI edit is reverted on the next apply, except tags, which the stack ignores. **The owner, in NetBox:** the tag `ansible-managed`, the explicit step that puts the host in the Ansible inventory's `ztnet` group and plays (without it the host is in `unmanaged`, which every play and the fact play skip). **The fact play:** platform, OS and kernel, once the host is tagged and active (the play treats any NetBox VM as a VM, not only cluster `pve`). The scaffolding it sits in (site `digitalocean`, cluster `digitalocean-sfo3`, role `ztnet`) is the `netbox` stack's; the network stack's token (`network-stack`) can write only this one VM, its interfaces and their IPs. |
 | Physical host (other than mini's nodes) | The owner, in NetBox (device, interface, IP) | **The owner:** name, role, site, IP, status, config context. **The fact play:** serial, model, platform, OS, CPU and memory. It fills the MAC only when empty; after that the MAC is the owner's. |
 | DHCP-only device (IoT, printers) | The owner, in NetBox | **The owner:** everything. **The MAC importer:** fill-only. |
@@ -445,8 +445,8 @@ hosts NetBox doesn't know.
    until you do. **A Proxmox VM needs nothing here:** the same `proxmox` apply
    that destroys it deletes its NetBox VM, interface, MAC and IP (the VMs have
    `prevent_destroy`, so lift that first, in the same PR). **Nor does a mini
-   node:** remove it from `clusters/mini/talos/topf.yaml` and the inventory in
-   the same PR (the `clusters/mini` stack's precondition wants them to match),
+   node:** remove it from `clusters/mini/talos/topf.yaml` and lower
+   `local.mini_node_count` (`clusters/mini/netbox.tf`) in the same PR,
    and that stack's apply (gated, since it's a destroy) deletes its NetBox
    device, interface and IP, and its MAC addresses (owner-entered; restore
    from the NetBox export).
@@ -697,7 +697,7 @@ Until then the YAML stays the source.
 | --- | --- | --- | --- |
 | `kea_reservations` (default false) | prefix | boolean | Kea's reservation guard, Knot's `kea-ddns-reverse` ACL /24s, the `dns` stack's static PTRs, `reserve.py`, the `netbox-reserve` token scope, `inventory/check.py` |
 | `purpose` | prefix | text | humans and the readable export; the description stays free text |
-| `subnet_name` (added in phase B) | prefix | text | the subnet's key in `sites.yaml` (`mini-nodes`, `streaming`, ...): Kea's guard (`kea_guard_subnets`), `reserve.py`'s classes, the `subnet == mini-nodes` selections (knot role, `clusters/mini`, the `netbox` stack's token scopes) |
+| `subnet_name` (added in phase B) | prefix | text | the subnet's key in `sites.yaml` (`mini-nodes`, `streaming`, ...): Kea's guard (`kea_guard_subnets`), `reserve.py`'s classes, the `subnet == mini-nodes` selections (knot role, the `netbox` stack's token scopes), the `clusters/mini` stack's site and prefix-length lookup |
 | `dhcp_dns_servers` | VLAN | JSON (a list of IPs) | the Kea DHCP settings (`dhcp-option` DNS servers) |
 | `dhcp_lease_time` | VLAN | integer (seconds) | the Kea DHCP settings (valid lifetime) |
 | `dhcp_router` | VLAN | text (an IP) | the Kea DHCP settings (routers option) |
@@ -1050,8 +1050,24 @@ Terraform stacks on NetBox (phase C4), one PR per stack, in the order
   The stack no longer watches `inventory/hosts.yaml`. Accepted on "No
   changes": the address evaluated the same from NetBox and the YAML
   (172.21.1.13). Laptop recipe when NetBox is down: the stack README.
-- Still reading the YAML: `clusters/mini`, `dns`, `proxmox` and `netbox` (C4),
-  and the C5 checks.
+- **`clusters/mini`** (second): the node list and addresses (its NetBox
+  registration in `netbox.tf` and the `mini.rtrox.io` API record) come from
+  `clusters/mini/talos/topf.yaml`, not NetBox: the stack writes the nodes'
+  NetBox entries, so reading them back would be circular. NetBox IPAM gives
+  the rest: the one IPv4 prefix with `subnet_name` exactly `mini-nodes` that
+  holds every topf address gives the devices' site, and its VLAN's own
+  prefix (no `subnet_name`) the IPs' prefix length, through two
+  `data.netbox_prefixes` matched client-side. The description, `dns_name`
+  and the `subnet` host var are constants. Fail closed, with sanity bounds:
+  exactly 3 topf nodes (`local.mini_node_count`, changed with topf), distinct
+  IPv4s, exactly one such prefix (active, site-scoped, on a VLAN, /16 to /28)
+  and one VLAN prefix (active, same site, /16 to /24, holding it). The
+  `mini-stack` and `mini-stack-plan` tokens gained view on `ipam.prefix` (a
+  laptop `netbox` apply first). The stack watches only `topf.yaml`. Expected
+  plan: "No changes". A scratch plan of the old and new config gave identical
+  values for all 13 resources (addresses 172.21.31.1-3, `/16`, the site).
+- Still reading the YAML: `dns`, `proxmox` and `netbox` (C4; the `netbox`
+  stack's `mini-stack` device names included), and the C5 checks.
 
 ## Backups and break-glass
 

@@ -6,32 +6,66 @@
 # `task netbox:sync` no longer creates them.
 #
 # Terraform owns only what it can know: the name, site, description, the
-# interface's name, the IP (the inventory address with its VLAN's prefix
-# length, dns_name, description) and the primary IP, and the tag
-# managed-by-terraform. Everything else on the device is the owner's or another
-# writer's, so it is set only when a node is first created (role unmanaged,
-# device type generic, status active, as the sync made them) and then ignored:
-# see ignore_changes. MACs aren't managed here (Talos doesn't expose them to
-# Terraform; the owner or the MAC importer sets them), and nothing here ever
-# sends one, so an existing MAC stays (the provider's interface update keeps a
-# primary MAC it doesn't manage, upstream issue #961).
+# interface's name, the IP (topf's address with its VLAN's prefix length,
+# dns_name, description) and the primary IP, and the tag managed-by-terraform.
+# Everything else on the device is the owner's or another writer's, so it is
+# set only when a node is first created (role unmanaged, device type generic,
+# status active, as the sync made them) and then ignored: see ignore_changes.
+# MACs aren't managed here (Talos doesn't expose them to Terraform; the owner
+# or the MAC importer sets them), and nothing here ever sends one, so an
+# existing MAC stays (the provider's interface update keeps a primary MAC it
+# doesn't manage, upstream issue #961).
+#
+# Where each value comes from (#2920, phase C4; all of it came from the frozen
+# inventory/hosts.yaml and sites.yaml before):
+# - The node list and addresses: topf.yaml, Talos's own config and what
+#   actually manages these machines. Not NetBox: this stack writes the nodes'
+#   NetBox entries, so reading the list back from there would be circular (a
+#   device deleted in the UI would plan its own entry away).
+# - The site and the IPs' prefix length: NetBox IPAM, the owner's, never
+#   written here. The one IPv4 prefix whose subnet_name is exactly mini-nodes
+#   and that holds every topf address gives the site; its VLAN's own prefix
+#   (the VLAN's IPv4 prefix with no subnet_name, as the netbox_ipam lookup
+#   reads it) gives the prefix length. Fail-closed postconditions bound both.
+# - The description, the dns_name (the node's name) and the creation-time
+#   `subnet` host var: constants below, the values the inventory had.
 #
 # The scaffolding (site, role, device type) is looked up and never created:
 # `task netbox:sync` and the owner make it. The token (mini-stack, netbox stack
 # users.tf) can write only devices named like these nodes, their interfaces
-# and the IPs on those interfaces.
+# and the IPs on those interfaces, and view the prefixes.
 locals {
-  # The nodes: the inventory hosts in the `mini-nodes` subnet (as the knot
-  # role's knot_mini_nodes picks them), checked against topf.yaml's node list
-  # below. The netbox stack derives the token's device names the same way.
-  netbox_node_inventory = {
-    for name, h in local.inventory_all_hosts : name => h
-    if try(h.subnet, null) == "mini-nodes"
-  }
-  inventory_sites = yamldecode(file("${path.module}/../../../../inventory/sites.yaml"))
+  # The nodes: topf.yaml's, by host name (internal_records.tf reads it too).
   topf_nodes = {
     for n in yamldecode(file("${path.module}/../../../../clusters/mini/talos/topf.yaml")).nodes : n.host => n
   }
+  # A sanity bound, not a source: change it in the same PR that adds or
+  # removes a node in topf.yaml.
+  mini_node_count = 3
+  # The subnet_name of the nodes' prefix in NetBox, and the knot role's
+  # knot_mini_nodes host var.
+  mini_nodes_subnet = "mini-nodes"
+  # What every node's device and IP are described as.
+  netbox_node_description = "Kubernetes (mini)"
+
+  # The nodes' prefix: subnet_name exactly mini-nodes (compared client-side:
+  # NetBox's custom-field filter is a substring match), IPv4, and holding
+  # every topf address. After the move to the house each site may have one;
+  # the addresses pick the right one.
+  mini_nodes_prefixes = [
+    for p in data.netbox_prefixes.mini_nodes.prefixes : p
+    if try(p.custom_fields.subnet_name, "") == local.mini_nodes_subnet && p.family == 4 &&
+    alltrue([for n in values(local.topf_nodes) : try(cidrsubnet("${n.ip}/${split("/", p.prefix)[1]}", 0, 0) == p.prefix, false)])
+  ]
+  # The VLAN's own network: its IPv4 prefix with no subnet_name.
+  mini_vlan_prefixes = [
+    for p in data.netbox_prefixes.mini_vlan.prefixes : p
+    if p.family == 4 && try(coalesce(p.custom_fields.subnet_name, ""), "") == ""
+  ]
+  # The IPs' prefix length and the devices' site. The data sources'
+  # postconditions fail first unless each list has exactly one prefix.
+  netbox_node_prefix_length = split("/", local.mini_vlan_prefixes[0].prefix)[1]
+  netbox_node_site_id       = local.mini_nodes_prefixes[0].site_id
 
   # Set at creation only (then ignore_changes): what the sync gave them.
   netbox_node_role        = "unmanaged"
@@ -49,30 +83,98 @@ locals {
     for d in data.netbox_devices.mini.devices : d.name => d.tags
   }
   netbox_node_tags = {
-    for k in keys(local.netbox_node_inventory) : k => sort(setunion(
+    for k in keys(local.topf_nodes) : k => sort(setunion(
       ["managed-by-terraform"],
       setsubtract(try(local.netbox_node_current_tags[k], []), ["inventory-sync"]),
     ))
   }
 }
 
-data "netbox_site" "node" {
-  for_each = toset([for h in values(local.netbox_node_inventory) : h.site])
+# The nodes' prefix, filtered client-side above. The postconditions repeat the
+# local's filter on `self`: a data source's own condition can't read a local
+# built from it.
+data "netbox_prefixes" "mini_nodes" {
+  filters = [
+    { name = "cf_subnet_name", value = local.mini_nodes_subnet },
+    { name = "family", value = "4" },
+  ]
 
-  slug = each.key
+  lifecycle {
+    postcondition {
+      condition = length([
+        for p in self.prefixes : p.id
+        if try(p.custom_fields.subnet_name, "") == local.mini_nodes_subnet && p.family == 4 &&
+        alltrue([for n in values(local.topf_nodes) : try(cidrsubnet("${n.ip}/${split("/", p.prefix)[1]}", 0, 0) == p.prefix, false)])
+      ]) == 1
+      error_message = "NetBox needs exactly one IPv4 prefix with subnet_name exactly ${local.mini_nodes_subnet} that holds every node address in topf.yaml (${join(", ", sort([for n in values(local.topf_nodes) : try(n.ip, "no ip")]))})."
+    }
+    # A sanity bound: the prefix is active, scoped to a site, on a VLAN, and
+    # between a /16 and a /28. A NetBox edit rides along, ungated, with
+    # a merge that changes this stack (any other merge gates it, #3051), so a
+    # slip could otherwise move the nodes' devices to another site with no
+    # review.
+    postcondition {
+      condition = alltrue([
+        for p in self.prefixes :
+        p.status == "active" && p.scope_type == "dcim.site" && p.site_id != null && p.vlan_id != null &&
+        tonumber(split("/", p.prefix)[1]) >= 16 && tonumber(split("/", p.prefix)[1]) <= 28
+        if try(p.custom_fields.subnet_name, "") == local.mini_nodes_subnet && p.family == 4 &&
+        alltrue([for n in values(local.topf_nodes) : try(cidrsubnet("${n.ip}/${split("/", p.prefix)[1]}", 0, 0) == p.prefix, false)])
+      ])
+      error_message = "NetBox's ${local.mini_nodes_subnet} prefix must be active, scoped to a site, on a VLAN, and between a /16 and a /28."
+    }
+  }
+}
+
+# Every IPv4 prefix of the nodes' VLAN, filtered client-side above.
+data "netbox_prefixes" "mini_vlan" {
+  filters = [
+    { name = "vlan_id", value = tostring(local.mini_nodes_prefixes[0].vlan_id) },
+    { name = "family", value = "4" },
+  ]
+
+  lifecycle {
+    postcondition {
+      condition = length([
+        for p in self.prefixes : p.id
+        if p.family == 4 && try(coalesce(p.custom_fields.subnet_name, ""), "") == ""
+      ]) == 1
+      error_message = "The ${local.mini_nodes_subnet} prefix's VLAN needs exactly one IPv4 prefix with no subnet_name in NetBox (the VLAN's own network)."
+    }
+    # A sanity bound on the nodes' IPs' prefix length: the VLAN's prefix is
+    # active, at the mini-nodes prefix's site, between a /16 and a /24 (the
+    # inventory had a /16), and holds the mini-nodes prefix.
+    postcondition {
+      condition = alltrue([
+        for p in self.prefixes :
+        p.status == "active" && p.scope_type == "dcim.site" && p.site_id == local.mini_nodes_prefixes[0].site_id &&
+        tonumber(split("/", p.prefix)[1]) >= 16 && tonumber(split("/", p.prefix)[1]) <= 24 &&
+        tonumber(split("/", p.prefix)[1]) <= tonumber(split("/", local.mini_nodes_prefixes[0].prefix)[1]) &&
+        cidrsubnet("${split("/", local.mini_nodes_prefixes[0].prefix)[0]}/${split("/", p.prefix)[1]}", 0, 0) == p.prefix
+        if p.family == 4 && try(coalesce(p.custom_fields.subnet_name, ""), "") == ""
+      ])
+      error_message = "The VLAN prefix of NetBox's ${local.mini_nodes_subnet} prefix must be active, at the same site, between a /16 and a /24, and hold ${local.mini_nodes_prefixes[0].prefix}."
+    }
+  }
 }
 
 data "netbox_device_role" "node" {
   slug = local.netbox_node_role
 
   lifecycle {
-    # topf.yaml is what manages these machines: the inventory's node list must
-    # match it. Checked here, on a data source with exactly one instance, so
-    # it also fails when no host is in the mini-nodes subnet (an empty
-    # for_each would otherwise plan every node's NetBox entry away unchecked).
+    # The node list is topf.yaml's: exactly local.mini_node_count nodes, each
+    # named *.mini.rtrox.io with a distinct IPv4 address. Checked here, on a
+    # data source with exactly one instance, so it also fails when topf lists
+    # none (an empty for_each would otherwise plan every node's NetBox entry
+    # away unchecked).
     precondition {
-      condition     = length(local.netbox_node_inventory) > 0 && toset(keys(local.netbox_node_inventory)) == toset(keys(local.topf_nodes))
-      error_message = "The inventory's mini-nodes hosts (${join(", ", sort(keys(local.netbox_node_inventory)))}) are not topf.yaml's nodes (${join(", ", sort(keys(local.topf_nodes)))})."
+      condition = (
+        length(local.topf_nodes) == local.mini_node_count &&
+        alltrue([for h in keys(local.topf_nodes) : endswith(h, ".mini.rtrox.io")]) &&
+        alltrue([for n in values(local.topf_nodes) : can(cidrhost("${n.ip}/32", 0)) && !strcontains(n.ip, ":")]) &&
+        length(distinct([for n in values(local.topf_nodes) : try(n.ip, "no ip")])) == length(local.topf_nodes)
+      )
+      error_message = "topf.yaml must list exactly ${local.mini_node_count} nodes (it lists ${join(", ", sort(keys(local.topf_nodes)))}), each named *.mini.rtrox.io with a distinct IPv4 ip. Adding or removing a node? Change local.mini_node_count in the same PR."
     }
   }
 }
@@ -83,15 +185,15 @@ data "netbox_device_type" "node" {
 
 # Read for the tags only (above). Repeating `name` sends it once per value.
 data "netbox_devices" "mini" {
-  filters = [for k in keys(local.netbox_node_inventory) : { name = "name", value = k }]
+  filters = [for k in keys(local.topf_nodes) : { name = "name", value = k }]
 }
 
 resource "netbox_device" "node" {
-  for_each = local.netbox_node_inventory
+  for_each = local.topf_nodes
 
   name        = each.key
-  site_id     = data.netbox_site.node[each.value.site].id
-  description = try(each.value.purpose, null)
+  site_id     = local.netbox_node_site_id
+  description = local.netbox_node_description
   tags        = local.netbox_node_tags[each.key]
 
   # At creation only, then the owner's (ignore_changes).
@@ -100,7 +202,7 @@ resource "netbox_device" "node" {
   status         = "active"
   # The host var the knot role's knot_mini_nodes reads (config_context.subnet)
   # to put the node in Knot's ACLs, as the existing nodes have it.
-  local_context_data = jsonencode({ subnet = each.value.subnet })
+  local_context_data = jsonencode({ subnet = local.mini_nodes_subnet })
 
   lifecycle {
     # The owner's, or another writer's: the role, device type, status and
@@ -118,18 +220,11 @@ resource "netbox_device" "node" {
       airflow, latitude, longitude, cluster_id, config_template_id, owner_id,
       virtual_chassis_id, virtual_chassis_position, virtual_chassis_priority,
     ]
-
-    # Each node's address must be its ip in topf.yaml (the node list itself is
-    # checked on data.netbox_device_role.node).
-    precondition {
-      condition     = try(local.topf_nodes[each.key].ip, null) == each.value.address
-      error_message = "${each.key}'s inventory address is not its ip in clusters/mini/talos/topf.yaml."
-    }
   }
 }
 
 resource "netbox_device_interface" "node" {
-  for_each = local.netbox_node_inventory
+  for_each = local.topf_nodes
 
   name      = local.netbox_node_interface
   device_id = netbox_device.node[each.key].id
@@ -155,14 +250,15 @@ resource "netbox_device_interface" "node" {
   }
 }
 
-# The inventory address with its VLAN's prefix length, as the sync wrote it.
+# topf's address with its VLAN's prefix length (from NetBox), as the sync
+# wrote it. The node's name is its dns_name.
 resource "netbox_ip_address" "node" {
-  for_each = local.netbox_node_inventory
+  for_each = local.topf_nodes
 
-  ip_address          = "${each.value.address}/${split("/", local.inventory_sites.sites[each.value.site].vlans[each.value.vlan].cidr)[1]}"
+  ip_address          = "${each.value.ip}/${local.netbox_node_prefix_length}"
   status              = "active"
-  dns_name            = try(each.value.dns_name, null)
-  description         = try(each.value.purpose, null)
+  dns_name            = each.key
+  description         = local.netbox_node_description
   device_interface_id = netbox_device_interface.node[each.key].id
   tags                = ["managed-by-terraform"]
 
@@ -176,7 +272,7 @@ resource "netbox_ip_address" "node" {
 }
 
 resource "netbox_primary_ip" "node" {
-  for_each = local.netbox_node_inventory
+  for_each = local.topf_nodes
 
   device_id     = netbox_device.node[each.key].id
   ip_address_id = netbox_ip_address.node[each.key].id
