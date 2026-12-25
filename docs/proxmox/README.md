@@ -128,12 +128,24 @@ rules with `enable: 0`, which filters nothing, and only turns it on when
 **Preview.** `pve-firewall compile` prints nothing while the firewall is off,
 so the role ships `pve-fw-preview`: Proxmox's own parser, compiler and
 simulator on two files, with `enable` set in memory only. It prints the
-ipsets and the IPv4 and IPv6 chains, simulates TCP packets (from each
-management host to 22, 8006 and 9100, from an outside address to the host and
-through to a VM) and fails on any warning or wrong verdict. The play runs it on
-the wanted files before writing, in `--check` too, and stops if it fails. On
-the host, for the live files:
+ipsets and the IPv4 and IPv6 chains, simulates packets and fails on any
+warning or wrong verdict: from each management host TCP 22, 8006 (accepted),
+9100 (accepted from mini's nodes only), ICMP echo-request (accepted) and UDP 53
+(dropped); from an outside address the same ports, ping and UDP 53 to the host
+(dropped) and TCP 22, 53, 443, UDP 53 and ping through to a VM (accepted). The
+play runs it on the wanted files before writing, in `--check` too, and stops if
+it fails. On the host, for the live files:
 `sudo pve-fw-preview /etc/pve/firewall/cluster.fw /etc/pve/local/host.fw`.
+What it can't show: the simulator has no connection tracking (every packet is
+new, so replies to the host's own connections aren't simulated) and does IPv4
+only, so the IPv6 chains are printed but not simulated.
+
+**Metric:** `pve-host-metrics` (every 5 minutes) writes
+`pve_firewall_enabled{backend="pve-firewall"}`, 1 or 0 from
+`pve-firewall status`. There is no alert on it yet: the warning
+(`pve_firewall_enabled == 0` for 30m, severity warning, Discord only) goes in the
+`pve-host` PrometheusRule in the same PR that sets `proxmox_firewall_enable:
+true` (runbook step 9), since until then 0 is the intended state.
 
 **Adding an address:** add the host to NetBox and to one of the sources (see
 `roles/proxmox/defaults/main.yaml`), or add `{cidr, comment}` to
@@ -142,30 +154,51 @@ the host, for the live files:
 
 ### Enabling it (runbook)
 
-Every step that writes is the owner's to approve, command by command.
+Every step that writes is the owner's to approve, command by command. Pick a
+time **outside the backup windows**: the nightly vzdump job starts at 21:00
+Pacific (allow it an hour or two to finish; `pvesh get /cluster/tasks` shows a
+running one) and the host-config backup at 09:00 UTC (01:00 Pacific in winter),
+since a rollback or a lockout in the middle of either would fail that night's
+backup.
 
 1. **Dry run:** `task ansible:proxmox-check -- --tags firewall`. Read the diff
    and the simulated packets (every line `ok`).
 2. **Write it off:** `task ansible:proxmox-apply -- --tags firewall`
    (`enable: 0`, nothing changes on the wire).
-3. **Checks on the host**, read-only:
+3. **Check again:** a second `task ansible:proxmox-check -- --tags firewall`
+   right after must show no firewall diff (no "Print the firewall diff" output,
+   nothing changed). If it still shows one, the comparison is wrong and every
+   enabled run would re-arm the rollback: stop and fix that first.
+4. **Checks on the host**, read-only:
    - `sudo pve-firewall localnet` says `using user defined local_network: 172.21.1.21`;
    - `sudo pve-fw-preview /etc/pve/firewall/cluster.fw /etc/pve/local/host.fw` passes;
-   - `findmnt -t nfs,nfs4 -o TARGET,FSTYPE,OPTIONS` shows `vers=4.x` for
-     `truenas-nfs`. NFSv3 would need the NAS's lock callbacks (lockd, statd)
-     let in: stop and add a rule first;
+   - `findmnt -t nfs,nfs4 -o TARGET,FSTYPE,OPTIONS` for `truenas-nfs`:
+     `vers=4.1` or `vers=4.2` needs no inbound rule (callbacks ride the
+     client's own connection); `vers=4.0` works but loses its callback
+     channel, so only delegations are lost (no rule needed, note it);
+     `vers=3` needs the NAS's lock callbacks (lockd, statd) let in: stop and
+     add a rule first;
    - `grep -l 'firewall=1' /etc/pve/qemu-server/*.conf` prints nothing;
    - `ip -6 addr show scope global`: note whether the host has IPv6 at all.
-4. **Open two SSH sessions** to pve and leave the second one idle until the end.
-5. **Enable:** `task ansible:proxmox-apply -- --tags firewall -e proxmox_firewall_enable=true`.
+5. **Open two SSH sessions** to pve and leave the second one idle until the end.
+6. **Enable**, with a longer window for the first time:
+   `task ansible:proxmox-apply -- --tags firewall -e proxmox_firewall_enable=true -e proxmox_firewall_rollback_minutes=20`.
    The play first arms the rollback, a transient timer
-   (`systemd-run --collect --unit=pve-fw-rollback --on-active=10min /usr/bin/pvesh set /cluster/firewall/options --enable 0`;
+   (`systemd-run --collect --unit=pve-fw-rollback --on-active=20min /usr/bin/pvesh set /cluster/firewall/options --enable 0`;
    `systemctl list-timers pve-fw-rollback.timer` shows it), then writes
    `host.fw` and `cluster.fw`, waits for `pve-firewall status` to say
    `enabled/running`, logs in again over a new SSH connection and fetches
    `https://pve.rtrox.io:8006/` from the laptop. If any of that fails, leave it:
-   the timer switches the firewall off 10 minutes after it was armed.
-6. **Within those 10 minutes**, check, from the laptop:
+   the timer switches the firewall off 20 minutes after it was armed.
+   If the checks below need more time, re-arm by hand from the second
+   session before it fires (this replaces the timer, counting from now):
+
+   ```sh
+   sudo systemctl stop pve-fw-rollback.timer
+   sudo systemd-run --collect --unit=pve-fw-rollback --on-active=20min /usr/bin/pvesh set /cluster/firewall/options --enable 0
+   ```
+
+7. **Within that window**, check, from the laptop:
    - a brand-new SSH session: `ssh pve.rtrox.io true`;
    - `curl -sI https://pve.rtrox.io:8006`;
    - a runner job reaching 8006: re-run the last `terraform-plan` job that
@@ -176,15 +209,20 @@ Every step that writes is the owner's to approve, command by command.
      succeeding (`probe_success`);
    - the VMs: the runner job above, and `task dns:check-internal-zone`
      (the Knot primary's transfers).
-7. **Only then**, from the second SSH session:
+8. **Only then**, from the second SSH session:
    `sudo systemctl stop pve-fw-rollback.timer`, and check
    `systemctl list-timers pve-fw-rollback.timer` lists nothing.
-8. **Make it stick:** a PR setting `proxmox_firewall_enable: true` in
-   `inventory/group_vars/proxmox.yaml`. Until it merges, a plain
-   `task ansible:proxmox-apply` switches the firewall off again.
+9. **Make it stick:** one PR setting `proxmox_firewall_enable: true` in
+   `inventory/group_vars/proxmox.yaml` and adding the `PVEFirewallDisabled`
+   warning (`pve_firewall_enabled{job="scrapeConfig/observability/pve-node"} == 0`
+   for 30m, severity warning) to the `pve-host` group in
+   `cluster-apps/mini/observability/scrape-configs/app/prometheusrule.yaml`.
+   Until it merges, a plain `task ansible:proxmox-apply` switches the firewall
+   off again.
 
 From then on, any apply that changes either file arms the timer again before
-writing, and ends by reminding you to repeat steps 6 and 7.
+writing (with the default 10 minutes), and ends by reminding you to repeat
+steps 7 and 8. An apply that changes nothing arms nothing.
 
 **Rolling back by hand:** `sudo pvesh set /cluster/firewall/options --enable 0`
 from any session that still works (or the host's own console), then set
@@ -192,7 +230,7 @@ from any session that still works (or the host's own console), then set
 seconds and removes its chains. The rollback rewrites `cluster.fw` in Proxmox's
 format, so the next check shows a diff; the next apply puts the file back.
 The timer is transient: a reboot inside the window cancels it and the firewall
-stays on, so don't reboot until step 7 is done.
+stays on, so don't reboot until step 8 is done.
 
 ## Restoring the host
 

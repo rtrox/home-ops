@@ -31,6 +31,7 @@ def listing(**tweaks):
                     "netbox_custom_fields": {"x": "y"},
                     "netbox_config_context": {"secret": "s"},
                     "netbox_active": True,
+                    "netbox_role": g,
                     "site": "{{ lookup('pipe', 'id') }}",
                     "vlan_interfaces": [{"interface": "{{ 1 + 1 }}", "vlan_id": 5}],
                 }
@@ -58,6 +59,8 @@ class SnapshotTest(unittest.TestCase):
         self.assertNotIn("from_group", raw)
         self.assertNotIn("top:", raw)
         self.assertIn("ansible_host", raw)
+        # The role slug stays (the proxmox firewall finds the devvm by it).
+        self.assertIn("netbox_role", raw)
 
     def test_strings_are_tagged_unsafe(self):
         raw = snap.build(listing())

@@ -218,9 +218,11 @@ proxmox_firewall_mini_entries: >-
 # host's own address so that entry adds no one (see templates/cluster.fw.j2).
 proxmox_firewall_local_network: "{{ address }}"
 # Packets pve-fw-preview simulates before anything is written: from, to,
-# source, TCP port, wanted verdict. `nfvm` is a VM NIC with the firewall off,
-# whose traffic must pass whatever the host's rules say. 192.0.2.1
-# (TEST-NET-1, documentation only) stands for any address outside management.
+# protocol, source, port (for icmp the type name), wanted verdict. `nfvm` is a
+# VM NIC with the firewall off, whose traffic must pass whatever the host's
+# rules say. 192.0.2.1 (TEST-NET-1, documentation only) stands for any address
+# outside management. The simulator has no conntrack, so replies (established)
+# aren't simulated.
 proxmox_firewall_preview_outside: 192.0.2.1
 proxmox_firewall_preview_tests: >-
   {%- set r = [] -%}
@@ -228,15 +230,21 @@ proxmox_firewall_preview_tests: >-
   {%- set p = proxmox_metrics_port | string -%}
   {%- for h in proxmox_firewall_runner_hosts + proxmox_firewall_devvm_hosts + proxmox_firewall_mini_hosts -%}
   {%- set a = hostvars[h].address -%}
-  {%- set _ = r.append('outside,host,' ~ a ~ ',22,ACCEPT') -%}
-  {%- set _ = r.append('outside,host,' ~ a ~ ',8006,ACCEPT') -%}
-  {%- set _ = r.append('outside,host,' ~ a ~ ',' ~ p ~ ',' ~ ('ACCEPT' if a in m else 'DROP')) -%}
+  {%- set _ = r.append('outside,host,tcp,' ~ a ~ ',22,ACCEPT') -%}
+  {%- set _ = r.append('outside,host,tcp,' ~ a ~ ',8006,ACCEPT') -%}
+  {%- set _ = r.append('outside,host,tcp,' ~ a ~ ',' ~ p ~ ',' ~ ('ACCEPT' if a in m else 'DROP')) -%}
+  {%- set _ = r.append('outside,host,icmp,' ~ a ~ ',echo-request,ACCEPT') -%}
+  {%- set _ = r.append('outside,host,udp,' ~ a ~ ',53,DROP') -%}
   {%- endfor -%}
   {%- set o = proxmox_firewall_preview_outside -%}
   {%- for port in ['22', '8006', '3128', '5900', p] -%}
-  {%- set _ = r.append('outside,host,' ~ o ~ ',' ~ port ~ ',DROP') -%}
+  {%- set _ = r.append('outside,host,tcp,' ~ o ~ ',' ~ port ~ ',DROP') -%}
   {%- endfor -%}
+  {%- set _ = r.append('outside,host,icmp,' ~ o ~ ',echo-request,DROP') -%}
+  {%- set _ = r.append('outside,host,udp,' ~ o ~ ',53,DROP') -%}
   {%- for port in ['22', '53', '443'] -%}
-  {%- set _ = r.append('outside,nfvm,' ~ o ~ ',' ~ port ~ ',ACCEPT') -%}
+  {%- set _ = r.append('outside,nfvm,tcp,' ~ o ~ ',' ~ port ~ ',ACCEPT') -%}
   {%- endfor -%}
+  {%- set _ = r.append('outside,nfvm,udp,' ~ o ~ ',53,ACCEPT') -%}
+  {%- set _ = r.append('outside,nfvm,icmp,' ~ o ~ ',echo-request,ACCEPT') -%}
   {{- r -}}

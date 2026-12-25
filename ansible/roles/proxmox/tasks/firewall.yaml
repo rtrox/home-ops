@@ -29,8 +29,9 @@
       ({{ proxmox_firewall_devvm_hosts }}) and mini's nodes
       ({{ proxmox_firewall_mini_hosts }}, the same addresses as
       proxmox_metrics_allowed_addresses), every entry IPv4, and the rollback at
-      least 3 minutes. Offline, the snapshot carries no NetBox role, so the
-      devvm can't be found: run online.
+      least 3 minutes. Offline, a snapshot written before netbox_role joined its
+      allowlist has no role, so the devvm can't be found: refresh it with
+      task netbox:inventory-snapshot while NetBox is up.
     quiet: true
   vars:
     addr_re: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
@@ -47,10 +48,10 @@
     proxmox_fw_files:
       - name: cluster.fw
         path: /etc/pve/firewall/cluster.fw
-        content: "{{ lookup('template', 'cluster.fw.j2') | regex_replace('\\n*$', '\\n') }}"
+        content: "{{ lookup('template', 'cluster.fw.j2') | regex_replace('(?s)^(.*?)\\n*$', '\\1\\n') }}"
       - name: host.fw
         path: "/etc/pve/nodes/{{ proxmox_fw_node.stdout | trim }}/host.fw"
-        content: "{{ lookup('template', 'host.fw.j2') | regex_replace('\\n*$', '\\n') }}"
+        content: "{{ lookup('template', 'host.fw.j2') | regex_replace('(?s)^(.*?)\\n*$', '\\1\\n') }}"
 
 # pve-firewall's daemon runs (doing nothing) while the firewall is off, and
 # is what loads the files once it is on. host.fw is rendered without the
@@ -70,13 +71,18 @@
   failed_when: false # absent until the first write
   check_mode: false # read-only
 
-# A missing file reads as empty, so it differs too. `cat`'s trailing newlines
-# are normalised as the rendered content's are.
+# A missing file reads as empty, so it differs too. Both sides are compared
+# without trailing newlines (the command module strips `cat`'s; the rendered
+# content ends in exactly one), so an unchanged file compares equal and no
+# rollback is armed. Not regex_replace('\n*$', '\n'): on a string already
+# ending in a newline it also matches the empty string at the end, adding one
+# (the render above anchors at ^ so it matches once). Nor `~ '\n'`: Ansible's
+# Jinja keeps that as a backslash and an n; only the regex engine reads \n.
 - name: Work out what would change
   set_fact:
     proxmox_fw_changed: >-
-      {{ proxmox_fw_live.results | map(attribute='stdout') | map('regex_replace', '\n*$', '\n') | list
-      != proxmox_fw_files | map(attribute='content') | list }}
+      {{ proxmox_fw_live.results | map(attribute='stdout') | map('regex_replace', '\n+$', '') | list
+      != proxmox_fw_files | map(attribute='content') | map('regex_replace', '\n+$', '') | list }}
 
 # Arm the rollback whenever the firewall is wanted on and either file changes:
 # switching it on, and any rule change while it is on. Switching it off needs

@@ -77,6 +77,16 @@ def disks():
                 yield metric, text, labels, log[field] * scale
 
 
+def firewall():
+    # "Status: enabled/running", "Status: disabled/running", maybe with
+    # " (pending changes)"; roles/proxmox tasks/firewall.yaml.
+    p = subprocess.run(["pve-firewall", "status"], capture_output=True, text=True, timeout=45)
+    out = p.stdout.strip()
+    if p.returncode or not out.startswith("Status: "):
+        raise RuntimeError(f"pve-firewall status exited {p.returncode}: {(p.stderr or out).strip()[:200]}")
+    yield "pve_firewall_enabled", "The Proxmox host firewall is enabled (cluster.fw enable): 1 on, 0 off.", {"backend": "pve-firewall"}, int(out.startswith("Status: enabled/"))
+
+
 def write(directory, collector, samples):
     samples = list(samples)
     samples.append((LAST_SUCCESS, "When the collector last succeeded.", {"collector": collector}, int(time.time())))
@@ -106,7 +116,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: pve-host-metrics <textfile directory>")
     failed = False
-    for collector, samples in (("lvm-thin", lvm_thin), ("disks", disks)):
+    for collector, samples in (("lvm-thin", lvm_thin), ("disks", disks), ("firewall", firewall)):
         try:
             write(sys.argv[1], collector, samples())
         except Exception as e:

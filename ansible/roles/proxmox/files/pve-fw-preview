@@ -10,12 +10,15 @@
 # only, compiles the rule set (`pve-firewall compile` prints nothing while the
 # firewall is disabled) and prints every ipset and the IPv4 and IPv6 filter
 # chains. Then it runs each TEST through Proxmox's firewall simulator (the code
-# behind `pve-firewall simulate`), a TCP packet written as
+# behind `pve-firewall simulate`), a packet written as
 #
-#   <from>,<to>,<source address>,<destination port>,<ACCEPT|DROP|REJECT>
+#   <from>,<to>,<tcp|udp|icmp>,<source address>,<port>,<ACCEPT|DROP|REJECT>
 #
 # with <from> and <to> one of `outside` (the LAN, on vmbr0), `host` or `nfvm` (a
-# VM NIC with the firewall off, as every VM here has). It exits 1 if a file has
+# VM NIC with the firewall off, as every VM here has), and <port> the
+# destination port, or for icmp the ICMP type name (echo-request; the
+# simulator matches it where iptables would match --icmp-type). The simulator
+# has no conntrack: every packet is a new connection. It exits 1 if a file has
 # an error or warning (a bad rule, ipset entry or alias), or if any test gets
 # another verdict. Nothing is written: iptables, ipset and /etc/pve are only
 # read. To preview the live files: pve-fw-preview /etc/pve/firewall/cluster.fw
@@ -31,7 +34,7 @@ use PVE::INotify;
 $ENV{PATH} = '/usr/sbin:/usr/bin:/sbin:/bin';
 
 my ($cluster_file, $host_file, @tests) = @ARGV;
-die "usage: pve-fw-preview <cluster.fw> <host.fw> [from,to,source,dport,verdict ...]\n"
+die "usage: pve-fw-preview <cluster.fw> <host.fw> [from,to,proto,source,port,verdict ...]\n"
     if !defined($host_file);
 for my $f ($cluster_file, $host_file) {
     die "no such file: $f\n" if !-f $f;
@@ -82,13 +85,16 @@ for my $pair (['iptables (IPv4) filter', $ruleset], ['ip6tables (IPv6) filter', 
 }
 
 if (@tests) {
-    print "== simulated packets (TCP)\n";
+    print "== simulated packets\n";
     my $host_ip = PVE::Cluster::remote_node_ip(PVE::INotify::nodename());
     my $vmdata = PVE::Firewall::read_local_vm_config();
     for my $t (@tests) {
-        my ($from, $to, $source, $dport, $want) = split(/,/, $t);
-        if (!defined($want) || $want !~ m/^(ACCEPT|DROP|REJECT)$/ || $dport !~ m/^\d+$/) {
-            print STDERR "bad test '$t' (want from,to,source,dport,verdict)\n";
+        my ($from, $to, $proto, $source, $dport, $want) = split(/,/, $t);
+        my $port_ok = defined($dport)
+            && (($proto // '') eq 'icmp' ? $dport =~ m/^[a-z-]+$/ : $dport =~ m/^\d+$/);
+        if (!defined($want) || $want !~ m/^(ACCEPT|DROP|REJECT)$/
+            || $proto !~ m/^(tcp|udp|icmp)$/ || !$port_ok) {
+            print STDERR "bad test '$t' (want from,to,proto,source,port,verdict)\n";
             $problems++;
             next;
         }
@@ -102,9 +108,10 @@ if (@tests) {
                 {
                     from => $from,
                     to => $to,
-                    proto => 'tcp',
+                    proto => $proto,
                     source => $source,
-                    dport => $dport + 0,
+                    # For icmp the simulator compares dport with --icmp-type.
+                    dport => $proto eq 'icmp' ? $dport : $dport + 0,
                     action => 'QUERY',
                 },
             );
@@ -112,8 +119,8 @@ if (@tests) {
         $got = "ERROR: $@" if $@;
         chomp $got;
         my $ok = $got eq $want;
-        printf("%-4s %s -> %s, from %s to port %s: %s (want %s)\n",
-            $ok ? 'ok' : 'FAIL', $from, $to, $source, $dport, $got, $want);
+        printf("%-4s %s -> %s, %s from %s to %s: %s (want %s)\n",
+            $ok ? 'ok' : 'FAIL', $from, $to, $proto, $source, $dport, $got, $want);
         if (!$ok) {
             print STDERR PVE::FirewallSimulator::get_trace();
             $problems++;
