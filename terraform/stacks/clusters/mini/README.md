@@ -64,8 +64,9 @@ creates.
   matching prefix, active, scoped to a site, on a VLAN, between a /16 and a
   /28, holding every node address; on `data.netbox_prefixes.mini_vlan`, exactly
   one VLAN prefix, active, at the same site, between a /16 and a /24, holding
-  the mini-nodes prefix. These are sanity bounds: a NetBox edit rides along,
-  ungated, with the next apply of this stack.
+  the mini-nodes prefix. These are sanity bounds: a NetBox edit waits for the
+  owner's approval when the merge didn't change this stack (#3051), but rides
+  along ungated with a merge that did.
 - **What triggers a plan:** `stack.tm.hcl` watches `topf.yaml` only, and the
   terraform workflows' `paths` don't include it: a topf-only change is planned
   only alongside a terraform or inventory change, or by the nightly drift run.

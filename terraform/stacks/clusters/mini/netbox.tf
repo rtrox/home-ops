@@ -109,9 +109,10 @@ data "netbox_prefixes" "mini_nodes" {
       error_message = "NetBox needs exactly one IPv4 prefix with subnet_name exactly ${local.mini_nodes_subnet} that holds every node address in topf.yaml (${join(", ", sort([for n in values(local.topf_nodes) : n.ip]))})."
     }
     # A sanity bound: the prefix is active, scoped to a site, on a VLAN, and
-    # between a /16 and a /28. A NetBox edit is applied, ungated, by the next
-    # apply of this stack, so a slip would otherwise move the nodes' devices
-    # to another site with no review.
+    # between a /16 and a /28. A NetBox edit rides along, ungated, with
+    # a merge that changes this stack (any other merge gates it, #3051), so a
+    # slip could otherwise move the nodes' devices to another site with no
+    # review.
     postcondition {
       condition = alltrue([
         for p in self.prefixes :
