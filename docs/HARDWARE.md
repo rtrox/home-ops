@@ -42,6 +42,19 @@
 - Node 2: 172.30.21.2
 - Node 3: 172.30.21.3
 
+## Proxmox Host
+
+### Intel NUC10i5FNK (`pve.rtrox.io`)
+
+Single Proxmox VE node (PVE 9 on Debian 13), managed by Ansible (`roles/proxmox`). Setup and restore: [docs/proxmox](proxmox/README.md).
+
+- **CPU**: Intel Core i5-10210U, 4C/8T (VT-x)
+- **RAM**: 64 GB
+- **Storage**: one 512 GB Samsung NVMe (LVM-thin: `root` 96 GB, `data` thin pool for VM disks, 8 GB swap). No second drive: the slim chassis has no 2.5" bay
+- **Network**: one gigabit NIC
+- **Address**: 172.21.1.21
+- **Power**: no UPS; BIOS "After Power Failure" still to be set to Power On (a NUC has no IPMI)
+
 ## Network Infrastructure
 
 **Load Balancer IP Pools (Cilium LBIPAM, one distinct pool per cluster since these networks are routable to each other):**

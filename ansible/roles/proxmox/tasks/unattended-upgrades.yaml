@@ -1,0 +1,50 @@
+---
+# Security updates from Debian only, and never a reboot (defaults/main.yaml).
+- name: Install unattended-upgrades
+  apt:
+    name: unattended-upgrades
+    state: present
+    install_recommends: false
+    update_cache: true
+
+# 50unattended-upgrades is the package's conffile. apt merges lists across
+# files, so a second file would add to its Origins-Pattern (Debian main and
+# updates); this replaces it.
+- name: Limit unattended-upgrades to the Debian security origin
+  copy:
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Managed by Ansible (roles/proxmox, tag unattended-upgrades).
+      Unattended-Upgrade::Origins-Pattern {
+      {% for origin in proxmox_unattended_origins %}
+          "{{ origin }}";
+      {% endfor %}
+      };
+      Unattended-Upgrade::Automatic-Reboot "false";
+      Unattended-Upgrade::Remove-Unused-Kernel-Packages "false";
+      Unattended-Upgrade::Remove-Unused-Dependencies "false";
+      Unattended-Upgrade::Mail "";
+
+- name: Enable the apt periodic timers
+  copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Managed by Ansible (roles/proxmox, tag unattended-upgrades).
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+- name: Enable the apt timers
+  systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+  when: not ansible_check_mode

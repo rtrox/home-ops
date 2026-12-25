@@ -148,3 +148,23 @@ proxmox_metrics_script: /usr/local/sbin/pve-host-metrics
 proxmox_metrics_allowed_addresses: >-
   {{ groups['unmanaged'] | default([]) | map('extract', hostvars) | selectattr('subnet', 'defined')
   | selectattr('subnet', 'equalto', 'mini-nodes') | map(attribute='address') | list }}
+
+# WebAuthn as an extra second factor next to TOTP, never instead of it
+# (tasks/webauthn.yaml; datacenter.cfg `webauthn`). `id` (the relying party id)
+# and `origin` must match the name browsers use for the web UI, so an IP won't
+# work; changing `id` later invalidates every registered key. API tokens skip
+# TFA, so Terraform and CI are unaffected. Registering keys is a step in the
+# UI (Datacenter > Permissions > Two Factor, or the user's TFA dialog):
+# register two. Lockout recovery, over SSH: `pveum user tfa delete <user>`.
+proxmox_webauthn_rp: pve.rtrox.io
+proxmox_webauthn_origin: https://pve.rtrox.io:8006
+proxmox_webauthn_id: pve.rtrox.io
+
+# Unattended security updates (tasks/unattended-upgrades.yaml): only the
+# Debian security origin for the host's release, so never the Proxmox repo
+# (kernel, qemu, pve-* need a reviewed `apt full-upgrade` and a reboot) or
+# Debian's main and updates. The host never reboots by itself: a pending reboot
+# shows as pve_host_reboot_required_since_seconds and the PVEHostRebootPending
+# alert after 7 days. Not the `auto-upgrade` role (Docker, reboots).
+proxmox_unattended_origins:
+  - "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"

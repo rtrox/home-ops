@@ -1,0 +1,27 @@
+---
+# WebAuthn as an extra second factor; TOTP stays. Only datacenter.cfg's
+# `webauthn` is touched. Defaults and caveats: defaults/main.yaml.
+- name: Read the datacenter options
+  command: pvesh get /cluster/options --output-format json
+  register: proxmox_cluster_options
+  changed_when: false
+  check_mode: false # read-only
+
+# pvesh returns a property string as a dict or as the string, depending on the
+# version; normalise both to a dict.
+- name: Work out the current WebAuthn setting
+  set_fact:
+    proxmox_webauthn_current: >-
+      {{ (proxmox_cluster_options.stdout | from_json).webauthn | default({})
+      if ((proxmox_cluster_options.stdout | from_json).webauthn | default({})) is mapping
+      else dict((proxmox_cluster_options.stdout | from_json).webauthn.split(',') | map('split', '=', 1) | list) }}
+
+- name: Set WebAuthn
+  command: >-
+    pvesh set /cluster/options --webauthn
+    rp={{ proxmox_webauthn_rp }},origin={{ proxmox_webauthn_origin }},id={{ proxmox_webauthn_id }}
+  when: >-
+    proxmox_webauthn_current.rp | default('') != proxmox_webauthn_rp
+    or proxmox_webauthn_current.origin | default('') != proxmox_webauthn_origin
+    or proxmox_webauthn_current.id | default('') != proxmox_webauthn_id
+  changed_when: true

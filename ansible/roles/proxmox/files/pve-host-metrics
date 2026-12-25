@@ -2,13 +2,15 @@
 """Managed by Ansible (roles/proxmox).
 
 Writes what node-exporter can't see by itself, as textfile metrics: how full
-the LVM thin pools are (the VM disks) and each drive's health. The textfile
+the LVM thin pools are (the VM disks), each drive's health and since when a
+reboot has been pending. The textfile
 directory is the only argument.
 
 Each collector has its own file and its own last-success time. When one fails
 its old file stays, its time goes stale (alert PVEHostMetricsStale) and the
 other one is still written.
 """
+import glob
 import json
 import os
 import subprocess
@@ -42,6 +44,22 @@ def lvm_thin():
         yield "pve_thin_pool_size_bytes", "Size of the LVM thin pool.", labels, int(lv["lv_size"])
         yield "pve_thin_pool_data_used_ratio", "Used part of the thin pool's data space (0 to 1).", labels, float(lv["data_percent"]) / 100
         yield "pve_thin_pool_metadata_used_ratio", "Used part of the thin pool's metadata space (0 to 1).", labels, float(lv["metadata_percent"]) / 100
+
+
+def reboot_required():
+    """Since when a reboot is pending: the mtime of /var/run/reboot-required,
+    else the install time of a kernel newer than the running one (Debian has
+    no package that writes that file for kernels), else 0."""
+    since = 0
+    try:
+        since = int(os.stat("/var/run/reboot-required").st_mtime)
+    except FileNotFoundError:
+        kernels = glob.glob("/boot/vmlinuz-*")
+        if kernels:
+            newest = max(kernels, key=os.path.getmtime)
+            if os.path.basename(newest) != f"vmlinuz-{os.uname().release}":
+                since = int(os.path.getmtime(newest))
+    yield "pve_host_reboot_required_since_seconds", "Unix time a reboot became pending; 0 when none is.", {}, since
 
 
 # smartctl's NVMe health log: field, metric, help, scale.
@@ -106,7 +124,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: pve-host-metrics <textfile directory>")
     failed = False
-    for collector, samples in (("lvm-thin", lvm_thin), ("disks", disks)):
+    for collector, samples in (("lvm-thin", lvm_thin), ("disks", disks), ("reboot", reboot_required)):
         try:
             write(sys.argv[1], collector, samples())
         except Exception as e:
