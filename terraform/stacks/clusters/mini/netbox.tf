@@ -106,7 +106,7 @@ data "netbox_prefixes" "mini_nodes" {
         if try(p.custom_fields.subnet_name, "") == local.mini_nodes_subnet && p.family == 4 &&
         alltrue([for n in values(local.topf_nodes) : try(cidrsubnet("${n.ip}/${split("/", p.prefix)[1]}", 0, 0) == p.prefix, false)])
       ]) == 1
-      error_message = "NetBox needs exactly one IPv4 prefix with subnet_name exactly ${local.mini_nodes_subnet} that holds every node address in topf.yaml (${join(", ", sort([for n in values(local.topf_nodes) : n.ip]))})."
+      error_message = "NetBox needs exactly one IPv4 prefix with subnet_name exactly ${local.mini_nodes_subnet} that holds every node address in topf.yaml (${join(", ", sort([for n in values(local.topf_nodes) : try(n.ip, "no ip")]))})."
     }
     # A sanity bound: the prefix is active, scoped to a site, on a VLAN, and
     # between a /16 and a /28. A NetBox edit rides along, ungated, with
@@ -172,7 +172,7 @@ data "netbox_device_role" "node" {
         length(local.topf_nodes) == local.mini_node_count &&
         alltrue([for h in keys(local.topf_nodes) : endswith(h, ".mini.rtrox.io")]) &&
         alltrue([for n in values(local.topf_nodes) : can(cidrhost("${n.ip}/32", 0)) && !strcontains(n.ip, ":")]) &&
-        length(distinct([for n in values(local.topf_nodes) : n.ip])) == length(local.topf_nodes)
+        length(distinct([for n in values(local.topf_nodes) : try(n.ip, "no ip")])) == length(local.topf_nodes)
       )
       error_message = "topf.yaml must list exactly ${local.mini_node_count} nodes (it lists ${join(", ", sort(keys(local.topf_nodes)))}), each named *.mini.rtrox.io with a distinct IPv4 ip. Adding or removing a node? Change local.mini_node_count in the same PR."
     }

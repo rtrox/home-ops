@@ -1066,8 +1066,8 @@ Terraform stacks on NetBox (phase C4), one PR per stack, in the order
   IPv4s, exactly one such prefix (active, site-scoped, on a VLAN, /16 to /28)
   and one VLAN prefix (active, same site, /16 to /24, holding it). The
   `mini-stack` and `mini-stack-plan` tokens gained view on `ipam.prefix` (a
-  laptop `netbox` apply first). The stack watches only `topf.yaml`. Accepted
-  on "No changes": a scratch plan of the old and new config gave identical
+  laptop `netbox` apply first). The stack watches only `topf.yaml`. Expected
+  plan: "No changes". A scratch plan of the old and new config gave identical
   values for all 13 resources (addresses 172.21.31.1-3, `/16`, the site).
 - Still reading the YAML: `dns`, `proxmox` and `netbox` (C4; the `netbox`
   stack's `mini-stack` device names included), and the C5 checks.

@@ -6,8 +6,10 @@
 # nodes' own names (node01-03.mini) are the dns stack's. The addresses are the
 # control-plane nodes' ips in clusters/mini/talos/topf.yaml (local.topf_nodes,
 # netbox.tf; #2920 phase C4, from the frozen inventory/hosts.yaml before), so
-# renumbering a node is a topf edit (stack.tm.hcl watches the file). This
-# record reads nothing from NetBox. A Knot outage fails this stack's plans
+# renumbering a node is a topf edit. The terraform workflows' `paths` leave
+# that file out, so a topf-only merge applies nothing: the next terraform
+# merge plans the change and waits for approval (README). This record reads
+# nothing from NetBox. A Knot outage fails this stack's plans
 # (README, "Internal zone").
 #
 # Single writer: a name in the internal zone belongs to exactly one stack.
@@ -27,19 +29,20 @@ locals {
 resource "dns_a_record_set" "internal_api" {
   zone      = local.internal_zone
   name      = trimsuffix(local.api_record_name, ".rtrox.io")
-  addresses = sort([for n in local.api_nodes : local.topf_nodes[n].ip])
+  addresses = sort([for n in local.api_nodes : try(local.topf_nodes[n].ip, "no ip")])
   ttl       = local.internal_ttl
 
   lifecycle {
     precondition {
-      # At least one control-plane node, and a valid IPv4 address for each:
+      # Every node is a control-plane node (so a role edit can't silently drop
+      # one from the record), with a valid IPv4 address:
       # cidrhost parses it, and IPv6 (which it also parses) is excluded.
-      condition = length(local.api_nodes) > 0 && alltrue([
+      condition = length(local.api_nodes) == local.mini_node_count && alltrue([
         for n in local.api_nodes :
         can(cidrhost("${local.topf_nodes[n].ip}/32", 0)) &&
         !strcontains(local.topf_nodes[n].ip, ":")
       ])
-      error_message = "clusters/mini/talos/topf.yaml lists no control-plane node, or one without a valid IPv4 ip."
+      error_message = "clusters/mini/talos/topf.yaml must list exactly ${local.mini_node_count} control-plane nodes, each with a valid IPv4 ip."
     }
   }
 }

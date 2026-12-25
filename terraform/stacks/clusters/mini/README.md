@@ -70,6 +70,8 @@ creates.
 - **What triggers a plan:** `stack.tm.hcl` watches `topf.yaml` only, and the
   terraform workflows' `paths` don't include it: a topf-only change is planned
   only alongside a terraform or inventory change, or by the nightly drift run.
+  So a topf-only renumber applies nothing on merge: the next terraform merge
+  plans it, and it waits for approval in `tofu-apply-gated`.
   A NetBox edit of either prefix is likewise picked up by drift or the next
   plan of this stack.
 - **What the stack owns:** the device's name, site and description, the
