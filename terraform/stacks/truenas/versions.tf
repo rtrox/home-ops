@@ -33,7 +33,7 @@ terraform {
     # login_with_api_key that TrueNAS 27 removes.
     truenas = {
       source  = "PjSalty/truenas"
-      version = "3.5.0"
+      version = "3.6.0"
     }
   }
 }
