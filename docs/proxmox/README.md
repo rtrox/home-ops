@@ -191,12 +191,17 @@ backup.
    `https://pve.rtrox.io:8006/` from the laptop. If any of that fails, leave it:
    the timer switches the firewall off 20 minutes after it was armed.
    If the checks below need more time, re-arm by hand from the second
-   session before it fires (this replaces the timer, counting from now):
+   session before it fires. Arm the new timer under its own name first, and
+   stop the old one only once the new one is listed, so there is never a
+   moment without a rollback:
 
    ```sh
+   sudo systemd-run --collect --unit=pve-fw-rollback-rearm --on-active=20min /usr/bin/pvesh set /cluster/firewall/options --enable 0
+   systemctl list-timers 'pve-fw-rollback*'
    sudo systemctl stop pve-fw-rollback.timer
-   sudo systemd-run --collect --unit=pve-fw-rollback --on-active=20min /usr/bin/pvesh set /cluster/firewall/options --enable 0
    ```
+
+   The final step below then stops `pve-fw-rollback-rearm.timer` too.
 
 7. **Within that window**, check, from the laptop:
    - a brand-new SSH session: `ssh pve.rtrox.io true`;
@@ -210,8 +215,8 @@ backup.
    - the VMs: the runner job above, and `task dns:check-internal-zone`
      (the Knot primary's transfers).
 8. **Only then**, from the second SSH session:
-   `sudo systemctl stop pve-fw-rollback.timer`, and check
-   `systemctl list-timers pve-fw-rollback.timer` lists nothing.
+   `sudo systemctl stop 'pve-fw-rollback*.timer'`, and check
+   `systemctl list-timers 'pve-fw-rollback*'` lists nothing.
 9. **Make it stick:** one PR setting `proxmox_firewall_enable: true` in
    `inventory/group_vars/proxmox.yaml` and adding the `PVEFirewallDisabled`
    warning (`pve_firewall_enabled{job="scrapeConfig/observability/pve-node"} == 0`
