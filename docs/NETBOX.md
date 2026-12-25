@@ -449,10 +449,7 @@ hosts NetBox doesn't know.
    `local.mini_node_count` (`clusters/mini/netbox.tf`) in the same PR,
    and that stack's apply (gated, since it's a destroy) deletes its NetBox
    device, interface and IP, and its MAC addresses (owner-entered; restore
-   from the NetBox export). **Until the follow-up that deletes
-   `terraform/stacks/clusters/mini/netbox_imports.tf`** (right after the first
-   apply), removing a node also needs its entry removed from that file: an
-   import block whose target is no longer in the configuration fails the plan.
+   from the NetBox export).
 3. **Remove its DHCP reservation first:** delete the device, or at least its
    `dhcp-reservation` IP (or remove the tag), and the reservation sync drops it
    from Kea. Don't just set a reserved device to `decommissioning` or `offline`:
