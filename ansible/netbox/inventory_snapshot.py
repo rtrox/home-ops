@@ -49,6 +49,9 @@ ALLOW = frozenset(
         "netbox_ansible_managed",
         "netbox_active",
         "netbox_discovered",
+        # The NetBox role slug (a role name, no personal data): the proxmox
+        # role's firewall finds the devvm by it, the kea guard reads it too.
+        "netbox_role",
     }
 )
 HEADER = (

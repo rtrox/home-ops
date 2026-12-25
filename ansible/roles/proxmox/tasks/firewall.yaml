@@ -1,0 +1,230 @@
+---
+# The host firewall: Proxmox's own (pve-firewall, iptables), configured by two
+# whole files in /etc/pve. Written disabled unless proxmox_firewall_enable is
+# true; see defaults/main.yaml and docs/proxmox/README.md, "Firewall", for the
+# enabling runbook. Order: check the inputs, render both files, compile and
+# simulate them with Proxmox's own code (in --check too), show the diff, and
+# only then, if the firewall is (or will be) on, arm the rollback timer before
+# writing.
+- name: Check the firewall's address sources
+  assert:
+    that:
+      - proxmox_firewall_trusted_cidr is match(cidr_re)
+      - (proxmox_firewall_trusted_cidr.split('/')[1] | int) >= 16
+      - proxmox_firewall_runner_hosts | length > 0
+      - proxmox_firewall_devvm_hosts | length > 0
+      - proxmox_firewall_mini_hosts | length > 0
+      - proxmox_firewall_management_entries | map(attribute='cidr') | reject('match', cidr_re) | list | length == 0
+      - >-
+        proxmox_firewall_management_entries | map(attribute='cidr') | map('regex_replace', '^[^/]*/?', '')
+        | select | map('int') | select('lt', 16) | list | length == 0
+      - proxmox_firewall_mini_entries | map(attribute='cidr') | reject('match', addr_re) | list | length == 0
+      - proxmox_firewall_mini_entries | map(attribute='cidr') | sort == proxmox_metrics_allowed_addresses | sort
+      - proxmox_firewall_local_network is match(addr_re)
+      - proxmox_firewall_rollback_minutes | int >= 3
+    fail_msg: >-
+      The firewall's sources must each find something: the trusted VLAN
+      ({{ proxmox_firewall_trusted_cidr }}, a /16 or narrower), runners
+      ({{ proxmox_firewall_runner_hosts }}), VMs with NetBox role devvms
+      ({{ proxmox_firewall_devvm_hosts }}) and mini's nodes
+      ({{ proxmox_firewall_mini_hosts }}, the same addresses as
+      proxmox_metrics_allowed_addresses), every entry IPv4, and the rollback at
+      least 3 minutes. Offline, a snapshot written before netbox_role joined its
+      allowlist has no role, so the devvm can't be found: refresh it with
+      task netbox:inventory-snapshot while NetBox is up.
+    quiet: true
+  vars:
+    addr_re: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
+    cidr_re: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(/([0-9]|[12][0-9]|3[0-2]))?$'
+
+- name: Read the node name for the firewall
+  command: hostname -s
+  register: proxmox_fw_node
+  changed_when: false
+  check_mode: false # read-only
+
+- name: Render the firewall files
+  set_fact:
+    proxmox_fw_files:
+      - name: cluster.fw
+        path: /etc/pve/firewall/cluster.fw
+        content: "{{ lookup('template', 'cluster.fw.j2') | regex_replace('(?s)^(.*?)\\n*$', '\\1\\n') }}"
+      - name: host.fw
+        path: "/etc/pve/nodes/{{ proxmox_fw_node.stdout | trim }}/host.fw"
+        content: "{{ lookup('template', 'host.fw.j2') | regex_replace('(?s)^(.*?)\\n*$', '\\1\\n') }}"
+
+# pve-firewall's daemon runs (doing nothing) while the firewall is off, and
+# is what loads the files once it is on. host.fw is rendered without the
+# `nftables` option, so the nftables proxmox-firewall never takes over.
+- name: Check pve-firewall is running
+  command: systemctl is-active pve-firewall
+  changed_when: false
+  check_mode: false # read-only
+
+- name: Read the live firewall files
+  command: "cat {{ item.path }}"
+  loop: "{{ proxmox_fw_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: proxmox_fw_live
+  changed_when: false
+  failed_when: false # absent until the first write
+  check_mode: false # read-only
+
+# A missing file reads as empty, so it differs too. Both sides are compared
+# without trailing newlines (the command module strips `cat`'s; the rendered
+# content ends in exactly one), so an unchanged file compares equal and no
+# rollback is armed. Not regex_replace('\n*$', '\n'): on a string already
+# ending in a newline it also matches the empty string at the end, adding one
+# (the render above anchors at ^ so it matches once). Nor `~ '\n'`: Ansible's
+# Jinja keeps that as a backslash and an n; only the regex engine reads \n.
+- name: Work out what would change
+  set_fact:
+    proxmox_fw_changed: >-
+      {{ proxmox_fw_live.results | map(attribute='stdout') | map('regex_replace', '\n+$', '') | list
+      != proxmox_fw_files | map(attribute='content') | map('regex_replace', '\n+$', '') | list }}
+
+# Arm the rollback whenever the firewall is wanted on and either file changes:
+# switching it on, and any rule change while it is on. Switching it off needs
+# no rollback.
+- name: Decide whether the rollback timer is needed
+  set_fact:
+    proxmox_fw_arm_rollback: "{{ (proxmox_firewall_enable | bool) and (proxmox_fw_changed | bool) }}"
+
+- name: Show the firewall diff
+  shell: |
+    set -eu
+    d=$(mktemp -d)
+    trap 'rm -rf "$d"' EXIT
+    printf '%s' "$WANTED" > "$d/wanted"
+    live={{ item.path | quote }}
+    [ -e "$live" ] || live=/dev/null
+    diff -u --label "{{ item.path }} (live)" --label "{{ item.path }} (wanted)" "$live" "$d/wanted" || [ $? -eq 1 ]
+  environment:
+    WANTED: "{{ item.content }}"
+  loop: "{{ proxmox_fw_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: proxmox_fw_diff
+  changed_when: false
+  check_mode: false # read-only, a scratch directory only
+  when: proxmox_fw_changed | bool
+
+- name: Print the firewall diff
+  debug:
+    msg: "{{ proxmox_fw_diff.results | map(attribute='stdout_lines') | flatten }}"
+  when: proxmox_fw_changed | bool
+
+- name: Install the firewall preview script
+  copy:
+    src: pve-fw-preview
+    dest: /usr/local/sbin/pve-fw-preview
+    owner: root
+    group: root
+    mode: "0755"
+
+# Proxmox's own parser, compiler and simulator, on the wanted files with
+# `enable` forced on in memory: a bad rule or ipset entry, or a simulated
+# packet with the wrong verdict (SSH from the runner refused, VM traffic
+# dropped, ...), stops the play before anything is written. Runs in --check
+# too, from stdin, so it doesn't need the installed copy.
+- name: Compile and simulate the wanted firewall
+  shell: |
+    set -eu
+    d=$(mktemp -d)
+    trap 'rm -rf "$d"' EXIT
+    printf '%s' "$CLUSTER_FW" > "$d/cluster.fw"
+    printf '%s' "$HOST_FW" > "$d/host.fw"
+    printf '%s' "$PREVIEW" > "$d/pve-fw-preview"
+    perl "$d/pve-fw-preview" "$d/cluster.fw" "$d/host.fw" {{ proxmox_firewall_preview_tests | map('quote') | join(' ') }}
+  environment:
+    CLUSTER_FW: "{{ proxmox_fw_files[0].content }}"
+    HOST_FW: "{{ proxmox_fw_files[1].content }}"
+    PREVIEW: "{{ lookup('file', 'pve-fw-preview') }}"
+  register: proxmox_fw_preview
+  changed_when: false
+  check_mode: false # read-only, a scratch directory only
+
+- name: Show the simulated packets
+  debug:
+    msg: "{{ proxmox_fw_preview.stdout_lines | select('match', '^(ok|FAIL) ') | list }}"
+
+# Armed before the write, so a rule set that cuts the host off is switched off
+# again even if this play never comes back. A timer left from an earlier run
+# is replaced, so the full time counts from this change.
+- name: Arm the firewall rollback timer
+  shell: |
+    set -eu
+    systemctl stop pve-fw-rollback.timer pve-fw-rollback.service 2>/dev/null || true
+    systemctl reset-failed pve-fw-rollback.timer pve-fw-rollback.service 2>/dev/null || true
+    systemd-run --collect --unit=pve-fw-rollback \
+      --on-active={{ proxmox_firewall_rollback_minutes | int }}min \
+      --description="Switch the Proxmox firewall off unless the owner stops this timer" \
+      /usr/bin/pvesh set /cluster/firewall/options --enable 0
+    systemctl is-active pve-fw-rollback.timer
+  when: proxmox_fw_arm_rollback | bool
+  changed_when: true
+
+# host.fw first: cluster.fw holds `enable`, so the rules are in place before
+# the switch. pmxcfs takes a write and a rename (as Proxmox's own tools do),
+# not chmod or chown, so no file module.
+- name: Write the firewall files
+  command:
+    argv:
+      - sh
+      - -c
+      - 'umask 027 && cat > "$1.ansible-tmp" && mv -f "$1.ansible-tmp" "$1"'
+      - sh
+      - "{{ item.path }}"
+    stdin: "{{ item.content }}"
+    stdin_add_newline: false
+  loop: "{{ proxmox_fw_files | reverse | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: proxmox_fw_changed | bool
+  changed_when: true
+
+- name: Check the firewall once it is on
+  when:
+    - proxmox_firewall_enable | bool
+    - proxmox_fw_changed | bool
+    - not ansible_check_mode
+  block:
+    # pve-firewall reloads its configuration about every 10 seconds; until
+    # then it reports "(pending changes)".
+    - name: Wait for pve-firewall to load the change
+      command: pve-firewall status
+      register: proxmox_fw_status
+      changed_when: false
+      until: "proxmox_fw_status.stdout | trim == 'Status: enabled/running'"
+      retries: 6
+      delay: 5
+
+    # A fresh SSH connection, not the one the play is on (established
+    # connections are always let through).
+    - name: Drop the SSH connection
+      meta: reset_connection
+
+    - name: Log in again over a new SSH connection
+      command: "true"
+      changed_when: false
+
+    - name: Reach the web UI from the controller
+      uri:
+        url: "https://{{ inventory_hostname }}:8006/"
+        status_code: [200]
+        timeout: 10
+      delegate_to: localhost
+      become: false
+
+- name: Say what is left to do
+  debug:
+    msg: >-
+      The firewall is on and the rollback timer is armed: it switches the
+      firewall off {{ proxmox_firewall_rollback_minutes }} minutes after it was
+      armed. Finish the runbook's checks (docs/proxmox/README.md, "Firewall":
+      a runner job reaching 8006, Prometheus's pve-node target up), then run
+      `sudo systemctl stop pve-fw-rollback.timer` from a second SSH session.
+  when:
+    - proxmox_fw_arm_rollback | bool
+    - not ansible_check_mode
