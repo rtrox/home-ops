@@ -13,6 +13,7 @@ other one is still written.
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,19 +47,36 @@ def lvm_thin():
         yield "pve_thin_pool_metadata_used_ratio", "Used part of the thin pool's metadata space (0 to 1).", labels, float(lv["metadata_percent"]) / 100
 
 
+def kernel_key(version):
+    return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def boot_kernel():
+    """The Proxmox kernel the next boot picks: the next-boot pin, else the
+    pin (`proxmox-boot-tool kernel pin`), else the newest by version."""
+    for pin in ("/etc/kernel/next-boot-pin", "/etc/kernel/proxmox-boot-pin"):
+        try:
+            version = open(pin).read().strip()
+        except FileNotFoundError:
+            continue
+        if version and os.path.exists(f"/boot/vmlinuz-{version}"):
+            return version
+    versions = [os.path.basename(k)[len("vmlinuz-"):] for k in glob.glob("/boot/vmlinuz-*-pve")]
+    return max(versions, key=kernel_key) if versions else None
+
+
 def reboot_required():
     """Since when a reboot is pending: the mtime of /var/run/reboot-required,
-    else the install time of a kernel newer than the running one (Debian has
-    no package that writes that file for kernels), else 0."""
+    else, when the kernel the next boot picks isn't the running one, the
+    change time of its image (Debian has no package that writes that file for
+    kernels). Libraries are not detected. 0 when nothing is pending."""
     since = 0
     try:
         since = int(os.stat("/var/run/reboot-required").st_mtime)
     except FileNotFoundError:
-        kernels = glob.glob("/boot/vmlinuz-*")
-        if kernels:
-            newest = max(kernels, key=os.path.getmtime)
-            if os.path.basename(newest) != f"vmlinuz-{os.uname().release}":
-                since = int(os.path.getmtime(newest))
+        version = boot_kernel()
+        if version and version != os.uname().release:
+            since = int(os.stat(f"/boot/vmlinuz-{version}").st_ctime)
     yield "pve_host_reboot_required_since_seconds", "Unix time a reboot became pending; 0 when none is.", {}, since
 
 

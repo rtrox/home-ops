@@ -105,6 +105,7 @@
   until: >-
     'pve_thin_pool_data_used_ratio{' in proxmox_metrics_page.content | default('')
     and 'pve_disk_smart_healthy{' in proxmox_metrics_page.content | default('')
+    and 'pve_host_reboot_required_since_seconds ' in proxmox_metrics_page.content | default('')
   retries: 5
   delay: 3
   when: not ansible_check_mode

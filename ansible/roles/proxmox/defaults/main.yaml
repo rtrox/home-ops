@@ -164,7 +164,26 @@ proxmox_webauthn_id: pve.rtrox.io
 # Debian security origin for the host's release, so never the Proxmox repo
 # (kernel, qemu, pve-* need a reviewed `apt full-upgrade` and a reboot) or
 # Debian's main and updates. The host never reboots by itself: a pending reboot
-# shows as pve_host_reboot_required_since_seconds and the PVEHostRebootPending
+# shows as pve_host_reboot_required_since_seconds and the PVERebootPending
 # alert after 7 days. Not the `auto-upgrade` role (Docker, reboots).
 proxmox_unattended_origins:
   - "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"
+# Debian-named packages that Proxmox builds or ships its own version of; never
+# upgraded unattended even from the security origin.
+proxmox_unattended_blacklist:
+  - linux-image-
+  - grub
+  - shim
+  - zfs
+  - libzfs
+  - corosync
+  - libknet
+  - ceph
+  - librados
+  - librbd
+  - intel-microcode
+# apt-daily-upgrade.timer, in UTC and away from the vzdump job (21:00-23:00
+# Pacific), the host-config backup (09:00 UTC) and the nightly drift check
+# (11:30 UTC).
+proxmox_unattended_oncalendar: "*-*-* 14:00:00 UTC"
+proxmox_unattended_random_delay: 10min

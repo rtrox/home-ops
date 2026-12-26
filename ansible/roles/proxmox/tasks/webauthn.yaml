@@ -6,10 +6,12 @@
   register: proxmox_cluster_options
   changed_when: false
   check_mode: false # read-only
+  no_log: true # datacenter.cfg may hold an http_proxy with credentials
 
 # pvesh returns a property string as a dict or as the string, depending on the
 # version; normalise both to a dict.
 - name: Work out the current WebAuthn setting
+  no_log: true
   set_fact:
     proxmox_webauthn_current: >-
       {{ (proxmox_cluster_options.stdout | from_json).webauthn | default({})
