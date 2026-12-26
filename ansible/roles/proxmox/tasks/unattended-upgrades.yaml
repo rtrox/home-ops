@@ -1,0 +1,117 @@
+---
+# Security updates from Debian only, and never a reboot (defaults/main.yaml).
+- name: Install unattended-upgrades
+  apt:
+    name: unattended-upgrades
+    state: present
+    install_recommends: false
+    update_cache: true
+
+# 50unattended-upgrades is the package's conffile and stays untouched. Its
+# Origins-Pattern would also take Debian main and updates, so this later file
+# clears the list first and then adds only the security origin.
+- name: Limit unattended-upgrades to the Debian security origin
+  copy:
+    dest: /etc/apt/apt.conf.d/52unattended-upgrades-local
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Managed by Ansible (roles/proxmox, tag unattended-upgrades).
+      #clear Unattended-Upgrade::Origins-Pattern;
+      Unattended-Upgrade::Origins-Pattern {
+      {% for origin in proxmox_unattended_origins %}
+          "{{ origin }}";
+      {% endfor %}
+      };
+      Unattended-Upgrade::Package-Blacklist {
+      {% for package in proxmox_unattended_blacklist %}
+          "{{ package }}";
+      {% endfor %}
+      };
+      Unattended-Upgrade::Automatic-Reboot "false";
+      Unattended-Upgrade::Remove-Unused-Kernel-Packages "false";
+      Unattended-Upgrade::Remove-Unused-Dependencies "false";
+      Unattended-Upgrade::Mail "";
+
+# Read-only: what apt will actually use, whatever the files say.
+- name: Read the effective Origins-Pattern
+  command: apt-config dump Unattended-Upgrade::Origins-Pattern
+  register: proxmox_unattended_effective
+  changed_when: false
+  check_mode: false
+
+- name: Check only the security origin is left
+  assert:
+    that:
+      - proxmox_unattended_effective.stdout_lines | select('search', 'Origins-Pattern::') | list | length == 1
+      - proxmox_unattended_origins[0] in proxmox_unattended_effective.stdout
+    fail_msg: >-
+      apt's effective Unattended-Upgrade::Origins-Pattern is not exactly the
+      Debian security origin: {{ proxmox_unattended_effective.stdout_lines }}
+    quiet: true
+  when: not ansible_check_mode
+
+# Debian's kernel metapackage would let the host boot a kernel that isn't
+# Proxmox's.
+- name: Read the Debian kernel metapackage's status
+  command: dpkg-query -W -f '${db:Status-Abbrev}' linux-image-amd64
+  register: proxmox_debian_kernel
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check the Debian kernel metapackage is not installed
+  assert:
+    that: proxmox_debian_kernel.stdout is not match('^ii')
+    fail_msg: linux-image-amd64 is installed; Proxmox's kernel (proxmox-default-kernel) should be the only one
+    quiet: true
+
+- name: Enable the apt periodic timers
+  copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Managed by Ansible (roles/proxmox, tag unattended-upgrades).
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+# Pins the upgrade's time (UTC), clear of the backups and CI's nightly checks.
+- name: Create the apt-daily-upgrade timer drop-in directory
+  file:
+    path: /etc/systemd/system/apt-daily-upgrade.timer.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Pin the apt-daily-upgrade time
+  copy:
+    dest: /etc/systemd/system/apt-daily-upgrade.timer.d/20-ansible.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/proxmox, tag unattended-upgrades).
+      [Timer]
+      OnCalendar=
+      OnCalendar={{ proxmox_unattended_oncalendar }}
+      RandomizedDelaySec={{ proxmox_unattended_random_delay }}
+  register: proxmox_unattended_timer
+
+- name: Reload systemd after the timer drop-in
+  systemd:
+    daemon_reload: true
+  when: proxmox_unattended_timer is changed and not ansible_check_mode
+
+- name: Enable the apt timers
+  systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+  when: not ansible_check_mode

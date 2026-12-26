@@ -50,3 +50,11 @@
 - name: Metrics for Prometheus
   import_tasks: metrics.yaml
   tags: [metrics]
+
+- name: WebAuthn as a second factor
+  import_tasks: webauthn.yaml
+  tags: [webauthn]
+
+- name: Unattended security updates
+  import_tasks: unattended-upgrades.yaml
+  tags: [unattended-upgrades]

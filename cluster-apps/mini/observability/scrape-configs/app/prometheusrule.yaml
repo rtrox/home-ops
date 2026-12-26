@@ -458,12 +458,25 @@ spec:
               absent(pve_host_metrics_last_success_timestamp_seconds{job="scrapeConfig/observability/pve-node", collector="lvm-thin"})
               and on () up{job="scrapeConfig/observability/pve-node"} == 1
             )
+            # TODO after the host's metrics apply (the `reboot` collector exists then):
+            # add the same absent() clause for collector="reboot". Before it, it would fire.
           for: 15m
           labels:
             severity: warning
           annotations:
             summary: |-
               The Proxmox host's {{ $labels.collector }} metrics have stopped updating; its alerts are blind. On pve.rtrox.io: journalctl -u pve-host-metrics. A drive that no longer answers shows up here too.
+        - alert: PVERebootPending
+          expr: |-
+            (
+              time() - pve_host_reboot_required_since_seconds{job="scrapeConfig/observability/pve-node"} > 7 * 86400
+            ) and pve_host_reboot_required_since_seconds{job="scrapeConfig/observability/pve-node"} > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: |-
+              The Proxmox host has needed a reboot for over 7 days (a new kernel is installed but not running; libraries are not detected). It never reboots itself: pick a quiet hour, check no CI apply is running, then reboot pve.rtrox.io (the runner and knot-primary go down for a few minutes).
         - alert: PVEExporterDown
           expr: |-
             up{job="scrapeConfig/observability/pve-node"} == 0

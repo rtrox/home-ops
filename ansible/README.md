@@ -70,6 +70,8 @@ The role also pins `nas.rtrox.io` in `/etc/hosts` (`proxmox_static_hosts`, addre
 
 It also sets the host's resolvers through `pvesh set /nodes/<node>/dns` (`proxmox_dns_servers` in `inventory/group_vars/proxmox.yaml`, tag `dns`): the apartment's keepalived VIP, then ns3 and ns4's own addresses, all from the inventory (an ns3 or ns4 that isn't active in NetBox fails the whole proxmox play, not only the `dns` tag), search domain `rtrox.io`. Never a VM on this host (dns-a1 was one, retired 2026-12-17, #2847): that would be circular. The task refuses a list that isn't three distinct IPv4 addresses or contains a VM of the `vms` group or 1.1.1.1, and (installing `bind9-dnsutils`; `proxmox_dns_skip_soa_check: true` skips it) checks each answers the zone's SOA before switching; it changes only when the current setting differs. Leaving `proxmox_dns_servers` empty skips the task but does not revert; to roll back run `pvesh set /nodes/<node>/dns --dns1 1.1.1.1 --search rtrox.io` on the host (and `--delete dns2,dns3`). Check, then apply: `task ansible:proxmox-check -- --tags dns`, `task ansible:proxmox-apply -- --tags dns`.
 
+Two more tags: `webauthn` (WebAuthn as an extra second factor beside TOTP, `pvesh set /cluster/options` only when it differs; register two keys in the UI) and `unattended-upgrades` (Debian security updates only, never a reboot; a reboot pending over 7 days raises `PVERebootPending`). See [docs/proxmox](../docs/proxmox/README.md#access).
+
 The host's metrics (tag `metrics`) come from Debian's `prometheus-node-exporter` package, not the `node-exporter` role, which needs Docker. See [Metrics](../docs/proxmox/README.md#metrics).
 
 On a fresh host, connect as root once with `-e proxmox_ssh_harden=false`, confirm the admin user

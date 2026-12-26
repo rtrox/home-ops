@@ -2,15 +2,18 @@
 """Managed by Ansible (roles/proxmox).
 
 Writes what node-exporter can't see by itself, as textfile metrics: how full
-the LVM thin pools are (the VM disks) and each drive's health. The textfile
+the LVM thin pools are (the VM disks), each drive's health and since when a
+reboot has been pending. The textfile
 directory is the only argument.
 
 Each collector has its own file and its own last-success time. When one fails
 its old file stays, its time goes stale (alert PVEHostMetricsStale) and the
 other one is still written.
 """
+import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -42,6 +45,39 @@ def lvm_thin():
         yield "pve_thin_pool_size_bytes", "Size of the LVM thin pool.", labels, int(lv["lv_size"])
         yield "pve_thin_pool_data_used_ratio", "Used part of the thin pool's data space (0 to 1).", labels, float(lv["data_percent"]) / 100
         yield "pve_thin_pool_metadata_used_ratio", "Used part of the thin pool's metadata space (0 to 1).", labels, float(lv["metadata_percent"]) / 100
+
+
+def kernel_key(version):
+    return [int(n) for n in re.findall(r"\d+", version)]
+
+
+def boot_kernel():
+    """The Proxmox kernel the next boot picks: the next-boot pin, else the
+    pin (`proxmox-boot-tool kernel pin`), else the newest by version."""
+    for pin in ("/etc/kernel/next-boot-pin", "/etc/kernel/proxmox-boot-pin"):
+        try:
+            version = open(pin).read().strip()
+        except FileNotFoundError:
+            continue
+        if version and os.path.exists(f"/boot/vmlinuz-{version}"):
+            return version
+    versions = [os.path.basename(k)[len("vmlinuz-"):] for k in glob.glob("/boot/vmlinuz-*-pve")]
+    return max(versions, key=kernel_key) if versions else None
+
+
+def reboot_required():
+    """Since when a reboot is pending: the mtime of /var/run/reboot-required,
+    else, when the kernel the next boot picks isn't the running one, the
+    change time of its image (Debian has no package that writes that file for
+    kernels). Libraries are not detected. 0 when nothing is pending."""
+    since = 0
+    try:
+        since = int(os.stat("/var/run/reboot-required").st_mtime)
+    except FileNotFoundError:
+        version = boot_kernel()
+        if version and version != os.uname().release:
+            since = int(os.stat(f"/boot/vmlinuz-{version}").st_ctime)
+    yield "pve_host_reboot_required_since_seconds", "Unix time a reboot became pending; 0 when none is.", {}, since
 
 
 # smartctl's NVMe health log: field, metric, help, scale.
@@ -106,7 +142,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: pve-host-metrics <textfile directory>")
     failed = False
-    for collector, samples in (("lvm-thin", lvm_thin), ("disks", disks)):
+    for collector, samples in (("lvm-thin", lvm_thin), ("disks", disks), ("reboot", reboot_required)):
         try:
             write(sys.argv[1], collector, samples())
         except Exception as e:

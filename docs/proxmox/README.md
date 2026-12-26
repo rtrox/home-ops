@@ -27,7 +27,24 @@ fit a second slot; unverified.
 
 - Named admin user with sudo and the GitHub keys; SSH is key-only, root by key only.
 - Web UI login uses the admin user (realm *Linux PAM*), Administrator role, with TOTP.
+- WebAuthn is an extra second factor next to TOTP, never instead of it (`webauthn` tag; `rp`, `origin` and `id` in the role's defaults). Register two keys in the UI (Datacenter > Permissions > Two Factor, or the user's TFA dialog) at `https://pve.rtrox.io:8006`: the name must match, an IP won't work, and changing `id` invalidates the keys. API tokens skip TFA, so Terraform and CI are unaffected. Locked out: `pveum user tfa delete <user>@pam` over SSH (`pveum user tfa unlock <user>@pam` if too many failed attempts locked it).
 - The admin username is deliberately not written in this repo; see `ansible/CLAUDE.md`.
+
+## Updates
+
+`unattended-upgrades` (`unattended-upgrades` tag) installs Debian security
+updates only (the `trixie-security` origin): not the Proxmox repo, not Debian's
+main or updates, and it never reboots. Kernel, Proxmox and everything else is a
+manual `apt update && apt full-upgrade` in a quiet hour. Check what it would do:
+`sudo unattended-upgrade --dry-run -d`, and what it did:
+`/var/log/unattended-upgrades/unattended-upgrades.log`. When a reboot is
+pending, `pve-host-metrics` reports `pve_host_reboot_required_since_seconds`
+(the time `/var/run/reboot-required` appeared, else the change time of the
+kernel the next boot picks, honouring `proxmox-boot-tool kernel pin`, when it
+isn't the running one; kernels only, not libraries) and `PVERebootPending` warns
+on Discord after 7 days. A pinned older kernel doesn't alert.
+Before rebooting, make sure no CI apply is running: the runner, knot-primary and
+any other VM stop for a few minutes (DNS is covered by ns3 and ns4).
 
 ## Backups of the host itself
 
@@ -114,4 +131,17 @@ If only one setting is lost, step 2 is enough: `/etc/pve` is in
 
 ## Still to do
 
-WebAuthn; firewall; remote access; drop root key login.
+Tracked in issue #2135.
+
+- Firewall (separate PR in progress).
+- `PermitRootLogin no`, last, after the firewall and WebAuthn have settled.
+- BIOS "After Power Failure: Power On": by hand at the console (a NUC has no IPMI).
+- A UPS.
+- Decrypt-test a downloaded host-config backup, and rehearse the restore steps.
+- Revoke the NAS's old `proxmox` API key.
+- Remove `proxmoxlib.js.bak` and the Arch ISO from the host.
+- The n8n sandbox VM.
+
+Done: the Let's Encrypt certificate, VM backups and their failure alert, the
+host-config backup, monitoring and alerts, WebAuthn and unattended security
+updates (the last two need the Ansible apply and the key registration).
