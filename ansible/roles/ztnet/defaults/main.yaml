@@ -29,7 +29,7 @@ ztnet_postgres_image: "postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999a
 # renovate: datasource=docker
 ztnet_zerotier_image: "zyclonite/zerotier:1.16.2@sha256:aefe695d48e7819ed61eb383e5976dd1d4898bf9a735dede79d27fe0b370d052"
 # renovate: datasource=docker
-ztnet_app_image: "sinamics/ztnet:0.8.8@sha256:72bb13b6b57b0c8c6211e9658bd4a9aea3c43b6917e53d8f99a052605024d8c0"
+ztnet_app_image: "sinamics/ztnet:0.8.10@sha256:5253bb77caf5508c8620d234b592008c9d68fe9cc556eb06b7beed97acbb46ec"
 # renovate: datasource=docker
 ztnet_caddy_image: "caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7"
 # renovate: datasource=docker
