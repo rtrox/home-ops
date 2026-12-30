@@ -17,7 +17,7 @@ terraform {
     # On the Terraform registry, not OpenTofu's.
     garage = {
       source  = "registry.terraform.io/arsolitt/garagehq"
-      version = "1.3.1"
+      version = "1.3.2"
     }
     # The NAS's apps address (netbox.tf), read only.
     netbox = {
