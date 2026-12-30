@@ -21,7 +21,7 @@ terraform {
     # On the Terraform registry, not OpenTofu's.
     garage = {
       source  = "registry.terraform.io/arsolitt/garagehq"
-      version = "1.3.1"
+      version = "1.3.2"
     }
     # mini's nodes in NetBox (netbox.tf).
     netbox = {
